@@ -301,12 +301,16 @@ Important feature invariants:
   equality in 1 MB chunks. Surface read/enumeration issues instead of claiming
   unreadable content is identical. Entry identity is the relative path.
 - What a scan leaves out is `FolderScanOptions` (`Features/Folder/FolderScanOptions.swift`), read
-  from the Settings ▸ Folders `@AppStorage` keys. Ignore patterns (defaults include `.git` and
-  `node_modules`) and, with Honor .gitignore, one `git ls-files --others --ignored --directory`
-  per side are applied **during** enumeration: ignored directories are skipped, not walked and
-  filtered afterwards. Either side's git-ignored paths apply to both sides, and tracked files are
-  never ignored. `FolderScanResult.ignored` feeds the "N items ignored" footer.
-  `FolderEntry.sorted(_:by:ascending:)` owns list order; ties always fall back to path.
+  from the Settings ▸ Folders `@AppStorage` keys. `.git` directories are always pruned; ignore
+  patterns (defaults include `node_modules`) apply to both sides and prune **during**
+  enumeration, never walk-then-filter. With Honor .gitignore, each side in a work tree (found by a
+  `.git` entry before any git runs) gets one `git ls-files --others --ignored --directory`, which
+  describes **that side only**: a path is hidden only when every side that has it ignores it, and
+  a git-ignored directory is pruned only when the other side has no such directory or ignores it
+  too. Tracked files are never ignored. `FolderScanResult.ignored` feeds the "N items ignored"
+  footer. Scans check `Task.isCancelled`; the view cancels a superseded scan.
+  `FolderEntry.sorted(_:by:ascending:)` owns list order (path order is code-point order; ties fall
+  back to path) and runs off the main actor.
 
 ## Git snapshot semantics
 

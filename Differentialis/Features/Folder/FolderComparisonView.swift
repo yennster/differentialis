@@ -15,6 +15,7 @@ struct FolderComparisonView: View {
     @State private var scanRequest: UUID?
     @State private var ignored: [String] = []
     @State private var scannedOptions: FolderScanOptions?
+    @State private var scanTask: Task<(FolderScanResult, [FolderEntry]), Never>?
     @AppStorage(FolderScanOptions.ignorePatternsKey)
     private var ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
     @AppStorage(FolderScanOptions.honorGitignoreKey)
@@ -79,8 +80,7 @@ struct FolderComparisonView: View {
         .onChange(of: query) { _, _ in keepSelectionVisible() }
         .onChange(of: statusFilter) { _, _ in keepSelectionVisible() }
         .onChange(of: changesOnly) { _, _ in keepSelectionVisible() }
-        .onChange(of: sortKey) { _, _ in entries = sortedForDisplay(entries) }
-        .onChange(of: sortAscending) { _, _ in entries = sortedForDisplay(entries) }
+        .task(id: "\(sortKey.rawValue)|\(sortAscending)") { await resort() }
     }
 
     @ViewBuilder
@@ -185,7 +185,8 @@ struct FolderComparisonView: View {
     private var ignoredSummary: String {
         let shown = ignored.prefix(12).joined(separator: "\n")
         let more = ignored.count > 12 ? "\n…and \(ignored.count - 12) more" : ""
-        return "Left out by ignore patterns\(honorGitignore ? " or .gitignore" : ""):\n\(shown)\(more)"
+        let gitignore = scannedOptions?.honorGitignore == true ? " or .gitignore" : ""
+        return "Left out by ignore patterns\(gitignore):\n\(shown)\(more)"
     }
 
     private var folderFilterBar: some View {
@@ -322,11 +323,24 @@ struct FolderComparisonView: View {
             return
         }
         let options = scanOptions
-        let result = await Task.detached { FolderScanner.scanDetailed(a: aRoot, b: bRoot, options: options) }.value
+        let key = sortKey, ascending = sortAscending
+        // Only one scan runs at a time: a refresh or a settings edit stops the walk in progress.
+        scanTask?.cancel()
+        let task = Task.detached {
+            let result = FolderScanner.scanDetailed(a: aRoot, b: bRoot, options: options)
+            return (result, FolderEntry.sorted(result.entries, by: key, ascending: ascending))
+        }
+        scanTask = task
+        let (result, sortedEntries) = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         // A newer refresh of the same folders is just as authoritative as navigating to a new pair.
         // The task key alone cannot distinguish those overlapping, same-key requests.
-        guard !Task.isCancelled, request == scanRequest else { return }
-        entries = sortedForDisplay(result.entries)
+        guard !Task.isCancelled, !task.isCancelled, request == scanRequest else { return }
+        scanTask = nil
+        entries = key == sortKey && ascending == sortAscending ? sortedEntries : result.entries
         scanIssues = result.issues
         ignored = result.ignored
         if selection == nil || !entries.contains(where: { $0.id == selection }) {
@@ -334,10 +348,19 @@ struct FolderComparisonView: View {
         }
         keepSelectionVisible()
         scanning = false
+        // The sort changed while scanning; the resort it triggered skipped the empty list.
+        if key != sortKey || ascending != sortAscending { Task { await resort() } }
     }
 
-    private func sortedForDisplay(_ entries: [FolderEntry]) -> [FolderEntry] {
-        FolderEntry.sorted(entries, by: sortKey, ascending: sortAscending)
+    /// Re-sorts off the main actor: sorting tens of thousands of entries takes a noticeable moment.
+    private func resort() async {
+        guard !scanning, entries.count > 1 else { return }
+        let request = scanRequest
+        let current = entries, key = sortKey, ascending = sortAscending
+        let sorted = await Task.detached { FolderEntry.sorted(current, by: key, ascending: ascending) }.value
+        guard !Task.isCancelled, request == scanRequest, !scanning else { return }
+        entries = sorted
+        keepSelectionVisible()
     }
 
     private func keepSelectionVisible() {

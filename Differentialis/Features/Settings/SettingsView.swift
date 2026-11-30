@@ -130,7 +130,7 @@ struct SettingsView: View {
                         .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("One pattern per line. * and ? are wildcards; a name such as node_modules matches at any depth, a pattern with / matches a path from the folder's top, and a trailing / matches folders only.")
+                        Text("One pattern per line. * and ? are wildcards; a name such as node_modules matches at any depth, a pattern with / matches a path from the folder's top, and a trailing / matches folders only. ** and ! aren't supported. .git folders are always skipped.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
@@ -142,7 +142,7 @@ struct SettingsView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Honor .gitignore", isOn: $honorGitignore)
-                        Text("Inside a git repository, also leave out files git ignores. Either folder's rules apply to both sides.")
+                        Text("For a folder inside a git repository, also leave out the files git ignores there. A file is still compared when the other folder has it and doesn't ignore it.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

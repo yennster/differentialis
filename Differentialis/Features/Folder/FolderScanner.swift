@@ -35,7 +35,7 @@ struct FolderScanResult {
     var entries: [FolderEntry]
     var issues: [String]
     /// Relative paths left out by ignore patterns or `.gitignore`, from either side, sorted. An
-    /// ignored directory counts once; its contents are never walked.
+    /// ignored directory that was skipped counts once; its contents are never walked.
     var ignored: [String] = []
 }
 
@@ -44,27 +44,44 @@ enum FolderScanner {
         scanDetailed(a: a, b: b, options: options).entries
     }
 
+    /// Scans both folders. Checks `Task.isCancelled` as it goes; a cancelled scan returns early
+    /// with partial results that the caller must discard.
     static func scanDetailed(a: URL, b: URL, options: FolderScanOptions = .standard) -> FolderScanResult {
         let rules = FolderIgnoreRules(patterns: options.ignorePatterns)
-        // Each side's .gitignore applies to both sides, so a build folder ignored in one checkout
-        // doesn't show up as "added" from a plain copy of it on the other side.
-        var gitIgnored = GitIgnoredPaths()
+        // Each side's .gitignore describes only that side: a path is left out when it is ignored on
+        // every side that has it. So a file one checkout ignores but the other tracks is still
+        // compared, and a folder outside any repository never has files ignored by git.
+        var gitIgnored: [GitIgnoredPaths?] = [nil, nil]
         var issues: [String] = []
         if options.honorGitignore {
-            for (root, side) in [(a, "A"), (b, "B")] {
+            for (index, (root, side)) in [(a, "A"), (b, "B")].enumerated() {
                 do {
-                    if let paths = try GitIgnoredPaths.load(root: root) { gitIgnored.formUnion(paths) }
+                    gitIgnored[index] = try GitIgnoredPaths.load(root: root)
                 } catch {
                     issues.append("Side \(side) · couldn’t read .gitignore rules: \(error.localizedDescription)")
                 }
             }
         }
-        let filter = IgnoreFilter(rules: rules, gitIgnored: gitIgnored)
-        let aInventory = relativeFiles(root: a, side: "A", filter: filter)
-        let bInventory = relativeFiles(root: b, side: "B", filter: filter)
-        let allPaths = Set(aInventory.files.keys).union(bInventory.files.keys).sorted()
+        let aSide = Side(root: a, label: "A", gitIgnored: gitIgnored[0])
+        let bSide = Side(root: b, label: "B", gitIgnored: gitIgnored[1])
+        let aInventory = relativeFiles(side: aSide, other: bSide, rules: rules)
+        let bInventory = relativeFiles(side: bSide, other: aSide, rules: rules)
+        var ignored = aInventory.ignored.union(bInventory.ignored)
+        var allPaths: [String] = []
+        for path in Set(aInventory.files.keys).union(bInventory.files.keys) {
+            let inA = aInventory.files[path], inB = bInventory.files[path]
+            if (inA?.gitIgnored ?? true) && (inB?.gitIgnored ?? true) {
+                ignored.insert(path)
+            } else {
+                allPaths.append(path)
+            }
+        }
+        allPaths.sort()
 
-        let entries = allPaths.map { path in
+        var entries: [FolderEntry] = []
+        entries.reserveCapacity(allPaths.count)
+        for path in allPaths {
+            if Task.isCancelled { break }
             let inA = aInventory.files[path]
             let inB = bInventory.files[path]
             let status: FolderStatus
@@ -85,19 +102,42 @@ enum FolderScanner {
                 status = .identical
             }
             let info = inB ?? inA
-            return FolderEntry(relativePath: path, status: status, isImage: isImage(path), error: readError,
-                               size: info?.size, modified: info?.modified)
+            entries.append(FolderEntry(relativePath: path, status: status, isImage: isImage(path),
+                                       error: readError, size: info?.size, modified: info?.modified))
         }
         return FolderScanResult(entries: entries,
                                 issues: issues + aInventory.issues + bInventory.issues
                                     + entries.compactMap(\.error),
-                                ignored: aInventory.ignored.union(bInventory.ignored).sorted())
+                                ignored: ignored.sorted())
+    }
+
+    private struct Side {
+        var root: URL
+        var label: String
+        /// Nil when not honoring .gitignore or the folder isn't in a git work tree.
+        var gitIgnored: GitIgnoredPaths?
+
+        func gitIgnores(_ relativePath: String, isDirectory: Bool) -> Bool {
+            gitIgnored?.ignores(relativePath: relativePath, isDirectory: isDirectory) ?? false
+        }
+
+        func hasDirectory(_ relativePath: String) -> Bool {
+            FolderScanner.directoryExists(root.appendingPathComponent(relativePath, isDirectory: true))
+        }
+    }
+
+    private static func directoryExists(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        return values?.isDirectory == true && values?.isSymbolicLink != true
     }
 
     private struct FileInfo {
         var url: URL
         var size: Int64?
         var modified: Date?
+        /// Git ignores this file on its own side; it is left out only if the other side's copy
+        /// (if any) is ignored too.
+        var gitIgnored = false
     }
 
     private struct Inventory {
@@ -106,40 +146,32 @@ enum FolderScanner {
         var ignored: Set<String> = []
     }
 
-    private struct IgnoreFilter {
-        var rules: FolderIgnoreRules
-        var gitIgnored: GitIgnoredPaths
-
-        func ignores(_ relativePath: String, isDirectory: Bool) -> Bool {
-            rules.matches(relativePath: relativePath, isDirectory: isDirectory)
-                || gitIgnored.contains(relativePath: relativePath, isDirectory: isDirectory)
-        }
-    }
-
-    private static func relativeFiles(root: URL, side: String, filter: IgnoreFilter) -> Inventory {
+    private static func relativeFiles(side: Side, other: Side, rules: FolderIgnoreRules) -> Inventory {
         var result: [String: FileInfo] = [:]
         var issues: [String] = []
         var ignored: Set<String> = []
+        let label = side.label
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey,
                                       .fileSizeKey, .contentModificationDateKey]
         // Show hidden files and package contents. Treating packages as opaque made two folders that
         // differed only inside an app/bundle package appear identical.
         guard let enumerator = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: keys,
+            at: side.root, includingPropertiesForKeys: keys,
             options: [], errorHandler: { url, error in
-                issues.append("Side \(side) · \(url.path): \(error.localizedDescription)")
+                issues.append("Side \(label) · \(url.path): \(error.localizedDescription)")
                 return true
             }) else {
-            return Inventory(issues: ["Side \(side) couldn’t be read: \(root.path)"])
+            return Inventory(issues: ["Side \(label) couldn’t be read: \(side.root.path)"])
         }
 
-        let prefix = root.standardizedFileURL.path + "/"
+        let prefix = side.root.standardizedFileURL.path + "/"
         for case let url as URL in enumerator {
+            if Task.isCancelled { break }
             let values: URLResourceValues
             do {
                 values = try url.resourceValues(forKeys: Set(keys))
             } catch {
-                issues.append("Side \(side) · \(url.path): \(error.localizedDescription)")
+                issues.append("Side \(label) · \(url.path): \(error.localizedDescription)")
                 continue
             }
             let full = url.standardizedFileURL.path
@@ -147,18 +179,30 @@ enum FolderScanner {
             let relative = String(full.dropFirst(prefix.count))
             // A symlink to a directory is not walked by the enumerator, so it is matched as a file.
             let isDirectory = values.isDirectory == true && values.isSymbolicLink != true
-            // Prune ignored directories (.git, node_modules, …) before descending: walking them
-            // would swamp the scan.
-            if filter.ignores(relative, isDirectory: isDirectory) {
+            // Prune ignored directories before descending: walking .git or node_modules would
+            // swamp the scan. .git directories are always skipped, whatever the patterns say.
+            if (isDirectory && url.lastPathComponent == ".git")
+                || rules.matches(relativePath: relative, isDirectory: isDirectory) {
                 if isDirectory { enumerator.skipDescendants() }
                 ignored.insert(relative)
+                continue
+            }
+            let gitIgnored = side.gitIgnores(relative, isDirectory: isDirectory)
+            if isDirectory {
+                // Skip a git-ignored directory only when the other side can't contribute files
+                // under it: it has nothing there, or git ignores it there too.
+                if gitIgnored, !other.hasDirectory(relative) || other.gitIgnores(relative, isDirectory: true) {
+                    enumerator.skipDescendants()
+                    ignored.insert(relative)
+                }
                 continue
             }
             let isRegular = values.isRegularFile == true
             let isSymlink = values.isSymbolicLink == true
             guard isRegular || isSymlink else { continue }
             result[relative] = FileInfo(url: url, size: values.fileSize.map(Int64.init),
-                                        modified: values.contentModificationDate)
+                                        modified: values.contentModificationDate,
+                                        gitIgnored: gitIgnored)
         }
         return Inventory(files: result, issues: issues, ignored: ignored)
     }

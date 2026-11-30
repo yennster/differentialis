@@ -1,7 +1,8 @@
 import Foundation
 
-/// What a folder scan leaves out. Patterns come from Settings ▸ Folders; ignored paths are pruned
-/// during the scan, so an ignored directory such as `node_modules` is never walked.
+/// What a folder scan leaves out, besides `.git` directories (always skipped). Patterns come from
+/// Settings ▸ Folders; ignored paths are pruned during the scan, so an ignored directory such as
+/// `node_modules` is never walked.
 struct FolderScanOptions: Sendable, Equatable {
     var ignorePatterns: [String]
     var honorGitignore: Bool
@@ -9,14 +10,15 @@ struct FolderScanOptions: Sendable, Equatable {
     static let ignorePatternsKey = "folderIgnorePatterns"
     static let honorGitignoreKey = "folderHonorGitignore"
 
-    static let defaultIgnorePatterns = [".DS_Store", ".git", "node_modules", ".build", "DerivedData"]
+    /// `.git` directories are always skipped and aren't listed here.
+    static let defaultIgnorePatterns = [".DS_Store", "node_modules", ".build", "DerivedData"]
     /// The Settings text-field form of `defaultIgnorePatterns`: one pattern per line.
     static let defaultIgnorePatternsText = defaultIgnorePatterns.joined(separator: "\n")
     static let defaultHonorGitignore = true
 
     /// Built-in patterns, without `.gitignore` (which needs git and a repository).
     static let standard = FolderScanOptions(ignorePatterns: defaultIgnorePatterns, honorGitignore: false)
-    static let none = FolderScanOptions(ignorePatterns: [], honorGitignore: false)
+    static let unfiltered = FolderScanOptions(ignorePatterns: [], honorGitignore: false)
 
     init(ignorePatterns: [String], honorGitignore: Bool) {
         self.ignorePatterns = ignorePatterns
@@ -41,6 +43,7 @@ struct FolderScanOptions: Sendable, Equatable {
 /// - A pattern containing `/` matches the path relative to the compared folder (`docs/build`);
 ///   a leading `/` is allowed and means the same thing. `*` does not cross `/`.
 /// - A trailing `/` matches directories only (`build/`).
+/// - Not supported: `**` (it acts like `*`) and `!` negation.
 struct FolderIgnoreRules: Sendable {
     private struct Rule: Sendable {
         var pattern: String
@@ -54,7 +57,8 @@ struct FolderIgnoreRules: Sendable {
 
     init(patterns: [String]) {
         rules = patterns.compactMap { raw in
-            var pattern = raw.trimmingCharacters(in: .whitespaces)
+            // fnmatch compares bytes, so compare precomposed (NFC) forms on both sides.
+            var pattern = raw.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping
             var directoryOnly = false
             while pattern.hasSuffix("/") {
                 directoryOnly = true
@@ -72,39 +76,46 @@ struct FolderIgnoreRules: Sendable {
 
     /// Whether `relativePath` (no leading `/`) is ignored.
     func matches(relativePath: String, isDirectory: Bool) -> Bool {
-        let name = (relativePath as NSString).lastPathComponent
+        guard !rules.isEmpty else { return false }
+        let path = relativePath.precomposedStringWithCanonicalMapping
+        let name = (path as NSString).lastPathComponent
         return rules.contains { rule in
             if rule.directoryOnly && !isDirectory { return false }
             if rule.matchesPath {
-                return fnmatch(rule.pattern, relativePath, FNM_PATHNAME) == 0
+                return fnmatch(rule.pattern, path, FNM_PATHNAME) == 0
             }
             return fnmatch(rule.pattern, name, 0) == 0
         }
     }
 }
 
-/// Paths git ignores (per `.gitignore`, `.git/info/exclude`, and `core.excludesFile`), relative to
-/// one compared folder. Tracked files are never ignored, matching git.
+/// Paths git ignores (per `.gitignore`, `.git/info/exclude`, and `core.excludesFile`) in one
+/// compared folder, relative to it. Tracked files are never ignored, matching git. These describe
+/// only that folder; the scanner decides how they combine with the other side.
 struct GitIgnoredPaths: Sendable, Equatable {
     var files: Set<String> = []
     var directories: Set<String> = []
 
     var isEmpty: Bool { files.isEmpty && directories.isEmpty }
 
-    mutating func formUnion(_ other: GitIgnoredPaths) {
-        files.formUnion(other.files)
-        directories.formUnion(other.directories)
-    }
-
-    func contains(relativePath: String, isDirectory: Bool) -> Bool {
-        isDirectory ? directories.contains(relativePath) : files.contains(relativePath)
+    /// Whether git ignores `relativePath`, directly or because a folder above it is ignored.
+    func ignores(relativePath: String, isDirectory: Bool) -> Bool {
+        if isDirectory ? directories.contains(relativePath) : files.contains(relativePath) { return true }
+        guard !directories.isEmpty else { return false }
+        var ancestor = Substring(relativePath)
+        while let slash = ancestor.lastIndex(of: "/") {
+            ancestor = ancestor[..<slash]
+            if directories.contains(String(ancestor)) { return true }
+        }
+        return false
     }
 
     /// Parses `git ls-files -z --others --ignored --exclude-standard --directory`, run in the
     /// compared folder. Directories end in `/`. `./` means the folder itself is ignored; that is
     /// dropped, because the person chose that folder on purpose and ignoring it would hide
-    /// everything. With `--directory` git lists an untracked directory whose contents are all
-    /// ignored as the directory itself, which prunes exactly the same files.
+    /// everything. With `--directory` git also lists an untracked directory whose *current*
+    /// contents are all ignored as the directory itself; that is true of this folder only, which
+    /// is why the scanner never applies these paths to the other side.
     static func parse(lsFilesOutput output: String) -> GitIgnoredPaths {
         var result = GitIgnoredPaths()
         for record in output.split(separator: "\0", omittingEmptySubsequences: true) {
@@ -121,14 +132,26 @@ struct GitIgnoredPaths: Sendable, Equatable {
     }
 
     /// Asks git which paths under `root` are ignored. Returns nil when `root` isn't inside a git
-    /// work tree; throws when it is but git fails.
+    /// work tree; throws when it is but git fails. Git only runs when a `.git` entry exists in
+    /// `root` or above it, so plain folders never launch git (or the developer-tools prompt).
     static func load(root: URL) throws -> GitIgnoredPaths? {
-        let repo = GitRepository(url: root)
-        guard GitRepository.isRepository(root) else { return nil }
-        let data = try repo.runData(
+        guard hasGitEntry(atOrAbove: root), GitRepository.isRepository(root) else { return nil }
+        let data = try GitRepository(url: root).runData(
             ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
             timeout: 30)
         return parse(lsFilesOutput: String(decoding: data, as: UTF8.self))
+    }
+
+    static func hasGitEntry(atOrAbove root: URL) -> Bool {
+        var directory = root.standardizedFileURL
+        while true {
+            if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) {
+                return true
+            }
+            let parent = directory.deletingLastPathComponent()
+            if parent.path == directory.path { return false }
+            directory = parent
+        }
     }
 }
 
@@ -164,12 +187,12 @@ extension FolderStatus {
 }
 
 extension FolderEntry {
-    /// Sorts for the folder file list. Ties fall back to the path, A to Z, whatever the direction,
-    /// so the order is stable. Entries without a size or date (unreadable) always sort last.
+    /// Sorts for the folder file list. Path order is plain code-point order (folders stay together,
+    /// as before sorting existed); name order is Finder-like. Ties fall back to path order,
+    /// whatever the direction, so the order is stable. Entries without a size or date
+    /// (unreadable) always sort last. Can be slow for very large folders: call it off the main
+    /// actor.
     static func sorted(_ entries: [FolderEntry], by key: FolderSortKey, ascending: Bool) -> [FolderEntry] {
-        func pathOrder(_ lhs: FolderEntry, _ rhs: FolderEntry) -> ComparisonResult {
-            lhs.relativePath.localizedStandardCompare(rhs.relativePath)
-        }
         func directed(_ result: ComparisonResult) -> ComparisonResult {
             guard !ascending else { return result }
             switch result {
@@ -178,36 +201,34 @@ extension FolderEntry {
             case .orderedSame: return .orderedSame
             }
         }
-
+        func compare<T: Comparable>(_ lhs: T, _ rhs: T) -> ComparisonResult {
+            lhs == rhs ? .orderedSame : (lhs < rhs ? .orderedAscending : .orderedDescending)
+        }
         func compareOptional<T: Comparable>(_ lhs: T?, _ rhs: T?) -> ComparisonResult {
             switch (lhs, rhs) {
-            case let (l?, r?):
-                if l == r { return .orderedSame }
-                return directed(l < r ? .orderedAscending : .orderedDescending)
+            case let (l?, r?): return directed(compare(l, r))
             case (nil, nil): return .orderedSame
             case (nil, _): return .orderedDescending   // missing values last in both directions
             case (_, nil): return .orderedAscending
             }
         }
+
         return entries.sorted { lhs, rhs in
             let primary: ComparisonResult
             switch key {
             case .path:
-                primary = directed(pathOrder(lhs, rhs))
+                return ascending ? lhs.relativePath < rhs.relativePath : lhs.relativePath > rhs.relativePath
             case .name:
                 primary = directed(lhs.name.localizedStandardCompare(rhs.name))
             case .status:
-                primary = directed(lhs.status.sortRank == rhs.status.sortRank ? .orderedSame
-                    : (lhs.status.sortRank < rhs.status.sortRank ? .orderedAscending : .orderedDescending))
+                primary = directed(compare(lhs.status.sortRank, rhs.status.sortRank))
             case .size:
                 primary = compareOptional(lhs.size, rhs.size)
             case .modified:
                 primary = compareOptional(lhs.modified, rhs.modified)
             }
             if primary != .orderedSame { return primary == .orderedAscending }
-            let tie = pathOrder(lhs, rhs)
-            if tie != .orderedSame { return tie == .orderedAscending }
-            return lhs.relativePath < rhs.relativePath   // distinct paths can compare equal when localized
+            return lhs.relativePath < rhs.relativePath
         }
     }
 }

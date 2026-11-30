@@ -11,11 +11,12 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
-- **Folder comparisons skip noise.** `.DS_Store`, `.git`, `node_modules`, `.build`, and
-  `DerivedData` are left out by default and never walked into; edit the patterns in
+- **Folder comparisons skip noise.** `.DS_Store`, `node_modules`, `.build`, and `DerivedData` are
+  left out by default and never walked into (`.git` folders always are); edit the patterns in
   **Settings ▸ Folders** (`*` and `?` wildcards, a `/` to match a path, a trailing `/` for folders
-  only). **Honor .gitignore** (on by default) also leaves out what git ignores when either folder is
-  in a repository, and a footer under the file list shows how many items were ignored
+  only). **Honor .gitignore** (on by default) also leaves out what git ignores in a folder that is
+  in a repository, unless the other folder has that file and doesn't ignore it. A footer under the
+  file list shows how many items were ignored
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 - **Sort folder comparisons** by path, name, status, size, or date modified, ascending or
   descending; sorting by size or date shows the value on each row
