@@ -39,6 +39,12 @@ When cutting a release, add a section here and use it as the release notes:
   button moves to the trailing edge too. The **Compare…** button's icon and
   title are also spaced and centered together
   ([#77](https://github.com/yennster/differentialis/issues/77)).
+- Comparing two identical folders now says **Folders Are Identical** (with a **Show All Files**
+  button) instead of a "No Results" search placeholder; the search placeholder appears only while a
+  filter is active. If anything couldn't be read, the list says **No Differences Found** rather than
+  claiming a match, and the toolbar's issues chip now opens a copyable list of every file and folder
+  that couldn't be scanned, such as an unreadable subfolder
+  ([#19](https://github.com/yennster/differentialis/issues/19)).
 
 ## [0.5.0] — 2026-11-23
 

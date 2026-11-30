@@ -277,6 +277,31 @@ struct FolderScannerTests {
         #expect(entries.allSatisfy { $0.modified != nil })
     }
 
+    @Test("an unreadable subdirectory is reported as a scan issue")
+    func unreadableSubdirectoryIsAnIssue() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DifferentialisFolderTests-\(UUID().uuidString)")
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        let locked = a.appendingPathComponent("locked")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
+        try Data("same".utf8).write(to: a.appendingPathComponent("same.txt"))
+        try Data("same".utf8).write(to: b.appendingPathComponent("same.txt"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+
+        let result = FolderScanner.scanDetailed(a: a, b: b)
+        #expect(result.entries.allSatisfy { !$0.status.isChange })
+        #expect(result.issues.contains { $0.contains("locked") })
+        #expect(FolderListPlaceholder.resolve(entries: result.entries, changesOnly: true, query: "", statusFilter: nil,
+                                              issueCount: result.issues.count)
+                == .noDifferencesFound(issueCount: result.issues.count))
+    }
+
     @Test("entry identity remains stable across refreshes")
     func stableIdentity() {
         let first = FolderEntry(relativePath: "Sources/App.swift", status: .modified, isImage: false)
@@ -332,6 +357,59 @@ struct FolderSortTests {
         #expect(FolderSortKey.size.defaultAscending == false)
         #expect(FolderSortKey.modified.defaultAscending == false)
         #expect(FolderSortKey.name.defaultAscending)
+    }
+}
+
+@Suite("Folder list placeholder")
+struct FolderListPlaceholderTests {
+    private let matching = [
+        FolderEntry(relativePath: "a.txt", status: .identical, isImage: false),
+        FolderEntry(relativePath: "b/c.txt", status: .identical, isImage: false),
+    ]
+
+    @Test("identical folders get a dedicated state, not a search placeholder")
+    func identical() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: nil, issueCount: 0)
+                == .identical(fileCount: 2))
+        // Whitespace-only queries don't filter, so they don't count as a search.
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "  ", statusFilter: nil, issueCount: 0)
+                == .identical(fileCount: 2))
+    }
+
+    @Test("an active query or status filter keeps the no-results state")
+    func activeFilters() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "zzz", statusFilter: nil, issueCount: 0)
+                == .noMatches)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: .added, issueCount: 0)
+                == .noMatches)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: false, query: "zzz", statusFilter: nil, issueCount: 0)
+                == .noMatches)
+    }
+
+    @Test("a search that only matches unchanged files points at All mode")
+    func hiddenByChangesMode() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "c.TXT", statusFilter: nil, issueCount: 0)
+                == .hiddenByChangesMode(matchCount: 1))
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: .identical, issueCount: 0)
+                == .hiddenByChangesMode(matchCount: 2))
+    }
+
+    @Test("no placeholder while anything is listed")
+    func nothingWhenListed() {
+        let mixed = matching + [FolderEntry(relativePath: "new.txt", status: .added, isImage: false)]
+        #expect(FolderListPlaceholder.resolve(entries: mixed, changesOnly: true, query: "", statusFilter: nil, issueCount: 0) == nil)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: false, query: "", statusFilter: nil, issueCount: 0) == nil)
+    }
+
+    @Test("scan issues prevent claiming the folders are identical")
+    func issuesBlockIdentical() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: nil, issueCount: 3)
+                == .noDifferencesFound(issueCount: 3))
+    }
+
+    @Test("two empty folders are reported as empty")
+    func empty() {
+        #expect(FolderListPlaceholder.resolve(entries: [], changesOnly: true, query: "", statusFilter: nil, issueCount: 0) == .empty)
     }
 }
 
