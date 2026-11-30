@@ -153,7 +153,10 @@ struct TextComparisonView: View {
             find: canSearch ? { showFind() } : nil,
             findNext: canSearch ? { stepFind(1) } : nil,
             findPrevious: canSearch ? { stepFind(-1) } : nil,
-            goToLine: canSearch ? { showGoToLine() } : nil))
+            goToLine: canSearch ? { showGoToLine() } : nil,
+            copyPatch: document != nil ? { copyPatch(currentChangeOnly: false) } : nil,
+            copyChangeAsPatch: document != nil && currentChangeID != nil ? { copyPatch(currentChangeOnly: true) } : nil,
+            exportPatch: document != nil ? { exportPatch() } : nil))
         .focusable()
         .focused($diffFocused)
         .focusEffectDisabled()
@@ -366,6 +369,72 @@ struct TextComparisonView: View {
             currentChange = (currentChange + delta + changeIDs.count) % changeIDs.count
         }
         currentChangeID = changeIDs[currentChange]
+    }
+
+    // MARK: - Patch export
+
+    /// The current change's A and B line numbers, for keeping only its hunk.
+    private var currentChangeLines: (old: Int?, new: Int?)? {
+        guard let currentChangeID,
+              let row = document?.allRows.first(where: { $0.id == currentChangeID }) else { return nil }
+        return (row.leftNumber, row.rightNumber)
+    }
+
+    /// Builds the patch off the main actor. Nil (after a beep or an alert) when there's nothing to
+    /// export or a side can't be read.
+    private func makePatch(onlyHunkCovering line: (old: Int?, new: Int?)?) async -> String? {
+        let a = a, b = b
+        let result = await offMain { () -> Result<String, Error> in
+            Result { try ComparisonPatch.make(a: a, b: b, onlyHunkCovering: line) }
+        }
+        switch result {
+        case .success(let patch):
+            // Identical text (any difference shown is one the line-matching options ignore and
+            // the patch can't), or the current change has no exact counterpart.
+            if patch.isEmpty { NSSound.beep(); return nil }
+            return patch
+        case .failure(let error):
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Couldn’t make a patch"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return nil
+        }
+    }
+
+    private func copyPatch(currentChangeOnly: Bool) {
+        let line = currentChangeOnly ? currentChangeLines : nil
+        if currentChangeOnly && line == nil { NSSound.beep(); return }
+        Task {
+            guard let patch = await makePatch(onlyHunkCovering: line) else { return }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(patch, forType: .string)
+        }
+    }
+
+    private func exportPatch() {
+        let a = a, b = b
+        Task {
+            guard let patch = await makePatch(onlyHunkCovering: nil) else { return }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = ComparisonPatch.suggestedFileName(a: a, b: b)
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            do {
+                try Data(patch.utf8).write(to: url, options: .atomic)
+            } catch {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Couldn’t save the patch"
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+            }
+        }
     }
 
     // MARK: - Find and Go to Line
