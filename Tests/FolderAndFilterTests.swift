@@ -43,11 +43,72 @@ struct FolderScannerTests {
         #expect(!result.issues.isEmpty)
     }
 
+    @Test("an unreadable subdirectory is reported as a scan issue")
+    func unreadableSubdirectoryIsAnIssue() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DifferentialisFolderTests-\(UUID().uuidString)")
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        let locked = a.appendingPathComponent("locked")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
+        try Data("same".utf8).write(to: a.appendingPathComponent("same.txt"))
+        try Data("same".utf8).write(to: b.appendingPathComponent("same.txt"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+
+        let result = FolderScanner.scanDetailed(a: a, b: b)
+        #expect(result.entries.allSatisfy { !$0.status.isChange })
+        #expect(result.issues.contains { $0.contains("locked") })
+        #expect(FolderListPlaceholder.resolve(entries: result.entries, query: "", statusFilter: nil,
+                                              issueCount: result.issues.count)
+                == .noDifferencesFound(issueCount: result.issues.count))
+    }
+
     @Test("entry identity remains stable across refreshes")
     func stableIdentity() {
         let first = FolderEntry(relativePath: "Sources/App.swift", status: .modified, isImage: false)
         let second = FolderEntry(relativePath: "Sources/App.swift", status: .modified, isImage: false)
         #expect(first.id == second.id)
+    }
+}
+
+@Suite("Folder list placeholder")
+struct FolderListPlaceholderTests {
+    private let matching = [
+        FolderEntry(relativePath: "a.txt", status: .identical, isImage: false),
+        FolderEntry(relativePath: "b/c.txt", status: .identical, isImage: false),
+    ]
+
+    @Test("identical folders get a dedicated state, not a search placeholder")
+    func identical() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, query: "", statusFilter: nil, issueCount: 0)
+                == .identical(fileCount: 2))
+        // Whitespace-only queries don't filter, so they don't count as a search.
+        #expect(FolderListPlaceholder.resolve(entries: matching, query: "  ", statusFilter: nil, issueCount: 0)
+                == .identical(fileCount: 2))
+    }
+
+    @Test("an active query or status filter keeps the no-results state")
+    func activeFilters() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, query: "zzz", statusFilter: nil, issueCount: 0)
+                == .noMatches)
+        #expect(FolderListPlaceholder.resolve(entries: matching, query: "", statusFilter: .added, issueCount: 0)
+                == .noMatches)
+    }
+
+    @Test("scan issues prevent claiming the folders are identical")
+    func issuesBlockIdentical() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, query: "", statusFilter: nil, issueCount: 3)
+                == .noDifferencesFound(issueCount: 3))
+    }
+
+    @Test("two empty folders are reported as empty")
+    func empty() {
+        #expect(FolderListPlaceholder.resolve(entries: [], query: "", statusFilter: nil, issueCount: 0) == .empty)
     }
 }
 
