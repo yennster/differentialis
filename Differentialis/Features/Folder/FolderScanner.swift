@@ -181,8 +181,12 @@ enum FolderScanner {
             let isDirectory = values.isDirectory == true && values.isSymbolicLink != true
             // Prune ignored directories before descending: walking .git or node_modules would
             // swamp the scan. .git directories are always skipped, whatever the patterns say.
-            if (isDirectory && url.lastPathComponent == ".git")
-                || rules.matches(relativePath: relative, isDirectory: isDirectory) {
+            if isDirectory && url.lastPathComponent == ".git" {
+                // Not counted as "ignored": it is never part of a comparison, patterns or not.
+                enumerator.skipDescendants()
+                continue
+            }
+            if rules.matches(relativePath: relative, isDirectory: isDirectory) {
                 if isDirectory { enumerator.skipDescendants() }
                 ignored.insert(relative)
                 continue
@@ -231,6 +235,8 @@ enum FolderScanner {
         defer { try? fa.close(); try? fb.close() }
         let chunk = 1 << 20
         while true {
+            // A superseded scan stops mid-file; its result is discarded anyway.
+            if Task.isCancelled { return false }
             let da = try fa.read(upToCount: chunk) ?? Data()
             let db = try fb.read(upToCount: chunk) ?? Data()
             if da != db { return false }

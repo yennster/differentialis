@@ -358,7 +358,8 @@ struct FolderComparisonView: View {
         let request = scanRequest
         let current = entries, key = sortKey, ascending = sortAscending
         let sorted = await Task.detached { FolderEntry.sorted(current, by: key, ascending: ascending) }.value
-        guard !Task.isCancelled, request == scanRequest, !scanning else { return }
+        guard !Task.isCancelled, request == scanRequest, !scanning,
+              key == sortKey, ascending == sortAscending else { return }
         entries = sorted
         keepSelectionVisible()
     }

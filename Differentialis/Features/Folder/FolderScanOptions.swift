@@ -99,7 +99,9 @@ struct GitIgnoredPaths: Sendable, Equatable {
     var isEmpty: Bool { files.isEmpty && directories.isEmpty }
 
     /// Whether git ignores `relativePath`, directly or because a folder above it is ignored.
-    func ignores(relativePath: String, isDirectory: Bool) -> Bool {
+    func ignores(relativePath rawPath: String, isDirectory: Bool) -> Bool {
+        guard !isEmpty else { return false }
+        let relativePath = rawPath.precomposedStringWithCanonicalMapping
         if isDirectory ? directories.contains(relativePath) : files.contains(relativePath) { return true }
         guard !directories.isEmpty else { return false }
         var ancestor = Substring(relativePath)
@@ -119,7 +121,8 @@ struct GitIgnoredPaths: Sendable, Equatable {
     static func parse(lsFilesOutput output: String) -> GitIgnoredPaths {
         var result = GitIgnoredPaths()
         for record in output.split(separator: "\0", omittingEmptySubsequences: true) {
-            var path = String(record)
+            // Git on macOS reports precomposed (NFC) paths; lookups use NFC too.
+            var path = String(record).precomposedStringWithCanonicalMapping
             if path.hasSuffix("/") {
                 path.removeLast()
                 if path.isEmpty || path == "." { continue }
@@ -136,7 +139,12 @@ struct GitIgnoredPaths: Sendable, Equatable {
     /// `root` or above it, so plain folders never launch git (or the developer-tools prompt).
     static func load(root: URL) throws -> GitIgnoredPaths? {
         guard hasGitEntry(atOrAbove: root), GitRepository.isRepository(root) else { return nil }
-        let data = try GitRepository(url: root).runData(
+        let repo = GitRepository(url: root)
+        // A folder inside an ignored folder (repo/build/v1) is one the person chose on purpose, so
+        // it is compared in full; ls-files would also fail there ("not superset of prefix").
+        // check-ignore exits 0 only when the path is ignored.
+        if (try? repo.run(["check-ignore", "-q", "."])) != nil { return nil }
+        let data = try repo.runData(
             ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
             timeout: 30)
         return parse(lsFilesOutput: String(decoding: data, as: UTF8.self))

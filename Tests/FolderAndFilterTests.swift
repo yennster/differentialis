@@ -73,11 +73,12 @@ struct FolderScannerTests {
         #expect(result.issues.isEmpty)
         #expect(result.entries.map(\.relativePath) == ["src/main.swift"])
         // node_modules is one item (never walked into), and paths ignored on both sides count once.
-        #expect(result.ignored == [".DS_Store", ".git", "node_modules", "src/.DS_Store"])
+        #expect(result.ignored == [".DS_Store", "node_modules", "src/.DS_Store"])
 
-        // With no patterns, .git directories are still skipped; everything else is compared.
+        // With no patterns, .git directories are still skipped (and not counted as ignored);
+        // everything else is compared.
         let unfiltered = FolderScanner.scanDetailed(a: a, b: b, options: .unfiltered)
-        #expect(unfiltered.ignored == [".git"])
+        #expect(unfiltered.ignored.isEmpty)
         #expect(unfiltered.entries.contains { $0.relativePath == "node_modules/pkg/index.js" && $0.status == .modified })
         #expect(!unfiltered.entries.contains { $0.relativePath.hasPrefix(".git/") })
     }
@@ -171,12 +172,12 @@ struct FolderScannerTests {
         #expect(result.issues.isEmpty)
         #expect(result.entries.map(\.relativePath) == [".gitignore", "app.swift", "kept.log"])
         #expect(result.entries.first { $0.relativePath == "kept.log" }?.status == .modified)
-        #expect(result.ignored == [".git", "debug.log", "out"])
+        #expect(result.ignored == ["debug.log", "out"])
 
         // Off: only the built-in patterns apply.
         let plain = FolderScanner.scanDetailed(a: a, b: b, options: .standard)
         #expect(plain.entries.contains { $0.relativePath == "out/y.o" && $0.status == .added })
-        #expect(plain.ignored == [".git"])
+        #expect(plain.ignored.isEmpty)
     }
 
     @Test("a file one side ignores but the other tracks is still compared")
@@ -216,6 +217,22 @@ struct FolderScannerTests {
         // B has no rules of its own, so its copies of A-ignored files are compared too.
         #expect(paths.contains("logs/a.log"))
         #expect(paths.contains("extra.log"))
+    }
+
+    @Test("folders inside an ignored folder are compared in full")
+    func foldersInsideIgnoredFolder() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("1", to: "build/v1/out/app.o", in: root)
+        try write("2", to: "build/v2/out/app.o", in: root)
+        try makeRepository(root, gitignore: "build/\n")
+
+        let result = FolderScanner.scanDetailed(
+            a: root.appendingPathComponent("build/v1"), b: root.appendingPathComponent("build/v2"),
+            options: gitignoreOptions)
+        #expect(result.issues.isEmpty)
+        #expect(result.entries.map(\.relativePath) == ["out/app.o"])
+        #expect(result.entries.first?.status == .modified)
     }
 
     @Test("a plain folder never launches git")
