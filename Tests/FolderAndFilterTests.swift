@@ -63,7 +63,7 @@ struct FolderScannerTests {
         let result = FolderScanner.scanDetailed(a: a, b: b)
         #expect(result.entries.allSatisfy { !$0.status.isChange })
         #expect(result.issues.contains { $0.contains("locked") })
-        #expect(FolderListPlaceholder.resolve(entries: result.entries, query: "", statusFilter: nil,
+        #expect(FolderListPlaceholder.resolve(entries: result.entries, changesOnly: true, query: "", statusFilter: nil,
                                               issueCount: result.issues.count)
                 == .noDifferencesFound(issueCount: result.issues.count))
     }
@@ -85,30 +85,47 @@ struct FolderListPlaceholderTests {
 
     @Test("identical folders get a dedicated state, not a search placeholder")
     func identical() {
-        #expect(FolderListPlaceholder.resolve(entries: matching, query: "", statusFilter: nil, issueCount: 0)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: nil, issueCount: 0)
                 == .identical(fileCount: 2))
         // Whitespace-only queries don't filter, so they don't count as a search.
-        #expect(FolderListPlaceholder.resolve(entries: matching, query: "  ", statusFilter: nil, issueCount: 0)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "  ", statusFilter: nil, issueCount: 0)
                 == .identical(fileCount: 2))
     }
 
     @Test("an active query or status filter keeps the no-results state")
     func activeFilters() {
-        #expect(FolderListPlaceholder.resolve(entries: matching, query: "zzz", statusFilter: nil, issueCount: 0)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "zzz", statusFilter: nil, issueCount: 0)
                 == .noMatches)
-        #expect(FolderListPlaceholder.resolve(entries: matching, query: "", statusFilter: .added, issueCount: 0)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: .added, issueCount: 0)
                 == .noMatches)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: false, query: "zzz", statusFilter: nil, issueCount: 0)
+                == .noMatches)
+    }
+
+    @Test("a search that only matches unchanged files points at All mode")
+    func hiddenByChangesMode() {
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "c.TXT", statusFilter: nil, issueCount: 0)
+                == .hiddenByChangesMode(matchCount: 1))
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: .identical, issueCount: 0)
+                == .hiddenByChangesMode(matchCount: 2))
+    }
+
+    @Test("no placeholder while anything is listed")
+    func nothingWhenListed() {
+        let mixed = matching + [FolderEntry(relativePath: "new.txt", status: .added, isImage: false)]
+        #expect(FolderListPlaceholder.resolve(entries: mixed, changesOnly: true, query: "", statusFilter: nil, issueCount: 0) == nil)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: false, query: "", statusFilter: nil, issueCount: 0) == nil)
     }
 
     @Test("scan issues prevent claiming the folders are identical")
     func issuesBlockIdentical() {
-        #expect(FolderListPlaceholder.resolve(entries: matching, query: "", statusFilter: nil, issueCount: 3)
+        #expect(FolderListPlaceholder.resolve(entries: matching, changesOnly: true, query: "", statusFilter: nil, issueCount: 3)
                 == .noDifferencesFound(issueCount: 3))
     }
 
     @Test("two empty folders are reported as empty")
     func empty() {
-        #expect(FolderListPlaceholder.resolve(entries: [], query: "", statusFilter: nil, issueCount: 0) == .empty)
+        #expect(FolderListPlaceholder.resolve(entries: [], changesOnly: true, query: "", statusFilter: nil, issueCount: 0) == .empty)
     }
 }
 

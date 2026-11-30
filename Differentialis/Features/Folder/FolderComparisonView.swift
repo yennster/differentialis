@@ -19,12 +19,7 @@ struct FolderComparisonView: View {
     private var bRoot: URL? { if case .file(let url) = b { return url }; return nil }
 
     private var filtered: [FolderEntry] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).localizedLowercase
-        return entries.filter { entry in
-            if changesOnly && !entry.status.isChange { return false }
-            if let statusFilter, entry.status != statusFilter { return false }
-            return needle.isEmpty || entry.relativePath.localizedLowercase.contains(needle)
-        }
+        FolderListPlaceholder.filter(entries, changesOnly: changesOnly, query: query, statusFilter: statusFilter)
     }
 
     private var stats: (added: Int, removed: Int, modified: Int) {
@@ -35,9 +30,8 @@ struct FolderComparisonView: View {
 
     /// Set only when the list is empty: says why, so identical folders don't read like a failed search.
     private var listPlaceholder: FolderListPlaceholder? {
-        guard filtered.isEmpty else { return nil }
-        return FolderListPlaceholder.resolve(entries: entries, query: query, statusFilter: statusFilter,
-                                             issueCount: scanIssues.count)
+        FolderListPlaceholder.resolve(entries: entries, changesOnly: changesOnly, query: query,
+                                             statusFilter: statusFilter, issueCount: scanIssues.count)
     }
 
     private var modeEntryCount: Int {
@@ -170,6 +164,15 @@ struct FolderComparisonView: View {
         case .empty:
             ContentUnavailableView("Both Folders Are Empty", systemImage: "folder",
                                    description: Text("There are no files to compare."))
+        case .hiddenByChangesMode(let matchCount):
+            ContentUnavailableView {
+                Label("No Changed Files Match", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                Text(matchCount == 1 ? "1 unchanged file matches. Switch to All to see it."
+                                     : "\(matchCount) unchanged files match. Switch to All to see them.")
+            } actions: {
+                Button("Show All Files") { changesOnly = false }
+            }
         case .noMatches:
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ContentUnavailableView {
@@ -246,10 +249,16 @@ struct FolderComparisonView: View {
                let comparison = comparison(for: entry) {
                 ComparisonDetailView(comparison: comparison)
                     .id(entry.id)
-            } else if let listPlaceholder, listPlaceholder != .noMatches {
-                ContentUnavailableView("Nothing to Compare", systemImage: "equal.circle",
-                                       description: Text("There are no differences to show."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let listPlaceholder {
+                if listPlaceholder.isFilterResult {
+                    ContentUnavailableView("No File Selected", systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("No files match the current filters."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView("Nothing to Compare", systemImage: "equal.circle",
+                                           description: Text("There are no differences to show."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 ContentUnavailableView("Select a file", systemImage: "sidebar.left",
                                        description: Text("Choose a file to see its differences."))
@@ -321,15 +330,41 @@ enum FolderListPlaceholder: Equatable {
     case noDifferencesFound(issueCount: Int)
     /// Neither folder contains any files.
     case empty
+    /// A search query or status filter matches only unchanged files, which Changes mode hides.
+    case hiddenByChangesMode(matchCount: Int)
     /// A search query or status filter hides every entry.
     case noMatches
 
-    /// Call only when the filtered list is empty. With no query or status filter, an empty list means
-    /// Changes mode found nothing (All mode with any entries is never empty).
-    static func resolve(entries: [FolderEntry], query: String, statusFilter: FolderStatus?,
-                        issueCount: Int) -> FolderListPlaceholder {
+    /// True when the list is empty because of a query or status filter, not because of the folders.
+    var isFilterResult: Bool {
+        switch self {
+        case .hiddenByChangesMode, .noMatches: return true
+        case .identical, .noDifferencesFound, .empty: return false
+        }
+    }
+
+    /// The entries the folder list shows for a mode, search query, and status filter.
+    static func filter(_ entries: [FolderEntry], changesOnly: Bool, query: String,
+                       statusFilter: FolderStatus?) -> [FolderEntry] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).localizedLowercase
+        return entries.filter { entry in
+            if changesOnly && !entry.status.isChange { return false }
+            if let statusFilter, entry.status != statusFilter { return false }
+            return needle.isEmpty || entry.relativePath.localizedLowercase.contains(needle)
+        }
+    }
+
+    /// Why the list is empty, or nil when `filter` would show at least one entry.
+    static func resolve(entries: [FolderEntry], changesOnly: Bool, query: String,
+                        statusFilter: FolderStatus?, issueCount: Int) -> FolderListPlaceholder? {
+        guard filter(entries, changesOnly: changesOnly, query: query, statusFilter: statusFilter).isEmpty
+        else { return nil }
         let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasQuery || statusFilter != nil { return .noMatches }
+        if hasQuery || statusFilter != nil {
+            let hidden = changesOnly
+                ? filter(entries, changesOnly: false, query: query, statusFilter: statusFilter).count : 0
+            return hidden > 0 ? .hiddenByChangesMode(matchCount: hidden) : .noMatches
+        }
         if issueCount > 0 { return .noDifferencesFound(issueCount: issueCount) }
         if entries.isEmpty { return .empty }
         return .identical(fileCount: entries.count)
