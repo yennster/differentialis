@@ -3,11 +3,16 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,): appearance mode, per-appearance color themes
-/// (built-in, imported, and user-created), and the code font size used by text comparisons.
+/// (built-in, imported, and user-created), the code font size used by text comparisons, and
+/// the paths folder comparisons ignore.
 struct SettingsView: View {
     @State private var theme = ThemeManager.shared
     @State private var themeError: String?
     @State private var editorContext: ThemeEditorContext?
+    @AppStorage(FolderScanOptions.ignorePatternsKey)
+    private var ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
+    @AppStorage(FolderScanOptions.honorGitignoreKey)
+    private var honorGitignore = FolderScanOptions.defaultHonorGitignore
 
     var body: some View {
         @Bindable var theme = theme
@@ -106,6 +111,38 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Syntax highlighting", isOn: $theme.syntaxHighlighting)
                         Text("Colors code in text comparisons for Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files. Colors come from the theme.")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+
+            section("Folders") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ignore when comparing folders")
+                        .font(.system(size: 12, weight: .semibold))
+                    TextEditor(text: $ignorePatternsText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .frame(height: 84)
+                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("One pattern per line. * and ? are wildcards; a name such as node_modules matches at any depth, a pattern with / matches a path from the folder's top, and a trailing / matches folders only.")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Restore Defaults") {
+                            ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
+                        }
+                        .controlSize(.small)
+                        .disabled(ignorePatternsText == FolderScanOptions.defaultIgnorePatternsText)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Honor .gitignore", isOn: $honorGitignore)
+                        Text("Inside a git repository, also leave out files git ignores. Either folder's rules apply to both sides.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

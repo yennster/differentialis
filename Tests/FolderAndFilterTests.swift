@@ -43,11 +43,204 @@ struct FolderScannerTests {
         #expect(!result.issues.isEmpty)
     }
 
+    private func makeRoot() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("DifferentialisFolderTests-\(UUID().uuidString)")
+    }
+
+    private func write(_ text: String, to relative: String, in root: URL) throws {
+        let url = root.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    @Test("default patterns prune noise and count each ignored item once")
+    func defaultPatternsPrune() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("same", to: "src/main.swift", in: a)
+        try write("same", to: "src/main.swift", in: b)
+        try write("x", to: ".DS_Store", in: a)
+        try write("y", to: "src/.DS_Store", in: b)
+        try write("left", to: "node_modules/pkg/index.js", in: a)
+        try write("right", to: "node_modules/pkg/index.js", in: b)
+        try write("ref: refs/heads/main", to: ".git/HEAD", in: b)
+
+        let result = FolderScanner.scanDetailed(a: a, b: b, options: .standard)
+        #expect(result.issues.isEmpty)
+        #expect(result.entries.map(\.relativePath) == ["src/main.swift"])
+        // node_modules is one item (never walked into), and paths ignored on both sides count once.
+        #expect(result.ignored == [".DS_Store", ".git", "node_modules", "src/.DS_Store"])
+
+        let unfiltered = FolderScanner.scanDetailed(a: a, b: b, options: .none)
+        #expect(unfiltered.ignored.isEmpty)
+        #expect(unfiltered.entries.contains { $0.relativePath == "node_modules/pkg/index.js" && $0.status == .modified })
+        #expect(unfiltered.entries.contains { $0.relativePath == ".git/HEAD" && $0.status == .added })
+    }
+
+    @Test("ignore patterns: names, paths, wildcards, and folder-only rules")
+    func ignoreRuleSemantics() {
+        let rules = FolderIgnoreRules(patterns: ["*.log", "docs/build", "/Generated", "cache/", "a?c"])
+        #expect(rules.matches(relativePath: "debug.log", isDirectory: false))
+        #expect(rules.matches(relativePath: "deep/nested/debug.log", isDirectory: false))
+        #expect(rules.matches(relativePath: "docs/build", isDirectory: true))
+        #expect(!rules.matches(relativePath: "other/docs/build", isDirectory: true))
+        #expect(rules.matches(relativePath: "Generated", isDirectory: true))
+        #expect(!rules.matches(relativePath: "src/Generated", isDirectory: true))
+        #expect(rules.matches(relativePath: "src/cache", isDirectory: true))
+        #expect(!rules.matches(relativePath: "src/cache", isDirectory: false))
+        #expect(rules.matches(relativePath: "abc", isDirectory: false))
+        #expect(!rules.matches(relativePath: "abbc", isDirectory: false))
+        #expect(!rules.matches(relativePath: "main.swift", isDirectory: false))
+        #expect(FolderIgnoreRules(patterns: ["", "/", "  "]).isEmpty)
+    }
+
+    @Test("Settings text parses one pattern per line, skipping blanks and comments")
+    func parsePatternsText() {
+        let options = FolderScanOptions(patternsText: "  .DS_Store \n\n# build output\nbuild/\r\n*.tmp",
+                                        honorGitignore: true)
+        #expect(options.ignorePatterns == [".DS_Store", "build/", "*.tmp"])
+        #expect(FolderScanOptions.parsePatterns(FolderScanOptions.defaultIgnorePatternsText)
+                == FolderScanOptions.defaultIgnorePatterns)
+    }
+
+    @Test("git ls-files output parses into ignored files and folders")
+    func parseGitIgnored() {
+        let parsed = GitIgnoredPaths.parse(lsFilesOutput: "build/\0top.log\0sub/node_modules/\0./\0")
+        #expect(parsed.directories == ["build", "sub/node_modules"])
+        #expect(parsed.files == ["top.log"])
+        #expect(parsed.contains(relativePath: "build", isDirectory: true))
+        #expect(!parsed.contains(relativePath: "build", isDirectory: false))
+    }
+
+    @Test("Honor .gitignore prunes ignored paths on both sides, but never tracked files")
+    func honorsGitignore() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("*.log\nout/\n", to: ".gitignore", in: a)
+        try write("app", to: "app.swift", in: a)
+        try write("old", to: "debug.log", in: a)
+        try write("forced", to: "kept.log", in: a)
+        try write("1", to: "out/x.o", in: a)
+        // B is a plain copy, not a repository: A's rules still apply to it.
+        try write("*.log\nout/\n", to: ".gitignore", in: b)
+        try write("app", to: "app.swift", in: b)
+        try write("new", to: "debug.log", in: b)
+        try write("forced!", to: "kept.log", in: b)
+        try write("2", to: "out/x.o", in: b)
+        try write("3", to: "out/y.o", in: b)
+
+        let repo = GitRepository(url: a)
+        try repo.run(["init", "-q"])
+        try repo.run(["add", ".gitignore", "app.swift"])
+        try repo.run(["add", "-f", "kept.log"])
+
+        var options = FolderScanOptions.standard
+        options.honorGitignore = true
+        let result = FolderScanner.scanDetailed(a: a, b: b, options: options)
+        #expect(result.issues.isEmpty)
+        #expect(result.entries.map(\.relativePath) == [".gitignore", "app.swift", "kept.log"])
+        #expect(result.entries.first { $0.relativePath == "kept.log" }?.status == .modified)
+        #expect(result.ignored == [".git", "debug.log", "out"])
+
+        // Off: only the built-in patterns apply.
+        let plain = FolderScanner.scanDetailed(a: a, b: b, options: .standard)
+        #expect(plain.entries.contains { $0.relativePath == "out/y.o" && $0.status == .added })
+        #expect(plain.ignored == [".git"])
+    }
+
+    @Test("a folder outside any repository scans normally with Honor .gitignore on")
+    func gitignoreOutsideRepository() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("*.txt\n", to: ".gitignore", in: a)
+        try write("left", to: "note.txt", in: a)
+        try write("right", to: "note.txt", in: b)
+
+        let result = FolderScanner.scanDetailed(
+            a: a, b: b, options: FolderScanOptions(ignorePatterns: [], honorGitignore: true))
+        #expect(result.issues.isEmpty)
+        #expect(result.entries.contains { $0.relativePath == "note.txt" && $0.status == .modified })
+    }
+
+    @Test("entries carry the newer side's size and date")
+    func entryMetadata() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("abc", to: "changed.txt", in: a)
+        try write("abcdef", to: "changed.txt", in: b)
+        try write("12345", to: "gone.txt", in: a)
+
+        let entries = FolderScanner.scanDetailed(a: a, b: b, options: .none).entries
+        #expect(entries.first { $0.relativePath == "changed.txt" }?.size == 6)
+        #expect(entries.first { $0.relativePath == "gone.txt" }?.size == 5)
+        #expect(entries.allSatisfy { $0.modified != nil })
+    }
+
     @Test("entry identity remains stable across refreshes")
     func stableIdentity() {
         let first = FolderEntry(relativePath: "Sources/App.swift", status: .modified, isImage: false)
         let second = FolderEntry(relativePath: "Sources/App.swift", status: .modified, isImage: false)
         #expect(first.id == second.id)
+    }
+}
+
+@Suite("Folder sorting")
+struct FolderSortTests {
+    private let day: TimeInterval = 86_400
+    private var entries: [FolderEntry] {
+        let base = Date(timeIntervalSinceReferenceDate: 0)
+        return [
+            FolderEntry(relativePath: "b/file10.txt", status: .identical, isImage: false,
+                        size: 10, modified: base),
+            FolderEntry(relativePath: "a/zeta.txt", status: .added, isImage: false,
+                        size: 300, modified: base.addingTimeInterval(3 * day)),
+            FolderEntry(relativePath: "b/file2.txt", status: .modified, isImage: false,
+                        size: 300, modified: base.addingTimeInterval(day)),
+            FolderEntry(relativePath: "c/Alpha.txt", status: .removed, isImage: false,
+                        size: nil, modified: nil),
+        ]
+    }
+
+    private func order(_ key: FolderSortKey, ascending: Bool) -> [String] {
+        FolderEntry.sorted(entries, by: key, ascending: ascending).map(\.relativePath)
+    }
+
+    @Test("path and name sort numerically, like Finder")
+    func pathAndName() {
+        #expect(order(.path, ascending: true) == ["a/zeta.txt", "b/file2.txt", "b/file10.txt", "c/Alpha.txt"])
+        #expect(order(.path, ascending: false) == ["c/Alpha.txt", "b/file10.txt", "b/file2.txt", "a/zeta.txt"])
+        #expect(order(.name, ascending: true) == ["c/Alpha.txt", "b/file2.txt", "b/file10.txt", "a/zeta.txt"])
+    }
+
+    @Test("status puts modified, added, removed, then identical")
+    func status() {
+        #expect(order(.status, ascending: true) == ["b/file2.txt", "a/zeta.txt", "c/Alpha.txt", "b/file10.txt"])
+        #expect(order(.status, ascending: false) == ["b/file10.txt", "c/Alpha.txt", "a/zeta.txt", "b/file2.txt"])
+    }
+
+    @Test("size and date break ties by path and keep missing values last")
+    func sizeAndDate() {
+        #expect(order(.size, ascending: false) == ["a/zeta.txt", "b/file2.txt", "b/file10.txt", "c/Alpha.txt"])
+        #expect(order(.size, ascending: true) == ["b/file10.txt", "a/zeta.txt", "b/file2.txt", "c/Alpha.txt"])
+        #expect(order(.modified, ascending: false) == ["a/zeta.txt", "b/file2.txt", "b/file10.txt", "c/Alpha.txt"])
+        #expect(order(.modified, ascending: true) == ["b/file10.txt", "b/file2.txt", "a/zeta.txt", "c/Alpha.txt"])
+    }
+
+    @Test("size and date default to largest and newest first")
+    func defaults() {
+        #expect(FolderSortKey.size.defaultAscending == false)
+        #expect(FolderSortKey.modified.defaultAscending == false)
+        #expect(FolderSortKey.name.defaultAscending)
     }
 }
 
