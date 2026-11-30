@@ -18,6 +18,12 @@ struct DiffCommandActions {
     var findNext: (() -> Void)? = nil
     var findPrevious: (() -> Void)? = nil
     var goToLine: (() -> Void)? = nil
+    /// Edit ▸ Copy as Patch: the whole two-way text comparison as a unified diff.
+    var copyPatch: (() -> Void)? = nil
+    /// Edit ▸ Copy Current Change as Patch: only the hunk holding the change ⌘] / ⌘[ landed on.
+    var copyChangeAsPatch: (() -> Void)? = nil
+    /// File ▸ Export ▸ Unified Diff…: the whole comparison as a unified diff, through a save panel.
+    var exportPatch: (() -> Void)? = nil
     /// The view's Find runs in a text view's own find bar (merge Result), so the text-editor-only
     /// Find items (Replace, Use Selection, Jump to Selection) stay available.
     var findInTextView = false
@@ -70,6 +76,21 @@ struct AppMenuCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .saveItem) {
+            Menu("Export") {
+                Button("Unified Diff…") { diff?.exportPatch?() }
+                    .disabled(diff?.exportPatch == nil)
+            }
+        }
+
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Copy as Patch") { diff?.copyPatch?() }
+                .disabled(diff?.copyPatch == nil)
+            Button("Copy Current Change as Patch") { diff?.copyChangeAsPatch?() }
+                .disabled(diff?.copyChangeAsPatch == nil)
+        }
+
         CommandGroup(after: .sidebar) {
             Button("Go to Welcome") { model.route = .welcome }
                 .keyboardShortcut("0", modifiers: [.command, .shift])

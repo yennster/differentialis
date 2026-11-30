@@ -11,6 +11,16 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Copy or export a comparison as a unified patch.** In a text comparison, **Edit ▸ Copy as
+  Patch** copies the whole diff, **Edit ▸ Copy Current Change as Patch** copies just the hunk you
+  stepped to with `⌘]` / `⌘[`, and **File ▸ Export ▸ Unified Diff…** saves it as a `.patch`
+  file. The patch is the standard `---` / `+++` / `@@` format with three lines of context and
+  `\ No newline at end of file` markers. Files from a repository get git's `a/` and `b/` paths
+  (including added, deleted, and renamed files), so `git apply` takes the patch as it is. The
+  patch is always exact: whitespace, case, and blank-line differences the view is set to ignore
+  are still in it, since a patch without them wouldn't apply. Files that aren't UTF-8 (Latin-1,
+  UTF-16) can't be exported as a patch; the app says so instead of writing one that won't apply
+  ([#65](https://github.com/yennster/differentialis/issues/65)).
 - **Folder comparisons skip noise.** `.DS_Store`, `node_modules`, `.build`, and `DerivedData` are
   left out by default and never walked into (`.git` folders always are); edit the patterns in
   **Settings ▸ Folders** (`*` and `?` wildcards, a `/` to match a path, a trailing `/` for folders

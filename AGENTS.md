@@ -95,6 +95,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings, Markdown fences), Character offsets, size limits |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, request-to-comparison routing, merge save result |
+| `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
+| `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
@@ -109,7 +111,7 @@ not exercise them end to end.
 ```
 Differentialis/
 ├── App/          Lifecycle, AppModel routing, focused menu commands, concurrency, CLI installer
-├── Diff/         Pure Swift Myers, line/character diff, two-way edits, three-way merge
+├── Diff/         Pure Swift Myers, line/character diff, two-way edits, three-way merge, unified patch
 ├── Syntax/       Pure Swift, dependency-free syntax tokenizer and per-language grammar data
 ├── Git/          Process runner, git models/parsers, changeset-to-comparison bridge
 ├── Models/       Comparison sources, pasted document, merge session, JSON stores, Sparkle bridge
@@ -236,6 +238,13 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   and copies a hunk in either direction. Untouched terminators remain exact;
   inserted lines use the target's dominant ending (source fallback if none), and
   the target's final-newline state is preserved subject to an empty last line.
+- `UnifiedPatch.swift` formats `---`/`+++`/`@@` patches from the two texts directly, not from
+  `DiffRow`s: it re-diffs exactly (ignoring `LineMatchOptions`), splits on LF only so CRs stay in
+  their lines, and keeps a UTF-8 BOM (`UnifiedPatch.text(from:)`), because any normalization would
+  make the patch fail to apply. `Models/ComparisonPatch.swift` picks a git header (`a/`/`b/`
+  repository-relative paths, `/dev/null` plus `new file`/`deleted file` for an absent side,
+  `rename from`/`to`) when both sides come from one repository, else a plain header.
+  `Tests/UnifiedPatchTests.swift` round-trips patches through `git apply`; keep it passing.
 - `ThreeWayMerge.swift` merges base/left/right, deduplicates identical edits, and
   allows compatible adjacent edits without falsely conflicting. Content hunks and
   `MergeLineStyleDecision` are separate: two conflicting format edits also require

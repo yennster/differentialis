@@ -85,7 +85,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
-| R-030 | S | Open | **Copy / save as unified patch** for a text comparison. | `Diff/` (patch formatter, pure Swift), toolbar item; formatter tests. |
+| R-030 | S | Shipped (next version) | **Copy / save as unified patch** for a text comparison. | `Diff/` (patch formatter, pure Swift), Edit and File menu items; formatter tests. |
 | R-031 | S | Open | **Export diff as standalone HTML**. | New pure formatter plus save panel; formatter tests. |
 | R-032 | M | Open | **PDF export** of a comparison (README's long-standing roadmap item). Depends on R-031's renderer being reusable, otherwise split. | `Features/`; render helper tests where practical. |
 
