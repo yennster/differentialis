@@ -25,6 +25,8 @@ enum ComparisonPatch {
         switch (repoPath(a), repoPath(b)) {
         case let (old?, new?):
             guard old.repo == new.repo else { return nil }
+            // Different paths are a rename: the app finds renames (`-M`) but not copies, so a
+            // changeset never pairs two files that both survive.
             return .git(oldPath: old.path, newPath: new.path)
         case let (old?, nil):
             guard case .empty = b else { return nil }
@@ -46,13 +48,25 @@ enum ComparisonPatch {
         }
     }
 
+    struct NotUTF8: LocalizedError {
+        let name: String
+        var errorDescription: String? {
+            "“\(name)” isn’t UTF-8 text. A patch is UTF-8, so its lines wouldn’t match this file and it couldn’t be applied."
+        }
+    }
+
     /// The patch text, empty when A and B are byte-for-byte the same text. `line` keeps only the
-    /// hunk covering that 1-based A or B line (the current change).
+    /// hunk covering that 1-based A or B line (the current change), numbered as the diff view
+    /// numbers lines. Throws `NotUTF8` for a side that isn't UTF-8.
     static func make(a: ComparisonSource, b: ComparisonSource,
                      onlyHunkCovering line: (old: Int?, new: Int?)? = nil) throws -> String {
-        let old = UnifiedPatch.text(from: try a.loadData(), fallback: ComparisonSource.decodeText)
-        let new = UnifiedPatch.text(from: try b.loadData(), fallback: ComparisonSource.decodeText)
-        return UnifiedPatch.format(old, new, header: header(a: a, b: b), onlyHunkCovering: line)
+        guard let old = UnifiedPatch.text(from: try a.loadData()) else { throw NotUTF8(name: a.displayName) }
+        guard let new = UnifiedPatch.text(from: try b.loadData()) else { throw NotUTF8(name: b.displayName) }
+        let patchLine = line.map { line in
+            (old: line.old.map { UnifiedPatch.patchLine(forViewLine: $0, in: old) },
+             new: line.new.map { UnifiedPatch.patchLine(forViewLine: $0, in: new) })
+        }
+        return UnifiedPatch.format(old, new, header: header(a: a, b: b), onlyHunkCovering: patchLine)
     }
 
     /// A file name for the save panel: the compared file's name with `.patch` added.

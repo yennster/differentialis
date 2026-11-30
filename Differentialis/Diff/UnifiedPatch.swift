@@ -28,6 +28,12 @@ enum UnifiedPatch {
         var text: Substring
         /// False only for a final line that doesn't end with a newline.
         var hasNewline: Bool
+
+        /// Byte equality. `Substring ==` treats canonically equivalent text as equal ("é" as one
+        /// scalar or as "e" plus a combining accent), which would drop real changes from the patch.
+        static func == (lhs: Line, rhs: Line) -> Bool {
+            lhs.hasNewline == rhs.hasNewline && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+        }
     }
 
     /// One `@@` block: 0-based line offsets and counts on each side, and its formatted body lines.
@@ -179,7 +185,7 @@ enum UnifiedPatch {
     private static func headerLines(_ header: Header) -> [String] {
         switch header {
         case let .plain(oldLabel, newLabel):
-            return ["--- " + quoted(oldLabel), "+++ " + quoted(newLabel)]
+            return ["--- " + fileName(oldLabel), "+++ " + fileName(newLabel)]
         case let .git(oldPath, newPath):
             // git requires a name on both sides of the `diff --git` line, even for an added or
             // deleted file; it uses the side that exists.
@@ -193,10 +199,17 @@ enum UnifiedPatch {
             } else if oldName != newName {
                 lines += ["rename from " + quoted(oldName), "rename to " + quoted(newName)]
             }
-            lines.append("--- " + (oldPath == nil ? "/dev/null" : quoted("a/" + oldName)))
-            lines.append("+++ " + (newPath == nil ? "/dev/null" : quoted("b/" + newName)))
+            lines.append("--- " + (oldPath == nil ? "/dev/null" : fileName("a/" + oldName)))
+            lines.append("+++ " + (newPath == nil ? "/dev/null" : fileName("b/" + newName)))
             return lines
         }
+    }
+
+    /// A name for a `---` / `+++` line. Like git, a name with a space ends with a tab, which is
+    /// where GNU `patch` stops reading it (without one, it would stop at the first space).
+    static func fileName(_ path: String) -> String {
+        let name = quoted(path)
+        return name.contains(" ") ? name + "\t" : name
     }
 
     /// Quotes a path the way git does when it holds a character that would break the header
@@ -230,9 +243,28 @@ enum UnifiedPatch {
 
     /// Decodes a side's bytes for a patch. Unlike the view's decoding, valid UTF-8 keeps a leading
     /// byte order mark, so a patch touching the first line of a BOM file still applies.
-    /// Anything else goes to `fallback` (the view's own decoding).
-    static func text(from data: Data, fallback: (Data) -> String) -> String {
-        if let text = String(validating: data, as: UTF8.self) { return text }
-        return fallback(data)
+    /// Nil for anything that isn't UTF-8 (Latin-1, UTF-16): the patch is UTF-8 text, so the
+    /// re-encoded lines would never match the file's bytes and the patch couldn't apply.
+    static func text(from data: Data) -> String? {
+        String(validating: data, as: UTF8.self)
+    }
+
+    /// Converts a 1-based line number as the diff view counts lines (`LineDiff.split`: LF, CRLF,
+    /// and a lone CR each end a line) to the patch's numbering, where only LF ends a line.
+    static func patchLine(forViewLine viewLine: Int, in text: String) -> Int {
+        var viewLines = 1, patchLines = 1
+        var bytes = text.utf8.makeIterator()
+        var pending = bytes.next()
+        while viewLines < viewLine, let byte = pending {
+            pending = bytes.next()
+            if byte == UInt8(ascii: "\n") {
+                viewLines += 1; patchLines += 1
+            } else if byte == UInt8(ascii: "\r") {
+                viewLines += 1
+                // CRLF ends one line in both numberings.
+                if pending == UInt8(ascii: "\n") { patchLines += 1; pending = bytes.next() }
+            }
+        }
+        return patchLines
     }
 }

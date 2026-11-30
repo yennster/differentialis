@@ -187,11 +187,36 @@ struct UnifiedPatchTests {
         #expect(UnifiedPatch.format(old, new, header: plain, onlyHunkCovering: (old: 14, new: 14)) == "")
     }
 
-    @Test("decoding for a patch keeps a UTF-8 byte order mark")
-    func keepsBOM() {
+    @Test("decoding for a patch keeps a UTF-8 byte order mark and refuses other encodings")
+    func decoding() {
         let data = Data([0xEF, 0xBB, 0xBF] + Array("x\n".utf8))
-        #expect(UnifiedPatch.text(from: data) { _ in "fallback" }.unicodeScalars.first == "\u{FEFF}")
-        #expect(UnifiedPatch.text(from: Data([0xFF, 0xFE, 0x41, 0x00])) { _ in "fallback" } == "fallback")
+        #expect(UnifiedPatch.text(from: data)?.unicodeScalars.first == "\u{FEFF}")
+        #expect(UnifiedPatch.text(from: Data([0xFF, 0xFE, 0x41, 0x00])) == nil)   // UTF-16
+        #expect(UnifiedPatch.text(from: Data([0x63, 0x61, 0x66, 0xE9])) == nil)   // Latin-1 "café"
+    }
+
+    @Test("lines that differ only in Unicode normalization are a change")
+    func unicodeNormalization() {
+        let composed = "caf\u{E9}\n", decomposed = "cafe\u{301}\n"
+        #expect(UnifiedPatch.hunks(composed, decomposed).count == 1)
+        #expect(UnifiedPatch.hunks(composed + "x\n", decomposed + "y\n").first?.body
+                == ["-caf\u{E9}", "-x", "+cafe\u{301}", "+y"])
+    }
+
+    @Test("view line numbers, where a lone CR ends a line, map to the patch's LF lines")
+    func viewLineMapping() {
+        let text = "a\rb\rc\nd\r\ne\n"   // view lines: a b c d e; patch lines: "a\rb\rc", "d\r", "e"
+        #expect((1...5).map { UnifiedPatch.patchLine(forViewLine: $0, in: text) } == [1, 1, 1, 2, 3])
+        #expect(UnifiedPatch.patchLine(forViewLine: 2, in: "x\ny\n") == 2)
+        #expect(UnifiedPatch.patchLine(forViewLine: 1, in: "") == 1)
+    }
+
+    @Test("a name with a space ends with a tab on the ---/+++ lines, as git writes it")
+    func spacesInNames() {
+        let patch = UnifiedPatch.format("a\n", "b\n", header: .git(oldPath: "dir x/a b.txt", newPath: "dir x/a b.txt"))
+        #expect(patch.hasPrefix("diff --git a/dir x/a b.txt b/dir x/a b.txt\n--- a/dir x/a b.txt\t\n+++ b/dir x/a b.txt\t\n@@"))
+        #expect(UnifiedPatch.format("a\n", "b\n", header: .plain(oldLabel: "/My Files/a", newLabel: "B"))
+                .hasPrefix("--- /My Files/a\t\n+++ B\n"))
     }
 
     // MARK: - Round trips through git apply
@@ -292,6 +317,8 @@ struct RoundTrip: CustomTestStringConvertible, Sendable {
         RoundTrip(name: "rename with an edit", old: "x\ny\n", new: "x\nz\n", newPath: "moved/file.txt"),
         RoundTrip(name: "path with spaces and accents", old: "a\n", new: "b\n",
                   oldPath: "dir name/café.txt", newPath: "dir name/café.txt"),
+        RoundTrip(name: "Unicode normalization change", old: "caf\u{E9}\nx\n", new: "cafe\u{301}\nx\n"),
+        RoundTrip(name: "lone CR line endings", old: "a\rb\rc\n", new: "a\rB\rc\n"),
         RoundTrip(name: "path with a quote", old: "a\n", new: "b\n", oldPath: "say \"hi\".txt", newPath: "say \"hi\".txt"),
         RoundTrip(name: "one line of context", old: (1...20).map { "\($0)\n" }.joined(),
                   new: (1...20).map { $0 == 10 ? "ten\n" : "\($0)\n" }.joined(), context: 1),
