@@ -151,13 +151,14 @@ struct GitIgnoredPaths: Sendable, Equatable {
     }
 
     static func hasGitEntry(atOrAbove root: URL) -> Bool {
-        var directory = root.standardizedFileURL
+        // Walk path strings, not URLs: on macOS, deleting the last component of file:/// yields
+        // file:///../ (and so on forever) instead of stopping at the root.
+        var directory = root.standardizedFileURL.path
         while true {
-            if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) {
-                return true
-            }
-            let parent = directory.deletingLastPathComponent()
-            if parent.path == directory.path { return false }
+            let candidate = (directory as NSString).appendingPathComponent(".git")
+            if FileManager.default.fileExists(atPath: candidate) { return true }
+            let parent = (directory as NSString).deletingLastPathComponent
+            if parent.isEmpty || parent == directory { return false }
             directory = parent
         }
     }
