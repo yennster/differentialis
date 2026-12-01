@@ -1,6 +1,8 @@
 import SwiftUI
 
-func textFormatDifferences(_ a: String, _ b: String) -> [String] {
+func textFormatDifferences(_ a: String, _ b: String,
+                           leftAbsent: Bool = false, rightAbsent: Bool = false) -> [String] {
+    if leftAbsent || rightAbsent { return [] }
     let aStyle = ThreeWayMerge.lineStyle(of: a)
     let bStyle = ThreeWayMerge.lineStyle(of: b)
     var differences: [String] = []
@@ -556,20 +558,26 @@ struct TextComparisonView: View {
         // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
         let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
         let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
+        let aAbsent = a.isAbsent
+        let bAbsent = b.isAbsent
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
         let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, String?) in
             do {
-                let aText = try a.loadText()
-                let bText = try b.loadText()
+                let aText = aAbsent ? "" : try a.loadText()
+                let bText = bAbsent ? "" : try b.loadText()
                 var syntax: SyntaxLines?
                 if let leftLanguage, let rightLanguage {
-                    syntax = SyntaxLines(left: SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
-                                         right: SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
+                    syntax = SyntaxLines(
+                        left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
+                        right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
                 }
-                return (LineDiff.document(aText, bText, options: options),
-                        textFormatDifferences(aText, bText), syntax, nil)
+                return (LineDiff.document(aText, bText, options: options,
+                                          leftAbsent: aAbsent, rightAbsent: bAbsent),
+                        textFormatDifferences(aText, bText,
+                                              leftAbsent: aAbsent, rightAbsent: bAbsent),
+                        syntax, nil)
             } catch {
                 return (nil, [], nil, error.localizedDescription)
             }

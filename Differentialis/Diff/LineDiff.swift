@@ -92,9 +92,12 @@ enum LineDiff {
     }
 
     /// Build aligned side-by-side rows from two texts, matching lines as `options` describes.
-    static func rows(_ aText: String, _ bText: String, options: LineMatchOptions) -> [DiffRow] {
-        let a = split(aText)
-        let b = split(bText)
+    /// Set `leftAbsent` / `rightAbsent` when a side represents a missing file (`.empty`) rather
+    /// than a zero-byte file so it yields no lines instead of a phantom blank line 1.
+    static func rows(_ aText: String, _ bText: String, options: LineMatchOptions,
+                     leftAbsent: Bool = false, rightAbsent: Bool = false) -> [DiffRow] {
+        let a = leftAbsent ? [] : split(aText)
+        let b = rightAbsent ? [] : split(bText)
         // With blank lines ignored, they take no part in the alignment at all: Myers runs on the
         // remaining lines only, so blank lines can never pull content out of alignment. They are
         // woven back in afterwards (see `flushPending`).
@@ -271,8 +274,10 @@ enum LineDiff {
     }
 
     /// Build a full diff document, matching lines as `options` describes.
-    static func document(_ aText: String, _ bText: String, options: LineMatchOptions) -> DiffDocument {
-        let rows = rows(aText, bText, options: options)
+    static func document(_ aText: String, _ bText: String, options: LineMatchOptions,
+                         leftAbsent: Bool = false, rightAbsent: Bool = false) -> DiffDocument {
+        let rows = rows(aText, bText, options: options,
+                        leftAbsent: leftAbsent, rightAbsent: rightAbsent)
         let stats = stats(for: rows)
 
         // Group into sections, collapsing long equal runs.

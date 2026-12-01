@@ -33,6 +33,10 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Added or deleted text files no longer show a phantom line 1 on the absent side (or align a
+  leading blank line as unchanged) or report a spurious final-newline difference; choosing a
+  0-byte empty side in a 3-way merge now writes 0 bytes instead of a stray newline
+  ([#83](https://github.com/yennster/differentialis/issues/83)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
