@@ -552,4 +552,51 @@ struct ContentKindSniffTests {
         #expect(trim([0x61, 0xF5, 0x80]) == [0x61, 0xF5, 0x80])                   // invalid lead
         #expect(trim([0x80, 0x80, 0x80, 0x80]) == [0x80, 0x80, 0x80, 0x80])       // continuations only
     }
+
+    @Test("git blobs with known binary extensions classify as binary while TypeScript and Makefiles stay text")
+    func gitBlobAndFastPathClassification() {
+        let repo = URL(fileURLWithPath: "/nonexistent/repo")
+        func blob(_ path: String) -> ComparisonSource.ContentKind {
+            ComparisonSource.gitBlob(repo: repo, ref: "HEAD", path: path, label: "HEAD").kind
+        }
+        #expect(blob("archive.zip") == .binary)
+        #expect(blob("manual.pdf") == .binary)
+        #expect(blob("font.woff2") == .binary)
+        #expect(blob("libfoo.dylib") == .binary)
+        #expect(blob("data.sqlite") == .binary)
+        // TypeScript (.ts) must stay text even though macOS registers .ts as MPEG-2 video.
+        #expect(blob("src/app.ts") == .text)
+        #expect(blob("src/App.tsx") == .text)
+        #expect(blob("Makefile") == .text)
+        #expect(blob("Dockerfile") == .text)
+        #expect(blob(".gitignore") == .text)
+    }
+
+    @Test("UTF-32 BOMs and BOM-less UTF-16 BE decode cleanly")
+    func unicodeEndingsDecode() {
+        let sample = "Hello, world!\n"
+        let utf32LE = Data([0xFF, 0xFE, 0x00, 0x00]) + sample.data(using: .utf32LittleEndian)!
+        let utf32BE = Data([0x00, 0x00, 0xFE, 0xFF]) + sample.data(using: .utf32BigEndian)!
+        #expect(ComparisonSource.classifySniffedPrefix(utf32LE, truncated: false) == .text)
+        #expect(ComparisonSource.classifySniffedPrefix(utf32BE, truncated: false) == .text)
+        #expect(ComparisonSource.decodeText(utf32LE) == sample)
+        #expect(ComparisonSource.decodeText(utf32BE) == sample)
+
+        let bomlessBE = sample.data(using: .utf16BigEndian)!
+        let bomlessLE = sample.data(using: .utf16LittleEndian)!
+        #expect(ComparisonSource.decodeText(bomlessBE) == sample)
+        #expect(ComparisonSource.decodeText(bomlessLE) == sample)
+    }
+
+    @Test("binary comparison distinguishes absent sides from zero-byte files")
+    func binaryComparisonVerdicts() {
+        let emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        let zeroByte = BinarySideState.present(size: 0, sha: emptyHash)
+        #expect(BinaryComparisonResult(a: .absent, b: zeroByte).verdict == .added)
+        #expect(BinaryComparisonResult(a: zeroByte, b: .absent).verdict == .removed)
+        #expect(BinaryComparisonResult(a: .absent, b: .absent).verdict == .absent)
+        #expect(BinaryComparisonResult(a: zeroByte, b: zeroByte).verdict == .identical)
+        #expect(BinaryComparisonResult(a: zeroByte, b: .present(size: 1, sha: "abc")).verdict == .different)
+        #expect(BinaryComparisonResult(a: .unreadable, b: .absent).verdict == .unavailable)
+    }
 }
