@@ -21,6 +21,16 @@ When cutting a release, add a section here and use it as the release notes:
   are still in it, since a patch without them wouldn't apply. Files that aren't UTF-8 (Latin-1,
   UTF-16) can't be exported as a patch; the app says so instead of writing one that won't apply
   ([#65](https://github.com/yennster/differentialis/issues/65)).
+- **Folder comparisons skip noise.** `.DS_Store`, `node_modules`, `.build`, and `DerivedData` are
+  left out by default and never walked into (`.git` folders always are); edit the patterns in
+  **Settings ▸ Folders** (`*` and `?` wildcards, a `/` to match a path, a trailing `/` for folders
+  only). **Honor .gitignore** (on by default) also leaves out what git ignores in a folder that is
+  in a repository, unless the other folder has that file and doesn't ignore it. A footer under the
+  file list shows how many items were ignored
+  ([#62](https://github.com/yennster/differentialis/issues/62)).
+- **Sort folder comparisons** by path, name, status, size, or date modified, ascending or
+  descending; sorting by size or date shows the value on each row
+  ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**

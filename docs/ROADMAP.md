@@ -64,8 +64,8 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | R-010 | S | Open | **Change minimap / overview ruler** beside the diff showing where changes are. | `Features/Text/`; unit-test the pure position math. |
 | R-011 | S | Shipped (v0.5.0) | **Go to line** (`⌘L`) in text and diff views. | `App/AppCommands.swift`, `Features/Text/`; add to `KeyboardShortcutsView` and README table. |
 | R-012 | S | Shipped (v0.5.0) | **Find in diff** (`⌘F`) with next/previous match. | `Features/Text/`; test the matching helper. |
-| R-013 | S | Open | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |
-| R-014 | S | Open | **Folder diff: ignore patterns** (e.g. `.git`, `.DS_Store`, `node_modules`) editable in Settings. | `Features/Folder/FolderScanner.swift`; `Tests/FolderAndFilterTests.swift`. |
+| R-013 | S | Shipped (v0.6.0) | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |
+| R-014 | S | Shipped (v0.6.0) | **Folder diff: ignore patterns** (e.g. `.git`, `.DS_Store`, `node_modules`) editable in Settings. | `Features/Folder/FolderScanner.swift`; `Tests/FolderAndFilterTests.swift`. |
 | R-015 | S | Open | **Folder diff: compare by content hash vs. size+mtime** toggle. | `FolderScanner.swift`; scanner tests. |
 | R-016 | S | Open | **Mark file as reviewed** in folder and git changeset lists (session-only checkmark and progress count). | `Features/Folder/`, `Features/Repo/`. |
 

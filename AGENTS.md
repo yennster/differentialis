@@ -89,7 +89,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, staged reversions, conflicts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules |
-| `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, composed git filters, file properties |
+| `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, composed git filters, file properties |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
@@ -306,10 +306,22 @@ Important feature invariants:
 - Images load bytes off-main, then construct lazy-decoding `NSImage`s. Expensive
   Difference rendering runs off-main only when that mode needs it and is guarded
   by image revision. Preserve shared zoom/pan and one-sided image handling.
-- Folder scans include hidden files and package contents, prune `.git` directories,
-  compare symlink destinations rather than targets, and stream regular-file
+- Folder scans include hidden files and package contents, compare symlink destinations rather than targets, and stream regular-file
   equality in 1 MB chunks. Surface read/enumeration issues instead of claiming
   unreadable content is identical. Entry identity is the relative path.
+- What a scan leaves out is `FolderScanOptions` (`Features/Folder/FolderScanOptions.swift`), read
+  from the Settings ▸ Folders `@AppStorage` keys. `.git` directories are always pruned (and not
+  counted as ignored); ignore
+  patterns (defaults include `node_modules`) apply to both sides and prune **during**
+  enumeration, never walk-then-filter. With Honor .gitignore, each side in a work tree (found by a
+  `.git` entry before any git runs, and not itself ignored, which compares it in full) gets one
+  `git ls-files --others --ignored --directory`, which
+  describes **that side only**: a path is hidden only when every side that has it ignores it, and
+  a git-ignored directory is pruned only when the other side has no such directory or ignores it
+  too. Tracked files are never ignored. `FolderScanResult.ignored` feeds the "N items ignored"
+  footer. Scans check `Task.isCancelled`; the view cancels a superseded scan.
+  `FolderEntry.sorted(_:by:ascending:)` owns list order (path order is code-point order; ties fall
+  back to path) and runs off the main actor.
 
 ## Git snapshot semantics
 

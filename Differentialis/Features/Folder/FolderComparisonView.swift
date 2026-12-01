@@ -13,10 +13,23 @@ struct FolderComparisonView: View {
     @State private var statusFilter: FolderStatus?
     @State private var scanIssues: [String] = []
     @State private var scanRequest: UUID?
+    @State private var ignored: [String] = []
+    @State private var scannedOptions: FolderScanOptions?
+    @State private var scanTask: Task<(FolderScanResult, [FolderEntry]), Never>?
+    @AppStorage(FolderScanOptions.ignorePatternsKey)
+    private var ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
+    @AppStorage(FolderScanOptions.honorGitignoreKey)
+    private var honorGitignore = FolderScanOptions.defaultHonorGitignore
+    @AppStorage("folderSortKey") private var sortKey = FolderSortKey.path
+    @AppStorage("folderSortAscending") private var sortAscending = true
     @State private var showIssues = false
 
     private var aRoot: URL? { if case .file(let url) = a { return url }; return nil }
     private var bRoot: URL? { if case .file(let url) = b { return url }; return nil }
+
+    private var scanOptions: FolderScanOptions {
+        FolderScanOptions(patternsText: ignorePatternsText, honorGitignore: honorGitignore)
+    }
 
     private var filtered: [FolderEntry] {
         FolderListPlaceholder.filter(entries, changesOnly: changesOnly, query: query, statusFilter: statusFilter)
@@ -56,11 +69,20 @@ struct FolderComparisonView: View {
                 }
             }
         }
-        .task(id: "\(aRoot?.path ?? a.displayName)|\(bRoot?.path ?? b.displayName)") { await scan() }
+        // Editing the ignore settings rescans an open comparison.
+        .task(id: "\(aRoot?.path ?? a.displayName)|\(bRoot?.path ?? b.displayName)|\(scanOptions.ignorePatterns)|\(honorGitignore)") {
+            if let scannedOptions, scannedOptions != scanOptions {
+                // Settings edits arrive per keystroke; rescan once typing pauses.
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+            }
+            await scan()
+        }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { Task { await scan() } }))
         .onChange(of: query) { _, _ in keepSelectionVisible() }
         .onChange(of: statusFilter) { _, _ in keepSelectionVisible() }
         .onChange(of: changesOnly) { _, _ in keepSelectionVisible() }
+        .task(id: "\(sortKey.rawValue)|\(sortAscending)") { await resort() }
     }
 
     @ViewBuilder
@@ -127,6 +149,11 @@ struct FolderComparisonView: View {
                             }
                         }
                         Spacer()
+                        if let detail = sortDetail(for: entry) {
+                            Text(detail)
+                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                     .tag(entry.id)
                     .contextMenu { fileMenu(for: entry) }
@@ -134,8 +161,43 @@ struct FolderComparisonView: View {
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
             }
+            if !ignored.isEmpty { ignoredFooter }
             folderFilterBar
         }
+    }
+
+    /// Shows the value being sorted on, so the order is explainable at a glance.
+    private func sortDetail(for entry: FolderEntry) -> String? {
+        switch sortKey {
+        case .size:
+            return entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        case .modified:
+            return entry.modified?.formatted(date: .numeric, time: .shortened)
+        case .path, .name, .status:
+            return nil
+        }
+    }
+
+    private var ignoredFooter: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "eye.slash").font(.system(size: 10.5))
+            Text("\(ignored.count) item\(ignored.count == 1 ? "" : "s") ignored")
+                .font(.system(size: 11))
+            Spacer()
+            SettingsLink { Text("Edit…").font(.system(size: 11)) }
+                .buttonStyle(.borderless)
+                .help("Change ignore patterns in Settings ▸ Folders")
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .help(ignoredSummary)
+    }
+
+    private var ignoredSummary: String {
+        let shown = ignored.prefix(12).joined(separator: "\n")
+        let more = ignored.count > 12 ? "\n…and \(ignored.count - 12) more" : ""
+        let gitignore = scannedOptions?.honorGitignore == true ? " or .gitignore" : ""
+        return "Left out by ignore patterns\(gitignore):\n\(shown)\(more)"
     }
 
     @ViewBuilder
@@ -163,7 +225,8 @@ struct FolderComparisonView: View {
             }
         case .empty:
             ContentUnavailableView("Both Folders Are Empty", systemImage: "folder",
-                                   description: Text("There are no files to compare."))
+                                   description: Text(ignored.isEmpty ? "There are no files to compare."
+                                                     : "There are no files to compare besides the ignored items below."))
         case .hiddenByChangesMode(let matchCount):
             ContentUnavailableView {
                 Label("No Changed Files Match", systemImage: "line.3.horizontal.decrease.circle")
@@ -208,6 +271,33 @@ struct FolderComparisonView: View {
                     .foregroundStyle(statusFilter == nil ? Color.gray : color(statusFilter!))
             }
             .menuStyle(.borderlessButton).fixedSize().help("Filter by status")
+            Menu {
+                ForEach(FolderSortKey.allCases) { key in
+                    Button {
+                        if sortKey != key {
+                            sortKey = key
+                            sortAscending = key.defaultAscending
+                        }
+                    } label: {
+                        if sortKey == key { Label(key.label, systemImage: "checkmark") } else { Text(key.label) }
+                    }
+                }
+                Divider()
+                Button {
+                    sortAscending = true
+                } label: {
+                    if sortAscending { Label("Ascending", systemImage: "checkmark") } else { Text("Ascending") }
+                }
+                Button {
+                    sortAscending = false
+                } label: {
+                    if !sortAscending { Label("Descending", systemImage: "checkmark") } else { Text("Descending") }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .foregroundStyle(sortKey == .path && sortAscending ? Color.gray : Theme.brand)
+            }
+            .menuStyle(.borderlessButton).fixedSize().help("Sort by \(sortKey.label.lowercased())")
             if !query.isEmpty || statusFilter != nil {
                 Button {
                     query = ""; statusFilter = nil
@@ -293,27 +383,58 @@ struct FolderComparisonView: View {
     private func scan() async {
         let request = UUID()
         scanRequest = request
+        scannedOptions = scanOptions
         scanning = true
         showIssues = false
         entries = []
         scanIssues = []
+        ignored = []
         guard let aRoot, let bRoot else {
             guard request == scanRequest else { return }
             selection = nil
             scanning = false
             return
         }
-        let result = await Task.detached { FolderScanner.scanDetailed(a: aRoot, b: bRoot) }.value
+        let options = scanOptions
+        let key = sortKey, ascending = sortAscending
+        // Only one scan runs at a time: a refresh or a settings edit stops the walk in progress.
+        scanTask?.cancel()
+        let task = Task.detached {
+            let result = FolderScanner.scanDetailed(a: aRoot, b: bRoot, options: options)
+            return (result, FolderEntry.sorted(result.entries, by: key, ascending: ascending))
+        }
+        scanTask = task
+        let (result, sortedEntries) = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         // A newer refresh of the same folders is just as authoritative as navigating to a new pair.
         // The task key alone cannot distinguish those overlapping, same-key requests.
-        guard !Task.isCancelled, request == scanRequest else { return }
-        entries = result.entries
+        guard !Task.isCancelled, !task.isCancelled, request == scanRequest else { return }
+        scanTask = nil
+        entries = key == sortKey && ascending == sortAscending ? sortedEntries : result.entries
         scanIssues = result.issues
-        if selection == nil || !result.entries.contains(where: { $0.id == selection }) {
-            selection = result.entries.first(where: { $0.status.isChange })?.id
+        ignored = result.ignored
+        if selection == nil || !entries.contains(where: { $0.id == selection }) {
+            selection = entries.first(where: { $0.status.isChange })?.id
         }
         keepSelectionVisible()
         scanning = false
+        // The sort changed while scanning; the resort it triggered skipped the empty list.
+        if key != sortKey || ascending != sortAscending { Task { await resort() } }
+    }
+
+    /// Re-sorts off the main actor: sorting tens of thousands of entries takes a noticeable moment.
+    private func resort() async {
+        guard !scanning, entries.count > 1 else { return }
+        let request = scanRequest
+        let current = entries, key = sortKey, ascending = sortAscending
+        let sorted = await Task.detached { FolderEntry.sorted(current, by: key, ascending: ascending) }.value
+        guard !Task.isCancelled, request == scanRequest, !scanning,
+              key == sortKey, ascending == sortAscending else { return }
+        entries = sorted
+        keepSelectionVisible()
     }
 
     private func keepSelectionVisible() {
