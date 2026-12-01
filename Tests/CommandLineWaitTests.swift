@@ -207,6 +207,14 @@ struct CommandLineWaitTests {
         #expect(!session.outputResolved)
         #expect(try String(contentsOf: output, encoding: .utf8).contains("<<<<<<< left"))
 
+        session.editResult("<<<<<<< left\nvalue = 3\nshared")
+        try session.write(to: output)
+        #expect(!session.outputResolved)
+
+        session.editResult("value = 3\n>>>>>>> right\nshared")
+        try session.write(to: output)
+        #expect(!session.outputResolved)
+
         session.editResult("value = 3\nshared")
         #expect(session.hasUnsavedChanges)
         try session.write(to: output)
@@ -215,11 +223,13 @@ struct CommandLineWaitTests {
         #expect(try String(contentsOf: output, encoding: .utf8) == "value = 3\nshared")
     }
 
-    @Test("only a whole conflict block counts as unresolved, not a lone ======= line")
+    @Test("whole and half-deleted conflict markers count as unresolved, not a lone ======= line")
     func conflictMarkers() {
         #expect(containsConflictMarkers("a\n<<<<<<< left\nx\n=======\ny\n>>>>>>> right\nb"))
+        #expect(containsConflictMarkers("<<<<<<< left\nx"))
+        #expect(containsConflictMarkers("y\n>>>>>>> right"))
+        #expect(containsConflictMarkers(">>>>>>> before\n<<<<<<< after"))
         #expect(!containsConflictMarkers("Title\n=======\n\nText"))
-        #expect(!containsConflictMarkers(">>>>>>> before\n<<<<<<< after"))
     }
 
     @Test("a save somewhere other than git's file doesn't count as resolving it")

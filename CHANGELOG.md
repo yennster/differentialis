@@ -33,6 +33,10 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Saving a 3-way merge now warns and keeps a `git mergetool` session unresolved when a lone
+  `<<<<<<<` or `>>>>>>>` conflict marker is left behind after manual editing, while still allowing
+  standalone `=======` headings in Markdown/reStructuredText
+  ([#87](https://github.com/yennster/differentialis/issues/87)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
