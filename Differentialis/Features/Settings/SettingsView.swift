@@ -16,6 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var theme = theme
+        ScrollView {
         VStack(alignment: .leading, spacing: 26) {
             section("Appearance") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -79,6 +80,10 @@ struct SettingsView: View {
                             get: { theme.codeFontName ?? "" },
                             set: { theme.codeFontName = $0.isEmpty ? nil : $0 })) {
                             Text("System (SF Mono)").tag("")
+                            if let missing = theme.codeFontName,
+                               !ThemeManager.monospaceFontFamilies.contains(missing) {
+                                Text("\(missing) (Unavailable)").tag(missing)
+                            }
                             Divider()
                             ForEach(ThemeManager.monospaceFontFamilies, id: \.self) { family in
                                 Text(family).tag(family)
@@ -122,11 +127,11 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Ignore when comparing folders")
                         .font(.system(size: 12, weight: .semibold))
-                    TextEditor(text: $ignorePatternsText)
-                        .font(.system(size: 12, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .frame(height: 84)
+                    PlainCodeEditor(text: $ignorePatternsText,
+                                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                                    accessibilityLabel: "Folder ignore patterns")
+                        .padding(2)
+                        .frame(height: 88)
                         .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -151,7 +156,9 @@ struct SettingsView: View {
             }
         }
         .padding(26)
+        }
         .frame(width: 620)
+        .frame(minHeight: 520, maxHeight: 740)
         .background(Theme.canvas)
         .sheet(item: $editorContext) { context in
             ThemeEditorView(seed: context.seed, editingID: context.editingID)
@@ -224,9 +231,9 @@ struct SettingsView: View {
                 ForEach(theme.themes(isDark: isDark)) { option in
                     ThemeSwatchCard(theme: option, selected: option.id == selection.wrappedValue) {
                         selection.wrappedValue = option.id
-                        // Picking a theme for the other appearance switches to that
-                        // appearance so the choice is immediately visible.
-                        if theme.isDarkResolved != isDark {
+                        // When a fixed appearance is active, picking a theme for the other
+                        // appearance switches so it's immediately visible; preserve Auto mode.
+                        if theme.appearance != .system, theme.isDarkResolved != isDark {
                             theme.appearance = isDark ? .dark : .light
                         }
                     }

@@ -190,7 +190,9 @@ final class ThemeManager {
     // re-entrant call persists the corrected value.
     var codeFontSize: CGFloat {
         didSet {
-            let clamped = codeFontSize.clamped(to: Self.minFontSize...Self.maxFontSize)
+            let clamped = codeFontSize.isFinite
+                ? codeFontSize.clamped(to: Self.minFontSize...Self.maxFontSize)
+                : Self.defaultFontSize
             if codeFontSize != clamped {
                 codeFontSize = clamped
                 return
@@ -227,7 +229,9 @@ final class ThemeManager {
 
     var lightCanvasGradient: Double {
         didSet {
-            let clamped = min(max(lightCanvasGradient, 0), Self.maxCanvasGradient)
+            let clamped = lightCanvasGradient.isFinite
+                ? min(max(lightCanvasGradient, 0), Self.maxCanvasGradient)
+                : 1
             if lightCanvasGradient != clamped {
                 lightCanvasGradient = clamped
                 return
@@ -237,7 +241,9 @@ final class ThemeManager {
     }
     var darkCanvasGradient: Double {
         didSet {
-            let clamped = min(max(darkCanvasGradient, 0), Self.maxCanvasGradient)
+            let clamped = darkCanvasGradient.isFinite
+                ? min(max(darkCanvasGradient, 0), Self.maxCanvasGradient)
+                : 1
             if darkCanvasGradient != clamped {
                 darkCanvasGradient = clamped
                 return
@@ -371,20 +377,39 @@ final class ThemeManager {
     /// selects the result for its appearance.
     func saveCustomTheme(_ file: ThemeFile, replacing oldID: String?) throws {
         let theme = try file.colorTheme()
+        try FileManager.default.createDirectory(at: Self.themesDirectory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        let destination = Self.themesDirectory.appendingPathComponent("\(theme.id).json")
+        try encoder.encode(file).write(to: destination, options: .atomic)
+        // Only remove old/duplicate files after the new file is safely on disk.
         if let oldID, oldID != theme.id {
             deleteThemeFiles(id: oldID)
             customThemes.removeAll { $0.id == oldID }
             if darkThemeID == oldID { darkThemeID = theme.isDark ? theme.id : ColorTheme.defaultDark.id }
             if lightThemeID == oldID { lightThemeID = theme.isDark ? ColorTheme.defaultLight.id : theme.id }
         }
-        try FileManager.default.createDirectory(at: Self.themesDirectory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
-        try encoder.encode(file).write(to: Self.themesDirectory.appendingPathComponent("\(theme.id).json"))
+        deleteDuplicateThemeFiles(id: theme.id, keeping: destination)
         customThemes.removeAll { $0.id == theme.id }
         customThemes.append(theme)
         customThemes.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         select(theme)
+    }
+
+    /// Removes any other `.json` file in the themes folder that resolves to `id` (e.g. a
+    /// hand-dropped file edited in place) so reloading never produces duplicate theme IDs.
+    private func deleteDuplicateThemeFiles(id: String, keeping keptURL: URL) {
+        let kept = keptURL.standardizedFileURL
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: Self.themesDirectory, includingPropertiesForKeys: nil) else { return }
+        for url in urls where url.pathExtension.lowercased() == "json"
+            && url.standardizedFileURL != kept {
+            if let data = try? Data(contentsOf: url),
+               let file = try? ThemeFile.decode(data),
+               (try? file.colorTheme().id) == id {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     /// Re-derives a custom theme for the other appearance and re-registers it there —

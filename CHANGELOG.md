@@ -33,6 +33,13 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- **Settings** now scrolls on smaller displays, edits folder ignore patterns in a plain-code editor
+  (preventing smart quotes and smart dashes from corrupting glob patterns), keeps **Auto**
+  appearance when picking a theme for the inactive appearance, and handles uninstalled code fonts;
+  theme saving writes atomically before cleaning up old files, `.tmTheme` files with an empty
+  global `scope` import cleanly, and `RGB` / `ThemeManager` guard against non-sRGB fallback crashes
+  and `NaN` recursion
+  ([#92](https://github.com/yennster/differentialis/issues/92)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
