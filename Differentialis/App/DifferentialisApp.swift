@@ -14,7 +14,9 @@ struct DifferentialisApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: RootView.windowID) {
+        // Single-window scene: AppModel owns one active route, alerts, and sheets, so a second
+        // window would mirror the same state and duplicate dialogs.
+        Window("Differentialis", id: RootView.windowID) {
             RootView()
                 .environment(model)
                 .frame(minWidth: 980, minHeight: 640)
