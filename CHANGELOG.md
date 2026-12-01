@@ -33,6 +33,9 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Git commit history no longer breaks when `log.showSignature = true` is set in `~/.gitconfig`
+  (`git log` now passes `--no-show-signature`, keeping signature output from corrupting commit SHAs)
+  ([#86](https://github.com/yennster/differentialis/issues/86)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
