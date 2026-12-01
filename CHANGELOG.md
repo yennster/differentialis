@@ -33,6 +33,13 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- **Command Line Tool & window reopening:** `differentialis` now ignores `CDPATH` when resolving
+  paths, handles `.`, `/`, and dangling symlinks cleanly, and watches the exact handling app's PID
+  from `.ack` during `--wait`; non-`--wait` CLI opens map `/dev/null` to an absent side, reopen a
+  closed or hidden main window, and clicking the Dock icon reopens the main window even while
+  Settings is open (choose **Differentialis ▸ Update Command Line Tool…** to pick up the updated
+  launcher)
+  ([#90](https://github.com/yennster/differentialis/issues/90)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh

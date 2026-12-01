@@ -71,7 +71,20 @@ struct DifferentialisApp: App {
 /// rejected before reaching here. Routes the URLs into the shared `AppModel.open(urls:)`.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
-        Task { await AppModel.shared.open(urls: urls) }
+        Task { await AppModel.shared?.open(urls: urls) }
+    }
+
+    /// Reopen the main window from the Dock even when the Settings window is open (otherwise
+    /// AppKit sees `hasVisibleWindows == true` and does nothing while `--wait` stays open).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let hasVisibleMain = sender.windows.contains {
+            $0.isVisible && $0.canBecomeMain && $0.identifier?.rawValue.contains("Settings") != true
+        }
+        if !hasVisibleMain {
+            AppModel.shared?.showMainWindow?()
+            return false
+        }
+        return true
     }
 
     /// Unsaved 3-way merge work lives only in memory, so ask before quitting throws it away.

@@ -13,7 +13,7 @@
 #
 # --wait is what `git difftool` and `git mergetool` need (see the README for the git config).
 #
-# differentialis-launcher-version: 1
+# differentialis-launcher-version: 2
 #
 # The app compares this marker with the copy installed in /usr/local/bin and offers "Update
 # Command Line Tool…" when the installed one is older. Bump it whenever this script changes.
@@ -23,13 +23,7 @@
 # app by bundle id (not app name — name lookup can resolve to a stale Debug build
 # registered with LaunchServices). Works whether Differentialis is running or not.
 #
-# Install (one line, anywhere on your $PATH):
-#
-#   sudo ln -s /Applications/Differentialis.app/Contents/Resources/differentialis \
-#              /usr/local/bin/differentialis
-#
-# (The script lives inside the signed, notarized app bundle, so the symlink always
-# points at the installed copy — no separate file to keep in sync.)
+# Install from the app menu: Differentialis ▸ Install Command Line Tool…
 
 set -euo pipefail
 
@@ -77,19 +71,34 @@ fi
 
 # Absolute, symlink-free directory + the name as given. The path itself must exist.
 resolve() {
-  local dir
-  dir="$(dirname -- "$1")"
+  local input="$1"
+  if [ "$input" = "/" ]; then
+    printf '%s' "/"
+    return
+  fi
+  local dir base resolved_dir
+  dir="$(dirname -- "$input")"
+  base="$(basename -- "$input")"
   if [ ! -d "$dir" ]; then
-    echo "differentialis: no such path: $1" >&2
+    echo "differentialis: no such path: $input" >&2
     exit 66
   fi
-  printf '%s/%s' "$(cd -- "$dir" && pwd -P)" "$(basename -- "$1")"
+  resolved_dir="$(CDPATH="" cd -- "$dir" >/dev/null && pwd -P)"
+  if [ "$base" = "." ]; then
+    printf '%s' "$resolved_dir"
+  elif [ "$base" = ".." ]; then
+    printf '%s' "$(CDPATH="" cd -- "$resolved_dir/.." >/dev/null && pwd -P)"
+  elif [ "$resolved_dir" = "/" ]; then
+    printf '/%s' "$base"
+  else
+    printf '%s/%s' "$resolved_dir" "$base"
+  fi
 }
 
 args=()
 for arg in "${inputs[@]}"; do
   path="$(resolve "$arg")"
-  if [ ! -e "$path" ]; then
+  if [ ! -e "$path" ] && [ ! -L "$path" ]; then
     echo "differentialis: no such path: $arg" >&2
     exit 66
   fi
@@ -135,7 +144,11 @@ fi
 
 # The app only honors requests in this per-user directory (see CommandLineWait.swift). getconf
 # matches what the app reads; $TMPDIR may differ in an ssh or tmux session.
-temp="$(getconf DARWIN_USER_TEMP_DIR)"
+temp="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"
+if [ -z "$temp" ]; then
+  echo "differentialis: couldn't find user temp directory" >&2
+  exit 71
+fi
 wait_dir="${temp%/}/differentialis-wait"
 mkdir -p -m 700 "$wait_dir"
 token="$(uuidgen)"
@@ -166,6 +179,21 @@ while [ ! -e "$ack" ] && [ ! -e "$status_file" ]; do
   ticks=$((ticks + 1))
 done
 
+# Prefer the exact PID written into .ack by the handling app instance; fall back to pgrep for
+# older app builds whose .ack is empty.
+app_pid="$(head -n 1 "$ack" 2>/dev/null || true)"
+case "$app_pid" in
+  ''|*[!0-9]*) app_pid="" ;;
+esac
+
+app_alive() {
+  if [ -n "$app_pid" ]; then
+    kill -0 "$app_pid" 2>/dev/null
+  else
+    pgrep -U "$(id -u)" -xq Differentialis
+  fi
+}
+
 # Wait for the comparison to be closed. If the app goes away without answering (a crash or a
 # force quit), stop waiting instead of hanging git forever.
 misses=0
@@ -174,7 +202,7 @@ while [ ! -e "$status_file" ]; do
   sleep 0.2
   ticks=$((ticks + 1))
   if [ $((ticks % 10)) -eq 0 ]; then
-    if pgrep -U "$(id -u)" -xq Differentialis; then
+    if app_alive; then
       misses=0
     else
       misses=$((misses + 1))

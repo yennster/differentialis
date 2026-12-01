@@ -81,22 +81,31 @@ final class AppModel {
             // repository." as an in-app error, so CLI users get feedback instead of a
             // silent no-op on a single non-repo path.
             openRepository(at: urls[0])
+            showMainWindow?()
         case 2:
-            let firstIsDirectory = isDirectory(urls[0])
-            let secondIsDirectory = isDirectory(urls[1])
-            guard firstIsDirectory == secondIsDirectory else {
+            let nonNull = urls.filter { $0.path != "/dev/null" }
+            let kinds = Set(nonNull.map(isDirectory))
+            guard kinds.count <= 1 else {
                 errorMessage = "Choose either two files or two folders to compare."
+                showMainWindow?()
                 return
             }
-            open(Comparison.make(a: .file(urls[0]), b: .file(urls[1])))
+            open(Comparison.make(a: CommandLineWait.source(for: urls[0]),
+                                 b: CommandLineWait.source(for: urls[1])))
+            showMainWindow?()
         case 3:
-            guard urls.allSatisfy({ !isDirectory($0) }) else {
+            guard urls.allSatisfy({ $0.path == "/dev/null" || !isDirectory($0) }) else {
                 errorMessage = "A 3-way merge requires three files: base, left, and right."
+                showMainWindow?()
                 return
             }
-            open(Comparison.merge(base: .file(urls[0]), left: .file(urls[1]), right: .file(urls[2])))
+            open(Comparison.merge(base: CommandLineWait.source(for: urls[0]),
+                                  left: CommandLineWait.source(for: urls[1]),
+                                  right: CommandLineWait.source(for: urls[2])))
+            showMainWindow?()
         default:
             errorMessage = "Open one repository, two items to compare, or three files to merge."
+            showMainWindow?()
         }
     }
 
@@ -105,6 +114,7 @@ final class AppModel {
         let directory = CommandLineWait.directory
         guard let token = CommandLineWait.token(forRequestAt: url, in: directory) else {
             errorMessage = "“\(url.lastPathComponent)” is not a request from the differentialis command-line tool."
+            showMainWindow?()
             return
         }
         // The same request delivered twice must not open a second tab the launcher never hears
@@ -121,6 +131,7 @@ final class AppModel {
         } catch {
             errorMessage = error.localizedDescription
             CommandLineWait.finish(token: token, status: CommandLineWait.unresolved, in: directory)
+            showMainWindow?()
         }
     }
 

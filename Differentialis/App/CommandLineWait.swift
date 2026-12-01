@@ -142,7 +142,8 @@ enum CommandLineWait {
     }
 
     static func acknowledge(token: String, in directory: URL = directory) {
-        write(Data(), to: directory.appendingPathComponent("\(token).ack"), token: token, in: directory)
+        let pid = "\(ProcessInfo.processInfo.processIdentifier)\n"
+        write(Data(pid.utf8), to: directory.appendingPathComponent("\(token).ack"), token: token, in: directory)
     }
 
     /// Reports how the comparison ended. Skipped when the launcher has already gone (its request

@@ -131,7 +131,7 @@ struct CommandLineWaitTests {
 
         try Data().write(to: directory.appendingPathComponent("T1.differentialis-wait"))
         CommandLineWait.acknowledge(token: "T1", in: directory)
-        #expect(FileManager.default.fileExists(atPath: ack.path))
+        #expect(try String(contentsOf: ack, encoding: .utf8) == "\(ProcessInfo.processInfo.processIdentifier)\n")
         CommandLineWait.finish(token: "T1", status: CommandLineWait.unresolved, in: directory)
         #expect(try String(contentsOf: status, encoding: .utf8) == "1\n")
         #expect(CommandLineWait.isWaiting(token: "T1", in: directory))

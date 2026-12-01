@@ -82,6 +82,21 @@ touch "$FAKE_RUNNING"
 expect_exit 0 "plain compare" a.txt sub/../b.txt
 [ "$(cat "$FAKE_LOG")" = "$work/files/a.txt"$'\n'"$work/files/b.txt" ] || fail "plain compare args: $(cat "$FAKE_LOG")"
 
+# CDPATH must not pollute path resolution.
+CDPATH="$work/files" expect_exit 0 "CDPATH set" sub/../a.txt b.txt
+[ "$(cat "$FAKE_LOG")" = "$work/files/a.txt"$'\n'"$work/files/b.txt" ] || fail "CDPATH args: $(cat "$FAKE_LOG")"
+
+# Special paths `.` and `/` resolve cleanly without trailing `/.` or `///`.
+expect_exit 0 "dot path" .
+[ "$(cat "$FAKE_LOG")" = "$work/files" ] || fail "dot path args: $(cat "$FAKE_LOG")"
+expect_exit 0 "root path" /
+[ "$(cat "$FAKE_LOG")" = "/" ] || fail "root path args: $(cat "$FAKE_LOG")"
+
+# Dangling symlinks are accepted (e.g. git difftool on a broken symlink).
+ln -s "$work/files/nonexistent-target" "$work/files/dangling.link"
+expect_exit 0 "dangling symlink" dangling.link a.txt
+[ "$(cat "$FAKE_LOG")" = "$work/files/dangling.link"$'\n'"$work/files/a.txt" ] || fail "dangling symlink args: $(cat "$FAKE_LOG")"
+
 # Usage errors.
 expect_exit 64 "no arguments"
 expect_exit 0 "--help" --help
@@ -114,6 +129,24 @@ FAKE_APP=status-0 expect_exit 0 "paths after -- (README form)" --wait --output m
 # The app going away without answering ends the wait instead of hanging.
 FAKE_APP=quit expect_exit 1 "app quit while waiting" --wait a.txt b.txt
 [ -z "$(ls -A "$wait_dir")" ] || fail "quit left files behind: $(ls -A "$wait_dir")"
+
+# PID written into .ack is watched directly (even if an unrelated Differentialis process exists).
+touch "$FAKE_RUNNING"
+cat > "$work/bin/open" <<'STUB'
+#!/bin/bash
+shift 2
+request="$1"
+base="${request%.differentialis-wait}"
+(
+  sleep 0.2
+  # Spawn a short-lived dummy process and record its PID in .ack.
+  sleep 0.3 &
+  printf '%s\n' "$!" > "$base.ack"
+) &
+STUB
+chmod +x "$work/bin/open"
+expect_exit 1 "ack PID exited while another Differentialis runs" --wait a.txt b.txt
+[ -z "$(ls -A "$wait_dir")" ] || fail "pid-quit left files behind: $(ls -A "$wait_dir")"
 
 # The app reads this marker to offer "Update Command Line Tool…" (CommandLineToolStatus.swift).
 head -n 40 "$launcher" | grep -Eq '^[[:space:]]*# differentialis-launcher-version:[[:space:]]*[0-9]+[[:space:]]*$' \
