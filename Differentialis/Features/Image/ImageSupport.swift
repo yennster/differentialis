@@ -289,32 +289,73 @@ enum ImageDiffRenderer {
         return NSImage(cgImage: result, size: CGSize(width: result.width, height: result.height))
     }
 
+    /// Zero-preserving monotonic lift (`d^0.45`) so subtle 1–16/255 changes glow clearly without
+    /// crushing near-black deltas to zero (as `CIColorControls` contrast pivoting around 0.5 did).
+    private static let amplifyLUT: [UInt8] = (0...255).map { value in
+        guard value > 0 else { return 0 }
+        let lifted = pow(Double(value) / 255.0, 0.45) * 255.0
+        return UInt8(min(255, max(1, Int(lifted.rounded()))))
+    }
+
     /// Pixel-space difference of two bitmaps on a top-left-aligned canvas of
     /// `max(widths) × max(heights)`. The overlapping region holds the (optionally amplified)
     /// difference; the rest of the canvas, which only one side or neither side covers, is hatched.
     static func difference(_ a: CGImage, _ b: CGImage, amplify: Bool = true) -> CGImage? {
         let canvas = canvasSize(a, b)
-        guard canvas.width > 0, canvas.height > 0 else { return nil }
-        // Core Image's origin is bottom-left: lift the shorter image so the top edges line up.
-        let ia = topAligned(CIImage(cgImage: a), canvasHeight: canvas.height)
-        let ib = topAligned(CIImage(cgImage: b), canvasHeight: canvas.height)
-        let overlap = ia.extent.intersection(ib.extent)
+        let overlapWidth = min(a.width, b.width)
+        let overlapHeight = min(a.height, b.height)
+        guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0 else { return nil }
 
-        let blend = CIFilter.differenceBlendMode()
-        blend.inputImage = ia
-        blend.backgroundImage = ib
-        guard var output = blend.outputImage?.cropped(to: overlap) else { return nil }
-
-        if amplify {
-            let boost = CIFilter.colorControls()
-            boost.inputImage = output
-            boost.brightness = 0.06
-            boost.contrast = 1.9
-            boost.saturation = 1.4
-            if let boosted = boost.outputImage { output = boosted.cropped(to: overlap) }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let aPixels = topLeftRGBA(of: a, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace),
+              let bPixels = topLeftRGBA(of: b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace) else {
+            return nil
         }
 
+        let byteCount = overlapWidth * overlapHeight * 4
+        var diffPixels = [UInt8](repeating: 0, count: byteCount)
+        // Compute true per-channel RGBA deltas instead of Porter-Duff CIDifferenceBlendMode:
+        // identical semi-transparent pixels produce (0, 0, 0, 255) (pure black), and alpha-only
+        // changes fold into RGB so transparent-vs-opaque changes on dark pixels stay visible.
+        for i in stride(from: 0, to: byteCount, by: 4) {
+            let dr = abs(Int(aPixels[i]) - Int(bPixels[i]))
+            let dg = abs(Int(aPixels[i + 1]) - Int(bPixels[i + 1]))
+            let db = abs(Int(aPixels[i + 2]) - Int(bPixels[i + 2]))
+            let da = abs(Int(aPixels[i + 3]) - Int(bPixels[i + 3]))
+            let r = max(dr, da)
+            let g = max(dg, da)
+            let b = max(db, da)
+            if amplify {
+                diffPixels[i] = amplifyLUT[r]
+                diffPixels[i + 1] = amplifyLUT[g]
+                diffPixels[i + 2] = amplifyLUT[b]
+            } else {
+                diffPixels[i] = UInt8(r)
+                diffPixels[i + 1] = UInt8(g)
+                diffPixels[i + 2] = UInt8(b)
+            }
+            diffPixels[i + 3] = 255
+        }
+
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let provider = CGDataProvider(data: Data(diffPixels) as CFData),
+              let overlapImage = CGImage(width: overlapWidth, height: overlapHeight,
+                                         bitsPerComponent: 8, bitsPerPixel: 32,
+                                         bytesPerRow: overlapWidth * 4, space: colorSpace,
+                                         bitmapInfo: bitmapInfo, provider: provider,
+                                         decode: nil, shouldInterpolate: false,
+                                         intent: .defaultIntent) else {
+            return nil
+        }
+
+        if a.width == b.width && a.height == b.height {
+            return overlapImage
+        }
+
+        // Core Image's origin is bottom-left: lift the overlap so its top edge sits at canvas top.
         let bounds = CGRect(origin: .zero, size: canvas)
+        var output = topAligned(CIImage(cgImage: overlapImage), canvasHeight: canvas.height)
+        let overlap = output.extent
         if overlap != bounds, let hatch = sizeMismatchHatch(scale: max(canvas.width, canvas.height)) {
             for rect in uncoveredRects(canvas: bounds, overlap: overlap) {
                 output = hatch.cropped(to: rect).composited(over: output)
@@ -322,6 +363,27 @@ enum ImageDiffRenderer {
         }
 
         return context.createCGImage(output, from: bounds)
+    }
+
+    /// Renders the top-left `width × height` pixel region of `image` into an sRGB premultiplied
+    /// RGBA8 buffer. Drawing at `y = height - image.height` aligns top edges in Core Graphics's
+    /// bottom-left coordinate system so excess rows are cropped from the bottom, not the top.
+    private static func topLeftRGBA(of image: CGImage, width: Int, height: Int,
+                                    colorSpace: CGColorSpace) -> [UInt8]? {
+        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: colorSpace, bitmapInfo: bitmapInfo) else {
+                return false
+            }
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: CGRect(x: 0, y: CGFloat(height - image.height),
+                                       width: CGFloat(image.width), height: CGFloat(image.height)))
+            return true
+        }
+        return drawn ? buffer : nil
     }
 
     static func canvasSize(_ a: CGImage, _ b: CGImage) -> CGSize {

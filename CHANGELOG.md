@@ -33,6 +33,11 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Image **Difference** mode no longer crushes subtle pixel changes to pure black (using a
+  zero-preserving gamma lift instead of contrast pivoting around 0.5) and now handles
+  semi-transparent images accurately — identical translucent pixels render black and alpha-only
+  changes on dark pixels stay visible
+  ([#84](https://github.com/yennster/differentialis/issues/84)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
