@@ -61,4 +61,28 @@ struct MenuCommandTests {
         #expect(ChangesetRefreshAction(repository: requests) == ChangesetRefreshAction(repository: requests))
         #expect(ChangesetRefreshAction(repository: requests) != ChangesetRefreshAction(repository: RefreshRequests()))
     }
+
+    /// Welcome publishes nothing; images, folders, and binary publish actions without Find. The
+    /// Find menu was enabled (and did nothing) on all of them.
+    @Test func findMenuIsOffWithoutFind() {
+        #expect(!DiffCommandActions.findEnabled(nil))
+        #expect(!DiffCommandActions.textFinderItemsEnabled(nil))
+        let image = DiffCommandActions(setImageMode: { _ in }, refresh: {}, zoomIn: {})
+        #expect(!DiffCommandActions.findEnabled(image))
+        #expect(!DiffCommandActions.textFinderItemsEnabled(image))
+    }
+
+    /// A diff or merge Review has its own Find bar: Find is on, the text-editor items aren't.
+    @Test func findMenuInADiff() {
+        let diff = DiffCommandActions(find: {}, findNext: {}, findPrevious: {})
+        #expect(DiffCommandActions.findEnabled(diff))
+        #expect(!DiffCommandActions.textFinderItemsEnabled(diff))
+    }
+
+    /// Text editors (pasted text, merge Result): every Find item is on.
+    @Test func findMenuInATextEditor() {
+        let editor = DiffCommandActions(findInTextView: true)
+        #expect(DiffCommandActions.findEnabled(editor))
+        #expect(DiffCommandActions.textFinderItemsEnabled(editor))
+    }
 }

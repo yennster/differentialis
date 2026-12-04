@@ -114,7 +114,8 @@ final class CodeEditorHandle {
 
     private func runPending() {
         guard let textView, let window = textView.window else { return }
-        // Next/previous match (and Use Selection) leave focus alone, so typing in the find field isn't interrupted.
+        // Showing the find or replace bar focuses the editor; next/previous match and Use
+        // Selection leave focus alone, so typing in the find field isn't interrupted.
         if pendingLine != nil || pendingFinderAction == .showFindInterface
             || pendingFinderAction == .showReplaceInterface {
             window.makeFirstResponder(textView)

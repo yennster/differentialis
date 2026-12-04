@@ -61,8 +61,8 @@ When cutting a release, add a section here and use it as the release notes:
   - **File ▸ Save** (`⌘S`) saves a 3-way merge, including one opened by `git mergetool`, instead
     of beeping.
   - In an image comparison, `⌘+`, `⌘−`, and `⌘0` zoom the images (the menu items read **Zoom In**,
-    **Zoom Out**, and **Zoom to Fit**) instead of changing the code font size behind them. `⌘=`
-    now works as well as `⌘+`, for images and for the font size.
+    **Zoom Out**, and **Zoom to Fit**) instead of changing the code font size behind them. In the
+    main window, `⌘=` now works as well as `⌘+`, for images and for the font size.
   - **Find**, **Find Next**, **Find Previous**, and the text-editor Find items are disabled on
     Welcome, image, folder, and binary views, where they did nothing. In a merge's Result,
     **Find and Replace** (`⌥⌘F`), **Use Selection for Find** (`⌘E`), and **Jump to Selection**

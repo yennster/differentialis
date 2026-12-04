@@ -32,6 +32,7 @@ struct RepositoryView: View {
     @State private var changesetFilesCollapsed = false
     /// ⌘R from a diff inside this view asks here, through the `changesetRefresh` environment.
     @State private var refreshRequests = RefreshRequests()
+    @State private var refreshTask: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -41,11 +42,16 @@ struct RepositoryView: View {
             }
         }
         .toolbar { toolbarContent }
-        // ⌘R refreshes history and working files, as the toolbar button does: a diff inside
-        // routes its Refresh here, and this covers the lists and empty panes, which have none.
+        // ⌘R refreshes history and working files, as the toolbar button does: a diff inside routes
+        // its Refresh here, and the detail panes without a diff publish `refreshCommands`. Not
+        // published from here: an ancestor's value would win over the diff's whenever focus sits
+        // in a list, turning off the diff's own commands.
         .environment(\.changesetRefresh, ChangesetRefreshAction(repository: refreshRequests))
-        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refreshRequests.request() }))
-        .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
+        .onChange(of: refreshRequests.count) { _, _ in
+            // A newer ⌘R supersedes one still running; the loaders' tokens drop its results.
+            refreshTask?.cancel()
+            refreshTask = Task { await refresh() }
+        }
         .task(id: repo.url.path) {
             await loadCommits()
             await loadWorkingFiles()
@@ -297,13 +303,20 @@ struct RepositoryView: View {
         }
     }
 
+    /// ⌘R for a detail pane with no diff in it (loading, an error, nothing selected).
+    private var refreshCommands: DiffCommandActions {
+        DiffCommandActions(refresh: { refreshRequests.request() })
+    }
+
     @ViewBuilder
     private var changesetDiffContent: some View {
         if changesetLoading {
             ProgressView("Loading changes…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         } else if let changesetError {
             ContentUnavailableView("Couldn’t load this commit", systemImage: "exclamationmark.triangle",
                                    description: Text(changesetError))
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         } else if let commit = commits.first(where: { $0.id == selectedCommit }), let changeset,
            let file = filteredChangesetFiles.first(where: { $0.id == selectedChangesetFile }) ?? filteredChangesetFiles.first {
             VStack(spacing: 0) {
@@ -317,9 +330,11 @@ struct RepositoryView: View {
         } else if commits.isEmpty, !loading, historyError == nil {
             ContentUnavailableView("No commits yet", systemImage: "clock.badge.questionmark",
                                    description: Text("Switch to Files to review changes before the first commit."))
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         } else {
             ContentUnavailableView("Select a commit", systemImage: "point.3.filled.connected.trianglepath.dotted",
                                    description: Text("Choose a commit to review its changes, or open a Custom Comparison."))
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         }
     }
 
@@ -331,9 +346,11 @@ struct RepositoryView: View {
         ZStack {
             if workingLoading {
                 ProgressView("Loading working changes…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             } else if let workingError {
                 ContentUnavailableView("Couldn’t load working changes", systemImage: "exclamationmark.triangle",
                                        description: Text(workingError))
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             } else if let file = filteredWorkingFiles.first(where: { $0.id == selectedFile }) ?? filteredWorkingFiles.first {
                 ComparisonDetailView(comparison: repo.makeComparison(
                     file: file, a: .ref("HEAD"), aLabel: "HEAD", b: .workingCopy, bLabel: "Working Copy"))
@@ -341,6 +358,7 @@ struct RepositoryView: View {
             } else {
                 ContentUnavailableView("Working copy", systemImage: "pencil.and.list.clipboard",
                                        description: Text("Select a changed file to see its diff against HEAD."))
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             }
         }
     }

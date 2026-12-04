@@ -12,8 +12,8 @@ struct DiffCommandActions {
     var refresh: (() -> Void)? = nil
     var copyChangeToA: (() -> Void)? = nil
     var copyChangeToB: (() -> Void)? = nil
-    /// Find in the focused diff or merge. When nil, the Find menu goes to the focused text view's
-    /// own find bar instead (the pasted-text editors, merge Result).
+    /// Find in the focused diff or merge. When nil and `findInTextView` is set, the Find menu goes
+    /// to the focused text view's own find bar instead (the pasted-text editors).
     var find: (() -> Void)? = nil
     var findNext: (() -> Void)? = nil
     var findPrevious: (() -> Void)? = nil
@@ -42,6 +42,18 @@ struct DiffCommandActions {
     var zoomIn: (() -> Void)? = nil
     var zoomOut: (() -> Void)? = nil
     var resetZoom: (() -> Void)? = nil
+
+    /// Find, Find Next, and Find Previous: the view's own Find, or a text view's find bar.
+    /// Off with no focused view publishing either (Welcome, images, folders, binary).
+    static func findEnabled(_ actions: DiffCommandActions?) -> Bool {
+        actions?.find != nil || textFinderItemsEnabled(actions)
+    }
+
+    /// Replace, Use Selection, and Jump to Selection need a text view, so they're on only where the
+    /// focused view's Find runs in one (merge Result, pasted-text editors, Settings' patterns).
+    static func textFinderItemsEnabled(_ actions: DiffCommandActions?) -> Bool {
+        actions?.findInTextView == true
+    }
 }
 
 /// The View menu's zoom items, shared with the hidden ⌘= alias in `RootView`.
@@ -136,12 +148,8 @@ struct AppMenuCommands: Commands {
     let model: AppModel
     @FocusedValue(\.diffCommands) private var diff
 
-    /// Replace, Use Selection, and Jump to Selection need a text view, so they're on only where the
-    /// focused view's Find runs in one (merge Result, pasted-text editors).
-    private var textFinderItemsEnabled: Bool { diff?.findInTextView == true }
-
-    /// Find, Find Next, and Find Previous: the view's own Find, or a text view's find bar.
-    private var findEnabled: Bool { diff?.find != nil || textFinderItemsEnabled }
+    private var textFinderItemsEnabled: Bool { DiffCommandActions.textFinderItemsEnabled(diff) }
+    private var findEnabled: Bool { DiffCommandActions.findEnabled(diff) }
 
     private func sendTextFinder(_ action: NSTextFinder.Action) {
         if let textFinder = diff?.textFinder { textFinder(action) } else { TextFinderCommand.send(action) }

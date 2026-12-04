@@ -87,10 +87,11 @@ struct MergeView: View {
             findNext: canFind ? { stepFind(1) } : nil,
             findPrevious: canFind ? { stepFind(-1) } : nil,
             goToLine: canFind ? { showGoToLine() } : nil,
-            findInTextView: session.presentation == .result,
+            findInTextView: canFind && session.presentation == .result,
             // Straight to the Result editor, so ⌥⌘F and ⌘E work with focus on the toolbar too.
-            textFinder: session.presentation == .result ? { resultEditorHandle.perform($0) } : nil,
-            jumpToSelection: session.presentation == .result ? { resultEditorHandle.jumpToSelection() } : nil,
+            textFinder: canFind && session.presentation == .result ? { resultEditorHandle.perform($0) } : nil,
+            jumpToSelection: canFind && session.presentation == .result
+                ? { resultEditorHandle.jumpToSelection() } : nil,
             save: session.loaded ? { save() } : nil))
     }
 

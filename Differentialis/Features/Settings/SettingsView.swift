@@ -123,6 +123,9 @@ struct SettingsView: View {
                     Text("Ignore when comparing folders")
                         .font(.system(size: 12, weight: .semibold))
                     TextEditor(text: $ignorePatternsText)
+                        // A text view, so the Edit ▸ Find items stay on for it (they're off
+                        // where nothing publishes Find).
+                        .focusedSceneValue(\.diffCommands, DiffCommandActions(findInTextView: true))
                         .font(.system(size: 12, design: .monospaced))
                         .scrollContentBackground(.hidden)
                         .padding(6)

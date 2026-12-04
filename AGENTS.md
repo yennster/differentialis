@@ -160,10 +160,10 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   `@FocusedValue` to enable commands for the focused scene. Wire new shortcuts here
   and in `Features/KeyboardShortcutsView.swift`, rather than global key handlers.
   The Edit ▸ Find submenu is replaced (`CommandGroup(replacing: .textEditing)`) so `⌘F`/`⌘G`
-  reach views that publish `find`/`findNext`/`findPrevious`; without them each item falls back to
-  the first responder's `NSTextFinder` (`TextFinderCommand`), so text editors keep their find bar.
-  The whole Find menu is disabled unless the view publishes `find` or `findInTextView` (merge
-  Result, pasted-text editors); `textFinder`/`jumpToSelection` aim those items at a known editor.
+  reach views that publish `find`/`findNext`/`findPrevious`. A view hosting a text editor publishes
+  `findInTextView` instead (pasted-text editors, merge Result, Settings' ignore patterns), and the
+  items go to the first responder's `NSTextFinder` (`TextFinderCommand`), or to the editor named by
+  `textFinder`/`jumpToSelection` (merge Result). With neither, the whole Find menu is disabled.
   File ▸ Save (`⌘S`) runs `save` (merge). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
   (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
   alias. Refresh inside a changeset or repository goes through the `changesetRefresh` environment
