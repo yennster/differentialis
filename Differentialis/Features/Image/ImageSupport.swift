@@ -403,13 +403,13 @@ enum ImageDiffRenderer {
     }
 
     /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA
-    /// buffer with 16 bits per channel (host byte order) in `colorSpace`. Drawing at
+    /// buffer with 16 bits per channel (little-endian, the byte order of every Mac) in `colorSpace`. Drawing at
     /// `y = height - image.height` aligns top edges in Core Graphics's bottom-left coordinate
     /// system so excess rows are cropped from the bottom, not the top.
     private static func topLeftRGBA16(of image: CGImage, width: Int, height: Int,
                                       colorSpace: CGColorSpace) -> [UInt16]? {
         var buffer = [UInt16](repeating: 0, count: width * height * 4)
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Host.rawValue
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGImageByteOrderInfo.order16Little.rawValue
         let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
             guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
                                       bitsPerComponent: 16, bytesPerRow: width * 8,
