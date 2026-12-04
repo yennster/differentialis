@@ -32,7 +32,10 @@ struct RepositoryView: View {
     @State private var changesetFilesCollapsed = false
     /// ⌘R from a diff inside this view asks here, through the `changesetRefresh` environment.
     @State private var refreshRequests = RefreshRequests()
-    @State private var refreshTask: Task<Void, Never>?
+    /// Bumped after each refresh: the open diff folds it into its load key and reloads in place.
+    @State private var revision = 0
+    /// Refreshes still running; the toolbar button is off while any is.
+    @State private var refreshesRunning = 0
 
     var body: some View {
         Group {
@@ -47,11 +50,9 @@ struct RepositoryView: View {
         // published from here: an ancestor's value would win over the diff's whenever focus sits
         // in a list, turning off the diff's own commands.
         .environment(\.changesetRefresh, ChangesetRefreshAction(repository: refreshRequests))
-        .onChange(of: refreshRequests.count) { _, _ in
-            // A newer ⌘R supersedes one still running; the loaders' tokens drop its results.
-            refreshTask?.cancel()
-            refreshTask = Task { await refresh() }
-        }
+        .environment(\.changesetRevision, revision)
+        // Overlapping refreshes are fine: each loader's token drops all but the newest result.
+        .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
         .task(id: repo.url.path) {
             await loadCommits()
             await loadWorkingFiles()
@@ -386,6 +387,7 @@ struct RepositoryView: View {
         ToolbarItemGroup(placement: .automatic) {
             Button { refreshRequests.request() } label: { Image(systemName: "arrow.clockwise") }
                 .help("Refresh history and working changes (⌘R)")
+                .disabled(refreshesRunning > 0)
             Button { revealInFinder() } label: { Image(systemName: "folder") }
                 .help("Reveal in Finder")
             Button { openTerminal() } label: { Image(systemName: "terminal") }
@@ -425,10 +427,12 @@ struct RepositoryView: View {
     // re-enters the update driver and crashes (EXC_BAD_ACCESS), so every git call below
     // is hopped off the main thread via Task.detached and only the results land back on it.
 
-    private func loadCommits() async {
+    /// `inPlace` (a refresh) keeps the lists and the open diff on screen while git runs, instead of
+    /// swapping them for spinners, so the diff keeps its scroll, Find, and zoom.
+    private func loadCommits(inPlace: Bool = false) async {
         let token = UUID()
         historyLoadToken = token
-        loading = true
+        if !inPlace { loading = true }
         historyError = nil
         let previousSelection = selectedCommit
         let repo = repo
@@ -453,10 +457,10 @@ struct RepositoryView: View {
         loading = false
         // A changed selection triggers loadChangeset through onChange. Refreshing an already
         // selected commit does not, so reload it explicitly without doubling the initial work.
-        if selectedCommit == previousSelection { await loadChangeset() }
+        if selectedCommit == previousSelection { await loadChangeset(inPlace: inPlace) }
     }
 
-    private func loadChangeset() async {
+    private func loadChangeset(inPlace: Bool = false) async {
         let token = UUID()
         changesetLoadToken = token
         let previousFileSelection = selectedChangesetFile
@@ -467,8 +471,10 @@ struct RepositoryView: View {
             changesetLoading = false
             return
         }
-        changesetLoading = true
-        changeset = nil
+        if !inPlace {
+            changesetLoading = true
+            changeset = nil
+        }
         let repo = repo
         let outcome = await Task.detached { () -> ((files: [GitChangedFile], a: GitSide, b: GitSide, aLabel: String, bLabel: String)?, String?) in
             do { return (try repo.changeset(forCommit: commit), nil) }
@@ -495,15 +501,18 @@ struct RepositoryView: View {
     }
 
     private func refresh() async {
-        await loadCommits()
-        await loadWorkingFiles()
+        refreshesRunning += 1
+        defer { refreshesRunning -= 1 }
+        await loadCommits(inPlace: true)
+        await loadWorkingFiles(inPlace: true)
+        revision &+= 1
         model.refreshRefs()
     }
 
-    private func loadWorkingFiles() async {
+    private func loadWorkingFiles(inPlace: Bool = false) async {
         let token = UUID()
         workingLoadToken = token
-        workingLoading = true
+        if !inPlace { workingLoading = true }
         workingError = nil
         let repo = repo
         let outcome = await Task.detached { () -> ([GitChangedFile]?, String?) in

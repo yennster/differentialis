@@ -311,6 +311,8 @@ private struct ZoomInEqualsShortcut: View {
             .opacity(0)
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
+            // Never a Tab stop (Full Keyboard Access): focus here would hide the diff's commands.
+            .focusable(false)
             .accessibilityHidden(true)
     }
 }
