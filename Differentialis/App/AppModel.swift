@@ -217,6 +217,8 @@ final class AppModel {
                 guard GitRepository.isRepository(url) else { return (false, nil) }
                 return (true, try? repository.customChangeset(a: item.a, b: item.b))
             }
+            // The user opened (and maybe closed) this same changeset meanwhile: their action wins.
+            guard unmountedChangesets.contains(item) else { continue }
             guard outcome.isRepository else { continue }  // offline: stays preserved
             unmountedChangesets.removeAll { $0 == item }
             changed = true
