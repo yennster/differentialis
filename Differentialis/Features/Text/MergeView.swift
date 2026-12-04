@@ -1,20 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A whole `<<<<<<<` … `>>>>>>>` conflict block. Stricter than a fragment check, since a lone
-/// `=======` line is ordinary content in Markdown and reStructuredText.
+/// Any remaining `<<<<<<<` or `>>>>>>>` conflict marker at column 0 (exact 7-char marker or
+/// followed by a space label, matching git's marker syntax). A standalone `=======` line is
+/// intentionally ignored because it is ordinary content in Markdown and reStructuredText.
 func containsConflictMarkers(_ text: String) -> Bool {
-    var open = false
-    for line in text.components(separatedBy: .newlines) {
-        if line.hasPrefix("<<<<<<<") { open = true }
-        else if open, line.hasPrefix(">>>>>>>") { return true }
-    }
-    return false
-}
-
-func containsConflictMarkerFragment(_ text: String) -> Bool {
     text.components(separatedBy: .newlines).contains { line in
-        line.hasPrefix("<<<<<<<") || line == "=======" || line.hasPrefix(">>>>>>>")
+        line == "<<<<<<<" || line.hasPrefix("<<<<<<< ")
+            || line == ">>>>>>>" || line.hasPrefix(">>>>>>> ")
     }
 }
 
@@ -440,7 +433,8 @@ extension MergeSession {
 
         // Never silently write the left side over an unresolved conflict — warn, then emit
         // standard conflict markers so nothing is lost.
-        // A whole marker block: a lone ======= line is a Markdown or reStructuredText heading.
+        // Any remaining <<<<<<< or >>>>>>> marker counts as unresolved; a lone ======= line is
+        // ignored because it is a Markdown or reStructuredText heading.
         let conflictMarkersRemain = containsConflictMarkers(resultText)
         if (!resultDirty && unresolvedConflicts > 0) || conflictMarkersRemain {
             let alert = NSAlert()
