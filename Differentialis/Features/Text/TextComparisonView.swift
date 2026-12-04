@@ -86,7 +86,8 @@ struct TextComparisonView: View {
     @State private var currentChangeID: UUID?
     @State private var loadError: String?
     @State private var formatDifferences: [String] = []
-    /// The two sides are byte-for-byte the same, so there's no patch to make.
+    /// There's no patch to make: the sides are byte-for-byte the same, and not an added, deleted,
+    /// or renamed file (whose patch is just its header).
     @State private var textsIdentical = false
     @State private var loadRequest: UUID?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages.
@@ -180,7 +181,7 @@ struct TextComparisonView: View {
 
     private var typingInBar: Bool { findFieldFocused || goToLineFieldFocused }
 
-    /// A patch needs a loaded diff of texts that differ. "Differ" is exact, not by the line-matching
+    /// A patch needs a loaded diff that changes something. That's exact, not by the line-matching
     /// options: a whitespace-only change hidden by Ignore Whitespace still makes a patch.
     private var canPatch: Bool { document != nil && !textsIdentical }
 
@@ -605,10 +606,9 @@ struct TextComparisonView: View {
                         left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
                         right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
                 }
-                // Bytes, as `ComparisonPatch` reads them (its patch is empty exactly then): decoded
-                // text hides a BOM or encoding change, and String == calls canonically equivalent
-                // texts equal.
-                let identical = aData == bData
+                // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
+                // change, and String == calls canonically equivalent texts equal.
+                let identical = ComparisonPatch.isEmpty(aData: aData, bData: bData, a: a, b: b)
                 return (LineDiff.document(aText, bText, options: options,
                                           leftAbsent: aAbsent, rightAbsent: bAbsent),
                         textFormatDifferences(aText, bText,

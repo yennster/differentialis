@@ -437,13 +437,15 @@ struct RepositoryView: View {
     // re-enters the update driver and crashes (EXC_BAD_ACCESS), so every git call below
     // is hopped off the main thread via Task.detached and only the results land back on it.
 
-    /// `inPlace` (a refresh) keeps the lists and the open diff on screen while git runs, instead of
-    /// swapping them for spinners, so the diff keeps its scroll, Find, and zoom.
+    /// `inPlace` (a refresh) keeps the lists, any error, and the open diff's pane on screen while git
+    /// runs, instead of swapping them for spinners; the open file then reloads in that pane.
     private func loadCommits(inPlace: Bool = false) async {
         let token = UUID()
         historyLoadToken = token
-        if !inPlace { loading = true }
-        historyError = nil
+        if !inPlace {
+            loading = true
+            historyError = nil
+        }
         let previousSelection = selectedCommit
         let repo = repo
         let outcome = await Task.detached { () -> ([GitCommit]?, String?) in
@@ -459,6 +461,7 @@ struct RepositoryView: View {
             loading = false
             return
         }
+        historyError = nil
         commits = loadedCommits
         // Keep the selected commit across a refresh when it's still present.
         if selectedCommit == nil || !commits.contains(where: { $0.id == selectedCommit }) {
@@ -474,9 +477,10 @@ struct RepositoryView: View {
         let token = UUID()
         changesetLoadToken = token
         let previousFileSelection = selectedChangesetFile
-        changesetError = nil
+        if !inPlace { changesetError = nil }
         guard let commit = commits.first(where: { $0.id == selectedCommit }) else {
             changeset = nil
+            changesetError = nil
             selectedChangesetFile = nil
             changesetLoading = false
             return
@@ -495,6 +499,7 @@ struct RepositoryView: View {
               commit.id == selectedCommit else { return }
         changesetLoading = false
         if let result = outcome.0 {
+            changesetError = nil
             changeset = ResolvedChangeset(files: result.files, a: result.a, aLabel: result.aLabel,
                                           b: result.b, bLabel: result.bLabel)
             // Preserve the current file selection across a refresh when it still exists.
@@ -522,8 +527,10 @@ struct RepositoryView: View {
     private func loadWorkingFiles(inPlace: Bool = false) async {
         let token = UUID()
         workingLoadToken = token
-        if !inPlace { workingLoading = true }
-        workingError = nil
+        if !inPlace {
+            workingLoading = true
+            workingError = nil
+        }
         let repo = repo
         let outcome = await Task.detached { () -> ([GitChangedFile]?, String?) in
             do { return (try repo.workingChanges(scope: .all), nil) }
@@ -538,6 +545,7 @@ struct RepositoryView: View {
             return
         }
         let previousPath = workingFiles.first { $0.id == selectedFile }?.path
+        workingError = nil
         workingFiles = files
         selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: files)
         keepWorkingSelectionVisible()

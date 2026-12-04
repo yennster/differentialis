@@ -27,6 +27,28 @@ struct ComparisonPatchTests {
                 == .git(oldPath: "gone.txt", newPath: nil))
     }
 
+    @Test("an empty patch is exactly same bytes with no add, delete, or rename")
+    func emptyPatch() {
+        let same = Data("x\n".utf8)
+        #expect(ComparisonPatch.isEmpty(aData: same, bData: same,
+                                        a: .text(content: "x\n", name: "A"), b: .text(content: "x\n", name: "B")))
+        #expect(!ComparisonPatch.isEmpty(aData: same, bData: Data("y\n".utf8),
+                                         a: .text(content: "x\n", name: "A"), b: .text(content: "y\n", name: "B")))
+        // A BOM is a byte difference even though the decoded text matches.
+        #expect(!ComparisonPatch.isEmpty(aData: same, bData: Data([0xEF, 0xBB, 0xBF]) + same,
+                                         a: .text(content: "x\n", name: "A"), b: .text(content: "x\n", name: "B")))
+        // An empty file added in a repository: no bytes either side, but git applies the header.
+        #expect(!ComparisonPatch.isEmpty(aData: Data(), bData: Data(),
+                                         a: .empty(name: "new.txt"), b: .workingCopy(repo: repo, path: "new.txt")))
+        // A rename with no edits.
+        #expect(!ComparisonPatch.isEmpty(aData: same, bData: same,
+                                         a: .gitBlob(repo: repo, ref: "HEAD", path: "old.txt", label: "HEAD"),
+                                         b: .workingCopy(repo: repo, path: "new.txt")))
+        #expect(ComparisonPatch.isEmpty(aData: same, bData: same,
+                                        a: .gitBlob(repo: repo, ref: "HEAD", path: "same.txt", label: "HEAD"),
+                                        b: .workingCopy(repo: repo, path: "same.txt")))
+    }
+
     @Test("files, pasted text, and mixed or separate repositories get a plain header")
     func plainSides() {
         let a = URL(fileURLWithPath: "/Users/me/left.txt"), b = URL(fileURLWithPath: "/Users/me/right.txt")

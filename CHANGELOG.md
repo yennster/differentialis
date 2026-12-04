@@ -122,8 +122,8 @@ When cutting a release, add a section here and use it as the release notes:
     **Find and Replace** (`⌥⌘F`), **Use Selection for Find** (`⌘E`), and **Jump to Selection**
     (`⌘J`) work even when the editor doesn't have focus.
   - `⌘R` in a repository window refreshes the history and working files (like its toolbar button),
-    not just the open file. Both now refresh in place: the lists and the open diff stay on screen,
-    keeping its scroll position, Find, and zoom, instead of flashing loading spinners.
+    not just the open file. Both now refresh in place: the commit and file lists stay on screen
+    instead of flashing loading spinners, and the open file reloads where it is.
   - **Next / Previous Change** are disabled when there are no changes, and **Copy as Patch** and
     **Export ▸ Unified Diff…** when the two sides are byte-for-byte identical. The Keyboard
     Shortcuts sheet lists the merge, Find, image zoom, and `[` / `]` shortcuts it was missing.
