@@ -628,6 +628,42 @@ struct GitComparisonTests {
         #expect(GitRepository.appendingSearchPaths(["/opt/homebrew/bin"], to: nil)
                 == "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin")
     }
+
+    @Test("commit history ignores log.showSignature = true on signed commits")
+    func signedCommitsIgnoreShowSignature() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("base\n", to: "file.txt")
+        try fixture.commitAll("signed commit")
+
+        // Craft a commit object with a gpgsig header and point gpg.program at a stub that prints
+        // to stderr, reproducing what git emits when log.showSignature = true.
+        let raw = try fixture.git(["cat-file", "commit", "HEAD"])
+        let parts = raw.components(separatedBy: "\n\n")
+        #expect(parts.count >= 2)
+        let signed = parts[0]
+            + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n"
+            + parts.dropFirst().joined(separator: "\n\n")
+        let commitFile = fixture.directory.appendingPathComponent(".git/fake-signed-commit")
+        try Data(signed.utf8).write(to: commitFile)
+        let sha = try fixture.git(["hash-object", "-t", "commit", "-w", commitFile.path])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try fixture.git(["reset", "--hard", sha])
+
+        let fakeGPG = fixture.directory.appendingPathComponent(".git/fake-gpg.sh")
+        let script = "#!/bin/sh\necho \"gpg: Signature made Mon Jan 1 00:00:00 2026 UTC\" >&2\nexit 0\n"
+        try Data(script.utf8).write(to: fakeGPG)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeGPG.path)
+        try fixture.git(["config", "gpg.program", fakeGPG.path])
+        try fixture.git(["config", "log.showSignature", "true"])
+
+        let commits = try fixture.repository.commits(limit: 10)
+        #expect(commits.count == 1)
+        #expect(commits[0].id == sha)
+        #expect(commits[0].summary == "signed commit")
+        // Downstream changeset lookup must work with the parsed SHA.
+        let changeset = try fixture.repository.changeset(forCommit: commits[0])
+        #expect(changeset.files.map(\.path) == ["file.txt"])
+    }
 }
 
 private final class TemporaryGitRepository {
