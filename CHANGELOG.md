@@ -33,6 +33,10 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- The update banner now summarizes the new version's release notes instead of
+  always saying "A new version is ready to install.", and its **Notes** button opens that
+  version's release page instead of the list of all releases
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
 - Folder comparisons through symlinked directories (such as `/tmp/...` on macOS) no longer scan as
   empty, and NFC/NFD-equivalent filenames pair deterministically across sides while keeping each
   side's actual file URL
