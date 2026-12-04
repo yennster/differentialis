@@ -345,6 +345,19 @@ struct LineDiffTests {
         #expect(deleted.stats.deletions == 2)
         #expect(deleted.stats.insertions == 0)
         #expect(deleted.allRows.allSatisfy { $0.kind == .deleted && $0.rightNumber == nil })
+        #expect(added.allRows.count == 2)
+        #expect(deleted.allRows.count == 2)
+    }
+
+    @Test("An empty file added or deleted has no lines on either side")
+    func emptyFileAgainstAbsentSide() {
+        let added = LineDiff.document("", "", options: LineMatchOptions(), leftAbsent: true)
+        #expect(added.allRows.isEmpty)
+        let deleted = LineDiff.document("", "", options: LineMatchOptions(), rightAbsent: true)
+        #expect(deleted.allRows.isEmpty)
+        // A 0-byte side with no absent side is still one empty line (pasted-text editing).
+        #expect(LineDiff.split("") == [""])
+        #expect(ComparisonSource.empty(name: "gone.txt").isAbsent)
     }
 }
 

@@ -92,12 +92,14 @@ enum LineDiff {
     }
 
     /// Build aligned side-by-side rows from two texts, matching lines as `options` describes.
-    /// Set `leftAbsent` / `rightAbsent` when a side represents a missing file (`.empty`) rather
-    /// than a zero-byte file so it yields no lines instead of a phantom blank line 1.
+    /// Set `leftAbsent` / `rightAbsent` when a side represents a missing file (`.empty`) so it
+    /// yields no lines instead of a phantom blank line 1. A 0-byte file opposite an absent side
+    /// (an empty file added or deleted) yields no lines either; elsewhere `""` stays one empty
+    /// line, which pasted-text editing relies on.
     static func rows(_ aText: String, _ bText: String, options: LineMatchOptions,
                      leftAbsent: Bool = false, rightAbsent: Bool = false) -> [DiffRow] {
-        let a = leftAbsent ? [] : split(aText)
-        let b = rightAbsent ? [] : split(bText)
+        let a = leftAbsent || (rightAbsent && aText.isEmpty) ? [] : split(aText)
+        let b = rightAbsent || (leftAbsent && bText.isEmpty) ? [] : split(bText)
         // With blank lines ignored, they take no part in the alignment at all: Myers runs on the
         // remaining lines only, so blank lines can never pull content out of alignment. They are
         // woven back in afterwards (see `flushPending`).

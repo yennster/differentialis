@@ -207,7 +207,9 @@ struct TextComparisonView: View {
     @ViewBuilder
     private var content: some View {
         if let document {
-            if document.isIdentical && formatDifferences.isEmpty {
+            if document.allRows.isEmpty && a.isAbsent != b.isAbsent {
+                emptyFileState(added: a.isAbsent)
+            } else if document.isIdentical && formatDifferences.isEmpty {
                 identicalState
             } else if document.isIdentical {
                 formatOnlyState
@@ -219,6 +221,17 @@ struct TextComparisonView: View {
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// A 0-byte file added or deleted: there are no lines on either side, but it isn't a match.
+    private func emptyFileState(added: Bool) -> some View {
+        ContentUnavailableView {
+            Label(added ? "Empty file added" : "Empty file removed",
+                  systemImage: added ? "doc.badge.plus" : "doc.badge.minus")
+        } description: {
+            Text(added ? "B is an empty file that A doesn’t have." : "A is an empty file that B doesn’t have.")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var identicalState: some View {
