@@ -39,6 +39,50 @@ When cutting a release, add a section here and use it as the release notes:
   **SVG** files open as a text diff instead of failing to decode, and if the Difference image
   can't be computed the view says so instead of spinning forever
   ([#85](https://github.com/yennster/differentialis/issues/85)).
+- **Command Line Tool & window reopening:** `differentialis` now ignores `CDPATH` when resolving
+  paths, handles `.`, `/`, and dangling symlinks cleanly, and watches the exact handling app's PID
+  from `.ack` during `--wait`; non-`--wait` CLI opens map `/dev/null` to an absent side, reopen a
+  closed or hidden main window, and clicking the Dock icon reopens the main window even while
+  Settings is open (choose **Differentialis ▸ Update Command Line Tool…** to pick up the updated
+  launcher)
+  ([#90](https://github.com/yennster/differentialis/issues/90)).
+- Added or deleted text files no longer show a phantom line 1 on the absent side (or align a
+  leading blank line as unchanged) or report a spurious final-newline difference; choosing a
+  0-byte empty side in a 3-way merge now writes 0 bytes instead of a stray newline. An empty
+  file that was added or deleted says so instead of showing a blank line or "No differences"
+  ([#83](https://github.com/yennster/differentialis/issues/83)).
+- Image **Difference** mode no longer crushes subtle pixel changes to pure black (using a
+  zero-preserving gamma lift instead of contrast pivoting around 0.5) and now handles
+  semi-transparent images accurately — identical translucent pixels render black and alpha-only
+  changes on dark pixels stay visible. Images are compared at 16 bits per channel in their own
+  color space, so Display P3 colors outside sRGB and 16-bit steps no longer read as identical.
+  Because even 1/255 changes now glow faintly, JPEG re-encodes show visible noise
+  ([#84](https://github.com/yennster/differentialis/issues/84)).
+- Binary comparisons now report added/removed files as **Not present** instead of 0-byte files
+  (and include **File Properties**); git binary blobs such as `.zip`, `.pdf`, `.woff2`, and
+  `.dylib` classify as binary instead of opening as text, common text files (`Makefile`,
+  `Dockerfile`, `.tsx`) skip main-thread byte sniffing while `.ts`, `.mts`, and `.key` files on
+  disk are still sniffed (TypeScript vs video, PEM key vs Keynote), and UTF-32 BOM / BOM-less
+  UTF-16 files decode accurately
+  ([#94](https://github.com/yennster/differentialis/issues/94)).
+- **Settings** now scrolls on smaller displays, edits folder ignore patterns in a plain-code editor
+  (preventing smart quotes and smart dashes from corrupting glob patterns), keeps **Auto**
+  appearance when picking a theme for the inactive appearance, and handles uninstalled code fonts;
+  theme saving writes atomically before cleaning up the edited theme's old files (importing a
+  theme never deletes or overwrites another theme file; one whose name is taken is numbered,
+  like "Nord 2"), `.tmTheme` files with an empty
+  global `scope` import cleanly, and `RGB` / `ThemeManager` guard against non-sRGB fallback crashes
+  and `NaN` recursion
+  ([#92](https://github.com/yennster/differentialis/issues/92)).
+- Switching repositories now resets the repository view cleanly instead of showing the previous
+  repository's files or filters, empty commits keep their commit header visible, refreshing working
+  changes keeps the selected file when its status changes, offline/unmounted open changesets stay
+  persisted when opening or closing other changesets (even while the last session's changesets
+  are still being reopened), while ones whose repository is present but whose branch or ref is
+  gone are dropped instead of lingering unseen, the window title tracks the active route, and
+  Differentialis uses a single main window instead of mirroring `AppModel` across duplicate
+  windows (closing it keeps the app running; the window-tab "+" button is gone)
+  ([#91](https://github.com/yennster/differentialis/issues/91)).
 - The update banner now summarizes the new version's release notes instead of
   always saying "A new version is ready to install.", and its **Notes** button opens that
   version's release page instead of the list of all releases

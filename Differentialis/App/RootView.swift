@@ -43,17 +43,23 @@ struct RootView: View {
             model.showMainWindow = { [openWindow] in
                 if NSApp.isHidden {
                     NSApp.unhide(nil)
-                    return
                 }
                 // The Settings window (SwiftUI's "com_apple_SwiftUI_Settings_window") doesn't count.
                 let mainWindows = NSApp.windows.filter {
                     $0.canBecomeMain && $0.identifier?.rawValue.contains("Settings") != true
                 }
-                guard !mainWindows.contains(where: \.isVisible) else { return }
+                if let visible = mainWindows.first(where: \.isVisible) {
+                    visible.makeKeyAndOrderFront(nil)
+                    NSApp.activate()
+                    return
+                }
                 if let minimized = mainWindows.first(where: \.isMiniaturized) {
                     minimized.deminiaturize(nil)
+                    minimized.makeKeyAndOrderFront(nil)
+                    NSApp.activate()
                 } else {
                     openWindow(id: RootView.windowID)
+                    NSApp.activate()
                 }
             }
         }
@@ -79,6 +85,20 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: model.updater.available)
+        .navigationTitle(windowTitle)
+    }
+
+    private var windowTitle: String {
+        switch model.route {
+        case .welcome:
+            return "Differentialis"
+        case .repository:
+            return model.repoName.isEmpty ? "Differentialis" : model.repoName
+        case .comparison(let id):
+            return model.comparison(id)?.title ?? "Differentialis"
+        case .changeset(let id):
+            return model.changeset(id)?.title ?? "Differentialis"
+        }
     }
 
     @ViewBuilder
@@ -88,7 +108,10 @@ struct RootView: View {
             WelcomeView()
         case .repository:
             if let repo = model.repo {
+                // Keyed to the repository path so switching repos resets view-local commit/file
+                // lists and filters instead of showing the previous repo's files against the new one.
                 RepositoryView(repo: repo)
+                    .id(repo.url.path)
             } else {
                 WelcomeView()
             }

@@ -25,6 +25,12 @@ enum ComparisonSource: Hashable {
 
     enum ContentKind { case text, image, folder, binary }
 
+    /// True when this side represents an absent file (added/deleted) rather than an empty file.
+    var isAbsent: Bool {
+        if case .empty = self { return true }
+        return false
+    }
+
     var displayName: String {
         switch self {
         case .file(let url): return url.lastPathComponent
@@ -97,24 +103,98 @@ enum ComparisonSource: Hashable {
         return false
     }
 
+    private var sourceFileName: String? {
+        switch self {
+        case .file(let url): return url.lastPathComponent.lowercased()
+        case .gitBlob(_, _, let path, _), .workingCopy(_, let path):
+            return (path as NSString).lastPathComponent.lowercased()
+        case .text, .empty: return nil
+        }
+    }
+
+    /// Common developer filenames (often extensionless or dotfiles) that are always text.
+    /// Matching these before `sniffPrefix()` avoids synchronous disk reads during SwiftUI layout.
+    private static let knownTextFileNames: Set<String> = [
+        "makefile", "gnumakefile", "dockerfile", "containerfile", "cmakelists.txt",
+        "license", "licence", "copying", "notice", "readme", "authors", "contributors",
+        "gemfile", "podfile", "rakefile", "fastfile", "appfile", "brewfile", "justfile",
+        "procfile", "vagrantfile", "cartfile", "cartfile.resolved", "podfile.lock",
+        ".gitignore", ".gitattributes", ".gitmodules", ".editorconfig", ".dockerignore",
+        ".npmignore", ".eslintignore", ".prettierignore", ".env", ".bashrc", ".zshrc",
+        ".bash_profile", ".zprofile", ".profile",
+    ]
+
+    /// Extensions that are always text, checked before `UTType` binary checks (notably `.ts`,
+    /// which macOS registers as MPEG-2 transport stream video).
+    private static let knownTextExtensions: Set<String> = [
+        "ts", "tsx", "mts", "cts", "mjs", "cjs", "jsx", "toml", "ini", "cfg", "conf",
+        "env", "lock", "mdx", "rst", "tf", "tfvars", "hcl", "graphql", "gql", "proto",
+        "prisma", "sql", "nix", "zig", "rs", "go", "kt", "kts", "rb", "php", "lua",
+        "ex", "exs", "erl", "hs", "ml", "mli", "vue", "svelte", "astro", "scss", "sass",
+        "less", "gradle", "groovy", "cmake", "mk", "yml", "yaml", "jsonc", "json5",
+        "jsonl", "ndjson", "csv", "tsv", "diff", "patch", "xcconfig", "entitlements",
+        "pbxproj", "strings", "xcstrings",
+    ]
+
+    /// Extensions that are always binary, so `.gitBlob` sources don't open as Latin-1 mojibake
+    /// when `sniffPrefix()` isn't available.
+    private static let knownBinaryExtensions: Set<String> = [
+        "zip", "gz", "bz2", "xz", "zst", "tar", "tgz", "rar", "7z", "dmg", "pkg", "iso",
+        "pdf", "wasm", "pyc", "pyo", "o", "a", "so", "dylib", "dll", "exe", "class",
+        "jar", "war", "ear", "ipa", "apk", "whl", "sqlite", "sqlite3", "db", "woff",
+        "woff2", "ttf", "otf", "eot", "mp3", "mp4", "m4a", "m4v", "mov", "wav", "flac",
+        "ogg", "webm", "avi", "mkv", "docx", "xlsx", "pptx", "pages", "numbers",
+        "car", "nib", "mom",
+    ]
+
+    /// Extensions shared by text and binary formats: `.ts`/`.mts` (TypeScript or MPEG transport
+    /// stream video), `.key` (PEM private key or Keynote), `.db`. On-disk sources are sniffed;
+    /// git blobs, which can't be sniffed cheaply, get the more likely kind here.
+    private static let ambiguousExtensions: [String: ContentKind] = [
+        "ts": .text, "mts": .text, "key": .text, "db": .binary,
+    ]
+
     /// Best-effort content classification. This is called from `Comparison.mode(for:)` inside
     /// SwiftUI view bodies, so it MUST stay cheap and MUST NOT shell out to git: a synchronous
     /// `Process.waitUntilExit` re-enters the SwiftUI update loop and crashes (see GitChangeset).
-    /// It therefore decides from the extension first, and only sniffs a bounded prefix of on-disk
-    /// sources — never the whole file, never an NSImage decode, never a git subprocess.
+    /// It therefore decides from the filename/extension first, and only sniffs a bounded prefix of
+    /// on-disk sources with unrecognized extensions — never the whole file, never an NSImage
+    /// decode, never a git subprocess.
     var kind: ContentKind {
         if isDirectory { return .folder }
-        if let ext = fileExtension, let type = UTType(filenameExtension: ext) {
-            // SVG conforms to `.image`, but it is XML that AppKit can't decode into pixels, so it
-            // opens as a text diff instead of an image view that can only report a decode failure.
-            if type.conforms(to: .svg) { return .text }
-            if type.conforms(to: .image) { return .image }
-            if type.conforms(to: .text) || type.conforms(to: .sourceCode) || type.conforms(to: .plainText) {
-                return .text
+        if let name = sourceFileName, Self.knownTextFileNames.contains(name) { return .text }
+        if let ext = fileExtension, !ext.isEmpty {
+            if let fallback = Self.ambiguousExtensions[ext] {
+                if let sample = sniffPrefix() {
+                    return Self.classifySniffedPrefix(sample, truncated: sample.count == Self.sniffLimit)
+                }
+                return fallback
             }
+            if Self.knownTextExtensions.contains(ext) { return .text }
+            if let type = UTType(filenameExtension: ext) {
+                // SVG conforms to `.image`, but it is XML that AppKit can't decode into pixels, so
+                // it opens as a text diff instead of an image view that can only report a failure.
+                if type.conforms(to: .svg) { return .text }
+                if type.conforms(to: .image) { return .image }
+                if type.conforms(to: .text) || type.conforms(to: .sourceCode) || type.conforms(to: .plainText) {
+                    return .text
+                }
+                if type.conforms(to: .archive)
+                    || type.conforms(to: .audiovisualContent)
+                    || type.conforms(to: .pdf)
+                    || type.conforms(to: .font)
+                    || type.conforms(to: .executable)
+                    || type.conforms(to: .diskImage)
+                    || type.conforms(to: .spreadsheet)
+                    || type.conforms(to: .presentation)
+                    || type.conforms(to: .database) {
+                    return .binary
+                }
+            }
+            if Self.knownBinaryExtensions.contains(ext) { return .binary }
         }
-        // Cheap byte sniff for on-disk sources only (git blobs would require a subprocess, so they
-        // default to text). Reads at most 4 KB, so it can't beachball on a huge file.
+        // Cheap byte sniff for on-disk sources only (git blobs would require a subprocess, so
+        // unrecognized git extensions default to text). Reads at most 4 KB.
         if let sample = sniffPrefix() {
             return Self.classifySniffedPrefix(sample, truncated: sample.count == Self.sniffLimit)
         }
@@ -126,12 +206,14 @@ enum ComparisonSource: Hashable {
 
     /// Classifies a sniffed prefix as text or binary. `truncated` means the prefix may end partway
     /// through the file (and so partway through a multi-byte UTF-8 character). Follows what
-    /// `decodeText` handles well: BOM-marked UTF-8/UTF-16, plain UTF-8, and NUL-free 8-bit text
-    /// (shown via its Latin-1 fallback) count as text; NULs or many control bytes mean binary.
+    /// `decodeText` handles well: BOM-marked UTF-8/UTF-16/UTF-32, plain UTF-8, and NUL-free 8-bit
+    /// text (shown via its Latin-1 fallback) count as text; NULs or many control bytes mean binary.
     /// BOM-less UTF-16 still sniffs as binary because of its NULs.
     static func classifySniffedPrefix(_ sample: Data, truncated: Bool) -> ContentKind {
         if sample.isEmpty { return .text }
-        if sample.starts(with: [0xEF, 0xBB, 0xBF])              // UTF-8 BOM
+        if sample.starts(with: [0xFF, 0xFE, 0x00, 0x00])        // UTF-32 LE BOM
+            || sample.starts(with: [0x00, 0x00, 0xFE, 0xFF])    // UTF-32 BE BOM
+            || sample.starts(with: [0xEF, 0xBB, 0xBF])          // UTF-8 BOM
             || sample.starts(with: [0xFF, 0xFE])                // UTF-16 LE BOM
             || sample.starts(with: [0xFE, 0xFF]) {              // UTF-16 BE BOM
             return .text
@@ -209,10 +291,14 @@ enum ComparisonSource: Hashable {
         Self.decodeText(try loadData())
     }
 
-    /// Decodes text with BOM/UTF-16 detection so UTF-16 and BOM-prefixed files don't render as
-    /// mojibake. Latin-1 is the last resort because it round-trips any byte (never fails), which is
-    /// why it must come after the real candidates rather than swallowing them.
+    /// Decodes text with BOM/UTF-16/UTF-32 detection so Unicode files don't render as mojibake.
+    /// Latin-1 is the last resort because it round-trips any byte (never fails), which is why it
+    /// must come after the real candidates rather than swallowing them.
     static func decodeText(_ data: Data) -> String {
+        if data.starts(with: [0xFF, 0xFE, 0x00, 0x00]),         // UTF-32 LE BOM (must precede UTF-16 LE)
+           let s = String(data: data.dropFirst(4), encoding: .utf32LittleEndian) { return s }
+        if data.starts(with: [0x00, 0x00, 0xFE, 0xFF]),         // UTF-32 BE BOM
+           let s = String(data: data.dropFirst(4), encoding: .utf32BigEndian) { return s }
         if data.starts(with: [0xEF, 0xBB, 0xBF]) {              // UTF-8 BOM
             return String(decoding: data.dropFirst(3), as: UTF8.self)
         }
@@ -220,14 +306,26 @@ enum ComparisonSource: Hashable {
            let s = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) { return s }
         if data.starts(with: [0xFE, 0xFF]),                     // UTF-16 BE BOM
            let s = String(data: data.dropFirst(2), encoding: .utf16BigEndian) { return s }
-        if let s = String(data: data, encoding: .utf8) { return s }
-        // No BOM but lots of NULs ⇒ likely UTF-16 without a BOM.
+        // No BOM but lots of NULs ⇒ likely UTF-16 without a BOM. This must run before the UTF-8
+        // attempt: mostly-ASCII UTF-16 (`00 48 00 65…`) is also valid UTF-8, NULs and all. Pick
+        // endianness from whether NULs land on even offsets (BE: 00 48) or odd offsets (LE:
+        // 48 00), since Foundation's UTF-16 LE decoder accepts almost any even-length byte
+        // sequence as CJK characters.
         let sample = data.prefix(4096)
-        let nulCount = sample.reduce(0) { $0 + ($1 == 0 ? 1 : 0) }
-        if nulCount > sample.count / 4 {
-            if let s = String(data: data, encoding: .utf16LittleEndian) { return s }
-            if let s = String(data: data, encoding: .utf16BigEndian) { return s }
+        var evenNuls = 0
+        var oddNuls = 0
+        for (offset, byte) in sample.enumerated() where byte == 0 {
+            if offset & 1 == 0 { evenNuls += 1 } else { oddNuls += 1 }
         }
+        if evenNuls + oddNuls > sample.count / 4 {
+            let candidates: [String.Encoding] = evenNuls > oddNuls
+                ? [.utf16BigEndian, .utf16LittleEndian]
+                : [.utf16LittleEndian, .utf16BigEndian]
+            for encoding in candidates {
+                if let s = String(data: data, encoding: encoding) { return s }
+            }
+        }
+        if let s = String(data: data, encoding: .utf8) { return s }
         return String(data: data, encoding: .isoLatin1) ?? String(decoding: data, as: UTF8.self)
     }
 
