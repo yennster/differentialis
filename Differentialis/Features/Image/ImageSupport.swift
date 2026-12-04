@@ -291,9 +291,11 @@ enum ImageDiffRenderer {
 
     /// Zero-preserving monotonic lift (`d^0.45`) so subtle 1–16/255 changes glow clearly without
     /// crushing near-black deltas to zero (as `CIColorControls` contrast pivoting around 0.5 did).
-    private static let amplifyLUT: [UInt8] = (0...255).map { value in
+    /// Indexed by a 16-bit channel delta so changes finer than one 8-bit step (16-bit PNG/TIFF)
+    /// still light up.
+    private static let amplifyLUT: [UInt8] = (0...Int(UInt16.max)).map { value in
         guard value > 0 else { return 0 }
-        let lifted = pow(Double(value) / 255.0, 0.45) * 255.0
+        let lifted = pow(Double(value) / Double(UInt16.max), 0.45) * 255.0
         return UInt8(min(255, max(1, Int(lifted.rounded()))))
     }
 
@@ -306,47 +308,58 @@ enum ImageDiffRenderer {
         let overlapHeight = min(a.height, b.height)
         guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0 else { return nil }
 
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let aPixels = topLeftRGBA(of: a, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace),
-              let bPixels = topLeftRGBA(of: b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace) else {
+        // Compare in a 16-bit-per-channel buffer in a wide working space, so neither out-of-sRGB
+        // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or
+        // quantized into false "no change" before the subtraction.
+        let colorSpace = workingColorSpace(a, b)
+        guard let aPixels = topLeftRGBA16(of: a, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace),
+              let bPixels = topLeftRGBA16(of: b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace) else {
             return nil
         }
 
-        let byteCount = overlapWidth * overlapHeight * 4
-        var diffPixels = [UInt8](repeating: 0, count: byteCount)
+        let pixelCount = overlapWidth * overlapHeight
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(data: nil, width: overlapWidth, height: overlapHeight,
+                                  bitsPerComponent: 8, bytesPerRow: overlapWidth * 4,
+                                  space: colorSpace, bitmapInfo: bitmapInfo),
+              let base = ctx.data else {
+            return nil
+        }
+        let out = base.bindMemory(to: UInt8.self, capacity: pixelCount * 4)
+        let outRowStride = ctx.bytesPerRow
         // Compute true per-channel RGBA deltas instead of Porter-Duff CIDifferenceBlendMode:
         // identical semi-transparent pixels produce (0, 0, 0, 255) (pure black), and alpha-only
         // changes fold into RGB so transparent-vs-opaque changes on dark pixels stay visible.
-        for i in stride(from: 0, to: byteCount, by: 4) {
-            let dr = abs(Int(aPixels[i]) - Int(bPixels[i]))
-            let dg = abs(Int(aPixels[i + 1]) - Int(bPixels[i + 1]))
-            let db = abs(Int(aPixels[i + 2]) - Int(bPixels[i + 2]))
-            let da = abs(Int(aPixels[i + 3]) - Int(bPixels[i + 3]))
-            let r = max(dr, da)
-            let g = max(dg, da)
-            let b = max(db, da)
-            if amplify {
-                diffPixels[i] = amplifyLUT[r]
-                diffPixels[i + 1] = amplifyLUT[g]
-                diffPixels[i + 2] = amplifyLUT[b]
-            } else {
-                diffPixels[i] = UInt8(r)
-                diffPixels[i + 1] = UInt8(g)
-                diffPixels[i + 2] = UInt8(b)
+        aPixels.withUnsafeBufferPointer { pa in
+            bPixels.withUnsafeBufferPointer { pb in
+                amplifyLUT.withUnsafeBufferPointer { lut in
+                    for y in 0..<overlapHeight {
+                        let row = out + y * outRowStride
+                        for x in 0..<overlapWidth {
+                            let i = (y * overlapWidth + x) * 4
+                            let da = abs(Int(pa[i + 3]) - Int(pb[i + 3]))
+                            let dr = max(abs(Int(pa[i]) - Int(pb[i])), da)
+                            let dg = max(abs(Int(pa[i + 1]) - Int(pb[i + 1])), da)
+                            let db = max(abs(Int(pa[i + 2]) - Int(pb[i + 2])), da)
+                            let o = x * 4
+                            if amplify {
+                                row[o] = lut[dr]
+                                row[o + 1] = lut[dg]
+                                row[o + 2] = lut[db]
+                            } else {
+                                // 16-bit → 8-bit with rounding; exact for 8-bit sources (×257).
+                                row[o] = UInt8((dr + 128) / 257)
+                                row[o + 1] = UInt8((dg + 128) / 257)
+                                row[o + 2] = UInt8((db + 128) / 257)
+                            }
+                            row[o + 3] = 255
+                        }
+                    }
+                }
             }
-            diffPixels[i + 3] = 255
         }
 
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-        guard let provider = CGDataProvider(data: Data(diffPixels) as CFData),
-              let overlapImage = CGImage(width: overlapWidth, height: overlapHeight,
-                                         bitsPerComponent: 8, bitsPerPixel: 32,
-                                         bytesPerRow: overlapWidth * 4, space: colorSpace,
-                                         bitmapInfo: bitmapInfo, provider: provider,
-                                         decode: nil, shouldInterpolate: false,
-                                         intent: .defaultIntent) else {
-            return nil
-        }
+        guard let overlapImage = ctx.makeImage() else { return nil }
 
         if a.width == b.width && a.height == b.height {
             return overlapImage
@@ -365,16 +378,29 @@ enum ImageDiffRenderer {
         return context.createCGImage(output, from: bounds)
     }
 
-    /// Renders the top-left `width × height` pixel region of `image` into an sRGB premultiplied
-    /// RGBA8 buffer. Drawing at `y = height - image.height` aligns top edges in Core Graphics's
-    /// bottom-left coordinate system so excess rows are cropped from the bottom, not the top.
-    private static func topLeftRGBA(of image: CGImage, width: Int, height: Int,
-                                    colorSpace: CGColorSpace) -> [UInt8]? {
-        var buffer = [UInt8](repeating: 0, count: width * height * 4)
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    /// The space both bitmaps are compared in: their own RGB space when they share one (no
+    /// conversion at all), otherwise Display P3, which holds sRGB and P3 sources without clipping.
+    static func workingColorSpace(_ a: CGImage, _ b: CGImage) -> CGColorSpace {
+        if let sa = a.colorSpace, let sb = b.colorSpace, sa == sb,
+           sa.model == .rgb, sa.supportsOutput {
+            return sa
+        }
+        return CGColorSpace(name: CGColorSpace.displayP3)
+            ?? CGColorSpace(name: CGColorSpace.sRGB)
+            ?? CGColorSpaceCreateDeviceRGB()
+    }
+
+    /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA
+    /// buffer with 16 bits per channel (host byte order) in `colorSpace`. Drawing at
+    /// `y = height - image.height` aligns top edges in Core Graphics's bottom-left coordinate
+    /// system so excess rows are cropped from the bottom, not the top.
+    private static func topLeftRGBA16(of image: CGImage, width: Int, height: Int,
+                                      colorSpace: CGColorSpace) -> [UInt16]? {
+        var buffer = [UInt16](repeating: 0, count: width * height * 4)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Host.rawValue
         let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
             guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
-                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      bitsPerComponent: 16, bytesPerRow: width * 8,
                                       space: colorSpace, bitmapInfo: bitmapInfo) else {
                 return false
             }

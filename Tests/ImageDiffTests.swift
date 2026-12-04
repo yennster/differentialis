@@ -197,4 +197,26 @@ struct ImageDiffTests {
                     "alpha change from 0 to 255 should glow white, got \(pixel)")
         }
     }
+
+    @Test("Display P3 changes outside the sRGB gamut are not clamped into a false match")
+    func wideGamutDifferenceIsVisible() throws {
+        // Pure P3 reds both lie outside sRGB: converted to 8-bit sRGB first, both clamp to the
+        // same (255, 0, 0) and the change would vanish.
+        func p3Red(_ red: UInt8) -> CGImage {
+            let pixels: [UInt8] = Array(repeating: [red, 0, 0, 255], count: 16).flatMap { $0 }
+            let provider = CGDataProvider(data: Data(pixels) as CFData)!
+            return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: 16, space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        }
+        let a = p3Red(255), b = p3Red(235)
+        for amplify in [false, true] {
+            let diff = try #require(ImageDiffRenderer.difference(a, b, amplify: amplify))
+            #expect(!isBlack(pixels(of: diff)[0][0]), "an out-of-sRGB P3 change must not render black")
+        }
+        // Identical wide-gamut images still render black.
+        let same = try #require(ImageDiffRenderer.difference(a, a, amplify: true))
+        #expect(pixels(of: same).joined().allSatisfy(isBlack))
+    }
 }
