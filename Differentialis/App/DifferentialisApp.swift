@@ -14,7 +14,9 @@ struct DifferentialisApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: RootView.windowID) {
+        // Single-window scene: AppModel owns one active route, alerts, and sheets, so a second
+        // window would mirror the same state and duplicate dialogs.
+        Window("Differentialis", id: RootView.windowID) {
             RootView()
                 .environment(model)
                 .frame(minWidth: 980, minHeight: 640)
@@ -93,6 +95,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateNow
     }
+
+    /// Closing the single main window leaves the app running (menu bar, Dock reopen, and pending
+    /// `--wait` launchers all rely on it), rather than depending on the Settings scene to keep a
+    /// lone `Window` scene from quitting the app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// A launcher still waiting on `--wait` would otherwise block git until it noticed the app is gone.
     func applicationWillTerminate(_ notification: Notification) {

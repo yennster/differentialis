@@ -213,13 +213,32 @@ jobs:
           tar -xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
           printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_ed_private"
 
+          # Release notes for the in-app update banner: this version's CHANGELOG section,
+          # written next to the DMG with the same base name so generate_appcast picks it up.
+          # --embed-release-notes puts it in the item's <description> (sparkle:format="markdown")
+          # instead of linking a notes file we never upload. If the section is missing the
+          # appcast simply has no notes and the banner shows its generic line.
+          VERSION="${{ steps.ver.outputs.version }}"
+          NOTES="dist/Differentialis-${VERSION}.md"
+          scripts/changelog.sh "$VERSION" > "$NOTES" || true
+          if [ ! -s "$NOTES" ]; then
+            echo "::warning::No CHANGELOG.md section for ${VERSION}; the appcast will have no release notes."
+            rm -f "$NOTES"
+          fi
+          RELEASE_URL="https://github.com/yennster/differentialis/releases/tag/${TAG}"
+          CHANGELOG_URL="https://github.com/yennster/differentialis/blob/${TAG}/CHANGELOG.md"
+
           # generate_appcast reads the DMG in dist/, pulls CFBundleVersion/ShortVersionString
           # from the app inside, EdDSA-signs the DMG, and writes dist/appcast.xml with the
-          # enclosure pointing at this release's asset.
+          # enclosure pointing at this release's asset. <link> is this release's page (the
+          # banner's "Notes" button); <sparkle:fullReleaseNotesLink> is the whole changelog
+          # (Sparkle's "Version History" button).
           "$RUNNER_TEMP/sparkle/bin/generate_appcast" \
             --ed-key-file "$RUNNER_TEMP/sparkle_ed_private" \
             --download-url-prefix "https://github.com/yennster/differentialis/releases/download/${TAG}/" \
-            --link "https://github.com/yennster/differentialis/releases/tag/${TAG}" \
+            --link "$RELEASE_URL" \
+            --full-release-notes-url "$CHANGELOG_URL" \
+            --embed-release-notes \
             dist/
           rm -f "$RUNNER_TEMP/sparkle_ed_private"
 
