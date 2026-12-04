@@ -182,37 +182,68 @@ final class AppModel {
         open(Comparison.pasted(title: pastedTextCount == 1 ? "Pasted Text" : "Pasted Text \(pastedTextCount)"))
     }
 
+    /// Persisted changesets whose repository was missing/offline at startup; kept out of the
+    /// active sidebar list but merged back whenever `open-changesets.json` is written.
+    private var unmountedChangesets: [PersistedChangeset] = []
+    private var didStartRestore = false
+
     func openChangeset(_ changeset: OpenChangeset) {
+        let persisted = PersistedChangeset(title: changeset.title, subtitle: changeset.subtitle,
+                                           repoPath: changeset.repoPath, a: changeset.a, b: changeset.b)
+        unmountedChangesets.removeAll { $0 == persisted }
         changesets.append(changeset)
         route = .changeset(changeset.id)
         persistOpenChangesets()
     }
 
     private func persistOpenChangesets() {
-        openStore.replace(with: changesets.map {
+        let active = changesets.map {
             PersistedChangeset(title: $0.title, subtitle: $0.subtitle,
                                repoPath: $0.repoPath, a: $0.a, b: $0.b)
-        })
+        }
+        openStore.replace(with: OpenChangesetStore.merged(active: active, preserved: unmountedChangesets))
     }
 
     /// Reopens the changesets from the last session, re-resolving each against its repository.
-    /// Failures (repo missing or offline, unresolvable sides) are skipped quietly — a launch
-    /// should never start with an error alert — and stay persisted for a later launch. (Entries
-    /// with a ref git would read as an option are the exception: `OpenChangesetStore` drops them.)
+    /// Failures are skipped quietly — a launch should never start with an error alert. An entry
+    /// whose repository is missing or offline (an unmounted volume) stays persisted for a later
+    /// launch; one whose repository is there but whose sides no longer resolve (a deleted branch)
+    /// is dropped, so it can't linger unseen forever. (Entries with a ref git would read as an
+    /// option are also dropped, by `OpenChangesetStore`.)
     func restoreOpenChangesets() async {
-        guard changesets.isEmpty else { return }
-        for item in openStore.items {
+        guard !didStartRestore else { return }
+        didStartRestore = true
+        let persistedItems = openStore.items
+        // Every entry counts as preserved until it is probed, so a save triggered by the user
+        // while restore is still awaiting git (opening or closing a changeset) can't drop the
+        // entries not yet checked.
+        for item in persistedItems where !unmountedChangesets.contains(item) {
+            unmountedChangesets.append(item)
+        }
+        var changed = false
+        for item in persistedItems {
             let url = URL(fileURLWithPath: item.repoPath)
             let repository = GitRepository(url: url)
-            let resolved = await offMain { () -> ResolvedChangeset? in
-                guard GitRepository.isRepository(url) else { return nil }
-                return try? repository.customChangeset(a: item.a, b: item.b)
+            let outcome = await offMain { () -> (isRepository: Bool, resolved: ResolvedChangeset?) in
+                guard GitRepository.isRepository(url) else { return (false, nil) }
+                return (true, try? repository.customChangeset(a: item.a, b: item.b))
             }
-            guard let resolved else { continue }
-            changesets.append(OpenChangeset(title: item.title, subtitle: item.subtitle,
-                                            repo: repository, a: item.a, b: item.b,
-                                            resolved: resolved))
+            // The user opened (and maybe closed) this same changeset meanwhile: their action wins.
+            guard unmountedChangesets.contains(item) else { continue }
+            guard outcome.isRepository else { continue }  // offline: stays preserved
+            unmountedChangesets.removeAll { $0 == item }
+            changed = true
+            guard let resolved = outcome.resolved else { continue }  // unresolvable: dropped
+            let alreadyOpen = changesets.contains {
+                $0.repoPath == item.repoPath && $0.a == item.a && $0.b == item.b && $0.title == item.title
+            }
+            if !alreadyOpen {
+                changesets.append(OpenChangeset(title: item.title, subtitle: item.subtitle,
+                                                repo: repository, a: item.a, b: item.b,
+                                                resolved: resolved))
+            }
         }
+        if changed { persistOpenChangesets() }
     }
 
     func comparison(_ id: UUID) -> Comparison? { comparisons.first { $0.id == id } }
@@ -331,12 +362,17 @@ final class AppModel {
 
     func runCustomComparison(a: CustomSide, b: CustomSide, name: String? = nil) {
         guard let repo else { return }
+        let request = UUID()
+        repositoryOpenRequest = request
+        let expectedRoute = route
         Task {
             let outcome = await offMain { () -> (ResolvedChangeset?, String?) in
                 do { return (try repo.customChangeset(a: a, b: b), nil) }
                 catch { return (nil, error.localizedDescription) }
             }
-            guard self.repo?.url == repo.url else { return }
+            guard repositoryOpenRequest == request,
+                  self.repo?.url == repo.url,
+                  route == expectedRoute else { return }
             if let resolved = outcome.0 {
                 let title = name ?? "\(a.label) ↔ \(b.label)"
                 openChangeset(OpenChangeset(title: title, subtitle: repoName, repo: repo,
@@ -351,7 +387,8 @@ final class AppModel {
         guard let repo else { return }
         Task {
             let root = await offMain { (try? repo.root()) ?? repo.url }
-            store.add(SavedComparison(name: name, repoPath: root.path, a: a, b: b, createdAt: Date()))
+            store.add(SavedComparison(name: name, repoPath: root.standardizedFileURL.path,
+                                      a: a, b: b, createdAt: Date()))
         }
     }
 
