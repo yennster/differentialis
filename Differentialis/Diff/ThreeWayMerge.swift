@@ -73,9 +73,11 @@ enum ThreeWayMerge {
 
     /// Produce merge hunks from a common ancestor (`base`) and two edited versions.
     static func merge(base: String, left: String, right: String) -> [MergeHunk] {
-        let b = LineDiff.split(base)
-        let l = LineDiff.split(left)
-        let r = LineDiff.split(right)
+        // Distinguish a 0-byte empty side ([]) from a 1-line newline ("\n" -> [""]), so choosing
+        // an empty base or side writes 0 bytes even when another side carries a final newline.
+        let b = base.isEmpty ? [] : LineDiff.split(base)
+        let l = left.isEmpty ? [] : LineDiff.split(left)
+        let r = right.isEmpty ? [] : LineDiff.split(right)
 
         let leftMatch = equalMatches(myersDiff(b, l))
         let rightMatch = equalMatches(myersDiff(b, r))

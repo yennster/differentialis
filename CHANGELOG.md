@@ -33,6 +33,11 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Added or deleted text files no longer show a phantom line 1 on the absent side (or align a
+  leading blank line as unchanged) or report a spurious final-newline difference; choosing a
+  0-byte empty side in a 3-way merge now writes 0 bytes instead of a stray newline. An empty
+  file that was added or deleted says so instead of showing a blank line or "No differences"
+  ([#83](https://github.com/yennster/differentialis/issues/83)).
 - Image **Difference** mode no longer crushes subtle pixel changes to pure black (using a
   zero-preserving gamma lift instead of contrast pivoting around 0.5) and now handles
   semi-transparent images accurately — identical translucent pixels render black and alpha-only
