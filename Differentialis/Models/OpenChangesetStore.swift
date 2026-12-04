@@ -18,19 +18,37 @@ final class OpenChangesetStore {
     private(set) var items: [PersistedChangeset] = []
     private let fileURL: URL
 
-    init() {
-        let support = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let dir = support.appendingPathComponent("Differentialis", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("open-changesets.json")
+    init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+            try? FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } else {
+            let support = FileManager.default
+                .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let dir = support.appendingPathComponent("Differentialis", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.fileURL = dir.appendingPathComponent("open-changesets.json")
+        }
         load()
     }
 
     func replace(with items: [PersistedChangeset]) {
         self.items = items
         persist()
+    }
+
+    /// Combines currently open changesets with any offline/unmounted entries that were skipped at
+    /// startup, deduplicating in order so opening or closing another changeset never wipes them.
+    static func merged(active: [PersistedChangeset],
+                       preserved: [PersistedChangeset]) -> [PersistedChangeset] {
+        var seen: Set<PersistedChangeset> = []
+        var result: [PersistedChangeset] = []
+        for item in active + preserved where seen.insert(item).inserted {
+            result.append(item)
+        }
+        return result
     }
 
     private func load() {

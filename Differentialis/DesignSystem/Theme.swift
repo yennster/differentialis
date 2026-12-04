@@ -49,7 +49,8 @@ enum Theme {
 
     /// The user's chosen code font family at the given size, or the system mono font.
     private static func monospacedFont(size: CGFloat) -> Font {
-        if let name = ThemeManager.shared.codeFontName {
+        if let name = ThemeManager.shared.codeFontName,
+           ThemeManager.monospaceFontFamilies.contains(name) {
             return .custom(name, fixedSize: size)
         }
         return .system(size: size, weight: .regular, design: .monospaced)

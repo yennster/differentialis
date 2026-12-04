@@ -34,7 +34,10 @@ enum TmThemeImporter {
               let settings = root["settings"] as? [[String: Any]] else {
             throw TmThemeError.notAPlist
         }
-        let globals = settings.first { $0["scope"] == nil }?["settings"] as? [String: Any] ?? [:]
+        let globals = settings.first { entry in
+            guard let scope = entry["scope"] as? String else { return true }
+            return scope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }?["settings"] as? [String: Any] ?? [:]
         guard let bgHex = globals["background"] as? String, let background = RGB(hex: bgHex) else {
             throw TmThemeError.missingBackground
         }

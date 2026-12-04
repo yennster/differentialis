@@ -137,7 +137,9 @@ struct RGB {
         var s = hex.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("#") { s.removeFirst() }
         if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        guard s.count == 6 || s.count == 8, let value = UInt64(s, radix: 16) else { return nil }
+        guard (s.count == 6 || s.count == 8),
+              s.allSatisfy(\.isHexDigit),
+              let value = UInt64(s, radix: 16) else { return nil }
         let shift: UInt64 = s.count == 8 ? 8 : 0  // ignore trailing alpha
         r = Double((value >> (16 + shift)) & 0xFF) / 255
         g = Double((value >> (8 + shift)) & 0xFF) / 255
@@ -145,18 +147,21 @@ struct RGB {
     }
 
     @MainActor init(_ color: Color) {
-        let ns = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        // Fallback must be in sRGB: NSColor.black is grayscale and throws on .redComponent.
+        let ns = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
         r = ns.redComponent; g = ns.greenComponent; b = ns.blueComponent
     }
 
     var color: Color { Color(red: r, green: g, blue: b) }
 
     var hexString: String {
-        String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+        func byte(_ c: Double) -> Int { Int(round(min(1, max(0, c)) * 255)) }
+        return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
     }
 
     func scaled(by factor: Double) -> RGB {
-        RGB(r: min(1, r * factor), g: min(1, g * factor), b: min(1, b * factor))
+        func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
+        return RGB(r: clamp(r * factor), g: clamp(g * factor), b: clamp(b * factor))
     }
 
     /// Linear interpolation toward `other`; amounts past 1 extrapolate, clamped per channel.
