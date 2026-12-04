@@ -302,6 +302,48 @@ struct FolderScannerTests {
                 == .noDifferencesFound(issueCount: result.issues.count))
     }
 
+    @Test("symlinked root folders are scanned instead of appearing empty")
+    func symlinkedRootsAreScanned() throws {
+        let root = makeRoot()
+        let realA = root.appendingPathComponent("realA")
+        let realB = root.appendingPathComponent("realB")
+        let linkA = root.appendingPathComponent("linkA")
+        let linkB = root.appendingPathComponent("linkB")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try write("same", to: "nested/keep.txt", in: realA)
+        try write("same", to: "nested/keep.txt", in: realB)
+        try write("before", to: "changed.txt", in: realA)
+        try write("after", to: "changed.txt", in: realB)
+        try FileManager.default.createSymbolicLink(at: linkA, withDestinationURL: realA)
+        try FileManager.default.createSymbolicLink(at: linkB, withDestinationURL: realB)
+
+        let result = FolderScanner.scanDetailed(a: linkA, b: linkB)
+        #expect(result.issues.isEmpty)
+        #expect(result.entries.map(\.relativePath) == ["changed.txt", "nested/keep.txt"])
+        #expect(result.entries.first { $0.relativePath == "changed.txt" }?.status == .modified)
+        #expect(result.entries.first { $0.relativePath == "nested/keep.txt" }?.status == .identical)
+    }
+
+    @Test("NFC and NFD spellings of the same filename pair deterministically")
+    func unicodeNormalizationMatchesAcrossSides() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try write("left", to: "caf\u{00E9}.txt", in: a)
+        try write("right", to: "cafe\u{0301}.txt", in: b)
+
+        let result = FolderScanner.scanDetailed(a: a, b: b)
+        #expect(result.issues.isEmpty)
+        #expect(result.entries.count == 1)
+        #expect(result.entries[0].relativePath.unicodeScalars.elementsEqual("caf\u{00E9}.txt".unicodeScalars))
+        #expect(result.entries[0].status == .modified)
+        #expect(result.entries[0].aURL != nil)
+        #expect(result.entries[0].bURL != nil)
+    }
+
     @Test("entry identity remains stable across refreshes")
     func stableIdentity() {
         let first = FolderEntry(relativePath: "Sources/App.swift", status: .modified, isImage: false)
