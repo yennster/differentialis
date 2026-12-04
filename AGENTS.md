@@ -91,6 +91,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, staged reversions, conflicts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, composed git filters, file properties |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
+| `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings, Markdown fences), Character offsets, size limits |
@@ -303,9 +304,15 @@ Important feature invariants:
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use
   `NSTextView.configureForPlainCode()`; never use SwiftUI `TextEditor` for code,
   since it follows the system's smart-quote, dash, and autocorrect settings.
-- Images load bytes off-main, then construct lazy-decoding `NSImage`s. Expensive
-  Difference rendering runs off-main only when that mode needs it and is guarded
-  by image revision. Preserve shared zoom/pan and one-sided image handling.
+- Images load and decode off-main through `ImageDecoder`: an image with a non-default
+  EXIF/TIFF orientation is decoded upright once (ImageIO), so every mode, pixel size, and
+  Difference sees the same upright pixels; anything else stays a lazy-decoding `NSImage`.
+  File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
+  to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
+  rendering runs off-main only when that mode needs it, is guarded by image revision, and
+  ends in `DiffRenderState.ready` or `.failed` (an error view, never an endless spinner).
+  One-Up blinking is a `.task` loop that only runs while blinking. Preserve shared
+  zoom/pan and one-sided image handling.
 - Folder scans include hidden files and package contents, compare symlink destinations rather than targets, and stream regular-file
   equality in 1 MB chunks. Surface read/enumeration issues instead of claiming
   unreadable content is identical. Entry identity is the relative path.

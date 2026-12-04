@@ -246,7 +246,9 @@ enum FolderScanner {
 
     private static func isImage(_ path: String) -> Bool {
         let ext = (path as NSString).pathExtension.lowercased()
-        return UTType(filenameExtension: ext)?.conforms(to: .image) ?? false
+        // SVG opens as a text diff (see `ComparisonSource.kind`), so it gets the text icon too.
+        guard let type = UTType(filenameExtension: ext), !type.conforms(to: .svg) else { return false }
+        return type.conforms(to: .image)
     }
 }
 

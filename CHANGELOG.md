@@ -33,6 +33,12 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Photos with an EXIF orientation (such as portrait iPhone photos) now show upright in every image
+  mode: **Difference**, **Split**, and **One-Up** no longer show them turned 90° or squashed into a
+  landscape frame, and the info bar and **File Properties** report the size they're shown at.
+  **SVG** files open as a text diff instead of failing to decode, and if the Difference image
+  can't be computed the view says so instead of spinning forever
+  ([#85](https://github.com/yennster/differentialis/issues/85)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh

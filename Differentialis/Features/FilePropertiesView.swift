@@ -154,8 +154,12 @@ enum FilePropertiesBuilder {
     private static func imageProperties(source: CGImageSource) -> (dimensions: String, format: String, colorSpace: String)? {
         guard
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let w = props[kCGImagePropertyPixelWidth] as? Int,
-              let h = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
+              let storedWidth = props[kCGImagePropertyPixelWidth] as? Int,
+              let storedHeight = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        // Report the size the image is shown at: a quarter-turn orientation (EXIF 5–8, e.g. a
+        // portrait phone photo) swaps the stored width and height, matching the comparison view.
+        let swapped = ImageDecoder.orientation(of: source).map(ImageDecoder.swapsDimensions) ?? false
+        let (w, h) = swapped ? (storedHeight, storedWidth) : (storedWidth, storedHeight)
         let depth = props[kCGImagePropertyDepth] as? Int ?? 8
         let model = props[kCGImagePropertyColorModel] as? String ?? "RGB"
         let hasAlpha = props[kCGImagePropertyHasAlpha] as? Bool ?? false

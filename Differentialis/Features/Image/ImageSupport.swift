@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
 
 /// Shared zoom/pan state so two image panes stay in sync.
 @Observable
@@ -376,6 +377,61 @@ enum ImageDiffRenderer {
 
     static func hatchStripeWidth(forCanvas canvas: CGSize) -> CGFloat {
         hatchStripeWidth(forLongestSide: max(canvas.width, canvas.height))
+    }
+}
+
+/// Decodes image bytes for comparison, honoring EXIF/TIFF orientation (issue #85).
+///
+/// Cameras store a portrait photo as landscape sensor pixels plus an orientation tag. AppKit's
+/// bitmap reps expose those raw pixels, so pixel math and pixel sizes came out rotated relative to
+/// how the photo is meant to be seen. Here an oriented bitmap is decoded upright once, through
+/// ImageIO, so every mode (Two-Up, One-Up, Split, Difference) and every size readout work from the
+/// same upright pixels. Bytes with no orientation, or the default one, still go through
+/// `NSImage(data:)`, which keeps lazy decoding and PDF/vector support.
+enum ImageDecoder {
+    static func image(from data: Data) -> NSImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let orientation = orientation(of: source), orientation != .up,
+           let upright = uprightImage(from: source) {
+            let rep = NSBitmapImageRep(cgImage: upright)
+            let image = NSImage(size: CGSize(width: upright.width, height: upright.height))
+            image.addRepresentation(rep)
+            return image
+        }
+        return NSImage(data: data)
+    }
+
+    /// The orientation tag of the first image in `source`, if it has one.
+    static func orientation(of source: CGImageSource) -> CGImagePropertyOrientation? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let raw = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value else { return nil }
+        return CGImagePropertyOrientation(rawValue: raw)
+    }
+
+    /// True for the orientations that turn the image a quarter turn, so the displayed width is
+    /// the stored height and vice versa (EXIF 5–8).
+    static func swapsDimensions(_ orientation: CGImagePropertyOrientation) -> Bool {
+        switch orientation {
+        case .leftMirrored, .right, .rightMirrored, .left: return true
+        default: return false
+        }
+    }
+
+    /// The first image in `source` at full resolution with its orientation applied. ImageIO's
+    /// transforming thumbnail path does the rotation/mirroring without resampling when the
+    /// requested size is the image's own longest side, and keeps the source's color space.
+    private static func uprightImage(from source: CGImageSource) -> CGImage? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
