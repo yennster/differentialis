@@ -98,6 +98,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
+| `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
 suite for other behavioral changes; prefer observable results over private helper
@@ -430,9 +431,11 @@ session-only.
   Uninstall (current copy). Uninstall never removes a file that isn't ours.
   **Bump the marker whenever `Resources/differentialis` changes**, or installed
   copies are never offered the update.
-- `Models/SparkleUpdater.swift` isolates Sparkle from views via `AvailableUpdate`.
+- `Models/SparkleUpdater.swift` isolates Sparkle from views via `AvailableUpdate`
+  (`Models/AvailableUpdate.swift`, Sparkle-free: the banner's one-line summary of Markdown or
+  HTML notes, and the Notes URL order full notes → `<link>` → notes file → releases index).
   Scheduled checks use `Features/UpdateBanner.swift`; manual checks and actual
-  installation use Sparkle's UI. Skip persists a build number, Later only dismisses
+  installation use Sparkle's UI. The updater isn't started while the app hosts unit tests. Skip persists a build number, Later only dismisses
   the offer. Delegate/KVO callbacks re-enter MainActor under Sparkle's main-thread
   callback contract.
 - `Info.plist` contains the automatic-check setting, latest-release appcast URL,
@@ -551,7 +554,9 @@ signs Sparkle's nested helpers/framework and the app deepest-first with Develope
 ID/hardened runtime, then notarizes/staples the DMG. Without signing configuration
 it falls back to ad-hoc signing; do not describe that build as notarized. The
 Sparkle appcast is generated over the final DMG and uploaded only when its private
-key is configured. Check both `project.yml` and the workflow's Sparkle CLI version
+key is configured. The version's `CHANGELOG.md` section is embedded in the appcast as Markdown
+release notes (the update banner's summary), and `<link>`/`fullReleaseNotesLink` point at the
+release's GitHub page, so keep a `## [X.Y.Z]` section for every release. Check both `project.yml` and the workflow's Sparkle CLI version
 when updating Sparkle. Publishing a release triggers this external delivery flow.
 
 ## Before you finish

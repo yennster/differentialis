@@ -3,19 +3,14 @@ import AppKit
 import Observation
 import Sparkle
 
-/// What the banner needs to know about a pending update, distilled from Sparkle's
-/// `SUAppcastItem` so the UI layer never imports Sparkle directly.
-struct AvailableUpdate: Equatable {
-    let version: String     // marketing version, e.g. "0.2.0"
-    let notes: String       // release-note text from the appcast (may be empty)
-    let releaseURL: URL     // opened by the banner's "Notes" button
-
+extension AvailableUpdate {
     init(from item: SUAppcastItem) {
-        version = item.displayVersionString
-        notes = item.itemDescription ?? ""
-        releaseURL = item.releaseNotesURL
-            ?? item.fullReleaseNotesURL
-            ?? URL(string: "https://github.com/yennster/differentialis/releases")!
+        self.init(
+            version: item.displayVersionString,
+            notes: item.itemDescription ?? "",
+            releaseURL: Self.releaseURL(fullReleaseNotes: item.fullReleaseNotesURL,
+                                        info: item.infoURL,
+                                        releaseNotes: item.releaseNotesURL))
     }
 }
 
@@ -51,13 +46,19 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate {
         set { defaults.set(newValue, forKey: "skippedUpdateBuild") }
     }
 
+    /// True when the app is hosting the unit tests (`DifferentialisTests` runs inside the app).
+    private static var isHostingTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     override init() {
         super.init()
         // Delegates are wired at construction; `startingUpdater: true` begins the scheduled
         // background checks immediately (SUEnableAutomaticChecks in Info.plist skips the
-        // first-launch "check automatically?" prompt).
+        // first-launch "check automatically?" prompt). Under `xcodebuild test` the updater is
+        // left stopped so a test run never checks the network for updates.
         controller = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: !Self.isHostingTests,
             updaterDelegate: nil,
             userDriverDelegate: self)
         canCheckForUpdates = controller.updater.canCheckForUpdates

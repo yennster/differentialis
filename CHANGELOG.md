@@ -33,6 +33,10 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- The update banner now shows the first line of the new version's release notes instead of
+  always saying "A new version is ready to install.", and its **Notes** button opens that
+  version's release page instead of the list of all releases
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
