@@ -622,11 +622,15 @@ struct ThreeWayMergeTests {
         #expect(decision.selected == decision.left)
     }
 
-    @Test("partial conflict markers are still detected before saving")
+    @Test("partial conflict markers are detected before saving, without flagging Markdown headings")
     func partialConflictMarkers() {
-        #expect(containsConflictMarkerFragment("<<<<<<< left\nvalue"))
-        #expect(containsConflictMarkerFragment("value\n=======\nother"))
-        #expect(!containsConflictMarkerFragment("ordinary text"))
+        #expect(containsConflictMarkers("<<<<<<< left\nvalue"))
+        #expect(containsConflictMarkers("value\n>>>>>>> right"))
+        #expect(containsConflictMarkers("<<<<<<<\nvalue"))
+        #expect(containsConflictMarkers("value\n>>>>>>>"))
+        #expect(!containsConflictMarkers("Heading\n=======\nbody"))
+        #expect(!containsConflictMarkers("<<<<<<<<<< divider\nordinary text"))
+        #expect(!containsConflictMarkers("ordinary text"))
     }
 
     @Test("choosing a 0-byte empty base or side writes empty output instead of a stray newline")
