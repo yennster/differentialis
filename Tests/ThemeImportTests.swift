@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftUI
 @testable import Differentialis
 
 @Suite("tmTheme import")
@@ -207,7 +208,41 @@ struct ThemeSettingsClampTests {
         #expect(manager.codeFontSize == ThemeManager.maxFontSize)
         manager.codeFontSize = 1
         #expect(manager.codeFontSize == ThemeManager.minFontSize)
+        manager.codeFontSize = .nan
+        #expect(manager.codeFontSize == ThemeManager.defaultFontSize)
+        manager.lightCanvasGradient = .nan
+        #expect(manager.lightCanvasGradient == 1)
+        manager.lightCanvasGradient = .infinity
+        #expect(manager.lightCanvasGradient == 1)
         manager.setFontSize(14)
         #expect(manager.codeFontSize == 14)
+
+        // Signed hex strings must be rejected, and RGB(Color) must handle grayscale/catalog colors.
+        #expect(RGB(hex: "#+12345") == nil)
+        #expect(RGB(hex: "#-12345") == nil)
+        let black = RGB(Color.black)
+        #expect(black.r == 0 && black.g == 0 && black.b == 0)
+    }
+
+    @Test func tmThemeWithEmptyScopeGlobalImports() throws {
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>name</key><string>Empty Scope</string>
+            <key>settings</key><array>
+                <dict>
+                    <key>scope</key><string></string>
+                    <key>settings</key><dict>
+                        <key>background</key><string>#1E1E2E</string>
+                        <key>foreground</key><string>#CDD6F4</string>
+                    </dict>
+                </dict>
+            </array>
+        </dict></plist>
+        """
+        let theme = try TmThemeImporter.colorTheme(from: Data(plist.utf8), fallbackName: "Fallback")
+        #expect(theme.name == "Empty Scope")
+        #expect(theme.isDark)
     }
 }

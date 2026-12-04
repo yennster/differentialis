@@ -33,6 +33,15 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- **Settings** now scrolls on smaller displays, edits folder ignore patterns in a plain-code editor
+  (preventing smart quotes and smart dashes from corrupting glob patterns), keeps **Auto**
+  appearance when picking a theme for the inactive appearance, and handles uninstalled code fonts;
+  theme saving writes atomically before cleaning up the edited theme's old files (importing a
+  theme never deletes or overwrites another theme file; one whose name is taken is numbered,
+  like "Nord 2"), `.tmTheme` files with an empty
+  global `scope` import cleanly, and `RGB` / `ThemeManager` guard against non-sRGB fallback crashes
+  and `NaN` recursion
+  ([#92](https://github.com/yennster/differentialis/issues/92)).
 - Switching repositories now resets the repository view cleanly instead of showing the previous
   repository's files or filters, empty commits keep their commit header visible, refreshing working
   changes keeps the selected file when its status changes, offline/unmounted open changesets stay
