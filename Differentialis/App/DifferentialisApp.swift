@@ -80,11 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hasVisibleMain = sender.windows.contains {
             $0.isVisible && $0.canBecomeMain && $0.identifier?.rawValue.contains("Settings") != true
         }
-        if !hasVisibleMain {
-            AppModel.shared?.showMainWindow?()
-            return false
-        }
-        return true
+        // Before any RootView has appeared there is no `showMainWindow` yet: let AppKit/SwiftUI
+        // do its default reopen instead of swallowing the Dock click.
+        guard !hasVisibleMain, let show = AppModel.shared?.showMainWindow else { return true }
+        show()
+        return false
     }
 
     /// Unsaved 3-way merge work lives only in memory, so ask before quitting throws it away.

@@ -83,7 +83,13 @@ resolve() {
     echo "differentialis: no such path: $input" >&2
     exit 66
   fi
-  resolved_dir="$(CDPATH="" cd -- "$dir" >/dev/null && pwd -P)"
+  # A folder that exists but can't be entered would otherwise resolve to "" and turn the
+  # path into "/<base>".
+  resolved_dir="$(CDPATH="" cd -- "$dir" >/dev/null 2>&1 && pwd -P)" || resolved_dir=""
+  if [ -z "$resolved_dir" ]; then
+    echo "differentialis: can't access: $input" >&2
+    exit 66
+  fi
   if [ "$base" = "." ]; then
     printf '%s' "$resolved_dir"
   elif [ "$base" = ".." ]; then
