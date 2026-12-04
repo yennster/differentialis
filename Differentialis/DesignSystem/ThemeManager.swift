@@ -190,7 +190,9 @@ final class ThemeManager {
     // re-entrant call persists the corrected value.
     var codeFontSize: CGFloat {
         didSet {
-            let clamped = codeFontSize.clamped(to: Self.minFontSize...Self.maxFontSize)
+            let clamped = codeFontSize.isFinite
+                ? codeFontSize.clamped(to: Self.minFontSize...Self.maxFontSize)
+                : Self.defaultFontSize
             if codeFontSize != clamped {
                 codeFontSize = clamped
                 return
@@ -227,7 +229,9 @@ final class ThemeManager {
 
     var lightCanvasGradient: Double {
         didSet {
-            let clamped = min(max(lightCanvasGradient, 0), Self.maxCanvasGradient)
+            let clamped = lightCanvasGradient.isFinite
+                ? min(max(lightCanvasGradient, 0), Self.maxCanvasGradient)
+                : 1
             if lightCanvasGradient != clamped {
                 lightCanvasGradient = clamped
                 return
@@ -237,7 +241,9 @@ final class ThemeManager {
     }
     var darkCanvasGradient: Double {
         didSet {
-            let clamped = min(max(darkCanvasGradient, 0), Self.maxCanvasGradient)
+            let clamped = darkCanvasGradient.isFinite
+                ? min(max(darkCanvasGradient, 0), Self.maxCanvasGradient)
+                : 1
             if darkCanvasGradient != clamped {
                 darkCanvasGradient = clamped
                 return
@@ -286,12 +292,16 @@ final class ThemeManager {
         darkThemeID = defaults.string(forKey: "darkThemeID") ?? ColorTheme.defaultDark.id
         lightThemeID = defaults.string(forKey: "lightThemeID") ?? ColorTheme.defaultLight.id
         let stored = defaults.double(forKey: "codeFontSize")
-        codeFontSize = stored == 0 ? Self.defaultFontSize
+        codeFontSize = stored == 0 || !stored.isFinite ? Self.defaultFontSize
                                    : CGFloat(stored).clamped(to: Self.minFontSize...Self.maxFontSize)
         codeFontName = defaults.string(forKey: "codeFontName")
         syntaxHighlighting = defaults.object(forKey: "syntaxHighlighting") as? Bool ?? true
-        lightCanvasGradient = min(max(defaults.object(forKey: "lightCanvasGradient") as? Double ?? 1, 0), Self.maxCanvasGradient)
-        darkCanvasGradient = min(max(defaults.object(forKey: "darkCanvasGradient") as? Double ?? 1, 0), Self.maxCanvasGradient)
+        let storedLightGradient = defaults.object(forKey: "lightCanvasGradient") as? Double ?? 1
+        lightCanvasGradient = storedLightGradient.isFinite
+            ? min(max(storedLightGradient, 0), Self.maxCanvasGradient) : 1
+        let storedDarkGradient = defaults.object(forKey: "darkCanvasGradient") as? Double ?? 1
+        darkCanvasGradient = storedDarkGradient.isFinite
+            ? min(max(storedDarkGradient, 0), Self.maxCanvasGradient) : 1
         applyAppearance()
         refreshResolvedAppearance()
         loadCustomThemes()
@@ -342,14 +352,18 @@ final class ThemeManager {
     private func loadCustomThemes() {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: Self.themesDirectory, includingPropertiesForKeys: nil)) ?? []
-        customThemes = files
-            .filter { $0.pathExtension.lowercased() == "json" }
-            .compactMap { url in
-                guard let data = try? Data(contentsOf: url),
-                      let file = try? ThemeFile.decode(data),
-                      let theme = try? file.colorTheme() else { return nil }
-                return theme
-            }
+        var byID: [String: (theme: ColorTheme, canonical: Bool)] = [:]
+        for url in files where url.pathExtension.lowercased() == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let file = try? ThemeFile.decode(data),
+                  let theme = try? file.colorTheme() else { continue }
+            // Two files can resolve to one ID (a hand-dropped copy); keep one, preferring the
+            // file the app itself writes (`<id>.json`), so the theme lists never hold duplicates.
+            let canonical = url.deletingPathExtension().lastPathComponent == theme.id
+            if let existing = byID[theme.id], existing.canonical || !canonical { continue }
+            byID[theme.id] = (theme, canonical)
+        }
+        customThemes = byID.values.map(\.theme)
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
@@ -370,21 +384,63 @@ final class ThemeManager {
     /// Persists `file` to the themes folder, replacing `oldID`'s file when editing, and
     /// selects the result for its appearance.
     func saveCustomTheme(_ file: ThemeFile, replacing oldID: String?) throws {
-        let theme = try file.colorTheme()
+        var file = file
+        var theme = try file.colorTheme()
+        try FileManager.default.createDirectory(at: Self.themesDirectory, withIntermediateDirectories: true)
+        // A new theme (import) or a rename must not take an ID that is already in use, or it
+        // would overwrite that theme's file (or sit beside it as a duplicate ID): number the
+        // name instead ("Nord 2").
+        if theme.id != oldID {
+            let baseName = file.name
+            var suffix = 2
+            while isCustomThemeIDTaken(theme.id), suffix < 1000 {
+                file.name = "\(baseName) \(suffix)"
+                theme = try file.colorTheme()
+                suffix += 1
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        let destination = Self.themesDirectory.appendingPathComponent("\(theme.id).json")
+        try encoder.encode(file).write(to: destination, options: .atomic)
+        // Only remove old/duplicate files after the new file is safely on disk.
         if let oldID, oldID != theme.id {
             deleteThemeFiles(id: oldID)
             customThemes.removeAll { $0.id == oldID }
             if darkThemeID == oldID { darkThemeID = theme.isDark ? theme.id : ColorTheme.defaultDark.id }
             if lightThemeID == oldID { lightThemeID = theme.isDark ? ColorTheme.defaultLight.id : theme.id }
         }
-        try FileManager.default.createDirectory(at: Self.themesDirectory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
-        try encoder.encode(file).write(to: Self.themesDirectory.appendingPathComponent("\(theme.id).json"))
+        // Only when editing this very theme: an import (or a rename) that merely slugs to the
+        // same ID must never delete an unrelated file someone dropped in the folder by hand.
+        if oldID == theme.id {
+            deleteDuplicateThemeFiles(id: theme.id, keeping: destination)
+        }
         customThemes.removeAll { $0.id == theme.id }
         customThemes.append(theme)
         customThemes.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         select(theme)
+    }
+
+    private func isCustomThemeIDTaken(_ id: String) -> Bool {
+        customThemes.contains { $0.id == id }
+            || FileManager.default.fileExists(
+                atPath: Self.themesDirectory.appendingPathComponent("\(id).json").path)
+    }
+
+    /// Removes any other `.json` file in the themes folder that resolves to `id` (e.g. a
+    /// hand-dropped file edited in place) so reloading never produces duplicate theme IDs.
+    private func deleteDuplicateThemeFiles(id: String, keeping keptURL: URL) {
+        let kept = keptURL.standardizedFileURL
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: Self.themesDirectory, includingPropertiesForKeys: nil) else { return }
+        for url in urls where url.pathExtension.lowercased() == "json"
+            && url.standardizedFileURL != kept {
+            if let data = try? Data(contentsOf: url),
+               let file = try? ThemeFile.decode(data),
+               (try? file.colorTheme().id) == id {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     /// Re-derives a custom theme for the other appearance and re-registers it there —
