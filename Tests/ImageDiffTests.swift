@@ -150,4 +150,73 @@ struct ImageDiffTests {
                           CGRect(x: 0, y: 0, width: 60, height: 30)])
         #expect(ImageDiffRenderer.uncoveredRects(canvas: canvas, overlap: canvas).isEmpty)
     }
+
+    private func makeSolidImage(width: Int, height: Int, rgba: RGBA) -> CGImage {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[i] = rgba.r
+            pixels[i + 1] = rgba.g
+            pixels[i + 2] = rgba.b
+            pixels[i + 3] = rgba.a
+        }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+
+    @Test("Subtle pixel changes glow instead of being crushed to pure black when amplified")
+    func subtleChangesGlowWhenAmplified() throws {
+        let a = makeSolidImage(width: 8, height: 8, rgba: RGBA(r: 100, g: 100, b: 100, a: 255))
+        let b = makeSolidImage(width: 8, height: 8, rgba: RGBA(r: 108, g: 100, b: 100, a: 255))
+        let diff = try #require(ImageDiffRenderer.difference(a, b, amplify: true))
+        let pixel = pixels(of: diff)[0][0]
+        #expect(pixel.r >= 40, "an 8/255 channel change should lift into visible brightness, got \(pixel)")
+        #expect(pixel.g == 0 && pixel.b == 0 && pixel.a == 255)
+    }
+
+    @Test("Identical semi-transparent images produce pure black with no false glow")
+    func identicalSemitransparentImagesAreBlack() throws {
+        // 50% premultiplied white: previously CIDifferenceBlendMode produced bright non-black output.
+        let translucent = makeSolidImage(width: 8, height: 8, rgba: RGBA(r: 128, g: 128, b: 128, a: 128))
+        for amplify in [false, true] {
+            let diff = try #require(ImageDiffRenderer.difference(translucent, translucent, amplify: amplify))
+            #expect(pixels(of: diff).joined().allSatisfy { isBlack($0) && $0.a == 255 })
+        }
+    }
+
+    @Test("Alpha-only changes on black pixels are visible instead of rendering black")
+    func alphaOnlyDifferenceOnBlackIsVisible() throws {
+        let transparent = makeSolidImage(width: 8, height: 8, rgba: RGBA(r: 0, g: 0, b: 0, a: 0))
+        let opaqueBlack = makeSolidImage(width: 8, height: 8, rgba: RGBA(r: 0, g: 0, b: 0, a: 255))
+        for amplify in [false, true] {
+            let diff = try #require(ImageDiffRenderer.difference(transparent, opaqueBlack, amplify: amplify))
+            let pixel = pixels(of: diff)[0][0]
+            #expect(pixel.r == 255 && pixel.g == 255 && pixel.b == 255 && pixel.a == 255,
+                    "alpha change from 0 to 255 should glow white, got \(pixel)")
+        }
+    }
+
+    @Test("Display P3 changes outside the sRGB gamut are not clamped into a false match")
+    func wideGamutDifferenceIsVisible() throws {
+        // Pure P3 reds both lie outside sRGB: converted to 8-bit sRGB first, both clamp to the
+        // same (255, 0, 0) and the change would vanish.
+        func p3Red(_ red: UInt8) -> CGImage {
+            let pixels: [UInt8] = Array(repeating: [red, 0, 0, 255], count: 16).flatMap { $0 }
+            let provider = CGDataProvider(data: Data(pixels) as CFData)!
+            return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: 16, space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        }
+        let a = p3Red(255), b = p3Red(235)
+        for amplify in [false, true] {
+            let diff = try #require(ImageDiffRenderer.difference(a, b, amplify: amplify))
+            #expect(!isBlack(pixels(of: diff)[0][0]), "an out-of-sRGB P3 change must not render black")
+        }
+        // Identical wide-gamut images still render black.
+        let same = try #require(ImageDiffRenderer.difference(a, a, amplify: true))
+        #expect(pixels(of: same).joined().allSatisfy(isBlack))
+    }
 }

@@ -324,6 +324,40 @@ struct LineDiffTests {
 
         let finalOnly = textFormatDifferences("value\n", "value")
         #expect(finalOnly == ["A has a final newline; B does not."])
+        #expect(textFormatDifferences("", "value\n", leftAbsent: true).isEmpty)
+        #expect(textFormatDifferences("value\n", "", rightAbsent: true).isEmpty)
+    }
+
+    @Test("absent side emits pure insertions or deletions without a phantom blank line")
+    func absentSideNoPhantomLine() {
+        let added = LineDiff.document("", "hello\nworld\n", options: LineMatchOptions(), leftAbsent: true)
+        #expect(added.stats.insertions == 2)
+        #expect(added.stats.deletions == 0)
+        #expect(added.stats.modifications == 0)
+        #expect(added.allRows.allSatisfy { $0.kind == .inserted && $0.leftNumber == nil })
+
+        let leadingBlank = LineDiff.document("", "\nhello\n", options: LineMatchOptions(), leftAbsent: true)
+        #expect(leadingBlank.stats.insertions == 2)
+        #expect(leadingBlank.stats.deletions == 0)
+        #expect(leadingBlank.allRows.allSatisfy { $0.kind == .inserted && $0.leftNumber == nil })
+
+        let deleted = LineDiff.document("hello\nworld\n", "", options: LineMatchOptions(), rightAbsent: true)
+        #expect(deleted.stats.deletions == 2)
+        #expect(deleted.stats.insertions == 0)
+        #expect(deleted.allRows.allSatisfy { $0.kind == .deleted && $0.rightNumber == nil })
+        #expect(added.allRows.count == 2)
+        #expect(deleted.allRows.count == 2)
+    }
+
+    @Test("An empty file added or deleted has no lines on either side")
+    func emptyFileAgainstAbsentSide() {
+        let added = LineDiff.document("", "", options: LineMatchOptions(), leftAbsent: true)
+        #expect(added.allRows.isEmpty)
+        let deleted = LineDiff.document("", "", options: LineMatchOptions(), rightAbsent: true)
+        #expect(deleted.allRows.isEmpty)
+        // A 0-byte side with no absent side is still one empty line (pasted-text editing).
+        #expect(LineDiff.split("") == [""])
+        #expect(ComparisonSource.empty(name: "gone.txt").isAbsent)
     }
 }
 
@@ -597,5 +631,17 @@ struct ThreeWayMergeTests {
         #expect(!containsConflictMarkers("Heading\n=======\nbody"))
         #expect(!containsConflictMarkers("<<<<<<<<<< divider\nordinary text"))
         #expect(!containsConflictMarkers("ordinary text"))
+    }
+
+    @Test("choosing a 0-byte empty base or side writes empty output instead of a stray newline")
+    func emptyBaseMergeWritesZeroBytes() {
+        var hunks = ThreeWayMerge.merge(base: "", left: "a\n", right: "b\n")
+        #expect(hunks.count == 1)
+        #expect(hunks[0].isConflict)
+        hunks[0].choose(.takeBase)
+        #expect(ThreeWayMerge.mergedText(hunks, lineEnding: "\n", finalNewline: true) == "")
+
+        let deletedLeft = ThreeWayMerge.merge(base: "old\n", left: "", right: "old\n")
+        #expect(ThreeWayMerge.mergedText(deletedLeft, lineEnding: "\n", finalNewline: true) == "")
     }
 }

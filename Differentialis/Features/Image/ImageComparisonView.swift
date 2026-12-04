@@ -21,6 +21,22 @@ enum ImageMode: Int, CaseIterable, Hashable {
     }
 }
 
+/// Where Difference mode's rendering stands for the loaded pair.
+enum DiffRenderState {
+    /// Nothing rendered yet (or the loaded pair changed); rendering starts when Difference is shown.
+    case idle
+    case ready(NSImage)
+    /// The renderer couldn't produce an image, so Difference shows an error instead of a spinner.
+    case failed
+
+    /// The outcome of one render: `nil` from the renderer is a failure, never a pending state.
+    init(rendered: NSImage?) {
+        self = rendered.map(DiffRenderState.ready) ?? .failed
+    }
+
+    var isFailed: Bool { if case .failed = self { return true } else { return false } }
+}
+
 struct ImageComparisonView: View {
     let a: ComparisonSource
     let b: ComparisonSource
@@ -29,7 +45,7 @@ struct ImageComparisonView: View {
 
     @State private var loadedAImage: NSImage?
     @State private var loadedBImage: NSImage?
-    @State private var diffImage: NSImage?
+    @State private var diffState = DiffRenderState.idle
     @AppStorage("imageDiffMode") private var mode = ImageMode.twoUp
     @State private var horizontal = true
     @State private var showB = false
@@ -42,8 +58,6 @@ struct ImageComparisonView: View {
     @State private var loadError: String?
     @State private var loadToken: UUID?
     @State private var imageRevision: UUID?
-
-    private let blinkTimer = Timer.publish(every: 0.55, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,7 +94,15 @@ struct ImageComparisonView: View {
             showB = true
             return .handled
         }
-        .onReceive(blinkTimer) { _ in if blinking { showB.toggle() } }
+        // Runs only while One-Up is blinking; changing either cancels the loop, so nothing ticks
+        // on the main thread in the other modes or while paused.
+        .task(id: blinking && mode == .oneUp) {
+            guard blinking, mode == .oneUp else { return }
+            while true {
+                do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+                showB.toggle()
+            }
+        }
         .task(id: taskKey) { await load() }
         .task(id: differenceTaskKey) { await renderDifferenceIfNeeded() }
         .onChange(of: mode) { _, newMode in
@@ -197,9 +219,14 @@ struct ImageComparisonView: View {
 
     @ViewBuilder
     private var difference: some View {
-        if let diffImage {
+        switch diffState {
+        case .ready(let diffImage):
             ZoomableImageView(image: diffImage, zoom: zoom)
-        } else {
+        case .failed:
+            ContentUnavailableView("Couldn’t compute the difference",
+                                   systemImage: "photo.badge.exclamationmark",
+                                   description: Text("These images couldn’t be compared pixel by pixel. Two-Up, One-Up, and Split still show both sides."))
+        case .idle:
             ProgressView("Computing difference…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -302,16 +329,19 @@ struct ImageComparisonView: View {
         imageRevision = nil
         loadedAImage = nil
         loadedBImage = nil
-        diffImage = nil
+        diffState = .idle
         loadError = nil
         zoom.reset()
         let a = a, b = b
         let key = taskKey
-        // Read the bytes (possibly a git blob) off the main actor; NSImage decodes lazily on draw.
-        let data = await offMain { (try? a.loadData(), try? b.loadData()) }
+        // Read the bytes (possibly a git blob) and decode them off the main actor. An oriented
+        // photo is decoded upright here; anything else stays a lazily decoded NSImage.
+        let images = await offMain {
+            Unchecked((a.loadImage(), b.loadImage()))
+        }.value
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
-        loadedAImage = data.0.flatMap(NSImage.init(data:))
-        loadedBImage = data.1.flatMap(NSImage.init(data:))
+        loadedAImage = images.0
+        loadedBImage = images.1
         if loadedAImage == nil && loadedBImage == nil {
             loadError = "Neither side could be decoded as an image."
             return
@@ -322,7 +352,7 @@ struct ImageComparisonView: View {
 
     private func renderDifferenceIfNeeded() async {
         guard mode == .difference,
-              diffImage == nil,
+              case .idle = diffState,
               let revision = imageRevision,
               let ai = loadedAImage,
               let bi = loadedBImage else { return }
@@ -335,7 +365,7 @@ struct ImageComparisonView: View {
               mode == .difference,
               revision == imageRevision,
               key == taskKey else { return }
-        diffImage = rendered
+        diffState = DiffRenderState(rendered: rendered)
     }
 }
 

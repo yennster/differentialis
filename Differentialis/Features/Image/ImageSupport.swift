@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
 
 /// Shared zoom/pan state so two image panes stay in sync.
 @Observable
@@ -289,32 +290,89 @@ enum ImageDiffRenderer {
         return NSImage(cgImage: result, size: CGSize(width: result.width, height: result.height))
     }
 
+    /// Zero-preserving monotonic lift (`d^0.45`) so subtle 1–16/255 changes glow clearly without
+    /// crushing near-black deltas to zero (as `CIColorControls` contrast pivoting around 0.5 did).
+    /// Indexed by a 16-bit channel delta so changes finer than one 8-bit step (16-bit PNG/TIFF)
+    /// still light up.
+    private static let amplifyLUT: [UInt8] = (0...Int(UInt16.max)).map { value in
+        guard value > 0 else { return 0 }
+        let lifted = pow(Double(value) / Double(UInt16.max), 0.45) * 255.0
+        return UInt8(min(255, max(1, Int(lifted.rounded()))))
+    }
+
     /// Pixel-space difference of two bitmaps on a top-left-aligned canvas of
     /// `max(widths) × max(heights)`. The overlapping region holds the (optionally amplified)
     /// difference; the rest of the canvas, which only one side or neither side covers, is hatched.
     static func difference(_ a: CGImage, _ b: CGImage, amplify: Bool = true) -> CGImage? {
         let canvas = canvasSize(a, b)
-        guard canvas.width > 0, canvas.height > 0 else { return nil }
-        // Core Image's origin is bottom-left: lift the shorter image so the top edges line up.
-        let ia = topAligned(CIImage(cgImage: a), canvasHeight: canvas.height)
-        let ib = topAligned(CIImage(cgImage: b), canvasHeight: canvas.height)
-        let overlap = ia.extent.intersection(ib.extent)
+        let overlapWidth = min(a.width, b.width)
+        let overlapHeight = min(a.height, b.height)
+        guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0 else { return nil }
 
-        let blend = CIFilter.differenceBlendMode()
-        blend.inputImage = ia
-        blend.backgroundImage = ib
-        guard var output = blend.outputImage?.cropped(to: overlap) else { return nil }
+        // Compare in a 16-bit-per-channel buffer in a wide working space, so neither out-of-sRGB
+        // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or
+        // quantized into false "no change" before the subtraction.
+        var colorSpace = workingColorSpace(a, b)
+        var pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace)
+        if pair == nil, let p3 = CGColorSpace(name: CGColorSpace.displayP3), p3 != colorSpace {
+            // A shared space a 16-bit integer context can't use (extended/HDR float images).
+            colorSpace = p3
+            pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: p3)
+        }
+        guard let pixels = pair else { return nil }
+        let (aPixels, bPixels) = pixels
 
-        if amplify {
-            let boost = CIFilter.colorControls()
-            boost.inputImage = output
-            boost.brightness = 0.06
-            boost.contrast = 1.9
-            boost.saturation = 1.4
-            if let boosted = boost.outputImage { output = boosted.cropped(to: overlap) }
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(data: nil, width: overlapWidth, height: overlapHeight,
+                                  bitsPerComponent: 8, bytesPerRow: overlapWidth * 4,
+                                  space: colorSpace, bitmapInfo: bitmapInfo),
+              let base = ctx.data else {
+            return nil
+        }
+        let outRowStride = ctx.bytesPerRow
+        let out = base.bindMemory(to: UInt8.self, capacity: outRowStride * overlapHeight)
+        // Compute true per-channel RGBA deltas instead of Porter-Duff CIDifferenceBlendMode:
+        // identical semi-transparent pixels produce (0, 0, 0, 255) (pure black), and alpha-only
+        // changes fold into RGB so transparent-vs-opaque changes on dark pixels stay visible.
+        aPixels.withUnsafeBufferPointer { pa in
+            bPixels.withUnsafeBufferPointer { pb in
+                amplifyLUT.withUnsafeBufferPointer { lut in
+                    for y in 0..<overlapHeight {
+                        let row = out + y * outRowStride
+                        for x in 0..<overlapWidth {
+                            let i = (y * overlapWidth + x) * 4
+                            let da = abs(Int(pa[i + 3]) - Int(pb[i + 3]))
+                            let dr = max(abs(Int(pa[i]) - Int(pb[i])), da)
+                            let dg = max(abs(Int(pa[i + 1]) - Int(pb[i + 1])), da)
+                            let db = max(abs(Int(pa[i + 2]) - Int(pb[i + 2])), da)
+                            let o = x * 4
+                            if amplify {
+                                row[o] = lut[dr]
+                                row[o + 1] = lut[dg]
+                                row[o + 2] = lut[db]
+                            } else {
+                                // 16-bit → 8-bit with rounding; exact for 8-bit sources (×257).
+                                row[o] = UInt8((dr + 128) / 257)
+                                row[o + 1] = UInt8((dg + 128) / 257)
+                                row[o + 2] = UInt8((db + 128) / 257)
+                            }
+                            row[o + 3] = 255
+                        }
+                    }
+                }
+            }
         }
 
+        guard let overlapImage = ctx.makeImage() else { return nil }
+
+        if a.width == b.width && a.height == b.height {
+            return overlapImage
+        }
+
+        // Core Image's origin is bottom-left: lift the overlap so its top edge sits at canvas top.
         let bounds = CGRect(origin: .zero, size: canvas)
+        var output = topAligned(CIImage(cgImage: overlapImage), canvasHeight: canvas.height)
+        let overlap = output.extent
         if overlap != bounds, let hatch = sizeMismatchHatch(scale: max(canvas.width, canvas.height)) {
             for rect in uncoveredRects(canvas: bounds, overlap: overlap) {
                 output = hatch.cropped(to: rect).composited(over: output)
@@ -322,6 +380,49 @@ enum ImageDiffRenderer {
         }
 
         return context.createCGImage(output, from: bounds)
+    }
+
+    private static func rgba16Pair(_ a: CGImage, _ b: CGImage, width: Int, height: Int,
+                                   colorSpace: CGColorSpace) -> ([UInt16], [UInt16])? {
+        guard let pa = topLeftRGBA16(of: a, width: width, height: height, colorSpace: colorSpace),
+              let pb = topLeftRGBA16(of: b, width: width, height: height, colorSpace: colorSpace) else {
+            return nil
+        }
+        return (pa, pb)
+    }
+
+    /// The space both bitmaps are compared in: their own RGB space when they share one (no
+    /// conversion at all), otherwise Display P3, which holds sRGB and P3 sources without clipping.
+    static func workingColorSpace(_ a: CGImage, _ b: CGImage) -> CGColorSpace {
+        if let sa = a.colorSpace, let sb = b.colorSpace, sa == sb,
+           sa.model == .rgb, sa.supportsOutput {
+            return sa
+        }
+        return CGColorSpace(name: CGColorSpace.displayP3)
+            ?? CGColorSpace(name: CGColorSpace.sRGB)
+            ?? CGColorSpaceCreateDeviceRGB()
+    }
+
+    /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA
+    /// buffer with 16 bits per channel (little-endian, the byte order of every Mac) in `colorSpace`. Drawing at
+    /// `y = height - image.height` aligns top edges in Core Graphics's bottom-left coordinate
+    /// system so excess rows are cropped from the bottom, not the top.
+    private static func topLeftRGBA16(of image: CGImage, width: Int, height: Int,
+                                      colorSpace: CGColorSpace) -> [UInt16]? {
+        var buffer = [UInt16](repeating: 0, count: width * height * 4)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGImageByteOrderInfo.order16Little.rawValue
+        let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
+                                      bitsPerComponent: 16, bytesPerRow: width * 8,
+                                      space: colorSpace, bitmapInfo: bitmapInfo) else {
+                return false
+            }
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: CGRect(x: 0, y: CGFloat(height - image.height),
+                                       width: CGFloat(image.width), height: CGFloat(image.height)))
+            return true
+        }
+        return drawn ? buffer : nil
     }
 
     static func canvasSize(_ a: CGImage, _ b: CGImage) -> CGSize {
@@ -376,6 +477,108 @@ enum ImageDiffRenderer {
 
     static func hatchStripeWidth(forCanvas canvas: CGSize) -> CGFloat {
         hatchStripeWidth(forLongestSide: max(canvas.width, canvas.height))
+    }
+}
+
+/// Decodes image bytes for comparison, honoring EXIF/TIFF orientation (issue #85).
+///
+/// Cameras store a portrait photo as landscape sensor pixels plus an orientation tag. AppKit's
+/// bitmap reps expose those raw pixels, so pixel math and pixel sizes came out rotated relative to
+/// how the photo is meant to be seen. Here an oriented bitmap is decoded upright once, so every
+/// mode (Two-Up, One-Up, Split, Difference) and every size readout work from the same upright
+/// pixels. Bytes with no orientation, or the default one, still go through `NSImage(data:)`, which
+/// keeps lazy decoding and PDF/vector support.
+enum ImageDecoder {
+    static func image(from data: Data) -> NSImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let orientation = orientation(of: source), orientation != .up,
+           let stored = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil),
+           let upright = upright(stored, orientation: orientation) {
+            let rep = NSBitmapImageRep(cgImage: upright)
+            let image = NSImage(size: CGSize(width: upright.width, height: upright.height))
+            image.addRepresentation(rep)
+            return image
+        }
+        return NSImage(data: data)
+    }
+
+    /// The orientation tag of the primary image in `source`, if it has one.
+    static func orientation(of source: CGImageSource) -> CGImagePropertyOrientation? {
+        let index = CGImageSourceGetPrimaryImageIndex(source)
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+              let raw = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value else { return nil }
+        return CGImagePropertyOrientation(rawValue: raw)
+    }
+
+    /// True for the orientations that turn the image a quarter turn, so the displayed width is
+    /// the stored height and vice versa (EXIF 5–8).
+    static func swapsDimensions(_ orientation: CGImagePropertyOrientation) -> Bool {
+        switch orientation {
+        case .leftMirrored, .right, .rightMirrored, .left: return true
+        default: return false
+        }
+    }
+
+    /// `image` (stored pixels) redrawn with `orientation` applied. The redraw is an exact
+    /// quarter-turn/flip with no resampling, into the image's own RGB color space at its own
+    /// depth (16 bits per channel stays 16), so an oriented photo and an upright copy of it
+    /// compare as identical. Non-RGB images are drawn into sRGB.
+    static func upright(_ image: CGImage, orientation: CGImagePropertyOrientation) -> CGImage? {
+        let storedWidth = image.width, storedHeight = image.height
+        let swaps = swapsDimensions(orientation)
+        let width = swaps ? storedHeight : storedWidth
+        let height = swaps ? storedWidth : storedHeight
+        guard width > 0, height > 0, let context = uprightContext(for: image, width: width, height: height) else {
+            return nil
+        }
+        // Core Graphics is bottom-up: these map the stored image, drawn at its own size, onto the
+        // upright canvas (the standard EXIF orientation transforms).
+        let w = CGFloat(width), h = CGFloat(height)
+        var transform = CGAffineTransform.identity
+        switch orientation {
+        case .down, .downMirrored:
+            transform = transform.translatedBy(x: w, y: h).rotated(by: .pi)
+        case .left, .leftMirrored:
+            transform = transform.translatedBy(x: w, y: 0).rotated(by: .pi / 2)
+        case .right, .rightMirrored:
+            transform = transform.translatedBy(x: 0, y: h).rotated(by: -.pi / 2)
+        default:
+            break
+        }
+        switch orientation {
+        case .upMirrored, .downMirrored:
+            transform = transform.translatedBy(x: w, y: 0).scaledBy(x: -1, y: 1)
+        case .leftMirrored, .rightMirrored:
+            transform = transform.translatedBy(x: h, y: 0).scaledBy(x: -1, y: 1)
+        default:
+            break
+        }
+        context.interpolationQuality = .none
+        context.concatenate(transform)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: storedWidth, height: storedHeight))
+        return context.makeImage()
+    }
+
+    /// A bitmap context for the upright copy: the source's RGB color space where Core Graphics
+    /// supports it (else sRGB), at 16 bits for deep or translucent sources and 8 bits otherwise.
+    private static func uprightContext(for image: CGImage, width: Int, height: Int) -> CGContext? {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? srgb
+        let premultipliedLast = CGImageAlphaInfo.premultipliedLast.rawValue
+        // Translucent 8-bit sources also get 16 bits: premultiplying into 8 bits would round
+        // their colors, and the difference renderer compares at 16 bits, so alpha edges of an
+        // oriented image would faintly differ from an upright copy.
+        let opaque = [.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
+        if image.bitsPerComponent > 8 || !opaque,
+           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16,
+                                   bytesPerRow: 0, space: space,
+                                   bitmapInfo: premultipliedLast) {
+            return context
+        }
+        return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: space, bitmapInfo: premultipliedLast)
+            ?? CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: srgb, bitmapInfo: premultipliedLast)
     }
 }
 

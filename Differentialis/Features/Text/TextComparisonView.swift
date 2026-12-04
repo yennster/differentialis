@@ -1,6 +1,8 @@
 import SwiftUI
 
-func textFormatDifferences(_ a: String, _ b: String) -> [String] {
+func textFormatDifferences(_ a: String, _ b: String,
+                           leftAbsent: Bool = false, rightAbsent: Bool = false) -> [String] {
+    if leftAbsent || rightAbsent { return [] }
     let aStyle = ThreeWayMerge.lineStyle(of: a)
     let bStyle = ThreeWayMerge.lineStyle(of: b)
     var differences: [String] = []
@@ -211,7 +213,9 @@ struct TextComparisonView: View {
     @ViewBuilder
     private var content: some View {
         if let document {
-            if document.isIdentical && formatDifferences.isEmpty {
+            if isEmptyFileChange(document) {
+                emptyFileState(added: a.isAbsent)
+            } else if document.isIdentical && formatDifferences.isEmpty {
                 identicalState
             } else if document.isIdentical {
                 formatOnlyState
@@ -223,6 +227,22 @@ struct TextComparisonView: View {
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// A 0-byte file added or deleted: no rows, but exactly one side is absent.
+    private func isEmptyFileChange(_ document: DiffDocument) -> Bool {
+        document.allRows.isEmpty && a.isAbsent != b.isAbsent
+    }
+
+    /// A 0-byte file added or deleted: there are no lines on either side, but it isn't a match.
+    private func emptyFileState(added: Bool) -> some View {
+        ContentUnavailableView {
+            Label(added ? "Empty file added" : "Empty file removed",
+                  systemImage: added ? "doc.badge.plus" : "doc.badge.minus")
+        } description: {
+            Text(added ? "B is an empty file that A doesn’t have." : "A is an empty file that B doesn’t have.")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var identicalState: some View {
@@ -254,9 +274,14 @@ struct TextComparisonView: View {
     @ViewBuilder
     private var toolbar: some View {
         if let document {
-            StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
-                     ? "Formatting differs" : document.stats.summary,
-                     color: document.stats.isIdentical && formatDifferences.isEmpty ? Theme.added : .primary)
+            if isEmptyFileChange(document) {
+                StatChip(text: a.isAbsent ? "Empty file added" : "Empty file removed",
+                         color: a.isAbsent ? Theme.added : Theme.removed)
+            } else {
+                StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
+                         ? "Formatting differs" : document.stats.summary,
+                         color: document.stats.isIdentical && formatDifferences.isEmpty ? Theme.added : .primary)
+            }
         }
         HStack(spacing: 6) {
             Button { navigate(-1) } label: { Image(systemName: "chevron.up") }
@@ -563,26 +588,32 @@ struct TextComparisonView: View {
         // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
         let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
         let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
+        let aAbsent = a.isAbsent
+        let bAbsent = b.isAbsent
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
         let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?) in
             do {
-                let aData = try a.loadData()
-                let bData = try b.loadData()
+                let aData = aAbsent ? Data() : try a.loadData()
+                let bData = bAbsent ? Data() : try b.loadData()
                 let aText = ComparisonSource.decodeText(aData)
                 let bText = ComparisonSource.decodeText(bData)
                 var syntax: SyntaxLines?
                 if let leftLanguage, let rightLanguage {
-                    syntax = SyntaxLines(left: SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
-                                         right: SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
+                    syntax = SyntaxLines(
+                        left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
+                        right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
                 }
                 // Bytes, as `ComparisonPatch` reads them (its patch is empty exactly then): decoded
                 // text hides a BOM or encoding change, and String == calls canonically equivalent
                 // texts equal.
                 let identical = aData == bData
-                return (LineDiff.document(aText, bText, options: options),
-                        textFormatDifferences(aText, bText), syntax, identical, nil)
+                return (LineDiff.document(aText, bText, options: options,
+                                          leftAbsent: aAbsent, rightAbsent: bAbsent),
+                        textFormatDifferences(aText, bText,
+                                              leftAbsent: aAbsent, rightAbsent: bAbsent),
+                        syntax, identical, nil)
             } catch {
                 return (nil, [], nil, false, error.localizedDescription)
             }
