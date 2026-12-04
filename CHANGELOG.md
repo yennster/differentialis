@@ -33,6 +33,13 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Image **Difference** mode no longer crushes subtle pixel changes to pure black (using a
+  zero-preserving gamma lift instead of contrast pivoting around 0.5) and now handles
+  semi-transparent images accurately — identical translucent pixels render black and alpha-only
+  changes on dark pixels stay visible. Images are compared at 16 bits per channel in their own
+  color space, so Display P3 colors outside sRGB and 16-bit steps no longer read as identical.
+  Because even 1/255 changes now glow faintly, JPEG re-encodes show visible noise
+  ([#84](https://github.com/yennster/differentialis/issues/84)).
 - Binary comparisons now report added/removed files as **Not present** instead of 0-byte files
   (and include **File Properties**); git binary blobs such as `.zip`, `.pdf`, `.woff2`, and
   `.dylib` classify as binary instead of opening as text, common text files (`Makefile`,
