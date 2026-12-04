@@ -24,6 +24,10 @@ struct FolderEntry: Identifiable, Hashable {
     /// side), otherwise side A's. Nil when unreadable.
     var size: Int64? = nil
     var modified: Date? = nil
+    /// Exact on-disk URLs from each side's inventory (preserving filesystem spelling, e.g. NFC vs
+    /// NFD, even though `relativePath` is canonically precomposed).
+    var aURL: URL? = nil
+    var bURL: URL? = nil
 
     var id: String { relativePath }
 
@@ -47,6 +51,10 @@ enum FolderScanner {
     /// Scans both folders. Checks `Task.isCancelled` as it goes; a cancelled scan returns early
     /// with partial results that the caller must discard.
     static func scanDetailed(a: URL, b: URL, options: FolderScanOptions = .standard) -> FolderScanResult {
+        // Resolve symlinks on the root folders up front: FileManager's enumerator resolves them on
+        // macOS (e.g. /tmp -> /private/tmp), so an unresolved prefix would drop every entry.
+        let resolvedA = a.resolvingSymlinksInPath().standardizedFileURL
+        let resolvedB = b.resolvingSymlinksInPath().standardizedFileURL
         let rules = FolderIgnoreRules(patterns: options.ignorePatterns)
         // Each side's .gitignore describes only that side: a path is left out when it is ignored on
         // every side that has it. So a file one checkout ignores but the other tracks is still
@@ -54,7 +62,7 @@ enum FolderScanner {
         var gitIgnored: [GitIgnoredPaths?] = [nil, nil]
         var issues: [String] = []
         if options.honorGitignore {
-            for (index, (root, side)) in [(a, "A"), (b, "B")].enumerated() {
+            for (index, (root, side)) in [(resolvedA, "A"), (resolvedB, "B")].enumerated() {
                 do {
                     gitIgnored[index] = try GitIgnoredPaths.load(root: root)
                 } catch {
@@ -62,8 +70,8 @@ enum FolderScanner {
                 }
             }
         }
-        let aSide = Side(root: a, label: "A", gitIgnored: gitIgnored[0])
-        let bSide = Side(root: b, label: "B", gitIgnored: gitIgnored[1])
+        let aSide = Side(root: resolvedA, label: "A", gitIgnored: gitIgnored[0])
+        let bSide = Side(root: resolvedB, label: "B", gitIgnored: gitIgnored[1])
         let aInventory = relativeFiles(side: aSide, other: bSide, rules: rules)
         let bInventory = relativeFiles(side: bSide, other: aSide, rules: rules)
         var ignored = aInventory.ignored.union(bInventory.ignored)
@@ -103,7 +111,8 @@ enum FolderScanner {
             }
             let info = inB ?? inA
             entries.append(FolderEntry(relativePath: path, status: status, isImage: isImage(path),
-                                       error: readError, size: info?.size, modified: info?.modified))
+                                       error: readError, size: info?.size, modified: info?.modified,
+                                       aURL: inA?.url, bURL: inB?.url))
         }
         return FolderScanResult(entries: entries,
                                 issues: issues + aInventory.issues + bInventory.issues
@@ -164,7 +173,8 @@ enum FolderScanner {
             return Inventory(issues: ["Side \(label) couldn’t be read: \(side.root.path)"])
         }
 
-        let prefix = side.root.standardizedFileURL.path + "/"
+        let rootPath = side.root.standardizedFileURL.path
+        let prefix = rootPath == "/" ? "/" : rootPath + "/"
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
             let values: URLResourceValues
@@ -176,7 +186,9 @@ enum FolderScanner {
             }
             let full = url.standardizedFileURL.path
             guard full.hasPrefix(prefix) else { continue }
-            let relative = String(full.dropFirst(prefix.count))
+            // Canonicalize to NFC so paths from HFS+/archives (NFD) and APFS (NFC) pair
+            // deterministically and match FolderIgnoreRules / GitIgnoredPaths.
+            let relative = String(full.dropFirst(prefix.count)).precomposedStringWithCanonicalMapping
             // A symlink to a directory is not walked by the enumerator, so it is matched as a file.
             let isDirectory = values.isDirectory == true && values.isSymbolicLink != true
             // Prune ignored directories before descending: walking .git or node_modules would

@@ -359,8 +359,8 @@ struct FolderComparisonView: View {
 
     private func comparison(for entry: FolderEntry) -> Comparison? {
         guard let aRoot, let bRoot else { return nil }
-        let aURL = aRoot.appendingPathComponent(entry.relativePath)
-        let bURL = bRoot.appendingPathComponent(entry.relativePath)
+        let aURL = entry.aURL ?? aRoot.appendingPathComponent(entry.relativePath)
+        let bURL = entry.bURL ?? bRoot.appendingPathComponent(entry.relativePath)
         switch entry.status {
         case .added:
             return Comparison.make(a: .empty(name: entry.name), b: .file(bURL), title: entry.relativePath)
