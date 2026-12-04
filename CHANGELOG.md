@@ -36,8 +36,9 @@ When cutting a release, add a section here and use it as the release notes:
 - Binary comparisons now report added/removed files as **Not present** instead of 0-byte files
   (and include **File Properties**); git binary blobs such as `.zip`, `.pdf`, `.woff2`, and
   `.dylib` classify as binary instead of opening as text, common text files (`Makefile`,
-  `Dockerfile`, `.ts`) skip main-thread byte sniffing, and UTF-32 BOM / BOM-less UTF-16 BE files
-  decode accurately
+  `Dockerfile`, `.tsx`) skip main-thread byte sniffing while `.ts`, `.mts`, and `.key` files on
+  disk are still sniffed (TypeScript vs video, PEM key vs Keynote), and UTF-32 BOM / BOM-less
+  UTF-16 files decode accurately
   ([#94](https://github.com/yennster/differentialis/issues/94)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across

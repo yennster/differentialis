@@ -137,8 +137,15 @@ enum ComparisonSource: Hashable {
         "pdf", "wasm", "pyc", "pyo", "o", "a", "so", "dylib", "dll", "exe", "class",
         "jar", "war", "ear", "ipa", "apk", "whl", "sqlite", "sqlite3", "db", "woff",
         "woff2", "ttf", "otf", "eot", "mp3", "mp4", "m4a", "m4v", "mov", "wav", "flac",
-        "ogg", "webm", "avi", "mkv", "docx", "xlsx", "pptx", "pages", "numbers", "key",
-        "car", "nib", "mom", "ds_store",
+        "ogg", "webm", "avi", "mkv", "docx", "xlsx", "pptx", "pages", "numbers",
+        "car", "nib", "mom",
+    ]
+
+    /// Extensions shared by text and binary formats: `.ts`/`.mts` (TypeScript or MPEG transport
+    /// stream video), `.key` (PEM private key or Keynote), `.db`. On-disk sources are sniffed;
+    /// git blobs, which can't be sniffed cheaply, get the more likely kind here.
+    private static let ambiguousExtensions: [String: ContentKind] = [
+        "ts": .text, "mts": .text, "key": .text, "db": .binary,
     ]
 
     /// Best-effort content classification. This is called from `Comparison.mode(for:)` inside
@@ -151,6 +158,12 @@ enum ComparisonSource: Hashable {
         if isDirectory { return .folder }
         if let name = sourceFileName, Self.knownTextFileNames.contains(name) { return .text }
         if let ext = fileExtension, !ext.isEmpty {
+            if let fallback = Self.ambiguousExtensions[ext] {
+                if let sample = sniffPrefix() {
+                    return Self.classifySniffedPrefix(sample, truncated: sample.count == Self.sniffLimit)
+                }
+                return fallback
+            }
             if Self.knownTextExtensions.contains(ext) { return .text }
             if let type = UTType(filenameExtension: ext) {
                 if type.conforms(to: .image) { return .image }
@@ -284,10 +297,11 @@ enum ComparisonSource: Hashable {
            let s = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) { return s }
         if data.starts(with: [0xFE, 0xFF]),                     // UTF-16 BE BOM
            let s = String(data: data.dropFirst(2), encoding: .utf16BigEndian) { return s }
-        if let s = String(data: data, encoding: .utf8) { return s }
-        // No BOM but lots of NULs ⇒ likely UTF-16 without a BOM. Pick endianness from whether
-        // NULs land on even offsets (BE: 00 48) or odd offsets (LE: 48 00), since Foundation's
-        // UTF-16 LE decoder accepts almost any even-length byte sequence as CJK characters.
+        // No BOM but lots of NULs ⇒ likely UTF-16 without a BOM. This must run before the UTF-8
+        // attempt: mostly-ASCII UTF-16 (`00 48 00 65…`) is also valid UTF-8, NULs and all. Pick
+        // endianness from whether NULs land on even offsets (BE: 00 48) or odd offsets (LE:
+        // 48 00), since Foundation's UTF-16 LE decoder accepts almost any even-length byte
+        // sequence as CJK characters.
         let sample = data.prefix(4096)
         var evenNuls = 0
         var oddNuls = 0
@@ -302,6 +316,7 @@ enum ComparisonSource: Hashable {
                 if let s = String(data: data, encoding: encoding) { return s }
             }
         }
+        if let s = String(data: data, encoding: .utf8) { return s }
         return String(data: data, encoding: .isoLatin1) ?? String(decoding: data, as: UTF8.self)
     }
 

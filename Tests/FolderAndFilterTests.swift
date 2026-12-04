@@ -570,6 +570,27 @@ struct ContentKindSniffTests {
         #expect(blob("Makefile") == .text)
         #expect(blob("Dockerfile") == .text)
         #expect(blob(".gitignore") == .text)
+        #expect(blob("certs/server.key") == .text)
+    }
+
+    @Test("ambiguous extensions on disk are sniffed: TypeScript vs MPEG-TS video, PEM keys")
+    func ambiguousExtensionsSniffOnDisk() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ambiguous-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func file(_ name: String, _ data: Data) throws -> ComparisonSource.ContentKind {
+            let url = dir.appendingPathComponent(name)
+            try data.write(to: url)
+            return ComparisonSource.file(url).kind
+        }
+        #expect(try file("app.ts", Data("export const x: number = 1;\n".utf8)) == .text)
+        // MPEG transport stream: 188-byte packets starting with the 0x47 sync byte, NUL padded.
+        var packet = [UInt8](repeating: 0, count: 188)
+        packet[0] = 0x47; packet[1] = 0x40; packet[3] = 0x10
+        #expect(try file("clip.mts", Data(Array(repeating: packet, count: 4).flatMap { $0 })) == .binary)
+        #expect(try file("segment.ts", Data(Array(repeating: packet, count: 4).flatMap { $0 })) == .binary)
+        #expect(try file("server.key", Data("-----BEGIN PRIVATE KEY-----\nMIIE\n".utf8)) == .text)
     }
 
     @Test("UTF-32 BOMs and BOM-less UTF-16 BE decode cleanly")
