@@ -30,6 +30,8 @@ struct RepositoryView: View {
     @State private var showCustom = false
     @State private var leftCollapsed = false
     @State private var changesetFilesCollapsed = false
+    /// ⌘R from a diff inside this view asks here, through the `changesetRefresh` environment.
+    @State private var refreshRequests = RefreshRequests()
 
     var body: some View {
         Group {
@@ -39,6 +41,11 @@ struct RepositoryView: View {
             }
         }
         .toolbar { toolbarContent }
+        // ⌘R refreshes history and working files, as the toolbar button does: a diff inside
+        // routes its Refresh here, and this covers the lists and empty panes, which have none.
+        .environment(\.changesetRefresh, ChangesetRefreshAction(repository: refreshRequests))
+        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refreshRequests.request() }))
+        .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
         .task(id: repo.url.path) {
             await loadCommits()
             await loadWorkingFiles()
@@ -359,8 +366,8 @@ struct RepositoryView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                .help("Refresh history and working changes")
+            Button { refreshRequests.request() } label: { Image(systemName: "arrow.clockwise") }
+                .help("Refresh history and working changes (⌘R)")
             Button { revealInFinder() } label: { Image(systemName: "folder") }
                 .help("Reveal in Finder")
             Button { openTerminal() } label: { Image(systemName: "terminal") }

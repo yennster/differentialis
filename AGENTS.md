@@ -97,6 +97,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
+| `Tests/MenuCommandTests.swift` | Menu command routing: ⌘+/⌘−/⌘0 run a view's own zoom (images) or else the code font size, repository ⌘R refresh requests and equality |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
@@ -161,6 +162,12 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   The Edit ▸ Find submenu is replaced (`CommandGroup(replacing: .textEditing)`) so `⌘F`/`⌘G`
   reach views that publish `find`/`findNext`/`findPrevious`; without them each item falls back to
   the first responder's `NSTextFinder` (`TextFinderCommand`), so text editors keep their find bar.
+  The whole Find menu is disabled unless the view publishes `find` or `findInTextView` (merge
+  Result, pasted-text editors); `textFinder`/`jumpToSelection` aim those items at a known editor.
+  File ▸ Save (`⌘S`) runs `save` (merge). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
+  (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
+  alias. Refresh inside a changeset or repository goes through the `changesetRefresh` environment
+  (`ChangesetRefreshAction`), so it re-reads the file list, not just the open file.
 
 Typical flow:
 

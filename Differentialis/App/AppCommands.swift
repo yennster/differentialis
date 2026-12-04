@@ -24,32 +24,98 @@ struct DiffCommandActions {
     var copyChangeAsPatch: (() -> Void)? = nil
     /// File ▸ Export ▸ Unified Diff…: the whole comparison as a unified diff, through a save panel.
     var exportPatch: (() -> Void)? = nil
-    /// The view's Find runs in a text view's own find bar (merge Result), so the text-editor-only
-    /// Find items (Replace, Use Selection, Jump to Selection) stay available.
+    /// The view's Find runs in a text view's own find bar (merge Result, pasted-text editors), so
+    /// the text-editor-only Find items (Replace, Use Selection, Jump to Selection) are available.
+    /// Views that publish neither this nor `find` (Welcome, images, folders, binary) get the whole
+    /// Find menu disabled.
     var findInTextView = false
+    /// Runs a text-finder action (Replace, Use Selection) in the view's own text view, so they work
+    /// even while focus sits outside it (merge Result: on its toolbar). Nil sends the action to
+    /// the first responder instead (the pasted-text editors, where the focused one is meant).
+    var textFinder: ((NSTextFinder.Action) -> Void)? = nil
+    /// Jump to Selection in the view's own text view; nil sends it to the first responder.
+    var jumpToSelection: (() -> Void)? = nil
+    /// File ▸ Save (⌘S): the merge's own Save.
+    var save: (() -> Void)? = nil
+    /// View ▸ Zoom In / Out / Actual Size for a view with its own zoom (images). Nil keeps ⌘+, ⌘−
+    /// and ⌘0 on the code font size.
+    var zoomIn: (() -> Void)? = nil
+    var zoomOut: (() -> Void)? = nil
+    var resetZoom: (() -> Void)? = nil
 }
 
-/// Refreshes one open changeset's file list. Equatable (by changeset and model), so passing it
-/// down the environment doesn't invalidate the open diff on every changeset body pass.
+/// The View menu's zoom items, shared with the hidden ⌘= alias in `RootView`.
+@MainActor
+enum ZoomCommand {
+    static func zoomIn(_ diff: DiffCommandActions?) {
+        if let zoomIn = diff?.zoomIn { zoomIn() } else { ThemeManager.shared.adjustFontSize(by: 1) }
+    }
+
+    static func zoomOut(_ diff: DiffCommandActions?) {
+        if let zoomOut = diff?.zoomOut { zoomOut() } else { ThemeManager.shared.adjustFontSize(by: -1) }
+    }
+
+    static func reset(_ diff: DiffCommandActions?) {
+        if let reset = diff?.resetZoom { reset() } else { ThemeManager.shared.resetFontSize() }
+    }
+}
+
+/// Refreshes the open changeset or repository a diff sits in, so ⌘R there re-reads the file
+/// list (and, for a repository, its history) rather than only the open file. Equatable by target,
+/// so passing it down the environment doesn't invalidate the open diff on every body pass.
 struct ChangesetRefreshAction: Equatable {
-    let changesetID: UUID
-    let model: AppModel
+    private enum Target {
+        case changeset(UUID, AppModel)
+        case repository(RefreshRequests)
+    }
+
+    private let target: Target
+
+    /// One open changeset's file list (`ChangesetDetailView`).
+    init(changesetID: UUID, model: AppModel) {
+        target = .changeset(changesetID, model)
+    }
+
+    /// A repository's history and working files (`RepositoryView`, which watches `requests`).
+    init(repository requests: RefreshRequests) {
+        target = .repository(requests)
+    }
 
     @MainActor func callAsFunction() {
-        Task { await model.refreshChangeset(changesetID) }
+        switch target {
+        case .changeset(let id, let model): Task { await model.refreshChangeset(id) }
+        case .repository(let requests): requests.request()
+        }
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.changesetID == rhs.changesetID && lhs.model === rhs.model
+        switch (lhs.target, rhs.target) {
+        case let (.changeset(lhsID, lhsModel), .changeset(rhsID, rhsModel)):
+            return lhsID == rhsID && lhsModel === rhsModel
+        case let (.repository(lhsRequests), .repository(rhsRequests)):
+            return lhsRequests === rhsRequests
+        default:
+            return false
+        }
     }
 }
 
+/// Counts refresh requests for a view that owns the refresh (`RepositoryView`), so views deep
+/// inside it can ask for one through `ChangesetRefreshAction` without holding a closure.
+@MainActor @Observable
+final class RefreshRequests {
+    private(set) var count = 0
+
+    func request() { count &+= 1 }
+}
+
 extension EnvironmentValues {
-    /// Set by an open changeset (`ChangesetDetailView`). Views inside it route Refresh (⌘R) here,
-    /// so ⌘R re-reads the file list too, not just the open file.
+    /// Set by an open changeset (`ChangesetDetailView`) or repository (`RepositoryView`). Views
+    /// inside it route Refresh (⌘R) here, so ⌘R re-reads the file list too, not just the open file.
     @Entry var changesetRefresh: ChangesetRefreshAction? = nil
     /// Counts an open changeset's refreshes. Comparison views fold it into their load key, so each
-    /// refresh also reloads the open file (as its own ⌘R would).
+    /// refresh also reloads the open file (as its own ⌘R would). `RepositoryView` leaves it at 0:
+    /// its refresh swaps the open diff for a loading state, which reloads the file anyway.
     @Entry var changesetRevision = 0
 }
 
@@ -70,12 +136,25 @@ struct AppMenuCommands: Commands {
     let model: AppModel
     @FocusedValue(\.diffCommands) private var diff
 
-    /// Off where a diff or merge Review owns Find, since those items need a text view.
-    private var textFinderItemsEnabled: Bool {
-        diff?.find == nil || diff?.findInTextView == true
+    /// Replace, Use Selection, and Jump to Selection need a text view, so they're on only where the
+    /// focused view's Find runs in one (merge Result, pasted-text editors).
+    private var textFinderItemsEnabled: Bool { diff?.findInTextView == true }
+
+    /// Find, Find Next, and Find Previous: the view's own Find, or a text view's find bar.
+    private var findEnabled: Bool { diff?.find != nil || textFinderItemsEnabled }
+
+    private func sendTextFinder(_ action: NSTextFinder.Action) {
+        if let textFinder = diff?.textFinder { textFinder(action) } else { TextFinderCommand.send(action) }
     }
 
     var body: some Commands {
+        // A non-document app has no Save of its own; this one saves the focused merge.
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") { diff?.save?() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(diff?.save == nil)
+        }
+
         CommandGroup(after: .saveItem) {
             Menu("Export") {
                 Button("Unified Diff…") { diff?.exportPatch?() }
@@ -133,11 +212,14 @@ struct AppMenuCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(diff?.swapAB == nil)
             Divider()
-            Button("Increase Font Size") { ThemeManager.shared.adjustFontSize(by: 1) }
+            // An image zooms itself; everywhere else these size the code font. ⌘= (unshifted, on
+            // keyboards where + needs Shift) is a hidden alias in RootView.
+            let zoomsView = diff?.zoomIn != nil
+            Button(zoomsView ? "Zoom In" : "Increase Font Size") { ZoomCommand.zoomIn(diff) }
                 .keyboardShortcut("+", modifiers: .command)
-            Button("Decrease Font Size") { ThemeManager.shared.adjustFontSize(by: -1) }
+            Button(zoomsView ? "Zoom Out" : "Decrease Font Size") { ZoomCommand.zoomOut(diff) }
                 .keyboardShortcut("-", modifiers: .command)
-            Button("Reset Font Size") { ThemeManager.shared.resetFontSize() }
+            Button(zoomsView ? "Zoom to Fit" : "Reset Font Size") { ZoomCommand.reset(diff) }
                 .keyboardShortcut("0", modifiers: .command)
         }
 
@@ -150,24 +232,31 @@ struct AppMenuCommands: Commands {
                     if let find = diff?.find { find() } else { TextFinderCommand.send(.showFindInterface) }
                 }
                 .keyboardShortcut("f", modifiers: .command)
-                Button("Find and Replace…") { TextFinderCommand.send(.showReplaceInterface) }
+                .disabled(!findEnabled)
+                Button("Find and Replace…") { sendTextFinder(.showReplaceInterface) }
                     .keyboardShortcut("f", modifiers: [.command, .option])
                     .disabled(!textFinderItemsEnabled)
                 Button("Find Next") {
                     if let next = diff?.findNext { next() } else { TextFinderCommand.send(.nextMatch) }
                 }
                 .keyboardShortcut("g", modifiers: .command)
+                .disabled(!findEnabled)
                 Button("Find Previous") {
                     if let previous = diff?.findPrevious { previous() } else { TextFinderCommand.send(.previousMatch) }
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!findEnabled)
                 // Diff rows are SwiftUI text, whose selection can't be read, so this is for the
                 // text editors; the diff Find bar shares the system find pasteboard instead.
-                Button("Use Selection for Find") { TextFinderCommand.send(.setSearchString) }
+                Button("Use Selection for Find") { sendTextFinder(.setSearchString) }
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(!textFinderItemsEnabled)
                 Button("Jump to Selection") {
-                    _ = NSApp.sendAction(#selector(NSTextView.centerSelectionInVisibleArea(_:)), to: nil, from: nil)
+                    if let jump = diff?.jumpToSelection {
+                        jump()
+                    } else {
+                        _ = NSApp.sendAction(#selector(NSTextView.centerSelectionInVisibleArea(_:)), to: nil, from: nil)
+                    }
                 }
                 .keyboardShortcut("j", modifiers: .command)
                 .disabled(!textFinderItemsEnabled)

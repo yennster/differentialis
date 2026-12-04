@@ -1,0 +1,64 @@
+import Testing
+import Foundation
+@testable import Differentialis
+
+@Suite("Menu command routing")
+@MainActor
+struct MenuCommandTests {
+    /// ⌘+ / ⌘− / ⌘0 on a view with its own zoom (images) run that zoom and leave the code font alone.
+    @Test func zoomCommandsUseTheViewsZoom() {
+        let manager = ThemeManager.shared
+        let originalFont = manager.codeFontSize
+        defer { manager.codeFontSize = originalFont }
+        manager.setFontSize(14)
+
+        let zoom = ZoomPanState()
+        let actions = DiffCommandActions(zoomIn: { zoom.zoom(by: 1.25) },
+                                         zoomOut: { zoom.zoom(by: 0.8) },
+                                         resetZoom: { zoom.reset() })
+        ZoomCommand.zoomIn(actions)
+        #expect(zoom.scale == 1.25)
+        ZoomCommand.zoomIn(actions)
+        ZoomCommand.zoomOut(actions)
+        #expect(abs(zoom.scale - 1.25) < 0.0001)
+        zoom.offset = CGSize(width: 10, height: 4)
+        ZoomCommand.reset(actions)
+        #expect(zoom.scale == 1)
+        #expect(zoom.offset == .zero)
+        #expect(manager.codeFontSize == 14)
+    }
+
+    /// Without a view zoom (text, merge, or nothing focused) the same commands size the code font.
+    @Test func zoomCommandsFallBackToFontSize() {
+        let manager = ThemeManager.shared
+        let originalFont = manager.codeFontSize
+        defer { manager.codeFontSize = originalFont }
+        manager.setFontSize(14)
+
+        ZoomCommand.zoomIn(DiffCommandActions(refresh: {}))
+        #expect(manager.codeFontSize == 15)
+        ZoomCommand.zoomOut(nil)
+        ZoomCommand.zoomOut(nil)
+        #expect(manager.codeFontSize == 13)
+        ZoomCommand.reset(nil)
+        #expect(manager.codeFontSize == ThemeManager.defaultFontSize)
+    }
+
+    /// A diff inside a repository routes ⌘R to the repository, which watches the request count.
+    @Test func repositoryRefreshActionRequestsARefresh() {
+        let requests = RefreshRequests()
+        let action = ChangesetRefreshAction(repository: requests)
+        #expect(requests.count == 0)
+        action()
+        action()
+        #expect(requests.count == 2)
+    }
+
+    /// Equal by target, so the environment value doesn't change (and invalidate the open diff) on
+    /// every body pass.
+    @Test func repositoryRefreshActionEquality() {
+        let requests = RefreshRequests()
+        #expect(ChangesetRefreshAction(repository: requests) == ChangesetRefreshAction(repository: requests))
+        #expect(ChangesetRefreshAction(repository: requests) != ChangesetRefreshAction(repository: RefreshRequests()))
+    }
+}

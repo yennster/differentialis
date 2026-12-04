@@ -58,7 +58,11 @@ struct ImageComparisonView: View {
             refresh: {
                 // Inside an open changeset, its refresh also reloads this file (see taskKey).
                 if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
-            }))
+            },
+            // The same steps as the zoom buttons below; ⌘+ / ⌘− never touch the code font here.
+            zoomIn: { zoom.zoom(by: 1.25) },
+            zoomOut: { zoom.zoom(by: 0.8) },
+            resetZoom: { zoom.reset() }))
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(.space) {
@@ -261,7 +265,7 @@ struct ImageComparisonView: View {
                     Image(systemName: "minus.magnifyingglass")
                 }
                 .disabled(zoom.scale <= ZoomPanState.minimumScale)
-                .help("Zoom out")
+                .help("Zoom out (⌘−)")
                 .accessibilityLabel("Zoom out")
 
                 Text("\(Int(zoom.scale * 100))%")
@@ -274,12 +278,12 @@ struct ImageComparisonView: View {
                     Image(systemName: "plus.magnifyingglass")
                 }
                 .disabled(zoom.scale >= ZoomPanState.maximumScale)
-                .help("Zoom in")
+                .help("Zoom in (⌘+)")
                 .accessibilityLabel("Zoom in")
 
                 Button("Fit") { zoom.reset() }
                     .disabled(zoom.scale == 1 && zoom.offset == .zero)
-                    .help("Fit images in the available space")
+                    .help("Fit images in the available space (⌘0)")
             }
             .buttonStyle(.borderless)
             .controlSize(.small)

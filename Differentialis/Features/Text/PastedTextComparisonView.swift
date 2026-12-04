@@ -82,11 +82,13 @@ struct PastedTextComparisonView: View {
         }
         .codeFontZoomGesture()
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
-            nextChange: { navigate(1) },
-            prevChange: { navigate(-1) },
+            nextChange: canNavigate ? { navigate(1) } : nil,
+            prevChange: canNavigate ? { navigate(-1) } : nil,
             swapAB: { swapSides() },
             copyChangeToA: canCopyChange ? { copyChange(.bToA) } : nil,
-            copyChangeToB: canCopyChange ? { copyChange(.aToB) } : nil))
+            copyChangeToB: canCopyChange ? { copyChange(.aToB) } : nil,
+            // Find goes to the focused editor's own find bar.
+            findInTextView: true))
     }
 
     private func column(_ side: PastedTextSide) -> some View {
@@ -241,6 +243,12 @@ struct PastedTextComparisonView: View {
     private var analysisIsCurrent: Bool {
         guard let analysis else { return false }
         return analysis.aText == document.a && analysis.bText == document.b
+    }
+
+    /// Next/Previous Change need a change to go to.
+    private var canNavigate: Bool {
+        guard let analysis else { return false }
+        return !analysis.hunks.isEmpty
     }
 
     private var canCopyChange: Bool {
