@@ -33,6 +33,10 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- Folder comparisons through symlinked directories (such as `/tmp/...` on macOS) no longer scan as
+  empty, and NFC/NFD-equivalent filenames pair deterministically across sides while keeping each
+  side's actual file URL
+  ([#88](https://github.com/yennster/differentialis/issues/88)).
 - Saving a 3-way merge now warns and keeps a `git mergetool` session unresolved when a lone
   `<<<<<<<` or `>>>>>>>` conflict marker is left behind after manual editing, while still allowing
   standalone `=======` headings in Markdown/reStructuredText
