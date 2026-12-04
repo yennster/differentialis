@@ -36,9 +36,11 @@ When cutting a release, add a section here and use it as the release notes:
 - Switching repositories now resets the repository view cleanly instead of showing the previous
   repository's files or filters, empty commits keep their commit header visible, refreshing working
   changes keeps the selected file when its status changes, offline/unmounted open changesets stay
-  persisted when opening or closing other changesets, the window title tracks the active route,
-  and Differentialis uses a single main window scene instead of mirroring `AppModel` across
-  duplicate windows
+  persisted when opening or closing other changesets (even while the last session's changesets
+  are still being reopened), while ones whose repository is present but whose branch or ref is
+  gone are dropped instead of lingering unseen, the window title tracks the active route, and
+  Differentialis uses a single main window instead of mirroring `AppModel` across duplicate
+  windows (closing it keeps the app running; the window-tab "+" button is gone)
   ([#91](https://github.com/yennster/differentialis/issues/91)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across

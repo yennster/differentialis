@@ -96,6 +96,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
+    /// Closing the single main window leaves the app running (menu bar, Dock reopen, and pending
+    /// `--wait` launchers all rely on it), rather than depending on the Settings scene to keep a
+    /// lone `Window` scene from quitting the app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     /// A launcher still waiting on `--wait` would otherwise block git until it noticed the app is gone.
     func applicationWillTerminate(_ notification: Notification) {
         AppModel.shared?.finishAllWaits()

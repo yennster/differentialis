@@ -194,25 +194,33 @@ final class AppModel {
     }
 
     /// Reopens the changesets from the last session, re-resolving each against its repository.
-    /// Failures (repo missing or offline, unresolvable sides) are skipped quietly — a launch
-    /// should never start with an error alert — and stay persisted for a later launch. (Entries
-    /// with a ref git would read as an option are the exception: `OpenChangesetStore` drops them.)
+    /// Failures are skipped quietly — a launch should never start with an error alert. An entry
+    /// whose repository is missing or offline (an unmounted volume) stays persisted for a later
+    /// launch; one whose repository is there but whose sides no longer resolve (a deleted branch)
+    /// is dropped, so it can't linger unseen forever. (Entries with a ref git would read as an
+    /// option are also dropped, by `OpenChangesetStore`.)
     func restoreOpenChangesets() async {
         guard !didStartRestore else { return }
         didStartRestore = true
         let persistedItems = openStore.items
-        var restoredAny = false
+        // Every entry counts as preserved until it is probed, so a save triggered by the user
+        // while restore is still awaiting git (opening or closing a changeset) can't drop the
+        // entries not yet checked.
+        for item in persistedItems where !unmountedChangesets.contains(item) {
+            unmountedChangesets.append(item)
+        }
+        var changed = false
         for item in persistedItems {
             let url = URL(fileURLWithPath: item.repoPath)
             let repository = GitRepository(url: url)
-            let resolved = await offMain { () -> ResolvedChangeset? in
-                guard GitRepository.isRepository(url) else { return nil }
-                return try? repository.customChangeset(a: item.a, b: item.b)
+            let outcome = await offMain { () -> (isRepository: Bool, resolved: ResolvedChangeset?) in
+                guard GitRepository.isRepository(url) else { return (false, nil) }
+                return (true, try? repository.customChangeset(a: item.a, b: item.b))
             }
-            guard let resolved else {
-                if !unmountedChangesets.contains(item) { unmountedChangesets.append(item) }
-                continue
-            }
+            guard outcome.isRepository else { continue }  // offline: stays preserved
+            unmountedChangesets.removeAll { $0 == item }
+            changed = true
+            guard let resolved = outcome.resolved else { continue }  // unresolvable: dropped
             let alreadyOpen = changesets.contains {
                 $0.repoPath == item.repoPath && $0.a == item.a && $0.b == item.b && $0.title == item.title
             }
@@ -220,10 +228,9 @@ final class AppModel {
                 changesets.append(OpenChangeset(title: item.title, subtitle: item.subtitle,
                                                 repo: repository, a: item.a, b: item.b,
                                                 resolved: resolved))
-                restoredAny = true
             }
         }
-        if restoredAny { persistOpenChangesets() }
+        if changed { persistOpenChangesets() }
     }
 
     func comparison(_ id: UUID) -> Comparison? { comparisons.first { $0.id == id } }
