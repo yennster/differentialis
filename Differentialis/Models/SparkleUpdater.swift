@@ -8,8 +8,9 @@ extension AvailableUpdate {
         self.init(
             version: item.displayVersionString,
             notes: item.itemDescription ?? "",
-            releaseURL: Self.releaseURL(fullReleaseNotes: item.fullReleaseNotesURL,
-                                        info: item.infoURL,
+            format: NotesFormat(sparkleFormat: item.itemDescriptionFormat),
+            releaseURL: Self.releaseURL(info: item.infoURL,
+                                        fullReleaseNotes: item.fullReleaseNotesURL,
                                         releaseNotes: item.releaseNotesURL))
     }
 }
