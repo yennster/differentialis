@@ -25,6 +25,12 @@ enum ComparisonSource: Hashable {
 
     enum ContentKind { case text, image, folder, binary }
 
+    /// True when this side represents an absent file (added/deleted) rather than an empty file.
+    var isAbsent: Bool {
+        if case .empty = self { return true }
+        return false
+    }
+
     var displayName: String {
         switch self {
         case .file(let url): return url.lastPathComponent

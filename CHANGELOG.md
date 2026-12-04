@@ -40,6 +40,18 @@ When cutting a release, add a section here and use it as the release notes:
   Settings is open (choose **Differentialis ▸ Update Command Line Tool…** to pick up the updated
   launcher)
   ([#90](https://github.com/yennster/differentialis/issues/90)).
+- Added or deleted text files no longer show a phantom line 1 on the absent side (or align a
+  leading blank line as unchanged) or report a spurious final-newline difference; choosing a
+  0-byte empty side in a 3-way merge now writes 0 bytes instead of a stray newline. An empty
+  file that was added or deleted says so instead of showing a blank line or "No differences"
+  ([#83](https://github.com/yennster/differentialis/issues/83)).
+- Image **Difference** mode no longer crushes subtle pixel changes to pure black (using a
+  zero-preserving gamma lift instead of contrast pivoting around 0.5) and now handles
+  semi-transparent images accurately — identical translucent pixels render black and alpha-only
+  changes on dark pixels stay visible. Images are compared at 16 bits per channel in their own
+  color space, so Display P3 colors outside sRGB and 16-bit steps no longer read as identical.
+  Because even 1/255 changes now glow faintly, JPEG re-encodes show visible noise
+  ([#84](https://github.com/yennster/differentialis/issues/84)).
 - Binary comparisons now report added/removed files as **Not present** instead of 0-byte files
   (and include **File Properties**); git binary blobs such as `.zip`, `.pdf`, `.woff2`, and
   `.dylib` classify as binary instead of opening as text, common text files (`Makefile`,
