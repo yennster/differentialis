@@ -33,6 +33,13 @@ When cutting a release, add a section here and use it as the release notes:
   ([#62](https://github.com/yennster/differentialis/issues/62)).
 
 ### Fixed
+- **Command Line Tool & window reopening:** `differentialis` now ignores `CDPATH` when resolving
+  paths, handles `.`, `/`, and dangling symlinks cleanly, and watches the exact handling app's PID
+  from `.ack` during `--wait`; non-`--wait` CLI opens map `/dev/null` to an absent side, reopen a
+  closed or hidden main window, and clicking the Dock icon reopens the main window even while
+  Settings is open (choose **Differentialis ▸ Update Command Line Tool…** to pick up the updated
+  launcher)
+  ([#90](https://github.com/yennster/differentialis/issues/90)).
 - Added or deleted text files no longer show a phantom line 1 on the absent side (or align a
   leading blank line as unchanged) or report a spurious final-newline difference; choosing a
   0-byte empty side in a 3-way merge now writes 0 bytes instead of a stray newline. An empty
