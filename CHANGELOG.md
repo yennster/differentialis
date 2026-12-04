@@ -39,6 +39,18 @@ When cutting a release, add a section here and use it as the release notes:
   **SVG** files open as a text diff instead of failing to decode, and if the Difference image
   can't be computed the view says so instead of spinning forever
   ([#85](https://github.com/yennster/differentialis/issues/85)).
+- The update banner now summarizes the new version's release notes instead of
+  always saying "A new version is ready to install.", and its **Notes** button opens that
+  version's release page instead of the list of all releases
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
+- Folder comparisons through symlinked directories (such as `/tmp/...` on macOS) no longer scan as
+  empty, and NFC/NFD-equivalent filenames pair deterministically across sides while keeping each
+  side's actual file URL
+  ([#88](https://github.com/yennster/differentialis/issues/88)).
+- Saving a 3-way merge now warns and keeps a `git mergetool` session unresolved when a lone
+  `<<<<<<<` or `>>>>>>>` conflict marker is left behind after manual editing, while still allowing
+  standalone `=======` headings in Markdown/reStructuredText
+  ([#87](https://github.com/yennster/differentialis/issues/87)).
 - Git commit history no longer breaks when `log.showSignature = true` is set in `~/.gitconfig`
   (`git log` now passes `--no-show-signature`, keeping signature output from corrupting commit SHAs)
   ([#86](https://github.com/yennster/differentialis/issues/86)).
