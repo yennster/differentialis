@@ -311,13 +311,16 @@ enum ImageDiffRenderer {
         // Compare in a 16-bit-per-channel buffer in a wide working space, so neither out-of-sRGB
         // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or
         // quantized into false "no change" before the subtraction.
-        let colorSpace = workingColorSpace(a, b)
-        guard let aPixels = topLeftRGBA16(of: a, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace),
-              let bPixels = topLeftRGBA16(of: b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace) else {
-            return nil
+        var colorSpace = workingColorSpace(a, b)
+        var pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace)
+        if pair == nil, let p3 = CGColorSpace(name: CGColorSpace.displayP3), p3 != colorSpace {
+            // A shared space a 16-bit integer context can't use (extended/HDR float images).
+            colorSpace = p3
+            pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: p3)
         }
+        guard let pixels = pair else { return nil }
+        let (aPixels, bPixels) = pixels
 
-        let pixelCount = overlapWidth * overlapHeight
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
         guard let ctx = CGContext(data: nil, width: overlapWidth, height: overlapHeight,
                                   bitsPerComponent: 8, bytesPerRow: overlapWidth * 4,
@@ -325,8 +328,8 @@ enum ImageDiffRenderer {
               let base = ctx.data else {
             return nil
         }
-        let out = base.bindMemory(to: UInt8.self, capacity: pixelCount * 4)
         let outRowStride = ctx.bytesPerRow
+        let out = base.bindMemory(to: UInt8.self, capacity: outRowStride * overlapHeight)
         // Compute true per-channel RGBA deltas instead of Porter-Duff CIDifferenceBlendMode:
         // identical semi-transparent pixels produce (0, 0, 0, 255) (pure black), and alpha-only
         // changes fold into RGB so transparent-vs-opaque changes on dark pixels stay visible.
@@ -376,6 +379,15 @@ enum ImageDiffRenderer {
         }
 
         return context.createCGImage(output, from: bounds)
+    }
+
+    private static func rgba16Pair(_ a: CGImage, _ b: CGImage, width: Int, height: Int,
+                                   colorSpace: CGColorSpace) -> ([UInt16], [UInt16])? {
+        guard let pa = topLeftRGBA16(of: a, width: width, height: height, colorSpace: colorSpace),
+              let pb = topLeftRGBA16(of: b, width: width, height: height, colorSpace: colorSpace) else {
+            return nil
+        }
+        return (pa, pb)
     }
 
     /// The space both bitmaps are compared in: their own RGB space when they share one (no
