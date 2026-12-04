@@ -352,14 +352,18 @@ final class ThemeManager {
     private func loadCustomThemes() {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: Self.themesDirectory, includingPropertiesForKeys: nil)) ?? []
-        customThemes = files
-            .filter { $0.pathExtension.lowercased() == "json" }
-            .compactMap { url in
-                guard let data = try? Data(contentsOf: url),
-                      let file = try? ThemeFile.decode(data),
-                      let theme = try? file.colorTheme() else { return nil }
-                return theme
-            }
+        var byID: [String: (theme: ColorTheme, canonical: Bool)] = [:]
+        for url in files where url.pathExtension.lowercased() == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let file = try? ThemeFile.decode(data),
+                  let theme = try? file.colorTheme() else { continue }
+            // Two files can resolve to one ID (a hand-dropped copy); keep one, preferring the
+            // file the app itself writes (`<id>.json`), so the theme lists never hold duplicates.
+            let canonical = url.deletingPathExtension().lastPathComponent == theme.id
+            if let existing = byID[theme.id], existing.canonical || !canonical { continue }
+            byID[theme.id] = (theme, canonical)
+        }
+        customThemes = byID.values.map(\.theme)
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
@@ -380,8 +384,21 @@ final class ThemeManager {
     /// Persists `file` to the themes folder, replacing `oldID`'s file when editing, and
     /// selects the result for its appearance.
     func saveCustomTheme(_ file: ThemeFile, replacing oldID: String?) throws {
-        let theme = try file.colorTheme()
+        var file = file
+        var theme = try file.colorTheme()
         try FileManager.default.createDirectory(at: Self.themesDirectory, withIntermediateDirectories: true)
+        // A new theme (import) or a rename must not take an ID that is already in use, or it
+        // would overwrite that theme's file (or sit beside it as a duplicate ID): number the
+        // name instead ("Nord 2").
+        if theme.id != oldID {
+            let baseName = file.name
+            var suffix = 2
+            while isCustomThemeIDTaken(theme.id), suffix < 1000 {
+                file.name = "\(baseName) \(suffix)"
+                theme = try file.colorTheme()
+                suffix += 1
+            }
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         let destination = Self.themesDirectory.appendingPathComponent("\(theme.id).json")
@@ -402,6 +419,12 @@ final class ThemeManager {
         customThemes.append(theme)
         customThemes.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         select(theme)
+    }
+
+    private func isCustomThemeIDTaken(_ id: String) -> Bool {
+        customThemes.contains { $0.id == id }
+            || FileManager.default.fileExists(
+                atPath: Self.themesDirectory.appendingPathComponent("\(id).json").path)
     }
 
     /// Removes any other `.json` file in the themes folder that resolves to `id` (e.g. a
