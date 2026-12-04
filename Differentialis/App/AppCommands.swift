@@ -156,9 +156,9 @@ struct AppMenuCommands: Commands {
     }
 
     var body: some Commands {
-        // A non-document app has no Save of its own; this one saves the focused merge. Before, not
-        // replacing: the .saveItem group also holds File ▸ Close (⌘W).
-        CommandGroup(before: .saveItem) {
+        // A non-document app has no Save of its own; this one saves the focused merge. After, not
+        // replacing: the .saveItem group holds File ▸ Close (⌘W), which comes first on macOS.
+        CommandGroup(after: .saveItem) {
             Button("Save") { diff?.save?() }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(diff?.save == nil)
