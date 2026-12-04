@@ -276,7 +276,7 @@ highlighted yet.
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
-| Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: shared zoom/pan gestures, checkerboard, Core Image difference renderer (pixel space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up |
+| Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, Core Image difference renderer (pixel space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up |
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering, issues, selection, embedded file comparison |
 | Git | `Features/Repo/RepositoryView.swift`: history/working changes; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering |
 | Metadata/binary | `Features/FilePropertiesView.swift`: async metadata comparison for sources; `BinaryComparisonView.swift`: non-text fallback |
@@ -305,7 +305,7 @@ Important feature invariants:
   `NSTextView.configureForPlainCode()`; never use SwiftUI `TextEditor` for code,
   since it follows the system's smart-quote, dash, and autocorrect settings.
 - Images load and decode off-main through `ImageDecoder`: an image with a non-default
-  EXIF/TIFF orientation is decoded upright once (ImageIO), so every mode, pixel size, and
+  EXIF/TIFF orientation is redrawn upright once (exact flip/quarter turn at the source's depth and RGB color space), so every mode, pixel size, and
   Difference sees the same upright pixels; anything else stays a lazy-decoding `NSImage`.
   File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference

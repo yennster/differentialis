@@ -120,6 +120,70 @@ struct ImageOrientationTests {
         }
     }
 
+    @Test("Every EXIF orientation puts the stored top-left pixel in the right place")
+    func allOrientations() throws {
+        // (orientation, displayed size, where the stored top-left pixel is shown as (row, column)).
+        let cases: [(CGImagePropertyOrientation, CGSize, (Int, Int))] = [
+            (.up, CGSize(width: 4, height: 2), (0, 0)),
+            (.upMirrored, CGSize(width: 4, height: 2), (0, 3)),
+            (.down, CGSize(width: 4, height: 2), (1, 3)),
+            (.downMirrored, CGSize(width: 4, height: 2), (1, 0)),
+            (.leftMirrored, CGSize(width: 2, height: 4), (0, 0)),
+            (.right, CGSize(width: 2, height: 4), (0, 1)),
+            (.rightMirrored, CGSize(width: 2, height: 4), (3, 1)),
+            (.left, CGSize(width: 2, height: 4), (3, 0)),
+        ]
+        for (orientation, size, marker) in cases {
+            let data = try tiffData(makeImage(storedLandscape), orientation: orientation)
+            let image = try #require(ImageDecoder.image(from: data))
+            #expect(image.pixelSize == size, "orientation \(orientation.rawValue)")
+            let rows = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+            for (y, row) in rows.enumerated() {
+                for (x, p) in row.enumerated() {
+                    let expected = (y, x) == marker ? Self.red : Self.blue
+                    #expect(p == expected, "orientation \(orientation.rawValue) at (\(y), \(x))")
+                }
+            }
+        }
+    }
+
+    @Test("Upright copies keep 16 bits per channel and the source color space")
+    func sixteenBitDepthKept() throws {
+        let width = 4, height = 2
+        var samples = [UInt16](repeating: 0, count: width * height * 4)
+        for i in stride(from: 0, to: samples.count, by: 4) {
+            // Values that only differ below 8-bit precision.
+            samples[i] = UInt16(1000 + i).littleEndian
+            samples[i + 1] = UInt16(2000 + i).littleEndian
+            samples[i + 2] = UInt16(3001 + i).littleEndian
+            samples[i + 3] = UInt16.max
+        }
+        let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let provider = try #require(CGDataProvider(data: samples.withUnsafeBytes { Data($0) } as CFData))
+        let stored = try #require(CGImage(
+            width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
+            bytesPerRow: width * 8, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue
+                                     | CGBitmapInfo.byteOrder16Little.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let upright = try #require(ImageDecoder.upright(stored, orientation: .right))
+        #expect(upright.width == 2 && upright.height == 4)
+        #expect(upright.bitsPerComponent == 16)
+        #expect(upright.colorSpace?.name == space.name)
+    }
+
+    @Test("A failed Difference render is an error state, not a pending one")
+    func failedRenderState() {
+        #expect(DiffRenderState(rendered: nil).isFailed)
+        let image = NSImage(size: CGSize(width: 1, height: 1))
+        #expect(!DiffRenderState(rendered: image).isFailed)
+        if case .ready(let shown) = DiffRenderState(rendered: image) {
+            #expect(shown === image)
+        } else {
+            Issue.record("A rendered image should be ready")
+        }
+    }
+
     @Test("Quarter-turn orientations are the ones that swap dimensions")
     func swapsDimensions() {
         let swapping: [CGImagePropertyOrientation] = [.leftMirrored, .right, .rightMirrored, .left]

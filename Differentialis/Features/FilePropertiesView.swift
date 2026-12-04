@@ -153,7 +153,8 @@ enum FilePropertiesBuilder {
 
     private static func imageProperties(source: CGImageSource) -> (dimensions: String, format: String, colorSpace: String)? {
         guard
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let props = CGImageSourceCopyPropertiesAtIndex(
+                  source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any],
               let storedWidth = props[kCGImagePropertyPixelWidth] as? Int,
               let storedHeight = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
         // Report the size the image is shown at: a quarter-turn orientation (EXIF 5–8, e.g. a

@@ -28,6 +28,13 @@ enum DiffRenderState {
     case ready(NSImage)
     /// The renderer couldn't produce an image, so Difference shows an error instead of a spinner.
     case failed
+
+    /// The outcome of one render: `nil` from the renderer is a failure, never a pending state.
+    init(rendered: NSImage?) {
+        self = rendered.map(DiffRenderState.ready) ?? .failed
+    }
+
+    var isFailed: Bool { if case .failed = self { return true } else { return false } }
 }
 
 struct ImageComparisonView: View {
@@ -354,7 +361,7 @@ struct ImageComparisonView: View {
               mode == .difference,
               revision == imageRevision,
               key == taskKey else { return }
-        diffState = rendered.map(DiffRenderState.ready) ?? .failed
+        diffState = DiffRenderState(rendered: rendered)
     }
 }
 

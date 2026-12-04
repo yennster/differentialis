@@ -384,15 +384,16 @@ enum ImageDiffRenderer {
 ///
 /// Cameras store a portrait photo as landscape sensor pixels plus an orientation tag. AppKit's
 /// bitmap reps expose those raw pixels, so pixel math and pixel sizes came out rotated relative to
-/// how the photo is meant to be seen. Here an oriented bitmap is decoded upright once, through
-/// ImageIO, so every mode (Two-Up, One-Up, Split, Difference) and every size readout work from the
-/// same upright pixels. Bytes with no orientation, or the default one, still go through
-/// `NSImage(data:)`, which keeps lazy decoding and PDF/vector support.
+/// how the photo is meant to be seen. Here an oriented bitmap is decoded upright once, so every
+/// mode (Two-Up, One-Up, Split, Difference) and every size readout work from the same upright
+/// pixels. Bytes with no orientation, or the default one, still go through `NSImage(data:)`, which
+/// keeps lazy decoding and PDF/vector support.
 enum ImageDecoder {
     static func image(from data: Data) -> NSImage? {
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
            let orientation = orientation(of: source), orientation != .up,
-           let upright = uprightImage(from: source) {
+           let stored = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil),
+           let upright = upright(stored, orientation: orientation) {
             let rep = NSBitmapImageRep(cgImage: upright)
             let image = NSImage(size: CGSize(width: upright.width, height: upright.height))
             image.addRepresentation(rep)
@@ -401,9 +402,10 @@ enum ImageDecoder {
         return NSImage(data: data)
     }
 
-    /// The orientation tag of the first image in `source`, if it has one.
+    /// The orientation tag of the primary image in `source`, if it has one.
     static func orientation(of source: CGImageSource) -> CGImagePropertyOrientation? {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let index = CGImageSourceGetPrimaryImageIndex(source)
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
               let raw = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value else { return nil }
         return CGImagePropertyOrientation(rawValue: raw)
     }
@@ -417,21 +419,62 @@ enum ImageDecoder {
         }
     }
 
-    /// The first image in `source` at full resolution with its orientation applied. ImageIO's
-    /// transforming thumbnail path does the rotation/mirroring without resampling when the
-    /// requested size is the image's own longest side, and keeps the source's color space.
-    private static func uprightImage(from source: CGImageSource) -> CGImage? {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0 else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    /// `image` (stored pixels) redrawn with `orientation` applied. The redraw is an exact
+    /// quarter-turn/flip with no resampling, into the image's own RGB color space at its own
+    /// depth (16 bits per channel stays 16), so an oriented photo and an upright copy of it
+    /// compare as identical. Non-RGB images are drawn into sRGB.
+    static func upright(_ image: CGImage, orientation: CGImagePropertyOrientation) -> CGImage? {
+        let storedWidth = image.width, storedHeight = image.height
+        let swaps = swapsDimensions(orientation)
+        let width = swaps ? storedHeight : storedWidth
+        let height = swaps ? storedWidth : storedHeight
+        guard width > 0, height > 0, let context = uprightContext(for: image, width: width, height: height) else {
+            return nil
+        }
+        // Core Graphics is bottom-up: these map the stored image, drawn at its own size, onto the
+        // upright canvas (the standard EXIF orientation transforms).
+        let w = CGFloat(width), h = CGFloat(height)
+        var transform = CGAffineTransform.identity
+        switch orientation {
+        case .down, .downMirrored:
+            transform = transform.translatedBy(x: w, y: h).rotated(by: .pi)
+        case .left, .leftMirrored:
+            transform = transform.translatedBy(x: w, y: 0).rotated(by: .pi / 2)
+        case .right, .rightMirrored:
+            transform = transform.translatedBy(x: 0, y: h).rotated(by: -.pi / 2)
+        default:
+            break
+        }
+        switch orientation {
+        case .upMirrored, .downMirrored:
+            transform = transform.translatedBy(x: w, y: 0).scaledBy(x: -1, y: 1)
+        case .leftMirrored, .rightMirrored:
+            transform = transform.translatedBy(x: h, y: 0).scaledBy(x: -1, y: 1)
+        default:
+            break
+        }
+        context.interpolationQuality = .none
+        context.concatenate(transform)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: storedWidth, height: storedHeight))
+        return context.makeImage()
+    }
+
+    /// A bitmap context for the upright copy: the source's RGB color space and depth where Core
+    /// Graphics supports them, else 8-bit sRGB.
+    private static func uprightContext(for image: CGImage, width: Int, height: Int) -> CGContext? {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? srgb
+        let premultipliedLast = CGImageAlphaInfo.premultipliedLast.rawValue
+        if image.bitsPerComponent > 8,
+           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16,
+                                   bytesPerRow: 0, space: space,
+                                   bitmapInfo: premultipliedLast) {
+            return context
+        }
+        return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: space, bitmapInfo: premultipliedLast)
+            ?? CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: srgb, bitmapInfo: premultipliedLast)
     }
 }
 
