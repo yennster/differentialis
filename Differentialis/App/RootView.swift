@@ -79,6 +79,20 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: model.updater.available)
+        .navigationTitle(windowTitle)
+    }
+
+    private var windowTitle: String {
+        switch model.route {
+        case .welcome:
+            return "Differentialis"
+        case .repository:
+            return model.repoName.isEmpty ? "Differentialis" : model.repoName
+        case .comparison(let id):
+            return model.comparison(id)?.title ?? "Differentialis"
+        case .changeset(let id):
+            return model.changeset(id)?.title ?? "Differentialis"
+        }
     }
 
     @ViewBuilder
@@ -88,7 +102,10 @@ struct RootView: View {
             WelcomeView()
         case .repository:
             if let repo = model.repo {
+                // Keyed to the repository path so switching repos resets view-local commit/file
+                // lists and filters instead of showing the previous repo's files against the new one.
                 RepositoryView(repo: repo)
+                    .id(repo.url.path)
             } else {
                 WelcomeView()
             }

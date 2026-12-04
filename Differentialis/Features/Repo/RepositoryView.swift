@@ -297,15 +297,23 @@ struct RepositoryView: View {
         } else if let changesetError {
             ContentUnavailableView("Couldn’t load this commit", systemImage: "exclamationmark.triangle",
                                    description: Text(changesetError))
-        } else if let commit = commits.first(where: { $0.id == selectedCommit }), let changeset,
-           let file = filteredChangesetFiles.first(where: { $0.id == selectedChangesetFile }) ?? filteredChangesetFiles.first {
+        } else if let commit = commits.first(where: { $0.id == selectedCommit }), let changeset {
             VStack(spacing: 0) {
                 commitHeader(commit)
                 Divider().opacity(0.4)
-                ComparisonDetailView(comparison: repo.makeComparison(
-                    file: file, a: changeset.a, aLabel: changeset.aLabel,
-                    b: changeset.b, bLabel: changeset.bLabel))
-                    .id(file.id)
+                if let file = filteredChangesetFiles.first(where: { $0.id == selectedChangesetFile }) ?? filteredChangesetFiles.first {
+                    ComparisonDetailView(comparison: repo.makeComparison(
+                        file: file, a: changeset.a, aLabel: changeset.aLabel,
+                        b: changeset.b, bLabel: changeset.bLabel))
+                        .id(file.id)
+                } else if changeset.files.isEmpty {
+                    ContentUnavailableView("No files changed", systemImage: "doc",
+                                           description: Text("This commit has no file changes."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView.search(text: changesetFilter.query)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         } else if commits.isEmpty, !loading, historyError == nil {
             ContentUnavailableView("No commits yet", systemImage: "clock.badge.questionmark",
@@ -493,10 +501,9 @@ struct RepositoryView: View {
             workingLoading = false
             return
         }
+        let previousPath = workingFiles.first { $0.id == selectedFile }?.path
         workingFiles = files
-        if selectedFile == nil || !files.contains(where: { $0.id == selectedFile }) {
-            selectedFile = files.first?.id
-        }
+        selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: files)
         keepWorkingSelectionVisible()
         workingLoading = false
     }
