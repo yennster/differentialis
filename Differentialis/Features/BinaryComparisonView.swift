@@ -150,7 +150,7 @@ struct BinaryComparisonView: View {
         let key = loadKey
         let loaded = await offMain { () -> BinaryComparisonResult? in
             func info(_ source: ComparisonSource) -> BinarySideState? {
-                if case .empty = source { return .absent }
+                if source.isAbsent { return .absent }
                 do {
                     if let url = localURL(for: source) {
                         let handle = try FileHandle(forReadingFrom: url)
