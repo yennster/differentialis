@@ -34,7 +34,9 @@ struct GitRepository {
         guard (try? run(["rev-parse", "--verify", "--quiet", "HEAD"])) != nil else { return [] }
         // Fields separated by US (0x1f), records terminated by RS (0x1e).
         let format = "%H\u{1f}%h\u{1f}%an\u{1f}%aI\u{1f}%P\u{1f}%s\u{1e}"
-        let out = try run(["log", "--pretty=tformat:\(format)", "-n", "\(limit)"])
+        // Suppress signature verification output when the user has log.showSignature = true,
+        // otherwise git prepends gpg lines before %H and corrupts commit.id.
+        let out = try run(["log", "--no-show-signature", "--pretty=tformat:\(format)", "-n", "\(limit)"])
         let iso = ISO8601DateFormatter()
         return out.components(separatedBy: "\u{1e}").compactMap { record in
             let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)

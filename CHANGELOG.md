@@ -39,6 +39,9 @@ When cutting a release, add a section here and use it as the release notes:
   **SVG** files open as a text diff instead of failing to decode, and if the Difference image
   can't be computed the view says so instead of spinning forever
   ([#85](https://github.com/yennster/differentialis/issues/85)).
+- Git commit history no longer breaks when `log.showSignature = true` is set in `~/.gitconfig`
+  (`git log` now passes `--no-show-signature`, keeping signature output from corrupting commit SHAs)
+  ([#86](https://github.com/yennster/differentialis/issues/86)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
   the sidebar with **Compare…** straddling the sidebar divider; a saved comparison's refresh
