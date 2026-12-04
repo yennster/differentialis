@@ -42,6 +42,19 @@ When cutting a release, add a section here and use it as the release notes:
   global `scope` import cleanly, and `RGB` / `ThemeManager` guard against non-sRGB fallback crashes
   and `NaN` recursion
   ([#92](https://github.com/yennster/differentialis/issues/92)).
+- Switching repositories now resets the repository view cleanly instead of showing the previous
+  repository's files or filters, empty commits keep their commit header visible, refreshing working
+  changes keeps the selected file when its status changes, offline/unmounted open changesets stay
+  persisted when opening or closing other changesets (even while the last session's changesets
+  are still being reopened), while ones whose repository is present but whose branch or ref is
+  gone are dropped instead of lingering unseen, the window title tracks the active route, and
+  Differentialis uses a single main window instead of mirroring `AppModel` across duplicate
+  windows (closing it keeps the app running; the window-tab "+" button is gone)
+  ([#91](https://github.com/yennster/differentialis/issues/91)).
+- The update banner now summarizes the new version's release notes instead of
+  always saying "A new version is ready to install.", and its **Notes** button opens that
+  version's release page instead of the list of all releases
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
 - Folder comparisons through symlinked directories (such as `/tmp/...` on macOS) no longer scan as
   empty, and NFC/NFD-equivalent filenames pair deterministically across sides while keeping each
   side's actual file URL
