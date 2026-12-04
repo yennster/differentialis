@@ -32,6 +32,15 @@ struct AvailableUpdateTests {
         #expect(md(notes) == "Step with ⌘] / ⌘[, and File ▸ Export ▸ Unified Diff… saves it (#65).")
     }
 
+    @Test func boldLeadInStopsAtItsOwnClosingMarker() {
+        #expect(md("- **Note:** foo bar. **Bar.** baz") == "Note: foo bar. Bar. baz")
+    }
+
+    @Test func longNotesAreCappedButStillSummarized() {
+        let notes = "- First item\n\n" + String(repeating: "[a](", count: 20_000)
+        #expect(md(notes) == "First item")
+    }
+
     @Test func codeSpansKeepTheirContents() {
         #expect(md("- Use `2 ** 3` and `__init__` and `snake_case`") == "Use 2 ** 3 and __init__ and snake_case")
     }
@@ -67,7 +76,6 @@ struct AvailableUpdateTests {
         #expect(md("- \n- Real item") == "Real item")
         #expect(md("| a | b |\n|---|---|\n\nAfter the table") == "After the table")
         #expect(md("```\ncode\n```\nProse") == "Prose")
-        #expect(html("<p>A&#0;B</p>") == "A&#0;B")
     }
 
     @Test func nextBulletEndsTheBlock() {
@@ -110,6 +118,7 @@ struct AvailableUpdateTests {
 
     @Test func htmlTableCellsAreSeparated() {
         #expect(html("<table><tr><td>A</td><td>B</td></tr></table>") == "A B")
+        #expect(html("<p>A&#0;B</p>") == "A&#0;B")
     }
 
     @Test func htmlDoesNotStripMarkdownLookalikes() {

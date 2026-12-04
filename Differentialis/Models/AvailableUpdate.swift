@@ -43,12 +43,18 @@ struct AvailableUpdate: Equatable {
 
     static let fallbackSummary = "A new version is ready to install."
 
+    /// Characters of release notes considered for the summary.
+    static let maxNotesLength = 4_000
+
     /// The first paragraph or list item of release notes as one line of plain text.
     /// Markdown (the CHANGELOG section `release.yml` embeds) loses headings, rules, block
     /// markers, emphasis, code spans, and link targets, and its hard-wrapped lines are joined.
     /// HTML loses headings, tags, and entities; source line breaks inside a block don't count.
     static func summary(of notes: String, format: NotesFormat) -> String {
-        let uncommented = notes.replacing(/(?s)<!--.*?-->/, with: "")
+        // Only the opening of the notes matters, and a cap keeps the regex passes cheap on the
+        // main actor however long a release's notes get.
+        let head = String(notes.prefix(maxNotesLength))
+        let uncommented = head.replacing(/(?s)<!--.*?-->/, with: "")
         let line: String? = switch format {
         case .markdown: firstMarkdownBlock(uncommented)
         case .html: firstLine(of: plainText(fromHTML: uncommented))
@@ -157,7 +163,7 @@ struct AvailableUpdate: Equatable {
 
     private static func blockSummary(_ block: String) -> String? {
         var text = block
-        if let lead = block.firstMatch(of: /^\*\*(.+?[.!?])\*\*(\s|$)/) {
+        if let lead = block.firstMatch(of: /^\*\*([^*]+?[.!?])\*\*(\s|$)/) {
             text = String(lead.output.1)
         }
         let summary = collapsingWhitespace(stripMarkdownInline(text))
