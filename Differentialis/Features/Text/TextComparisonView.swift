@@ -207,7 +207,7 @@ struct TextComparisonView: View {
     @ViewBuilder
     private var content: some View {
         if let document {
-            if document.allRows.isEmpty && a.isAbsent != b.isAbsent {
+            if isEmptyFileChange(document) {
                 emptyFileState(added: a.isAbsent)
             } else if document.isIdentical && formatDifferences.isEmpty {
                 identicalState
@@ -221,6 +221,11 @@ struct TextComparisonView: View {
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// A 0-byte file added or deleted: no rows, but exactly one side is absent.
+    private func isEmptyFileChange(_ document: DiffDocument) -> Bool {
+        document.allRows.isEmpty && a.isAbsent != b.isAbsent
     }
 
     /// A 0-byte file added or deleted: there are no lines on either side, but it isn't a match.
@@ -263,9 +268,14 @@ struct TextComparisonView: View {
     @ViewBuilder
     private var toolbar: some View {
         if let document {
-            StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
-                     ? "Formatting differs" : document.stats.summary,
-                     color: document.stats.isIdentical && formatDifferences.isEmpty ? Theme.added : .primary)
+            if isEmptyFileChange(document) {
+                StatChip(text: a.isAbsent ? "Empty file added" : "Empty file removed",
+                         color: a.isAbsent ? Theme.added : Theme.removed)
+            } else {
+                StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
+                         ? "Formatting differs" : document.stats.summary,
+                         color: document.stats.isIdentical && formatDifferences.isEmpty ? Theme.added : .primary)
+            }
         }
         HStack(spacing: 6) {
             Button { navigate(-1) } label: { Image(systemName: "chevron.up") }
