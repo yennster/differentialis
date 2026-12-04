@@ -36,7 +36,8 @@ When cutting a release, add a section here and use it as the release notes:
 - **Settings** now scrolls on smaller displays, edits folder ignore patterns in a plain-code editor
   (preventing smart quotes and smart dashes from corrupting glob patterns), keeps **Auto**
   appearance when picking a theme for the inactive appearance, and handles uninstalled code fonts;
-  theme saving writes atomically before cleaning up old files, `.tmTheme` files with an empty
+  theme saving writes atomically before cleaning up the edited theme's old files (importing a
+  theme never deletes another theme file), `.tmTheme` files with an empty
   global `scope` import cleanly, and `RGB` / `ThemeManager` guard against non-sRGB fallback crashes
   and `NaN` recursion
   ([#92](https://github.com/yennster/differentialis/issues/92)).

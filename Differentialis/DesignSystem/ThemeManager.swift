@@ -292,12 +292,16 @@ final class ThemeManager {
         darkThemeID = defaults.string(forKey: "darkThemeID") ?? ColorTheme.defaultDark.id
         lightThemeID = defaults.string(forKey: "lightThemeID") ?? ColorTheme.defaultLight.id
         let stored = defaults.double(forKey: "codeFontSize")
-        codeFontSize = stored == 0 ? Self.defaultFontSize
+        codeFontSize = stored == 0 || !stored.isFinite ? Self.defaultFontSize
                                    : CGFloat(stored).clamped(to: Self.minFontSize...Self.maxFontSize)
         codeFontName = defaults.string(forKey: "codeFontName")
         syntaxHighlighting = defaults.object(forKey: "syntaxHighlighting") as? Bool ?? true
-        lightCanvasGradient = min(max(defaults.object(forKey: "lightCanvasGradient") as? Double ?? 1, 0), Self.maxCanvasGradient)
-        darkCanvasGradient = min(max(defaults.object(forKey: "darkCanvasGradient") as? Double ?? 1, 0), Self.maxCanvasGradient)
+        let storedLightGradient = defaults.object(forKey: "lightCanvasGradient") as? Double ?? 1
+        lightCanvasGradient = storedLightGradient.isFinite
+            ? min(max(storedLightGradient, 0), Self.maxCanvasGradient) : 1
+        let storedDarkGradient = defaults.object(forKey: "darkCanvasGradient") as? Double ?? 1
+        darkCanvasGradient = storedDarkGradient.isFinite
+            ? min(max(storedDarkGradient, 0), Self.maxCanvasGradient) : 1
         applyAppearance()
         refreshResolvedAppearance()
         loadCustomThemes()
@@ -389,7 +393,11 @@ final class ThemeManager {
             if darkThemeID == oldID { darkThemeID = theme.isDark ? theme.id : ColorTheme.defaultDark.id }
             if lightThemeID == oldID { lightThemeID = theme.isDark ? ColorTheme.defaultLight.id : theme.id }
         }
-        deleteDuplicateThemeFiles(id: theme.id, keeping: destination)
+        // Only when editing this very theme: an import (or a rename) that merely slugs to the
+        // same ID must never delete an unrelated file someone dropped in the folder by hand.
+        if oldID == theme.id {
+            deleteDuplicateThemeFiles(id: theme.id, keeping: destination)
+        }
         customThemes.removeAll { $0.id == theme.id }
         customThemes.append(theme)
         customThemes.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
