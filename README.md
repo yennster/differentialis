@@ -93,10 +93,12 @@ Every command is in the menu bar, and **Help ▸ Keyboard Shortcuts** (`⌘/`) s
 | Next / previous change | `⌘]` / `⌘[` |
 | Find in diff or merge / next / previous match | `⌘F` / `⌘G` / `⇧⌘G` |
 | Go to line | `⌘L` |
+| Save a 3-way merge | `⌘S` |
+| Refresh (a repository: history and working files) | `⌘R` |
 | Toggle Split / Unified | `⌘U` |
 | Pasted text: copy change to B / A | `⌥⌘→` / `⌥⌘←` |
 | Image: Two-Up / One-Up / Split / Difference | `⌘1` / `⌘2` / `⌘3` / `⌘4` |
-| Code font size: bigger / smaller / reset | `⌘+` / `⌘−` / `⌘0` |
+| Code font size: bigger / smaller / reset (images: zoom in / out / fit) | `⌘+` / `⌘−` / `⌘0` |
 | Settings | `⌘,` |
 | Go to Welcome | `⇧⌘0` |
 | Keyboard Shortcuts | `⌘/` |

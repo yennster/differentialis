@@ -27,8 +27,9 @@ Key facts:
 - New text comparison: ⌘N · New pasted text comparison: ⌘T · New image comparison: ⇧⌘N · New folder comparison: ⌥⌘N
 - Open repository: ⌘O · Next/previous change: ⌘] / ⌘[ · Toggle split/unified: ⌘U
 - Find in a diff or merge: ⌘F · Next/previous match: ⌘G / ⇧⌘G · Go to line: ⌘L
+- Save a 3-way merge: ⌘S · Refresh (a repository: history and working files): ⌘R
 - Pasted text: copy change to B / A: ⌥⌘→ / ⌥⌘← · Swap A and B: ⇧⌘S
-- Image modes Two-Up/One-Up/Split/Difference: ⌘1–⌘4 · Code font size: ⌘+ / ⌘− / ⌘0 · Settings: ⌘,
+- Image modes Two-Up/One-Up/Split/Difference: ⌘1–⌘4 · Code font size (images: zoom): ⌘+ / ⌘− / ⌘0 · Settings: ⌘,
 
 ## FAQ
 
