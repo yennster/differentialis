@@ -172,6 +172,9 @@ enum ComparisonSource: Hashable {
             }
             if Self.knownTextExtensions.contains(ext) { return .text }
             if let type = UTType(filenameExtension: ext) {
+                // SVG conforms to `.image`, but it is XML that AppKit can't decode into pixels, so
+                // it opens as a text diff instead of an image view that can only report a failure.
+                if type.conforms(to: .svg) { return .text }
                 if type.conforms(to: .image) { return .image }
                 if type.conforms(to: .text) || type.conforms(to: .sourceCode) || type.conforms(to: .plainText) {
                     return .text
@@ -328,6 +331,6 @@ enum ComparisonSource: Hashable {
 
     func loadImage() -> NSImage? {
         guard let data = try? loadData() else { return nil }
-        return NSImage(data: data)
+        return ImageDecoder.image(from: data)
     }
 }
