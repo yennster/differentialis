@@ -226,7 +226,7 @@ jobs:
             rm -f "$NOTES"
           fi
           RELEASE_URL="https://github.com/yennster/differentialis/releases/tag/${TAG}"
-          CHANGELOG_URL="https://github.com/yennster/differentialis/blob/main/CHANGELOG.md"
+          CHANGELOG_URL="https://github.com/yennster/differentialis/blob/${TAG}/CHANGELOG.md"
 
           # generate_appcast reads the DMG in dist/, pulls CFBundleVersion/ShortVersionString
           # from the app inside, EdDSA-signs the DMG, and writes dist/appcast.xml with the

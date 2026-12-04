@@ -9,26 +9,48 @@ struct AvailableUpdateTests {
 
     // MARK: - Markdown (what release.yml embeds)
 
-    @Test func wrappedChangelogBulletIsJoinedAndStripped() {
-        // Copied from CHANGELOG.md: bullets are hard-wrapped at ~100 columns.
+    @Test func changelogBulletWithBoldLeadInIsSummarizedByThatSentence() {
+        // Copied verbatim from CHANGELOG.md [Unreleased] (bullets are hard-wrapped at ~100 columns).
         let notes = """
         ### Added
         - **Copy or export a comparison as a unified patch.** In a text comparison, **Edit ▸ Copy as
-          Patch** copies the whole diff, `⌘]` steps ([#65](https://github.com/yennster/differentialis/issues/65)).
+          Patch** copies the whole diff, **Edit ▸ Copy Current Change as Patch** copies just the hunk you
+          stepped to with `⌘]` / `⌘[`, and **File ▸ Export ▸ Unified Diff…** saves it as a `.patch`
+          file.
         - **Folder comparisons skip noise.** `.DS_Store`, `node_modules`, `.build`, and `DerivedData` are
           left out by default.
         """
-        #expect(md(notes) == "Copy or export a comparison as a unified patch. In a text comparison, "
-                + "Edit ▸ Copy as Patch copies the whole diff, ⌘] steps (#65).")
+        #expect(md(notes) == "Copy or export a comparison as a unified patch.")
+    }
+
+    @Test func wrappedBulletIsJoinedAndBracketsInCodeSpansSurviveLinks() {
+        let notes = """
+        - Step with `⌘]` / `⌘[`, and **File ▸ Export ▸ Unified Diff…** saves it
+          ([#65](https://github.com/yennster/differentialis/issues/65)).
+        - Next
+        """
+        #expect(md(notes) == "Step with ⌘] / ⌘[, and File ▸ Export ▸ Unified Diff… saves it (#65).")
+    }
+
+    @Test func codeSpansKeepTheirContents() {
+        #expect(md("- Use `2 ** 3` and `__init__` and `snake_case`") == "Use 2 ** 3 and __init__ and snake_case")
     }
 
     @Test func linkWrappedAcrossLinesBecomesItsText() {
         #expect(md("- See [Keep a\n  Changelog](https://keepachangelog.com/) for details") == "See Keep a Changelog for details")
     }
 
-    @Test func introProseBeforeTheFirstHeadingIsOneParagraph() {
-        let notes = "This release follows 0.3.1 (there was no public 0.4.0), so it\nincludes *everything* below.\n\n### Added\n- Item"
-        #expect(md(notes) == "This release follows 0.3.1 (there was no public 0.4.0), so it includes everything below.")
+    @Test func firstListItemWinsOverIntroProse() {
+        let notes = "This release follows 0.3.1 (there was no public 0.4.0), so it\nincludes *everything* below.\n\n### Added\n- The item"
+        #expect(md(notes) == "The item")
+    }
+
+    @Test func proseOnlyNotesUseTheFirstParagraph() {
+        #expect(md("Bug fixes and\n*speed* improvements.\n\nMore later.") == "Bug fixes and speed improvements.")
+        #expect(md("#93 is fixed now") == "#93 is fixed now")
+        #expect(md("- Fixed crash in\n  #93 flow") == "Fixed crash in #93 flow")
+        #expect(md("Title\n=====\n\nBody") == "Body")
+        #expect(md("```swift\ncode\n~~~\nmore code\n```\nProse") == "Prose")
     }
 
     @Test func angleBracketsInMarkdownAreKept() {
@@ -45,6 +67,7 @@ struct AvailableUpdateTests {
         #expect(md("- \n- Real item") == "Real item")
         #expect(md("| a | b |\n|---|---|\n\nAfter the table") == "After the table")
         #expect(md("```\ncode\n```\nProse") == "Prose")
+        #expect(html("<p>A&#0;B</p>") == "A&#0;B")
     }
 
     @Test func nextBulletEndsTheBlock() {

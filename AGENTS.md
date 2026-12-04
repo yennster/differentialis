@@ -558,7 +558,7 @@ Sparkle appcast is generated over the final DMG and uploaded only when its priva
 key is configured. The version's `CHANGELOG.md` section is embedded in the appcast
 as Markdown release notes (the update banner's summary), so keep a `## [X.Y.Z]`
 section for every release. `<link>` points at the release's GitHub page and
-`fullReleaseNotesLink` at `CHANGELOG.md`. Check both `project.yml` and the
+`fullReleaseNotesLink` at that tag's `CHANGELOG.md`. Check both `project.yml` and the
 workflow's Sparkle CLI version when updating Sparkle. Publishing a release triggers
 this external delivery flow.
 
