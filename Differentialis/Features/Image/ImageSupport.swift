@@ -559,13 +559,17 @@ enum ImageDecoder {
         return context.makeImage()
     }
 
-    /// A bitmap context for the upright copy: the source's RGB color space and depth where Core
-    /// Graphics supports them, else 8-bit sRGB.
+    /// A bitmap context for the upright copy: the source's RGB color space where Core Graphics
+    /// supports it (else sRGB), at 16 bits for deep or translucent sources and 8 bits otherwise.
     private static func uprightContext(for image: CGImage, width: Int, height: Int) -> CGContext? {
         let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? srgb
         let premultipliedLast = CGImageAlphaInfo.premultipliedLast.rawValue
-        if image.bitsPerComponent > 8,
+        // Translucent 8-bit sources also get 16 bits: premultiplying into 8 bits would round
+        // their colors, and the difference renderer compares at 16 bits, so alpha edges of an
+        // oriented image would faintly differ from an upright copy.
+        let opaque = [.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
+        if image.bitsPerComponent > 8 || !opaque,
            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16,
                                    bytesPerRow: 0, space: space,
                                    bitmapInfo: premultipliedLast) {
