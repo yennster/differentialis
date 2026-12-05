@@ -10,6 +10,8 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-05
+
 ### Added
 - **Copy or export a comparison as a unified patch.** In a text comparison, **Edit ▸ Copy as
   Patch** copies the whole diff, **Edit ▸ Copy Current Change as Patch** copies just the hunk you
@@ -39,64 +41,62 @@ When cutting a release, add a section here and use it as the release notes:
   **SVG** files open as a text diff instead of failing to decode, and if the Difference image
   can't be computed the view says so instead of spinning forever
   ([#85](https://github.com/yennster/differentialis/issues/85)).
-- **Command Line Tool & window reopening:** `differentialis` now ignores `CDPATH` when resolving
-  paths, handles `.`, `/`, and dangling symlinks cleanly, and watches the exact handling app's PID
-  from `.ack` during `--wait`; non-`--wait` CLI opens map `/dev/null` to an absent side, reopen a
-  closed or hidden main window, and clicking the Dock icon reopens the main window even while
-  Settings is open (choose **Differentialis ▸ Update Command Line Tool…** to pick up the updated
-  launcher)
+- **Command Line Tool and window reopening.** Closing the main window during `git difftool` or
+  `git mergetool` no longer leaves git waiting forever: `--wait` now follows the app instance that
+  took the request. A comparison opened from the command line reopens the main window if it was
+  closed or hidden, and clicking the Dock icon reopens it even while Settings is open. The
+  `differentialis` command also ignores `CDPATH`, accepts `.`, `/`, and broken symlinks, and treats
+  `/dev/null` as a missing side. Choose **Differentialis ▸ Update Command Line Tool…** to get the
+  updated command
   ([#90](https://github.com/yennster/differentialis/issues/90)).
 - Added or deleted text files no longer show a phantom line 1 on the absent side (or align a
   leading blank line as unchanged) or report a spurious final-newline difference; choosing a
   0-byte empty side in a 3-way merge now writes 0 bytes instead of a stray newline. An empty
   file that was added or deleted says so instead of showing a blank line or "No differences"
   ([#83](https://github.com/yennster/differentialis/issues/83)).
-- Image **Difference** mode no longer crushes subtle pixel changes to pure black (using a
-  zero-preserving gamma lift instead of contrast pivoting around 0.5) and now handles
-  semi-transparent images accurately — identical translucent pixels render black and alpha-only
-  changes on dark pixels stay visible. Images are compared at 16 bits per channel in their own
-  color space, so Display P3 colors outside sRGB and 16-bit steps no longer read as identical.
-  Because even 1/255 changes now glow faintly, JPEG re-encodes show visible noise
+- Image **Difference** mode no longer hides subtle pixel changes as pure black, and handles
+  semi-transparent images correctly: identical translucent pixels show black, and changes only in
+  transparency stay visible on dark pixels. Images are compared at 16 bits per channel in their own
+  color space, so Display P3 colors outside sRGB and small 16-bit differences no longer read as
+  identical. Since even the smallest change now glows faintly, a re-saved JPEG shows its
+  compression noise across the image
   ([#84](https://github.com/yennster/differentialis/issues/84)).
 - Binary comparisons now report added/removed files as **Not present** instead of 0-byte files
   (and include **File Properties**); git binary blobs such as `.zip`, `.pdf`, `.woff2`, and
-  `.dylib` classify as binary instead of opening as text, common text files (`Makefile`,
-  `Dockerfile`, `.tsx`) skip main-thread byte sniffing while `.ts`, `.mts`, and `.key` files on
-  disk are still sniffed (TypeScript vs video, PEM key vs Keynote), and UTF-32 BOM / BOM-less
-  UTF-16 files decode accurately
+  `.dylib` classify as binary instead of opening as text, `.ts`, `.mts`, and `.key` files are told apart
+  by their contents (TypeScript or video, PEM key or Keynote), and UTF-32 files with a BOM and
+  UTF-16 files without one decode correctly
   ([#94](https://github.com/yennster/differentialis/issues/94)).
 - **Settings** now scrolls on smaller displays, edits folder ignore patterns in a plain-code editor
   (preventing smart quotes and smart dashes from corrupting glob patterns), keeps **Auto**
   appearance when picking a theme for the inactive appearance, and handles uninstalled code fonts;
-  theme saving writes atomically before cleaning up the edited theme's old files (importing a
-  theme never deletes or overwrites another theme file; one whose name is taken is numbered,
-  like "Nord 2"), `.tmTheme` files with an empty
-  global `scope` import cleanly, and `RGB` / `ThemeManager` guard against non-sRGB fallback crashes
-  and `NaN` recursion
+  saving a theme can no longer lose it partway through, and importing a theme never deletes or
+  overwrites another theme file (one whose name is taken is numbered, like "Nord 2"). `.tmTheme`
+  files with an empty global `scope` import cleanly, and themes with unusual color values no
+  longer crash the app
   ([#92](https://github.com/yennster/differentialis/issues/92)).
 - Switching repositories now resets the repository view cleanly instead of showing the previous
   repository's files or filters, empty commits keep their commit header visible, refreshing working
   changes keeps the selected file when its status changes, offline/unmounted open changesets stay
   persisted when opening or closing other changesets (even while the last session's changesets
   are still being reopened), while ones whose repository is present but whose branch or ref is
-  gone are dropped instead of lingering unseen, the window title tracks the active route, and
-  Differentialis uses a single main window instead of mirroring `AppModel` across duplicate
-  windows (closing it keeps the app running; the window-tab "+" button is gone)
+  gone are dropped instead of lingering unseen, and the window title follows what you're viewing.
+  Differentialis now has a single main window instead of duplicate windows that mirrored each
+  other (closing it keeps the app running; the window-tab "+" button is gone)
   ([#91](https://github.com/yennster/differentialis/issues/91)).
 - The update banner now summarizes the new version's release notes instead of
   always saying "A new version is ready to install.", and its **Notes** button opens that
   version's release page instead of the list of all releases
   ([#93](https://github.com/yennster/differentialis/issues/93)).
 - Folder comparisons through symlinked directories (such as `/tmp/...` on macOS) no longer scan as
-  empty, and NFC/NFD-equivalent filenames pair deterministically across sides while keeping each
-  side's actual file URL
+  empty, and a file whose name has accented characters is matched with its counterpart even when
+  the two sides store the name in different Unicode forms
   ([#88](https://github.com/yennster/differentialis/issues/88)).
 - Saving a 3-way merge now warns and keeps a `git mergetool` session unresolved when a lone
   `<<<<<<<` or `>>>>>>>` conflict marker is left behind after manual editing, while still allowing
   standalone `=======` headings in Markdown/reStructuredText
   ([#87](https://github.com/yennster/differentialis/issues/87)).
 - Git commit history no longer breaks when `log.showSignature = true` is set in `~/.gitconfig`
-  (`git log` now passes `--no-show-signature`, keeping signature output from corrupting commit SHAs)
   ([#86](https://github.com/yennster/differentialis/issues/86)).
 - In a repository window, the refresh, Reveal in Finder, Open in Terminal, and **Compare…**
   toolbar buttons now sit at the toolbar's trailing edge over the diff, instead of running across
@@ -535,7 +535,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/yennster/differentialis/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yennster/differentialis/releases/tag/v0.5.0
 [0.3.1]: https://github.com/yennster/differentialis/releases/tag/v0.3.1
 [0.3.0]: https://github.com/yennster/differentialis/releases/tag/v0.3.0
