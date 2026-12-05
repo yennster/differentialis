@@ -14,7 +14,7 @@ with ignore patterns, `.gitignore` support, and sorting,
 three-way merge with conflict navigation, git history and changed-files views, Custom Comparison (ref/commit/working copy,
 saved), themes and fonts, a bundled `differentialis` CLI launcher that also works as git difftool/mergetool (`--wait`,
 `--output`), and Sparkle self-update.
-See the [changelog](../CHANGELOG.md). There are no open GitHub issues; this file is the backlog.
+See the [changelog](../CHANGELOG.md). Bugs and committed work are tracked as GitHub issues; this file is the feature backlog.
 
 ## Product direction
 
