@@ -10,6 +10,8 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-05
+
 ### Added
 - **Copy or export a comparison as a unified patch.** In a text comparison, **Edit ▸ Copy as
   Patch** copies the whole diff, **Edit ▸ Copy Current Change as Patch** copies just the hunk you
@@ -535,7 +537,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/yennster/differentialis/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yennster/differentialis/releases/tag/v0.5.0
 [0.3.1]: https://github.com/yennster/differentialis/releases/tag/v0.3.1
 [0.3.0]: https://github.com/yennster/differentialis/releases/tag/v0.3.0

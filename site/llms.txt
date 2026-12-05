@@ -4,7 +4,7 @@
 
 Key facts:
 
-- Current version: 0.5.0. Release notes are in the changelog linked below.
+- Current version: 0.6.0. Release notes are in the changelog linked below.
 - Price: free and open source (MIT). No account, subscription, or telemetry.
 - Privacy: comparisons and merges run locally on the Mac, and the app never uploads files. Its own network traffic is the update check against GitHub Releases, and downloading an update when the user chooses to.
 - Requirements: macOS 26 Tahoe or later; universal build for Apple silicon and Intel Macs.
