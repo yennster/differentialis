@@ -110,6 +110,24 @@ When cutting a release, add a section here and use it as the release notes:
   claiming a match, and the toolbar's issues chip now opens a copyable list of every file and folder
   that couldn't be scanned, such as an unreadable subfolder
   ([#19](https://github.com/yennster/differentialis/issues/19)).
+- Menu shortcuts now match the view you're in
+  ([#97](https://github.com/yennster/differentialis/issues/97)):
+  - **File ▸ Save** (`⌘S`) saves a 3-way merge, including one opened by `git mergetool`, instead
+    of beeping.
+  - In an image comparison, `⌘+`, `⌘−`, and `⌘0` zoom the images (the menu items read **Zoom In**,
+    **Zoom Out**, and **Zoom to Fit**) instead of changing the code font size behind them. In the
+    main window, `⌘=` now works as well as `⌘+`, for images and for the font size.
+  - **Find**, **Find Next**, **Find Previous**, and the text-editor Find items are disabled on
+    Welcome, image, folder, and binary views, where they did nothing. In a merge's Result,
+    **Find and Replace** (`⌥⌘F`), **Use Selection for Find** (`⌘E`), and **Jump to Selection**
+    (`⌘J`) work even when the editor doesn't have focus.
+  - `⌘R` in a repository window refreshes the history and working files (like its toolbar button),
+    not just the open file. Both now refresh in place: the commit and file lists stay on screen
+    instead of flashing loading spinners, and the open file reloads where it is.
+  - **Next / Previous Change** are disabled when there are no changes, and **Copy as Patch** and
+    **Export ▸ Unified Diff…** when there's nothing to patch (byte-for-byte identical sides that
+    aren't an added, deleted, or renamed file). The Keyboard
+    Shortcuts sheet lists the merge, Find, image zoom, and `[` / `]` shortcuts it was missing.
 
 ## [0.5.0] — 2026-11-23
 

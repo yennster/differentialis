@@ -100,6 +100,12 @@ final class CodeEditorHandle {
         runPending()
     }
 
+    /// Scrolls the editor's selection into the middle of its view (Find ▸ Jump to Selection).
+    func jumpToSelection() {
+        guard let textView else { NSSound.beep(); return }
+        textView.centerSelectionInVisibleArea(nil)
+    }
+
     /// Runs a text-finder action (show the find bar, next or previous match) in the editor.
     func perform(_ action: NSTextFinder.Action) {
         pendingFinderAction = action
@@ -108,8 +114,10 @@ final class CodeEditorHandle {
 
     private func runPending() {
         guard let textView, let window = textView.window else { return }
-        // Next/previous match leave focus alone, so typing in the find field isn't interrupted.
-        if pendingLine != nil || pendingFinderAction == .showFindInterface {
+        // Showing the find or replace bar focuses the editor; next/previous match and Use
+        // Selection leave focus alone, so typing in the find field isn't interrupted.
+        if pendingLine != nil || pendingFinderAction == .showFindInterface
+            || pendingFinderAction == .showReplaceInterface {
             window.makeFirstResponder(textView)
         }
         if let line = pendingLine {

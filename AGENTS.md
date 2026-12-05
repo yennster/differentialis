@@ -98,6 +98,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
+| `Tests/MenuCommandTests.swift` | Menu command routing: ⌘+/⌘−/⌘0 run a view's own zoom (images) or else the code font size, repository ⌘R refresh requests and equality |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 | `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
 
@@ -161,8 +162,14 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   `@FocusedValue` to enable commands for the focused scene. Wire new shortcuts here
   and in `Features/KeyboardShortcutsView.swift`, rather than global key handlers.
   The Edit ▸ Find submenu is replaced (`CommandGroup(replacing: .textEditing)`) so `⌘F`/`⌘G`
-  reach views that publish `find`/`findNext`/`findPrevious`; without them each item falls back to
-  the first responder's `NSTextFinder` (`TextFinderCommand`), so text editors keep their find bar.
+  reach views that publish `find`/`findNext`/`findPrevious`. A view hosting a text editor publishes
+  `findInTextView` instead (pasted-text editors, merge Result, Settings' ignore patterns), and the
+  items go to the first responder's `NSTextFinder` (`TextFinderCommand`), or to the editor named by
+  `textFinder`/`jumpToSelection` (merge Result). With neither, the whole Find menu is disabled.
+  File ▸ Save (`⌘S`) runs `save` (merge). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
+  (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
+  alias. Refresh inside a changeset or repository goes through the `changesetRefresh` environment
+  (`ChangesetRefreshAction`), so it re-reads the file list, not just the open file.
 
 Typical flow:
 

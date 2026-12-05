@@ -130,6 +130,9 @@ struct SettingsView: View {
                     PlainCodeEditor(text: $ignorePatternsText,
                                     font: .monospacedSystemFont(ofSize: 12, weight: .regular),
                                     accessibilityLabel: "Folder ignore patterns")
+                        // A text view, so the Edit ▸ Find items stay on for it (they're off
+                        // where nothing publishes Find).
+                        .focusedSceneValue(\.diffCommands, DiffCommandActions(findInTextView: true))
                         .padding(2)
                         .frame(height: 88)
                         .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))

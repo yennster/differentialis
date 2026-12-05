@@ -13,6 +13,15 @@ enum ComparisonPatch {
         return .plain(oldLabel: plainLabel(a), newLabel: plainLabel(b))
     }
 
+    /// Whether `make` gives an empty patch for sides holding these bytes, without formatting one:
+    /// the bytes match and the header doesn't describe a change on its own. An added or deleted
+    /// empty file, or a rename, still makes a header-only patch git can apply.
+    static func isEmpty(aData: Data, bData: Data, a: ComparisonSource, b: ComparisonSource) -> Bool {
+        guard aData == bData else { return false }
+        if case let .git(oldPath, newPath) = header(a: a, b: b), oldPath != newPath { return false }
+        return true
+    }
+
     private static func gitHeader(a: ComparisonSource, b: ComparisonSource) -> UnifiedPatch.Header? {
         func repoPath(_ source: ComparisonSource) -> (repo: URL, path: String)? {
             switch source {

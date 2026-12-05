@@ -39,6 +39,7 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ZoomInEqualsShortcut() }
         .onAppear {
             model.showMainWindow = { [openWindow] in
                 if NSApp.isHidden {
@@ -317,5 +318,24 @@ struct SavedComparisonRow: View {
             Button("Save") { model.store.rename(saved, to: draftName) }
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+/// ⌘= as a second Zoom In / Increase Font Size shortcut. The View menu item is ⌘+, which on
+/// keyboards where + needs Shift (US) only matches ⇧⌘=, and a menu item holds one shortcut. This
+/// invisible button carries the unshifted one; it takes up no space and is hidden from VoiceOver.
+private struct ZoomInEqualsShortcut: View {
+    @FocusedValue(\.diffCommands) private var diff
+
+    var body: some View {
+        Button("Zoom In") { ZoomCommand.zoomIn(diff) }
+            .keyboardShortcut("=", modifiers: .command)
+            .buttonStyle(.plain)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            // Never a Tab stop (Full Keyboard Access): focus here would hide the diff's commands.
+            .focusable(false)
+            .accessibilityHidden(true)
     }
 }

@@ -87,7 +87,12 @@ struct MergeView: View {
             findNext: canFind ? { stepFind(1) } : nil,
             findPrevious: canFind ? { stepFind(-1) } : nil,
             goToLine: canFind ? { showGoToLine() } : nil,
-            findInTextView: session.presentation == .result))
+            findInTextView: canFind && session.presentation == .result,
+            // Straight to the Result editor, so ⌥⌘F and ⌘E work with focus on the toolbar too.
+            textFinder: canFind && session.presentation == .result ? { resultEditorHandle.perform($0) } : nil,
+            jumpToSelection: canFind && session.presentation == .result
+                ? { resultEditorHandle.jumpToSelection() } : nil,
+            save: session.loaded ? { save() } : nil))
     }
 
     private var review: some View {
@@ -327,20 +332,24 @@ struct MergeView: View {
             if session.resultDirty {
                 StatChip(text: "Edited", color: Theme.brandAlt, systemImage: "pencil")
             }
-            Button {
-                // A merge from git mergetool is finished by saving it resolved: git is waiting on the
-                // close. A save that keeps conflict markers is progress, so the merge stays open.
-                let finishes = session.savesToOutput
-                if session.saveInteractively(), finishes, session.outputResolved {
-                    model.finishMerge(session)
-                }
-            } label: {
+            Button { save() } label: {
                 Label(session.savesToOutput ? "Save" : "Save Merged…", systemImage: "square.and.arrow.down")
             }
+            .help("Save the merged result (⌘S)")
             .buttonStyle(.glass)
             .disabled(!session.loaded)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// The Save button and File ▸ Save (⌘S).
+    private func save() {
+        // A merge from git mergetool is finished by saving it resolved: git is waiting on the
+        // close. A save that keeps conflict markers is progress, so the merge stays open.
+        let finishes = session.savesToOutput
+        if session.saveInteractively(), finishes, session.outputResolved {
+            model.finishMerge(session)
+        }
     }
 
     private var resultEditor: some View {

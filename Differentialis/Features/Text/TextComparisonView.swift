@@ -86,6 +86,9 @@ struct TextComparisonView: View {
     @State private var currentChangeID: UUID?
     @State private var loadError: String?
     @State private var formatDifferences: [String] = []
+    /// There's no patch to make: the sides are byte-for-byte the same, and not an added, deleted,
+    /// or renamed file (whose patch is just its header).
+    @State private var textsIdentical = false
     @State private var loadRequest: UUID?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages.
     @State private var syntax: SyntaxLines?
@@ -148,17 +151,17 @@ struct TextComparisonView: View {
         .task(id: taskKey) { await load() }
         .task(id: findKey) { await search() }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
-            nextChange: { navigate(1) },
-            prevChange: { navigate(-1) },
+            nextChange: changeIDs.isEmpty ? nil : { navigate(1) },
+            prevChange: changeIDs.isEmpty ? nil : { navigate(-1) },
             toggleLayout: { unified.toggle() },
             refresh: { refresh() },
             find: canSearch ? { showFind() } : nil,
             findNext: canSearch ? { stepFind(1) } : nil,
             findPrevious: canSearch ? { stepFind(-1) } : nil,
             goToLine: canSearch ? { showGoToLine() } : nil,
-            copyPatch: document != nil ? { copyPatch(currentChangeOnly: false) } : nil,
-            copyChangeAsPatch: document != nil && currentChangeID != nil ? { copyPatch(currentChangeOnly: true) } : nil,
-            exportPatch: document != nil ? { exportPatch() } : nil))
+            copyPatch: canPatch ? { copyPatch(currentChangeOnly: false) } : nil,
+            copyChangeAsPatch: canPatch && currentChangeID != nil ? { copyPatch(currentChangeOnly: true) } : nil,
+            exportPatch: canPatch ? { exportPatch() } : nil))
         .focusable()
         .focused($diffFocused)
         .focusEffectDisabled()
@@ -177,6 +180,10 @@ struct TextComparisonView: View {
     }
 
     private var typingInBar: Bool { findFieldFocused || goToLineFieldFocused }
+
+    /// A patch needs a loaded diff that changes something. That's exact, not by the line-matching
+    /// options: a whitespace-only change hidden by Ignore Whitespace still makes a patch.
+    private var canPatch: Bool { document != nil && !textsIdentical }
 
     /// Find and Go to Line work on a loaded diff that has rows to show.
     private var canSearch: Bool {
@@ -568,6 +575,7 @@ struct TextComparisonView: View {
         document = nil
         loadError = nil
         formatDifferences = []
+        textsIdentical = false
         syntax = nil
         changeIDs = []
         expandedGaps = []
@@ -586,23 +594,28 @@ struct TextComparisonView: View {
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
-        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, String?) in
+        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?) in
             do {
-                let aText = aAbsent ? "" : try a.loadText()
-                let bText = bAbsent ? "" : try b.loadText()
+                let aData = aAbsent ? Data() : try a.loadData()
+                let bData = bAbsent ? Data() : try b.loadData()
+                let aText = ComparisonSource.decodeText(aData)
+                let bText = ComparisonSource.decodeText(bData)
                 var syntax: SyntaxLines?
                 if let leftLanguage, let rightLanguage {
                     syntax = SyntaxLines(
                         left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
                         right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
                 }
+                // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
+                // change, and String == calls canonically equivalent texts equal.
+                let identical = ComparisonPatch.isEmpty(aData: aData, bData: bData, a: a, b: b)
                 return (LineDiff.document(aText, bText, options: options,
                                           leftAbsent: aAbsent, rightAbsent: bAbsent),
                         textFormatDifferences(aText, bText,
                                               leftAbsent: aAbsent, rightAbsent: bAbsent),
-                        syntax, nil)
+                        syntax, identical, nil)
             } catch {
-                return (nil, [], nil, error.localizedDescription)
+                return (nil, [], nil, false, error.localizedDescription)
             }
         }
         // Discard a result the user has already navigated past — otherwise an older, slower diff
@@ -612,6 +625,7 @@ struct TextComparisonView: View {
             document = doc
             formatDifferences = outcome.1
             syntax = outcome.2
+            textsIdentical = outcome.3
             changeIDs = hunkStartIDs(doc.allRows)
             var gaps: [UUID: String] = [:]
             for section in doc.sections {
@@ -623,7 +637,7 @@ struct TextComparisonView: View {
             currentChange = -1
             currentChangeID = nil
         } else {
-            loadError = outcome.3
+            loadError = outcome.4
         }
     }
 

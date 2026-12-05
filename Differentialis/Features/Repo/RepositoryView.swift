@@ -30,6 +30,12 @@ struct RepositoryView: View {
     @State private var showCustom = false
     @State private var leftCollapsed = false
     @State private var changesetFilesCollapsed = false
+    /// ⌘R from a diff inside this view asks here, through the `changesetRefresh` environment.
+    @State private var refreshRequests = RefreshRequests()
+    /// Bumped after each refresh: the open diff folds it into its load key and reloads in place.
+    @State private var revision = 0
+    /// Refreshes still running; the toolbar button is off while any is.
+    @State private var refreshesRunning = 0
 
     var body: some View {
         Group {
@@ -39,6 +45,14 @@ struct RepositoryView: View {
             }
         }
         .toolbar { toolbarContent }
+        // ⌘R refreshes history and working files, as the toolbar button does: a diff inside routes
+        // its Refresh here, and the detail panes without a diff publish `refreshCommands`. Not
+        // published from here: an ancestor's value would win over the diff's whenever focus sits
+        // in a list, turning off the diff's own commands.
+        .environment(\.changesetRefresh, ChangesetRefreshAction(repository: refreshRequests))
+        .environment(\.changesetRevision, revision)
+        // Overlapping refreshes are fine: each loader's token drops all but the newest result.
+        .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
         .task(id: repo.url.path) {
             await loadCommits()
             await loadWorkingFiles()
@@ -290,13 +304,20 @@ struct RepositoryView: View {
         }
     }
 
+    /// ⌘R for a detail pane with no diff in it (loading, an error, nothing selected).
+    private var refreshCommands: DiffCommandActions {
+        DiffCommandActions(refresh: { refreshRequests.request() })
+    }
+
     @ViewBuilder
     private var changesetDiffContent: some View {
         if changesetLoading {
             ProgressView("Loading changes…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         } else if let changesetError {
             ContentUnavailableView("Couldn’t load this commit", systemImage: "exclamationmark.triangle",
                                    description: Text(changesetError))
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         } else if let commit = commits.first(where: { $0.id == selectedCommit }), let changeset {
             VStack(spacing: 0) {
                 commitHeader(commit)
@@ -310,17 +331,21 @@ struct RepositoryView: View {
                     ContentUnavailableView("No files changed", systemImage: "doc",
                                            description: Text("This commit has no file changes."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .focusedSceneValue(\.diffCommands, refreshCommands)
                 } else {
                     ContentUnavailableView.search(text: changesetFilter.query)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .focusedSceneValue(\.diffCommands, refreshCommands)
                 }
             }
         } else if commits.isEmpty, !loading, historyError == nil {
             ContentUnavailableView("No commits yet", systemImage: "clock.badge.questionmark",
                                    description: Text("Switch to Files to review changes before the first commit."))
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         } else {
             ContentUnavailableView("Select a commit", systemImage: "point.3.filled.connected.trianglepath.dotted",
                                    description: Text("Choose a commit to review its changes, or open a Custom Comparison."))
+                .focusedSceneValue(\.diffCommands, refreshCommands)
         }
     }
 
@@ -332,9 +357,11 @@ struct RepositoryView: View {
         ZStack {
             if workingLoading {
                 ProgressView("Loading working changes…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             } else if let workingError {
                 ContentUnavailableView("Couldn’t load working changes", systemImage: "exclamationmark.triangle",
                                        description: Text(workingError))
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             } else if let file = filteredWorkingFiles.first(where: { $0.id == selectedFile }) ?? filteredWorkingFiles.first {
                 ComparisonDetailView(comparison: repo.makeComparison(
                     file: file, a: .ref("HEAD"), aLabel: "HEAD", b: .workingCopy, bLabel: "Working Copy"))
@@ -342,6 +369,7 @@ struct RepositoryView: View {
             } else {
                 ContentUnavailableView("Working copy", systemImage: "pencil.and.list.clipboard",
                                        description: Text("Select a changed file to see its diff against HEAD."))
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             }
         }
     }
@@ -367,8 +395,9 @@ struct RepositoryView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                .help("Refresh history and working changes")
+            Button { refreshRequests.request() } label: { Image(systemName: "arrow.clockwise") }
+                .help("Refresh history and working changes (⌘R)")
+                .disabled(refreshesRunning > 0)
             Button { revealInFinder() } label: { Image(systemName: "folder") }
                 .help("Reveal in Finder")
             Button { openTerminal() } label: { Image(systemName: "terminal") }
@@ -408,11 +437,15 @@ struct RepositoryView: View {
     // re-enters the update driver and crashes (EXC_BAD_ACCESS), so every git call below
     // is hopped off the main thread via Task.detached and only the results land back on it.
 
-    private func loadCommits() async {
+    /// `inPlace` (a refresh) keeps the lists, any error, and the open diff's pane on screen while git
+    /// runs, instead of swapping them for spinners; the open file then reloads in that pane.
+    private func loadCommits(inPlace: Bool = false) async {
         let token = UUID()
         historyLoadToken = token
-        loading = true
-        historyError = nil
+        if !inPlace {
+            loading = true
+            historyError = nil
+        }
         let previousSelection = selectedCommit
         let repo = repo
         let outcome = await Task.detached { () -> ([GitCommit]?, String?) in
@@ -428,6 +461,7 @@ struct RepositoryView: View {
             loading = false
             return
         }
+        historyError = nil
         commits = loadedCommits
         // Keep the selected commit across a refresh when it's still present.
         if selectedCommit == nil || !commits.contains(where: { $0.id == selectedCommit }) {
@@ -436,22 +470,25 @@ struct RepositoryView: View {
         loading = false
         // A changed selection triggers loadChangeset through onChange. Refreshing an already
         // selected commit does not, so reload it explicitly without doubling the initial work.
-        if selectedCommit == previousSelection { await loadChangeset() }
+        if selectedCommit == previousSelection { await loadChangeset(inPlace: inPlace) }
     }
 
-    private func loadChangeset() async {
+    private func loadChangeset(inPlace: Bool = false) async {
         let token = UUID()
         changesetLoadToken = token
         let previousFileSelection = selectedChangesetFile
-        changesetError = nil
+        if !inPlace { changesetError = nil }
         guard let commit = commits.first(where: { $0.id == selectedCommit }) else {
             changeset = nil
+            changesetError = nil
             selectedChangesetFile = nil
             changesetLoading = false
             return
         }
-        changesetLoading = true
-        changeset = nil
+        if !inPlace {
+            changesetLoading = true
+            changeset = nil
+        }
         let repo = repo
         let outcome = await Task.detached { () -> ((files: [GitChangedFile], a: GitSide, b: GitSide, aLabel: String, bLabel: String)?, String?) in
             do { return (try repo.changeset(forCommit: commit), nil) }
@@ -462,6 +499,7 @@ struct RepositoryView: View {
               commit.id == selectedCommit else { return }
         changesetLoading = false
         if let result = outcome.0 {
+            changesetError = nil
             changeset = ResolvedChangeset(files: result.files, a: result.a, aLabel: result.aLabel,
                                           b: result.b, bLabel: result.bLabel)
             // Preserve the current file selection across a refresh when it still exists.
@@ -478,16 +516,21 @@ struct RepositoryView: View {
     }
 
     private func refresh() async {
-        await loadCommits()
-        await loadWorkingFiles()
+        refreshesRunning += 1
+        defer { refreshesRunning -= 1 }
+        await loadCommits(inPlace: true)
+        await loadWorkingFiles(inPlace: true)
+        revision &+= 1
         model.refreshRefs()
     }
 
-    private func loadWorkingFiles() async {
+    private func loadWorkingFiles(inPlace: Bool = false) async {
         let token = UUID()
         workingLoadToken = token
-        workingLoading = true
-        workingError = nil
+        if !inPlace {
+            workingLoading = true
+            workingError = nil
+        }
         let repo = repo
         let outcome = await Task.detached { () -> ([GitChangedFile]?, String?) in
             do { return (try repo.workingChanges(scope: .all), nil) }
@@ -502,6 +545,7 @@ struct RepositoryView: View {
             return
         }
         let previousPath = workingFiles.first { $0.id == selectedFile }?.path
+        workingError = nil
         workingFiles = files
         selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: files)
         keepWorkingSelectionVisible()
