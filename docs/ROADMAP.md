@@ -5,15 +5,16 @@ one at a time. Read [AGENTS.md](../AGENTS.md#autonomous-roadmap-work) before cla
 
 _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the code and confirmed not yet implemented._
 
-## Where we are (v0.5.0)
+## Where we are (v0.6.0)
 
 Shipped: Myers text diff with character-level highlights and syntax highlighting (split/unified),
 Find and Go to Line, ignore whitespace/case/blank lines, Paste Text comparisons
-with per-change copy, image diff (Two-Up / One-Up / Split / Difference), recursive folder diff,
+with per-change copy and unified patch export, image diff (Two-Up / One-Up / Split / Difference), recursive folder diff
+with ignore patterns, `.gitignore` support, and sorting,
 three-way merge with conflict navigation, git history and changed-files views, Custom Comparison (ref/commit/working copy,
 saved), themes and fonts, a bundled `differentialis` CLI launcher that also works as git difftool/mergetool (`--wait`,
 `--output`), and Sparkle self-update.
-See the [changelog](../CHANGELOG.md). There are no open GitHub issues; this file is the backlog.
+See the [changelog](../CHANGELOG.md). Bugs and committed work are tracked as GitHub issues; this file is the feature backlog.
 
 ## Product direction
 
@@ -85,7 +86,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
-| R-030 | S | Shipped (next version) | **Copy / save as unified patch** for a text comparison. | `Diff/` (patch formatter, pure Swift), Edit and File menu items; formatter tests. |
+| R-030 | S | Shipped (v0.6.0) | **Copy / save as unified patch** for a text comparison. | `Diff/` (patch formatter, pure Swift), Edit and File menu items; formatter tests. |
 | R-031 | S | Open | **Export diff as standalone HTML**. | New pure formatter plus save panel; formatter tests. |
 | R-032 | M | Open | **PDF export** of a comparison (README's long-standing roadmap item). Depends on R-031's renderer being reusable, otherwise split. | `Features/`; render helper tests where practical. |
 
