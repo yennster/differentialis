@@ -101,8 +101,12 @@ struct TextComparisonView: View {
     @State private var findQuery = ""
     @State private var findOptions = TextSearchOptions()
     @State private var findMatches: [DiffSearchMatch] = []
+    @State private var findHasMore = false
     @State private var findHighlights: [UUID: RowFindHighlights] = [:]
     @State private var findIndex: Int?
+    /// ⌘G / ⇧⌘G pressed while Find was closed: the direction to step once the search it started
+    /// has matches.
+    @State private var pendingFindStep: Int?
     @State private var findFocusRequest = 0
     @State private var goToLineVisible = false
     @State private var goToLineSide = DiffSide.left
@@ -133,10 +137,10 @@ struct TextComparisonView: View {
             // Kept up through a reload, so the bars don't flicker or lose what's typed.
             if findVisible {
                 FindBar(query: $findQuery, options: $findOptions,
-                        matchCount: findMatches.count, currentIndex: findIndex,
+                        matchCount: findMatches.count, hasMoreMatches: findHasMore, currentIndex: findIndex,
                         focusRequest: findFocusRequest, fieldFocused: $findFieldFocused,
                         next: { stepFind(1) }, previous: { stepFind(-1) },
-                        close: { findVisible = false; diffFocused = true })
+                        close: { findVisible = false; pendingFindStep = nil; diffFocused = true })
                 Divider().opacity(0.4)
             }
             if goToLineVisible {
@@ -170,8 +174,17 @@ struct TextComparisonView: View {
         .onKeyPress("[") { guard !typingInBar else { return .ignored }; navigate(-1); return .handled }
     }
 
-    private var taskKey: String {
-        "\(a.displayName)|\(b.displayName)|\(a.subtitle)|\(b.subtitle)|\(whitespacePolicy.rawValue)|\(ignoreCase)|\(ignoreBlankLines)|\(changesetRevision)"
+    /// What a load depends on. The sources themselves, not their labels: two repositories with
+    /// the same file at the same ref (or two pasted texts with as many lines) read the same.
+    private struct LoadKey: Hashable {
+        let a: ComparisonSource
+        let b: ComparisonSource
+        let options: LineMatchOptions
+        let revision: Int
+    }
+
+    private var taskKey: LoadKey {
+        LoadKey(a: a, b: b, options: matchOptions, revision: changesetRevision)
     }
 
     private var matchOptions: LineMatchOptions {
@@ -486,6 +499,7 @@ struct TextComparisonView: View {
     private func search() async {
         guard findVisible, !findQuery.isEmpty, let rows = document?.allRows else {
             findMatches = []
+            findHasMore = false
             findHighlights = [:]
             findIndex = nil
             // Mid-reload the position is kept, so the new diff picks up where the old one was.
@@ -496,10 +510,10 @@ struct TextComparisonView: View {
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
         let query = findQuery, options = findOptions, unified = unified
-        let found = await offMain {
+        let (found, hasMore) = TextSearch.truncated(await offMain {
             TextSearch.matches(of: query, in: rows, options: options, unified: unified,
                                limit: TextSearch.matchLimit + 1)
-        }
+        })
         // The key (query, options, document) changed while searching: a newer search owns the result.
         guard !Task.isCancelled else { return }
         // Start from the match the user was on, else the line or change they're looking at, not
@@ -516,8 +530,15 @@ struct TextComparisonView: View {
             }
         }
         findMatches = found
+        findHasMore = hasMore
         findHighlights = highlights
-        findIndex = TextSearch.startIndex(of: found, at: anchor) { $0.position }
+        if let delta = pendingFindStep {
+            // The ⌘G / ⇧⌘G that reopened Find: step from where the user is, in its direction.
+            pendingFindStep = nil
+            findIndex = TextSearch.entryIndex(of: found, at: anchor, stepping: delta) { $0.position }
+        } else {
+            findIndex = TextSearch.startIndex(of: found, at: anchor) { $0.position }
+        }
         let newAnchor = findIndex.map { found[$0].position }
         // Don't move the view when the current match stayed on the row it was on.
         let unmoved = findDocument == rows.first?.id && newAnchor == findAnchor
@@ -527,7 +548,12 @@ struct TextComparisonView: View {
     }
 
     private func stepFind(_ delta: Int) {
-        if !findVisible { showFind() }
+        if !findVisible {
+            // Closing Find cleared its matches; the search reopening it starts takes the step.
+            showFind()
+            pendingFindStep = delta
+            return
+        }
         guard var next = TextSearch.step(from: findIndex, by: delta, count: findMatches.count) else { return }
         // After ⌘] / ⌘[ or Go to Line moved elsewhere, carry on from there instead.
         if findAnchor == nil, let rows = document?.allRows,

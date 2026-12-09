@@ -92,6 +92,46 @@ struct TextSearchTests {
         #expect(TextSearch.reviewPosition(of: anchor, in: hunks) == 1)
     }
 
+    @Test("searches past the limit keep exactly the limit and say there are more")
+    func truncatesAtLimit() {
+        let over = Array(0...TextSearch.matchLimit)   // limit + 1, as views search
+        let (kept, hasMore) = TextSearch.truncated(over)
+        #expect(kept.count == TextSearch.matchLimit && hasMore)
+        let exact = TextSearch.truncated(Array(0..<TextSearch.matchLimit))
+        #expect(exact.matches.count == TextSearch.matchLimit && !exact.hasMore)
+    }
+
+    @Test("the count label never shows the same position twice at the limit")
+    func countLabel() {
+        let limit = TextSearch.matchLimit
+        #expect(TextSearch.countLabel(query: "", matchCount: 0, hasMore: false, currentIndex: nil) == "")
+        #expect(TextSearch.countLabel(query: "x", matchCount: 0, hasMore: false, currentIndex: nil) == "No matches")
+        #expect(TextSearch.countLabel(query: "x", matchCount: 1, hasMore: false, currentIndex: nil) == "1 match")
+        #expect(TextSearch.countLabel(query: "x", matchCount: 3, hasMore: false, currentIndex: 1) == "2 of 3")
+        let total = "\(limit.formatted())+"
+        #expect(TextSearch.countLabel(query: "x", matchCount: limit, hasMore: true, currentIndex: nil)
+                == "\(total) matches")
+        let last = TextSearch.countLabel(query: "x", matchCount: limit, hasMore: true, currentIndex: limit - 1)
+        let previous = TextSearch.countLabel(query: "x", matchCount: limit, hasMore: true, currentIndex: limit - 2)
+        #expect(last == "\(limit) of \(total)")
+        #expect(last != previous)
+    }
+
+    @Test("Find Next/Previous from a closed bar steps from the anchor in its direction")
+    func entryIndex() {
+        let positions = [2, 5, 9]
+        func entry(_ anchor: Int?, _ delta: Int) -> Int? {
+            TextSearch.entryIndex(of: positions, at: anchor, stepping: delta) { $0 }
+        }
+        #expect(entry(nil, 1) == 0 && entry(nil, -1) == 2)
+        #expect(entry(5, 1) == 1)     // at or after
+        #expect(entry(5, -1) == 0)    // strictly before
+        #expect(entry(6, -1) == 1)
+        #expect(entry(10, 1) == 0)    // wraps to the first
+        #expect(entry(0, -1) == 2)    // wraps to the last
+        #expect(TextSearch.entryIndex(of: [Int](), at: 3, stepping: 1) { $0 } == nil)
+    }
+
     @Test("merge Review matches follow what Review shows for each hunk")
     func mergeMatches() {
         let base = "keep\nvalue = 0\ntail\n"

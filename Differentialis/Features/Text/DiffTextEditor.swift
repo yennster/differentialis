@@ -91,8 +91,16 @@ final class DiffTextView: NSTextView {
             refreshDecorations()
         }
     }
-    var currentRange: NSRange? {
-        didSet { if currentRange != oldValue { refreshDecorations() } }
+    /// Index into `decorations.hunkRanges` of the current change. An index, not a range: with
+    /// blank lines ignored, several insertion points can sit at the same offset, and only the
+    /// current one should be marked.
+    var currentHunk: Int? {
+        didSet { if currentHunk != oldValue { refreshDecorations() } }
+    }
+
+    private var currentRange: NSRange? {
+        guard let currentHunk, currentHunk < decorations.hunkRanges.count else { return nil }
+        return decorations.hunkRanges[currentHunk]
     }
     var style: DiffEditorStyle? {
         didSet {
@@ -170,8 +178,8 @@ final class DiffTextView: NSTextView {
             style.current.setFill()
             for lineRect in lineRects(for: currentRange) { lineRect.fill(using: .sourceOver) }
         }
-        for range in decorations.hunkRanges where range.length == 0 {
-            let isCurrent = range == currentRange
+        for (index, range) in decorations.hunkRanges.enumerated() where range.length == 0 {
+            let isCurrent = index == currentHunk
             (isCurrent ? style.currentMarker : style.insertionMarker).setFill()
             let y = insertionY(at: range.location)
             let thickness: CGFloat = isCurrent ? 3 : 2
@@ -370,8 +378,9 @@ final class LineNumberRulerView: NSRulerView {
 /// swap) through the text system so they are undoable, and keeps the panes scrolled together.
 @MainActor
 final class PastedTextEditorController {
-    /// Shared by both editors, so undo spans them (a merge into B undoes even while A has focus),
-    /// and discarded with this controller, so no undo action outlives its text views.
+    /// Shared by both editors, so undo spans them (a merge into B undoes even while A has focus).
+    /// The controller outlives its editors (Edit -> Diff -> Edit), so `DiffTextEditor` clears it
+    /// when an editor goes away or adopts text wholesale: no undo action outlives its text view.
     let undoManager = UndoManager()
     var aToB: [LineLink] = []
     var bToA: [LineLink] = []
@@ -468,7 +477,7 @@ struct DiffTextEditor: NSViewRepresentable {
     let side: PastedTextSide
     @Binding var text: String
     var decorations: EditorDecorations
-    var currentRange: NSRange?
+    var currentHunk: Int?
     var style: DiffEditorStyle
     let controller: PastedTextEditorController
     var onCaretMove: (Int) -> Void
@@ -522,7 +531,7 @@ struct DiffTextEditor: NSViewRepresentable {
 
         controller.attach(textView, side: side)
         textView.decorations = decorations
-        textView.currentRange = currentRange
+        textView.currentHunk = currentHunk
         return scrollView
     }
 
@@ -537,16 +546,23 @@ struct DiffTextEditor: NSViewRepresentable {
             // made while this editor was off screen) is adopted wholesale.
             context.coordinator.isAdoptingText = true
             defer { context.coordinator.isAdoptingText = false }
+            // The undo stack's ranges describe the text being replaced; undoing them over the
+            // adopted text would corrupt it. Swapping the text wholesale is a fresh start.
+            textView.breakUndoCoalescing()
+            controller.undoManager.removeAllActions()
             textView.string = text
             textView.font = style.font
             textView.lineNumberRuler?.updateThickness()
         }
         textView.decorations = decorations
-        textView.currentRange = currentRange
+        textView.currentHunk = currentHunk
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
+        // The controller (and its shared undo manager) outlives the editors, e.g. across Edit ->
+        // Diff -> Edit. Undo actions target this text view, so none may survive it.
+        coordinator.parent.controller.undoManager.removeAllActions()
     }
 
     @MainActor
