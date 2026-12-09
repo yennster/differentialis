@@ -94,7 +94,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
-| `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings, Markdown fences), Character offsets, size limits |
+| `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences), Character offsets, size limits |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
@@ -266,8 +266,9 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 ### Syntax highlighting
 
 `Syntax/` is a dependency-free tokenizer, kept free of SwiftUI/AppKit like `Diff/`.
-`SyntaxHighlighter` runs a per-line state machine (block comments, multi-line strings, Markdown
-fences carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
+`SyntaxHighlighter` runs a per-line state machine (block comments, multi-line strings with their
+`\(…)`/`${…}` interpolation depth, shell here-documents, YAML block scalars, and Markdown fences
+carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
 language there plus an extension in `SyntaxLanguage`. Tokens are **Character** offsets, the same
 coordinates as `DiffRow` highlights, and lines are split by `LineDiff.split` so token arrays index
 by row line number. `TextComparisonView` tokenizes both sides inside its off-main load; texts over

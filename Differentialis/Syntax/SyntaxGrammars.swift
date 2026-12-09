@@ -26,9 +26,21 @@ extension SyntaxGrammar {
         g.blockCommentOpen = cStyleComments.open
         g.blockCommentClose = cStyleComments.close
         g.nestedBlockComments = true
-        g.strings = [
-            StringRule(open: Array("\"\"\""), close: Array("\"\"\""), multiline: true),
-            StringRule(open: ["\""], close: ["\""]),
+        // Raw strings (`#"C:\"#`) end only at a quote followed by as many `#`s as opened them;
+        // backslashes are literal unless followed by those `#`s (`\#(x)` interpolates).
+        let rawStrings = (1...3).reversed().flatMap { count -> [StringRule] in
+            let hashes = [Character](repeating: "#", count: count)
+            return [
+                StringRule(open: hashes + Array("\"\"\""), close: Array("\"\"\"") + hashes, escape: nil,
+                           multiline: true, interpolation: ["\\"] + hashes + ["("]),
+                StringRule(open: hashes + ["\""], close: ["\""] + hashes, escape: nil,
+                           interpolation: ["\\"] + hashes + ["("]),
+            ]
+        }
+        g.strings = rawStrings + [
+            StringRule(open: Array("\"\"\""), close: Array("\"\"\""), multiline: true,
+                       interpolation: Array("\\(")),
+            StringRule(open: ["\""], close: ["\""], interpolation: Array("\\(")),
         ]
         g.keywords = [
             "actor", "any", "as", "associatedtype", "async", "await", "break", "case", "catch",
@@ -61,7 +73,7 @@ extension SyntaxGrammar {
         g.blockCommentOpen = cStyleComments.open
         g.blockCommentClose = cStyleComments.close
         g.strings = [
-            StringRule(open: ["`"], close: ["`"], multiline: true),
+            StringRule(open: ["`"], close: ["`"], multiline: true, interpolation: Array("${")),
             StringRule(open: ["\""], close: ["\""]),
             StringRule(open: ["'"], close: ["'"]),
         ]
@@ -143,6 +155,8 @@ extension SyntaxGrammar {
         var g = SyntaxGrammar(language: .shell)
         g.lineComments = [["#"]]
         g.commentNeedsWordStart = true
+        // `#` starts a comment at the start of a word, and these metacharacters end words.
+        g.commentWordBreaks = [";", "&", "|", "(", ")", "<", ">"]
         g.strings = [
             StringRule(open: ["\""], close: ["\""], multiline: true),
             StringRule(open: ["'"], close: ["'"], escape: nil, multiline: true),

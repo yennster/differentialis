@@ -130,8 +130,11 @@ enum SyntaxHighlighter {
 enum SyntaxLineState: Hashable, Sendable {
     case normal
     case blockComment(depth: Int)
-    /// Inside a multi-line string opened by `SyntaxGrammar.strings[rule]`.
-    case string(rule: Int)
+    /// Inside a multi-line string opened by `SyntaxGrammar.strings[rule]`; `depth` counts the
+    /// open brackets of an interpolation (`${ … }`) the line ended in, or 0 in the string body.
+    case string(rule: Int, depth: Int)
+    /// Inside a YAML block scalar (`key: |`), whose lines are indented past column `indent`.
+    case yamlBlockScalar(indent: Int)
     /// Inside a Markdown fenced code block opened by `fence` (e.g. "```").
     case fencedCode(fence: String)
     /// Inside a shell here-document, until a line that is exactly `terminator` (after leading
@@ -146,6 +149,9 @@ struct SyntaxGrammar: Sendable {
         var close: [Character]
         var escape: Character? = "\\"
         var multiline = false
+        /// Opens embedded code (Swift `\(`, JS `${`) that runs to the bracket matching its last
+        /// character; quotes inside it start nested strings instead of closing this one.
+        var interpolation: [Character]? = nil
     }
 
     enum HashWords: Sendable {
@@ -158,8 +164,11 @@ struct SyntaxGrammar: Sendable {
 
     var language: SyntaxLanguage
     var lineComments: [[Character]] = []
-    /// A line comment only starts at the beginning of a word (shell/YAML `#`).
+    /// A line comment only starts at the beginning of a word (shell/YAML `#`): after whitespace
+    /// or one of `commentWordBreaks`.
     var commentNeedsWordStart = false
+    /// Characters besides whitespace that end a word before a comment (shell `;#`).
+    var commentWordBreaks: Set<Character> = []
     var blockCommentOpen: [Character]? = nil
     var blockCommentClose: [Character]? = nil
     var nestedBlockComments = false
@@ -212,9 +221,23 @@ struct SyntaxGrammar: Sendable {
             emit(0, n, .string)
             return tokens
         }
-        if language == .yaml, state == .normal {
-            i = yamlKey(c, emit: emit)
+        if case .yamlBlockScalar(let indent) = state {
+            var lead = 0
+            while lead < n && c[lead] == " " { lead += 1 }
+            // Blank lines belong to the scalar; the first line at or left of `indent` ends it.
+            if lead == n || c[lead...].allSatisfy(\.isWhitespace) { return tokens }
+            if lead > indent {
+                emit(lead, n, .string)
+                return tokens
+            }
+            state = .normal
         }
+        // Where a YAML block scalar's owner (key or `- ` item) starts, when this line has one.
+        var yamlOwner: Int?
+        if language == .yaml, state == .normal {
+            (i, yamlOwner) = yamlKey(c, emit: emit)
+        }
+        let yamlValueStart = i
         // A here-document starts on the line after its `<<WORD`, once this line is done.
         var pendingHeredoc: SyntaxLineState?
         // Open shell `((` arithmetic on this line, counted in code only (not strings or comments).
@@ -239,14 +262,15 @@ struct SyntaxGrammar: Sendable {
                 emit(start, i, .comment)
                 state = depth == 0 ? .normal : .blockComment(depth: depth)
                 continue
-            case .string(let index):
+            case .string(let index, let depth):
                 let rule = strings[index]
                 let start = i
-                let closed = Self.scanString(c, &i, rule)
+                var depth = depth
+                let closed = scanString(c, &i, rule, depth: &depth)
                 emit(start, i, .string)
-                if closed || !rule.multiline { state = .normal }
+                state = closed || !rule.multiline ? .normal : .string(rule: index, depth: depth)
                 continue
-            case .fencedCode, .heredoc:
+            case .fencedCode, .heredoc, .yamlBlockScalar:
                 state = .normal   // Handled before the loop; never reached here.
             case .normal:
                 break
@@ -258,7 +282,8 @@ struct SyntaxGrammar: Sendable {
                 continue
             }
             if lineComments.contains(where: { Self.matches(c, i, $0) }),
-               !commentNeedsWordStart || i == 0 || c[i - 1].isWhitespace {
+               !commentNeedsWordStart || i == 0 || c[i - 1].isWhitespace
+                || commentWordBreaks.contains(c[i - 1]) {
                 emit(i, n, .comment)
                 i = n
                 continue
@@ -355,7 +380,8 @@ struct SyntaxGrammar: Sendable {
                 // ANSI-C quoting, `$'it\'s'`: single-line, with backslash escapes.
                 if next == "'" {
                     i += 2
-                    _ = Self.scanString(c, &i, StringRule(open: ["'"], close: ["'"]))
+                    var depth = 0
+                    _ = scanString(c, &i, StringRule(open: ["'"], close: ["'"]), depth: &depth)
                     emit(start, i, .string)
                     continue
                 }
@@ -381,7 +407,20 @@ struct SyntaxGrammar: Sendable {
             i += 1
         }
         if let pendingHeredoc, state == .normal { state = pendingHeredoc }
+        if let yamlOwner, state == .normal, Self.isYAMLBlockScalarHeader(c[yamlValueStart...]) {
+            state = .yamlBlockScalar(indent: yamlOwner)
+        }
         return tokens
+    }
+
+    /// Whether a YAML value is a block scalar header: optional tag/anchor, then `|` or `>` with
+    /// chomping/indentation indicators (`|-`, `>+`, `|2`), then at most a comment.
+    private static func isYAMLBlockScalarHeader(_ value: ArraySlice<Character>) -> Bool {
+        var words = value.split(whereSeparator: \.isWhitespace)[...]
+        while let first = words.first, first.first == "!" || first.first == "&" { words.removeFirst() }
+        guard let header = words.first, header.first == "|" || header.first == ">",
+              header.dropFirst().allSatisfy({ $0 == "-" || $0 == "+" || isDigit($0) }) else { return false }
+        return words.count == 1 || words.dropFirst().first?.first == "#"
     }
 
     /// Whether a `/` at `i` can open a regex rather than divide: at the start of the line, after
@@ -391,7 +430,9 @@ struct SyntaxGrammar: Sendable {
         let p = c[before]
         // `i++ / 2` divides; `</p>` closes a JSX tag.
         if (p == "+" || p == "-"), before > 0, c[before - 1] == p { return false }
-        if "(,=:[!&|?{};+-*%>~^".contains(p) { return true }
+        // After `>` only an arrow (`x => /a/`) starts a value; `<div>/path/</div>` is JSX text.
+        if p == ">" { return before > 0 && c[before - 1] == "=" }
+        if "(,=:[!&|?{};+-*%~^".contains(p) { return true }
         guard isIdentifierContinue(p) else { return false }
         var start = before
         while start > 0 && isIdentifierContinue(c[start - 1]) { start -= 1 }
@@ -467,12 +508,13 @@ struct SyntaxGrammar: Sendable {
         var j = i
         while !Self.matches(c, j, rule.open) { j += 1 }
         j += rule.open.count
-        let closed = Self.scanString(c, &j, rule)
+        var depth = 0
+        let closed = scanString(c, &j, rule, depth: &depth)
         var kind = SyntaxTokenKind.string
         if closed, stringKeys, Self.nextNonBlank(c, from: j) == ":" { kind = .property }
         emit(start, j, kind)
         i = j
-        if !closed && rule.multiline { state = .string(rule: index) }
+        if !closed && rule.multiline { state = .string(rule: index, depth: depth) }
     }
 
     private func classify(_ word: String, previous: Character?) -> SyntaxTokenKind? {
@@ -513,37 +555,52 @@ struct SyntaxGrammar: Sendable {
     // MARK: - YAML keys
 
     /// Emits a block-mapping key at the start of the line (after indentation and `- ` sequence
-    /// markers) and returns where general lexing should resume.
-    private func yamlKey(_ c: [Character], emit: (Int, Int, SyntaxTokenKind) -> Void) -> Int {
+    /// markers) and returns where general lexing should resume, plus the column of the node that
+    /// would own a block scalar on this line (the key, else the last `- ` marker), if any.
+    private func yamlKey(_ c: [Character], emit: (Int, Int, SyntaxTokenKind) -> Void) -> (Int, Int?) {
         let n = c.count
         var i = 0
+        var owner: Int?
         while i < n && c[i].isWhitespace { i += 1 }
         while i + 1 < n && c[i] == "-" && c[i + 1].isWhitespace {
+            owner = i
             i += 2
             while i < n && c[i].isWhitespace { i += 1 }
         }
-        guard i < n else { return i }
+        guard i < n else { return (i, owner) }
         func endsKey(_ colon: Int) -> Bool {
             colon < n && c[colon] == ":" && (colon + 1 == n || c[colon + 1].isWhitespace)
         }
         if c[i] == "\"" || c[i] == "'" {
-            guard let close = c[(i + 1)...].firstIndex(of: c[i]), endsKey(close + 1) else { return i }
+            // `\"` escapes a double quote; `''` is a single quote inside single quotes.
+            let quote = c[i]
+            var close = i + 1
+            while close < n {
+                if quote == "\"" && c[close] == "\\" {
+                    close += 2
+                } else if c[close] == quote {
+                    if quote == "'" && close + 1 < n && c[close + 1] == "'" { close += 2 } else { break }
+                } else {
+                    close += 1
+                }
+            }
+            guard close < n, endsKey(close + 1) else { return (i, owner) }
             emit(i, close + 1, .property)
-            return close + 2
+            return (close + 2, i)
         }
-        guard !"#{[&*!|>%@`,?:-".contains(c[i]) else { return i }
+        guard !"#{[&*!|>%@`,?:-".contains(c[i]) else { return (i, owner) }
         var j = i
         while j < n {
             if endsKey(j) {
                 var end = j
                 while end > i && c[end - 1].isWhitespace { end -= 1 }
                 emit(i, end, .property)
-                return j + 1
+                return (j + 1, i)
             }
             if c[j] == "#" && c[j - 1].isWhitespace { break }
             j += 1
         }
-        return i
+        return (i, owner)
     }
 
     // MARK: - Markdown
@@ -622,14 +679,28 @@ struct SyntaxGrammar: Sendable {
             if ch == "\\" {
                 i += 2
             } else if ch == "`" {
+                // Inline code closes at a backtick run of exactly the opening run's length.
                 var run = i
                 while run < n && c[run] == "`" { run += 1 }
-                let fence = Array(c[i..<run])
+                let length = run - i
                 var j = run
-                while j < n && !Self.matches(c, j, fence) { j += 1 }
-                if j < n {
-                    emit(i, j + fence.count, .string)
-                    i = j + fence.count
+                var closeEnd: Int?
+                while j < n {
+                    guard c[j] == "`" else {
+                        j += 1
+                        continue
+                    }
+                    var end = j
+                    while end < n && c[end] == "`" { end += 1 }
+                    if end - j == length {
+                        closeEnd = end
+                        break
+                    }
+                    j = end
+                }
+                if let closeEnd {
+                    emit(i, closeEnd, .string)
+                    i = closeEnd
                 } else {
                     i = run
                 }
@@ -645,8 +716,8 @@ struct SyntaxGrammar: Sendable {
                 }
                 emit(start, i, .comment)
             } else if ch == "]", i + 1 < n, c[i + 1] == "(",
-                      let close = c[(i + 2)...].firstIndex(of: ")") {
-                // Link or image target: `[text](url)`.
+                      let close = Self.balancedClose(c, from: i + 1) {
+                // Link or image target: `[text](url)`, which may hold balanced parentheses.
                 emit(i + 1, close + 1, .property)
                 i = close + 1
             } else {
@@ -664,21 +735,71 @@ struct SyntaxGrammar: Sendable {
         return true
     }
 
+    /// The index of the `)` that balances the `(` at `open`, or nil when it isn't on this line.
+    private static func balancedClose(_ c: [Character], from open: Int) -> Int? {
+        var depth = 0
+        for j in open..<c.count {
+            if c[j] == "(" {
+                depth += 1
+            } else if c[j] == ")" {
+                depth -= 1
+                if depth == 0 { return j }
+            }
+        }
+        return nil
+    }
+
     /// Advances past a string body (the opener already consumed) through its closer, or to the
-    /// end of the line. Returns whether the closer was found.
-    private static func scanString(_ c: [Character], _ i: inout Int, _ rule: StringRule) -> Bool {
+    /// end of the line. Returns whether the closer was found. `depth` is the bracket depth of an
+    /// open interpolation (0 in the body), carried in and out so it can span lines.
+    private func scanString(_ c: [Character], _ i: inout Int, _ rule: StringRule,
+                            depth: inout Int) -> Bool {
         while i < c.count {
+            if depth > 0, let interpolation = rule.interpolation {
+                scanInterpolation(c, &i, bracket: interpolation[interpolation.count - 1], depth: &depth)
+                continue
+            }
+            // Checked before the escape: Swift's `\(` starts with it.
+            if let interpolation = rule.interpolation, Self.matches(c, i, interpolation) {
+                i += interpolation.count
+                depth = 1
+                continue
+            }
             if let escape = rule.escape, c[i] == escape {
                 i = min(i + 2, c.count)
                 continue
             }
-            if matches(c, i, rule.close) {
+            if Self.matches(c, i, rule.close) {
                 i += rule.close.count
                 return true
             }
             i += 1
         }
         return false
+    }
+
+    /// Advances through interpolated code until the bracket that closes it (`depth` reaches 0) or
+    /// the end of the line. Strings inside are skipped whole, so their quotes and brackets don't
+    /// count; one left open at the end of the line ends there.
+    private func scanInterpolation(_ c: [Character], _ i: inout Int, bracket open: Character,
+                                   depth: inout Int) {
+        let close: Character = open == "(" ? ")" : open == "[" ? "]" : "}"
+        while i < c.count && depth > 0 {
+            if c[i] == open {
+                depth += 1
+                i += 1
+            } else if c[i] == close {
+                depth -= 1
+                i += 1
+            } else if let index = stringRule(at: i, in: c) {
+                let inner = strings[index]
+                i += inner.open.count
+                var innerDepth = 0
+                _ = scanString(c, &i, inner, depth: &innerDepth)
+            } else {
+                i += 1
+            }
+        }
     }
 
     private static let htmlCommentOpen = Array("<!--")

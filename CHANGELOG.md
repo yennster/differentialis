@@ -10,6 +10,16 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Fixed
+- **Syntax highlighting no longer goes wrong for the rest of a file** after Swift string
+  interpolation with quotes inside (`"\(a.joined(separator: ", "))"`), Swift raw strings
+  (`#"C:\"#`, `#"""…"""#`), nested JavaScript/TypeScript template literals, shell comments right
+  after `;`, `&`, or `|` (`echo foo;# don't`), or Markdown inline code with backticks inside.
+  YAML `|` and `>` block scalars (such as `run: |` scripts in workflow files) now read as text
+  instead of keys and comments, YAML keys with escaped quotes are keys, Markdown links keep
+  parentheses in their URL, and JSX text like `<div>/path/</div>` is no longer a regex
+  ([#96](https://github.com/yennster/differentialis/issues/96)).
+
 ## [0.6.0] — 2026-12-05
 
 ### Added

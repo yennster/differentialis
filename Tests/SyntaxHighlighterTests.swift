@@ -295,6 +295,140 @@ struct SyntaxHighlighterTests {
         #expect(inline[1]["# Next"] == .heading)
     }
 
+    // MARK: - Multi-line state edge cases
+
+    @Test func swiftInterpolationKeepsInnerQuotesInside() {
+        let result = lines(#"""
+        let s = "count: \(items.joined(separator: ", "))" // n
+        let t = "\(a["k"]) and \(b ? "(" : ")")"
+        return s
+        """#, .swift)
+        #expect(result[0][#""count: \(items.joined(separator: ", "))""#] == .string)
+        #expect(result[0]["// n"] == .comment)
+        #expect(result[1][#""\(a["k"]) and \(b ? "(" : ")")""#] == .string)
+        #expect(result[2]["return"] == .keyword)
+        // A multi-line string's interpolation holding a quoted `"""` doesn't close it.
+        let multi = lines(#"""
+        let m = """
+        a \(x.joined(separator: "\"\"\"")) b
+        """
+        return m
+        """#, .swift)
+        #expect(multi[1][#"a \(x.joined(separator: "\"\"\"")) b"#] == .string)
+        #expect(multi[3]["return"] == .keyword)
+    }
+
+    @Test func swiftRawStrings() {
+        let s = spans(##"let p = #"C:\"# + "x" // path"##, .swift)
+        #expect(s[##"#"C:\"#"##] == .string)
+        #expect(s[#""x""#] == .string)
+        #expect(s["// path"] == .comment)
+        let twoHashes = spans(###"let q = ##"a "# b"## + 1"###, .swift)
+        #expect(twoHashes[###"##"a "# b"##"###] == .string)
+        #expect(twoHashes["1"] == .number)
+        let interpolated = spans(##"let r = #"v: \#(f("a"))"#; let z"##, .swift)
+        #expect(interpolated[##"#"v: \#(f("a"))"#"##] == .string)
+        #expect(interpolated["let"] == .keyword)
+        let multi = lines(##"""
+        let raw = #"""
+        a """ and \"\"\" stay inside
+        """#
+        return raw
+        """##, .swift)
+        #expect(multi[0][##"#""""##] == .string)
+        #expect(multi[1][#"a """ and \"\"\" stay inside"#] == .string)
+        #expect(multi[2][##""""#"##] == .string)
+        #expect(multi[3]["return"] == .keyword)
+    }
+
+    @Test func javaScriptNestedTemplateLiterals() {
+        let result = lines("""
+        const s = `a ${x ? `b` : "c"} d`;
+        let y = 1
+        """, .javaScript)
+        #expect(result[0]["`a ${x ? `b` : \"c\"} d`"] == .string)
+        #expect(result[1]["let"] == .keyword)
+        #expect(result[1]["1"] == .number)
+        // An interpolation spanning lines still skips the nested template inside it.
+        let spanning = lines("""
+        const t = `head ${
+          cond ? `inner` : '}'
+        } tail`
+        let z = 2
+        """, .typeScript)
+        #expect(spanning[1]["  cond ? `inner` : '}'"] == .string)
+        #expect(spanning[2]["} tail`"] == .string)
+        #expect(spanning[3]["let"] == .keyword)
+    }
+
+    @Test func yamlBlockScalarsStayStrings() {
+        let result = lines("""
+        steps:
+          - run: |
+              # not a comment
+              enabled: true
+          - name: next # real comment
+            with:
+              body: >-
+                yes: no
+
+                more text
+            done: false
+        """, .yaml)
+        #expect(result[1]["run"] == .property)
+        #expect(result[2]["# not a comment"] == .string)
+        #expect(result[3]["enabled: true"] == .string)
+        #expect(result[4]["name"] == .property)
+        #expect(result[4]["# real comment"] == .comment)
+        #expect(result[6]["body"] == .property)
+        #expect(result[7]["yes: no"] == .string)
+        #expect(result[8].isEmpty)
+        #expect(result[9]["more text"] == .string)
+        #expect(result[10]["done"] == .property)
+        #expect(result[10]["false"] == .literal)
+        // A `|` inside a value, or followed by more text, is not a block scalar header.
+        #expect(lines("cmd: a | b\n  x: true", .yaml)[1]["true"] == .literal)
+        #expect(lines("cmd: | b\n  x: true", .yaml)[1]["true"] == .literal)
+        let item = lines("- |\n  true\nk: v", .yaml)
+        #expect(item[1]["true"] == .string)
+        #expect(item[2]["k"] == .property)
+        #expect(lines("k: !!str |2 # c\n   x: y", .yaml)[1]["x: y"] == .string)
+    }
+
+    @Test func yamlQuotedKeysWithEscapedQuotes() {
+        let s = spans(#""foo\"bar": 1"#, .yaml)
+        #expect(s[#""foo\"bar""#] == .property)
+        #expect(s["1"] == .number)
+        #expect(spans("'it''s': x", .yaml)["'it''s'"] == .property)
+    }
+
+    @Test func shellCommentsAfterSeparators() {
+        let result = lines("""
+        echo foo;# don't
+        echo bar&& true|# x
+        if true
+        """, .shell)
+        #expect(result[0]["# don't"] == .comment)
+        #expect(result[1]["# x"] == .comment)
+        #expect(result[2]["if"] == .keyword)
+        #expect(spans("echo a#b", .shell)["#b"] == nil)
+    }
+
+    @Test func markdownInlineCodeAndLinkEdgeCases() {
+        let code = spans("`a `` b` then `c`", .markdown)
+        #expect(code["`a `` b`"] == .string)
+        #expect(code["`c`"] == .string)
+        #expect(spans("``a ` b`` x", .markdown)["``a ` b``"] == .string)
+        let link = spans("[Wiki](https://en.wikipedia.org/wiki/Diff_(software)) end", .markdown)
+        #expect(link["(https://en.wikipedia.org/wiki/Diff_(software))"] == .property)
+        #expect(spans("[a](b (c)", .markdown).isEmpty)   // unbalanced: not a link
+    }
+
+    @Test func jsxTextIsNotARegex() {
+        #expect(spans("const e = <div>/path/to/file</div>", .javaScript).count == 1)
+        #expect(spans("f(x => /a/.test(x))", .javaScript)["/a/"] == .string)
+    }
+
     // MARK: - Coordinates, limits, and robustness
 
     @Test func offsetsAreCharacterOffsets() {
@@ -349,6 +483,7 @@ struct SyntaxHighlighterTests {
         let hostile = [
             "", "\"", "'", "`", "\\", "/*", "*/", "#", "$", "${", "@", "<!--", "]((", "```",
             "\"\"\"", "'''", "0x", "1e", ".5", "- ", ": :", "\u{301}", "a\\", "\"\\",
+            "#\"", "##\"\"\"", "\\(", "\"\\(", "`${", "`${`", "k: |", "- |", "a;#'",
         ]
         for language in SyntaxLanguage.allCases {
             let result = SyntaxHighlighter.tokenize(lines: hostile, language: language)
