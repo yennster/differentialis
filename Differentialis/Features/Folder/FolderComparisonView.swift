@@ -128,7 +128,9 @@ struct FolderComparisonView: View {
             } else {
                 List(filtered, selection: $selection) { entry in
                     HStack(spacing: 8) {
-                        Text(entry.error == nil ? entry.status.letter : "!")
+                        // Unknown rows always carry a note, but keep their own "?" badge so they
+                        // read differently from files that couldn't be compared.
+                        Text(entry.error == nil || entry.status == .unknown ? entry.status.letter : "!")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(Theme.badgeForeground)
                             .frame(width: 18, height: 18)

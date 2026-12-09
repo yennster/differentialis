@@ -22,6 +22,8 @@ struct FolderEntry: Identifiable, Hashable {
     var relativePath: String
     var status: FolderStatus
     var isImage: Bool
+    /// Why the row can't be trusted: a compare error (also a scan issue), or for `.unknown` a note
+    /// naming the folder the other side couldn't read (that folder is the scan issue).
     var error: String? = nil
     /// Size and content-modification date for sorting: side B's when the file is there (the newer
     /// side), otherwise side A's. Nil when unreadable.
@@ -207,8 +209,7 @@ enum FolderScanner {
         }
         func markUnreadable(_ url: URL) {
             guard let relative = relativePath(url) else { return }
-            let shown = relative.isEmpty ? "the folder" : "“\(relative)”"
-            unreadable[relative] = "Not compared: side \(label) couldn’t read \(shown). See scan issues."
+            unreadable[relative] = unreadableNote(side: label, relativePath: relative)
         }
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey,
                                       .fileSizeKey, .contentModificationDateKey]
@@ -222,7 +223,7 @@ enum FolderScanner {
                 return true
             }) else {
             return Inventory(issues: ["Side \(label) couldn’t be read: \(side.root.path)"],
-                             unreadable: ["": "Not compared: side \(label) couldn’t read the folder. See scan issues."])
+                             unreadable: ["": unreadableNote(side: label, relativePath: "")])
         }
 
         for case let url as URL in enumerator {
@@ -268,6 +269,11 @@ enum FolderScanner {
                                         gitIgnored: gitIgnored)
         }
         return Inventory(files: result, issues: issues, ignored: ignored, unreadable: unreadable)
+    }
+
+    private static func unreadableNote(side: String, relativePath: String) -> String {
+        let shown = relativePath.isEmpty ? "the folder" : "“\(relativePath)”"
+        return "Not compared: side \(side) couldn’t read \(shown). See scan issues."
     }
 
     private static func filesEqual(_ a: URL, _ b: URL) throws -> Bool {
