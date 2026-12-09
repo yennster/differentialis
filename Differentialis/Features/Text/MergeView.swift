@@ -26,6 +26,10 @@ struct MergeView: View {
     @State private var findQuery = ""
     @State private var findOptions = TextSearchOptions()
     @State private var findMatches: [MergeSearchMatch] = []
+    @State private var findHasMore = false
+    /// ⌘G / ⇧⌘G pressed while Find was closed: the direction to step once the search it started
+    /// has matches.
+    @State private var pendingFindStep: Int?
     @State private var findByHunk: [UUID: HunkFindHighlights] = [:]
     @State private var findIndex: Int?
     @State private var findFocusRequest = 0
@@ -47,10 +51,10 @@ struct MergeView: View {
             Divider().opacity(0.4)
             if findVisible && canFindInReview {
                 FindBar(query: $findQuery, options: $findOptions,
-                        matchCount: findMatches.count, currentIndex: findIndex,
+                        matchCount: findMatches.count, hasMoreMatches: findHasMore, currentIndex: findIndex,
                         focusRequest: findFocusRequest, fieldFocused: $findFieldFocused,
                         next: { stepFind(1) }, previous: { stepFind(-1) },
-                        close: { findVisible = false })
+                        close: { findVisible = false; pendingFindStep = nil })
                 Divider().opacity(0.4)
             }
             if goToLineVisible && session.loaded && session.loadError == nil {
@@ -182,6 +186,7 @@ struct MergeView: View {
 
     private func showGoToLine() {
         findVisible = false
+        pendingFindStep = nil
         goToLineVisible = true
         goToLineFocusRequest &+= 1
     }
@@ -197,7 +202,17 @@ struct MergeView: View {
             resultEditorHandle.perform(delta > 0 ? .nextMatch : .previousMatch)
             return
         }
-        if !findVisible { showFind() }
+        if !findVisible {
+            // Closing Find cleared its matches; the search reopening it starts takes the step.
+            showFind()
+            pendingFindStep = delta
+            return
+        }
+        // Still waiting on that search: the latest press decides the direction.
+        if findMatches.isEmpty, pendingFindStep != nil {
+            pendingFindStep = delta
+            return
+        }
         guard var next = TextSearch.step(from: findIndex, by: delta, count: findMatches.count) else { return }
         // After ⌘] / ⌘[ moved to another hunk, carry on from there instead.
         // The line-ending stop sits above every hunk.
@@ -226,6 +241,7 @@ struct MergeView: View {
     private func search() async {
         guard findKey.visible, !findQuery.isEmpty else {
             findMatches = []
+            findHasMore = false
             findByHunk = [:]
             setCurrentMatch(nil)
             return
@@ -233,9 +249,9 @@ struct MergeView: View {
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
         let query = findQuery, options = findOptions, hunks = session.hunks
-        let found = await offMain {
+        let (found, hasMore) = TextSearch.truncated(await offMain {
             TextSearch.matches(of: query, in: hunks, options: options, limit: TextSearch.matchLimit + 1)
-        }
+        })
         guard !Task.isCancelled else { return }
         var byHunk: [UUID: HunkFindHighlights] = [:]
         for match in found {
@@ -243,13 +259,20 @@ struct MergeView: View {
                 .matches.append(match.range)
         }
         findMatches = found
+        findHasMore = hasMore
         findByHunk = byHunk
         // Carry on from the match the user was on (resolving a hunk re-runs the search), else from
         // the hunk Next/Previous Change last moved to.
         let anchor = findAnchor.flatMap { TextSearch.reviewPosition(of: $0, in: hunks) }
             ?? currentStopID.flatMap { TextSearch.reviewLinePositions(of: hunks)[$0] }
         let previousLine = findCurrentLine
-        setCurrentMatch(TextSearch.startIndex(of: found, at: anchor) { $0.position })
+        if let delta = pendingFindStep {
+            // The ⌘G / ⇧⌘G that reopened Find: step from where the user is, in its direction.
+            pendingFindStep = nil
+            setCurrentMatch(TextSearch.entryIndex(of: found, at: anchor, stepping: delta) { $0.position })
+        } else {
+            setCurrentMatch(TextSearch.startIndex(of: found, at: anchor) { $0.position })
+        }
         // Don't move the view when the current match is still on the line it was on.
         if findIndex != nil, findCurrentLine != previousLine { findScrollRequest &+= 1 }
     }

@@ -46,6 +46,22 @@ enum TextSearch {
     /// build millions of highlights. The count then reads "10,000+".
     static let matchLimit = 10_000
 
+    /// The first `matchLimit` of `found`, and whether there were more. Views search for one more
+    /// than the limit so they can tell; keeping that extra match would make it reachable, and
+    /// both it and the last real match would read "10,000 of 10,000+".
+    static func truncated<Match>(_ found: [Match]) -> (matches: [Match], hasMore: Bool) {
+        found.count > matchLimit ? (Array(found.prefix(matchLimit)), true) : (found, false)
+    }
+
+    /// The Find bar's count: "", "No matches", "3 matches", "2 of 3", or "2 of 10,000+".
+    static func countLabel(query: String, matchCount: Int, hasMore: Bool, currentIndex: Int?) -> String {
+        if query.isEmpty { return "" }
+        if matchCount == 0 { return "No matches" }
+        let total = hasMore ? "\(matchCount.formatted())+" : matchCount.formatted()
+        if let currentIndex { return "\((currentIndex + 1).formatted()) of \(total)" }
+        return "\(total) match\(matchCount == 1 && !hasMore ? "" : "es")"
+    }
+
     /// Character-offset ranges of every non-overlapping occurrence of `query` in `text`, in order.
     /// Offsets count Swift `Character`s, like the diff's change highlights, so a match after an
     /// emoji or a combining sequence lands where it is drawn.
@@ -194,6 +210,19 @@ enum TextSearch {
         guard !matches.isEmpty else { return nil }
         guard let anchor else { return 0 }
         return matches.firstIndex { position($0) >= anchor } ?? 0
+    }
+
+    /// The match Next (`delta` > 0) or Previous goes to from `anchor` when no match is current:
+    /// the first at or after it, or the last before it, wrapping around. With no anchor, the first
+    /// or the last match. Used when Find Next/Previous runs while Find was closed, so the matches
+    /// only arrive after the search the step itself started.
+    static func entryIndex<Match>(of matches: [Match], at anchor: Int?, stepping delta: Int,
+                                  position: (Match) -> Int) -> Int? {
+        guard !matches.isEmpty else { return nil }
+        guard let anchor else { return delta >= 0 ? 0 : matches.count - 1 }
+        let atOrAfter = matches.firstIndex { position($0) >= anchor }
+        if delta >= 0 { return atOrAfter ?? 0 }
+        return ((atOrAfter ?? matches.count) - 1 + matches.count) % matches.count
     }
 
     /// The match index after stepping `delta` (1 next, -1 previous) from `current` in `count`
