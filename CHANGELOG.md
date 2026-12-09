@@ -10,6 +10,13 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Fixed
+- **Folder comparisons no longer call files Added or Removed when the other side's folder couldn't
+  be read.** If a subfolder exists on both sides but one copy can't be opened (for example,
+  permission denied), the files under it are now marked **Unknown** (`?`), with a note on the row
+  that points to the scan issue, instead of looking like real differences. Filter by **Unknown**
+  to see them all ([#82](https://github.com/yennster/differentialis/issues/82)).
+
 ## [0.6.0] — 2026-12-05
 
 ### Added

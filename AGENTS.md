@@ -323,7 +323,9 @@ Important feature invariants:
   zoom/pan and one-sided image handling.
 - Folder scans include hidden files and package contents, compare symlink destinations rather than targets, and stream regular-file
   equality in 1 MB chunks. Surface read/enumeration issues instead of claiming
-  unreadable content is identical. Entry identity is the relative path.
+  unreadable content is identical. A file present on one side under a path the other side failed
+  to enumerate is `.unknown`, never added/removed; its row error points at that path's single
+  scan issue (one issue per unreadable folder, not per file). Entry identity is the relative path.
 - What a scan leaves out is `FolderScanOptions` (`Features/Folder/FolderScanOptions.swift`), read
   from the Settings ▸ Folders `@AppStorage` keys. `.git` directories are always pruned (and not
   counted as ignored); ignore
