@@ -240,6 +240,9 @@ struct SyntaxGrammar: Sendable {
         let yamlValueStart = i
         // A here-document starts on the line after its `<<WORD`, once this line is done.
         var pendingHeredoc: SyntaxLineState?
+        // Cleared once an interpolation on this line gives up (see `scanInterpolation`), so
+        // later strings on it don't each rescan to its end.
+        var interpolating = true
         // Open shell `((` arithmetic on this line, counted in code only (not strings or comments).
         var arithmeticDepth = 0
 
@@ -266,7 +269,7 @@ struct SyntaxGrammar: Sendable {
                 let rule = strings[index]
                 let start = i
                 var depth = depth
-                let closed = scanString(c, &i, rule, depth: &depth)
+                let closed = scanString(c, &i, rule, depth: &depth, interpolating: &interpolating)
                 emit(start, i, .string)
                 state = closed || !rule.multiline ? .normal : .string(rule: index, depth: depth)
                 continue
@@ -317,7 +320,8 @@ struct SyntaxGrammar: Sendable {
                 continue
             }
             if let index = stringRule(at: i, in: c) {
-                lexString(c, from: i, rule: index, i: &i, state: &state, emit: emit)
+                lexString(c, from: i, rule: index, i: &i, state: &state, interpolating: &interpolating,
+                          emit: emit)
                 continue
             }
             // `.5` is a number, but not the `5` of a `1...5` range or the `0` of `tuple.0`.
@@ -337,7 +341,8 @@ struct SyntaxGrammar: Sendable {
                 if language == .python, i < n, c[i] == "\"" || c[i] == "'",
                    Self.pythonStringPrefixes.contains(word.lowercased()),
                    let index = stringRule(at: i, in: c) {
-                    lexString(c, from: start, rule: index, i: &i, state: &state, emit: emit)
+                    lexString(c, from: start, rule: index, i: &i, state: &state,
+                              interpolating: &interpolating, emit: emit)
                     continue
                 }
                 if let kind = classify(word, previous: start > 0 ? c[start - 1] : nil),
@@ -381,7 +386,8 @@ struct SyntaxGrammar: Sendable {
                 if next == "'" {
                     i += 2
                     var depth = 0
-                    _ = scanString(c, &i, StringRule(open: ["'"], close: ["'"]), depth: &depth)
+                    _ = scanString(c, &i, StringRule(open: ["'"], close: ["'"]), depth: &depth,
+                                   interpolating: &interpolating)
                     emit(start, i, .string)
                     continue
                 }
@@ -501,7 +507,7 @@ struct SyntaxGrammar: Sendable {
     }
 
     private func lexString(_ c: [Character], from start: Int, rule index: Int, i: inout Int,
-                           state: inout SyntaxLineState,
+                           state: inout SyntaxLineState, interpolating: inout Bool,
                            emit: (Int, Int, SyntaxTokenKind) -> Void) {
         let rule = strings[index]
         // `i` may sit after a Python prefix; the opener starts at the quote.
@@ -509,7 +515,7 @@ struct SyntaxGrammar: Sendable {
         while !Self.matches(c, j, rule.open) { j += 1 }
         j += rule.open.count
         var depth = 0
-        let closed = scanString(c, &j, rule, depth: &depth)
+        let closed = scanString(c, &j, rule, depth: &depth, interpolating: &interpolating)
         var kind = SyntaxTokenKind.string
         if closed, stringKeys, Self.nextNonBlank(c, from: j) == ":" { kind = .property }
         emit(start, j, kind)
@@ -751,18 +757,39 @@ struct SyntaxGrammar: Sendable {
 
     /// Advances past a string body (the opener already consumed) through its closer, or to the
     /// end of the line. Returns whether the closer was found. `depth` is the bracket depth of an
-    /// open interpolation (0 in the body), carried in and out so it can span lines.
+    /// open interpolation (0 in the body), carried in and out so it can span lines. `nesting`
+    /// counts the strings this one sits inside (through interpolations).
     private func scanString(_ c: [Character], _ i: inout Int, _ rule: StringRule,
-                            depth: inout Int) -> Bool {
+                            depth: inout Int, interpolating: inout Bool, nesting: Int = 0) -> Bool {
+        /// Scans interpolated code from `i`. On giving up, a nested string ends the line, and the
+        /// outermost string goes back to `body` and reads the rest of the line without them.
+        func interpolate(from body: Int) -> Bool {
+            guard let interpolation = rule.interpolation,
+                  !scanInterpolation(c, &i, bracket: interpolation[interpolation.count - 1],
+                                     depth: &depth, interpolating: &interpolating,
+                                     nesting: nesting) else { return true }
+            depth = 0
+            if nesting > 0 {
+                i = c.count
+                return false
+            }
+            i = body
+            interpolating = false
+            return true
+        }
         while i < c.count {
-            if depth > 0, let interpolation = rule.interpolation {
-                scanInterpolation(c, &i, bracket: interpolation[interpolation.count - 1], depth: &depth)
+            if depth > 0 {
+                // Continuing an interpolation from the previous line.
+                if !interpolate(from: i) { return false }
                 continue
             }
-            // Checked before the escape: Swift's `\(` starts with it.
-            if let interpolation = rule.interpolation, Self.matches(c, i, interpolation) {
+            // Checked before the escape: Swift's `\(` starts with it. Past a few levels of
+            // nesting an interpolation is plain string text, which bounds the recursion.
+            if interpolating, let interpolation = rule.interpolation,
+               nesting < Self.maxInterpolationNesting, Self.matches(c, i, interpolation) {
                 i += interpolation.count
                 depth = 1
+                if !interpolate(from: i) { return false }
                 continue
             }
             if let escape = rule.escape, c[i] == escape {
@@ -778,11 +805,17 @@ struct SyntaxGrammar: Sendable {
         return false
     }
 
+    private static let maxInterpolationNesting = 8
+
     /// Advances through interpolated code until the bracket that closes it (`depth` reaches 0) or
     /// the end of the line. Strings inside are skipped whole, so their quotes and brackets don't
-    /// count; one left open at the end of the line ends there.
+    /// count. Returns false, giving up on the interpolation, when a string inside it doesn't
+    /// close on this line: the lexer can't see regexes or comments there (`${s.replace(/"/g,
+    /// "")}`), and a nested string state can't carry to the next line, so the interpolation is
+    /// then read as plain string text, as if it weren't one.
     private func scanInterpolation(_ c: [Character], _ i: inout Int, bracket open: Character,
-                                   depth: inout Int) {
+                                   depth: inout Int, interpolating: inout Bool,
+                                   nesting: Int) -> Bool {
         let close: Character = open == "(" ? ")" : open == "[" ? "]" : "}"
         while i < c.count && depth > 0 {
             if c[i] == open {
@@ -795,11 +828,13 @@ struct SyntaxGrammar: Sendable {
                 let inner = strings[index]
                 i += inner.open.count
                 var innerDepth = 0
-                _ = scanString(c, &i, inner, depth: &innerDepth)
+                if !scanString(c, &i, inner, depth: &innerDepth, interpolating: &interpolating,
+                               nesting: nesting + 1) { return false }
             } else {
                 i += 1
             }
         }
+        return true
     }
 
     private static let htmlCommentOpen = Array("<!--")

@@ -28,7 +28,7 @@ extension SyntaxGrammar {
         g.nestedBlockComments = true
         // Raw strings (`#"C:\"#`) end only at a quote followed by as many `#`s as opened them;
         // backslashes are literal unless followed by those `#`s (`\#(x)` interpolates).
-        let rawStrings = (1...3).reversed().flatMap { count -> [StringRule] in
+        let rawStrings = (1...6).reversed().flatMap { count -> [StringRule] in
             let hashes = [Character](repeating: "#", count: count)
             return [
                 StringRule(open: hashes + Array("\"\"\""), close: Array("\"\"\"") + hashes, escape: nil,
@@ -155,8 +155,9 @@ extension SyntaxGrammar {
         var g = SyntaxGrammar(language: .shell)
         g.lineComments = [["#"]]
         g.commentNeedsWordStart = true
-        // `#` starts a comment at the start of a word, and these metacharacters end words.
-        g.commentWordBreaks = [";", "&", "|", "(", ")", "<", ">"]
+        // `#` starts a comment at the start of a word, and these metacharacters end words. Not
+        // parentheses: `$(cmd)#x` is one word, and zsh glob flags read `(#i)`.
+        g.commentWordBreaks = [";", "&", "|", "<", ">"]
         g.strings = [
             StringRule(open: ["\""], close: ["\""], multiline: true),
             StringRule(open: ["'"], close: ["'"], escape: nil, multiline: true),

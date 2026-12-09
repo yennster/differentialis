@@ -339,6 +339,9 @@ struct SyntaxHighlighterTests {
         #expect(multi[1][#"a """ and \"\"\" stay inside"#] == .string)
         #expect(multi[2][##""""#"##] == .string)
         #expect(multi[3]["return"] == .keyword)
+        let fourHashes = spans(#####"let a = ####"a"###"####; let b = 1"#####, .swift)
+        #expect(fourHashes[#####"####"a"###"####"#####] == .string)
+        #expect(fourHashes["1"] == .number)
     }
 
     @Test func javaScriptNestedTemplateLiterals() {
@@ -359,6 +362,19 @@ struct SyntaxHighlighterTests {
         #expect(spanning[1]["  cond ? `inner` : '}'"] == .string)
         #expect(spanning[2]["} tail`"] == .string)
         #expect(spanning[3]["let"] == .keyword)
+        // A quote the lexer can't place inside `${…}` (a regex, a comment) or a nested template
+        // that runs onto the next line gives up on the interpolation instead of running on.
+        let regex = lines("""
+        const e = `${v.replace(/"/g, '&quot;')}`;
+        let a = 1
+        const n = `a ${x ? `b
+        c` : ''} d`;
+        let b = 2
+        """, .javaScript)
+        #expect(regex[0]["`${v.replace(/\"/g, '&quot;')}`"] == .string)
+        #expect(regex[1]["let"] == .keyword)
+        #expect(regex[4]["let"] == .keyword)
+        #expect(regex[4]["2"] == .number)
     }
 
     @Test func yamlBlockScalarsStayStrings() {
@@ -412,6 +428,8 @@ struct SyntaxHighlighterTests {
         #expect(result[1]["# x"] == .comment)
         #expect(result[2]["if"] == .keyword)
         #expect(spans("echo a#b", .shell)["#b"] == nil)
+        #expect(spans("echo $(echo a)#b", .shell)["#b"] == nil)
+        #expect(spans("ls (#i)*.txt", .shell).isEmpty)
     }
 
     @Test func markdownInlineCodeAndLinkEdgeCases() {
@@ -425,7 +443,7 @@ struct SyntaxHighlighterTests {
     }
 
     @Test func jsxTextIsNotARegex() {
-        #expect(spans("const e = <div>/path/to/file</div>", .javaScript).count == 1)
+        #expect(spans("const e = <div>/path/to/file</div>", .javaScript) == ["const": .keyword])
         #expect(spans("f(x => /a/.test(x))", .javaScript)["/a/"] == .string)
     }
 
@@ -488,6 +506,12 @@ struct SyntaxHighlighterTests {
         for language in SyntaxLanguage.allCases {
             let result = SyntaxHighlighter.tokenize(lines: hostile, language: language)
             #expect(result.count == hostile.count)
+            // Deeply nested interpolations stay within the line length limit and don't recurse
+            // without bound.
+            for opener in ["\"\\(", "`${", "#\"\\#("] {
+                let deep = String(repeating: opener, count: SyntaxHighlighter.maxLineLength / 4)
+                #expect(SyntaxHighlighter.tokenize(lines: [deep, "x"], language: language).count == 2)
+            }
             for (line, tokens) in zip(hostile, result) {
                 #expect(tokens.allSatisfy { $0.range.lowerBound >= 0 && $0.range.upperBound <= line.count })
             }
