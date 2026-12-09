@@ -302,6 +302,55 @@ struct FolderScannerTests {
                 == .noDifferencesFound(issueCount: result.issues.count))
     }
 
+    @Test("files under a folder one side can't read are unknown, not added or removed")
+    func filesUnderUnreadableFolderAreUnknown() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        let lockedB = b.appendingPathComponent("sub")
+        let lockedA = a.appendingPathComponent("other")
+        defer {
+            for locked in [lockedA, lockedB] {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+        let fm = FileManager.default
+        for dir in [a.appendingPathComponent("sub/deep"), lockedB, lockedA, b.appendingPathComponent("other")] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try Data("one".utf8).write(to: a.appendingPathComponent("sub/one.txt"))
+        try Data("two".utf8).write(to: a.appendingPathComponent("sub/deep/two.txt"))
+        try Data("x".utf8).write(to: lockedB.appendingPathComponent("hidden.txt"))
+        try Data("new".utf8).write(to: b.appendingPathComponent("other/new.txt"))
+        // A sibling whose name starts with the locked folder's name is still a real removal.
+        try Data("gone".utf8).write(to: a.appendingPathComponent("subway.txt"))
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedB.path)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedA.path)
+
+        let result = FolderScanner.scanDetailed(a: a, b: b)
+        let byPath = Dictionary(uniqueKeysWithValues: result.entries.map { ($0.relativePath, $0) })
+
+        for path in ["sub/one.txt", "sub/deep/two.txt"] {
+            let entry = try #require(byPath[path])
+            #expect(entry.status == .unknown)
+            #expect(entry.error?.contains("side B") == true)
+            #expect(entry.error?.contains("“sub”") == true)
+        }
+        let added = try #require(byPath["other/new.txt"])
+        #expect(added.status == .unknown)
+        #expect(added.error?.contains("side A") == true)
+        #expect(byPath["subway.txt"]?.status == .removed)
+        #expect(byPath["subway.txt"]?.error == nil)
+        #expect(byPath["sub/hidden.txt"] == nil)
+
+        // Each locked folder is one scan issue; its files point at it rather than adding their own.
+        #expect(result.issues.contains { $0.hasPrefix("Side B") && $0.contains("sub") })
+        #expect(result.issues.contains { $0.hasPrefix("Side A") && $0.contains("other") })
+        #expect(!result.issues.contains { $0.contains("one.txt") || $0.contains("two.txt") || $0.contains("new.txt") })
+        #expect(!result.entries.contains { $0.status == .added || ($0.status == .removed && $0.relativePath != "subway.txt") })
+    }
+
     @Test("symlinked root folders are scanned instead of appearing empty")
     func symlinkedRootsAreScanned() throws {
         let root = makeRoot()

@@ -190,7 +190,8 @@ extension FolderStatus {
         case .modified: return 0
         case .added: return 1
         case .removed: return 2
-        case .identical: return 3
+        case .unknown: return 3
+        case .identical: return 4
         }
     }
 }

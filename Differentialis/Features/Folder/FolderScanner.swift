@@ -2,7 +2,9 @@ import Foundation
 import UniformTypeIdentifiers
 
 enum FolderStatus: Hashable, CaseIterable {
-    case identical, modified, added, removed
+    /// `unknown`: the file is on one side, but the other side's folder that would hold it couldn't
+    /// be read, so it is neither known to be added/removed nor known to match.
+    case identical, modified, added, removed, unknown
 
     var label: String {
         switch self {
@@ -10,6 +12,7 @@ enum FolderStatus: Hashable, CaseIterable {
         case .modified: return "Modified"
         case .added: return "Added"
         case .removed: return "Removed"
+        case .unknown: return "Unknown"
         }
     }
     var isChange: Bool { self != .identical }
@@ -19,6 +22,8 @@ struct FolderEntry: Identifiable, Hashable {
     var relativePath: String
     var status: FolderStatus
     var isImage: Bool
+    /// Why the row can't be trusted: a compare error (also a scan issue), or for `.unknown` a note
+    /// naming the folder the other side couldn't read (that folder is the scan issue).
     var error: String? = nil
     /// Size and content-modification date for sorting: side B's when the file is there (the newer
     /// side), otherwise side A's. Nil when unreadable.
@@ -87,6 +92,7 @@ enum FolderScanner {
         allPaths.sort()
 
         var entries: [FolderEntry] = []
+        var compareErrors: [String] = []
         entries.reserveCapacity(allPaths.count)
         for path in allPaths {
             if Task.isCancelled { break }
@@ -94,6 +100,7 @@ enum FolderScanner {
             let inB = bInventory.files[path]
             let status: FolderStatus
             var readError: String?
+            var unreadableReason: String?
             switch (inA, inB) {
             case let (lhs?, rhs?):
                 do {
@@ -103,20 +110,33 @@ enum FolderScanner {
                     readError = "Couldn’t compare \(path): \(error.localizedDescription)"
                 }
             case (_?, nil):
-                status = .removed
+                if let reason = bInventory.unreadableReason(covering: path) {
+                    status = .unknown
+                    unreadableReason = reason
+                } else {
+                    status = .removed
+                }
             case (nil, _?):
-                status = .added
+                if let reason = aInventory.unreadableReason(covering: path) {
+                    status = .unknown
+                    unreadableReason = reason
+                } else {
+                    status = .added
+                }
             case (nil, nil):
                 status = .identical
             }
             let info = inB ?? inA
+            if let readError { compareErrors.append(readError) }
             entries.append(FolderEntry(relativePath: path, status: status, isImage: isImage(path),
-                                       error: readError, size: info?.size, modified: info?.modified,
+                                       error: readError ?? unreadableReason,
+                                       size: info?.size, modified: info?.modified,
                                        aURL: inA?.url, bURL: inB?.url))
         }
+        // A row under an unreadable folder points at that folder's scan issue; it isn't an issue of
+        // its own, so a large unreadable folder still counts once.
         return FolderScanResult(entries: entries,
-                                issues: issues + aInventory.issues + bInventory.issues
-                                    + entries.compactMap(\.error),
+                                issues: issues + aInventory.issues + bInventory.issues + compareErrors,
                                 ignored: ignored.sorted())
     }
 
@@ -153,13 +173,44 @@ enum FolderScanner {
         var files: [String: FileInfo] = [:]
         var issues: [String] = []
         var ignored: Set<String> = []
+        /// Relative paths (directories, or files whose details couldn't be read) that this side
+        /// failed to enumerate, mapped to the row text shown for files under them. "" is the root.
+        var unreadable: [String: String] = [:]
+
+        /// Why a file missing from this side may still exist here: it lies at or under a path this
+        /// side couldn't read. Nil when this side's listing can be trusted for `path`.
+        func unreadableReason(covering path: String) -> String? {
+            guard !unreadable.isEmpty else { return nil }
+            if let reason = unreadable[""] ?? unreadable[path] { return reason }
+            var parent = path
+            while let slash = parent.lastIndex(of: "/") {
+                parent = String(parent[..<slash])
+                if let reason = unreadable[parent] { return reason }
+            }
+            return nil
+        }
     }
 
     private static func relativeFiles(side: Side, other: Side, rules: FolderIgnoreRules) -> Inventory {
         var result: [String: FileInfo] = [:]
         var issues: [String] = []
         var ignored: Set<String> = []
+        var unreadable: [String: String] = [:]
         let label = side.label
+        let rootPath = side.root.standardizedFileURL.path
+        let prefix = rootPath == "/" ? "/" : rootPath + "/"
+        // Canonicalize to NFC so paths from HFS+/archives (NFD) and APFS (NFC) pair
+        // deterministically and match FolderIgnoreRules / GitIgnoredPaths.
+        func relativePath(_ url: URL) -> String? {
+            let full = url.standardizedFileURL.path
+            if full == rootPath { return "" }
+            guard full.hasPrefix(prefix) else { return nil }
+            return String(full.dropFirst(prefix.count)).precomposedStringWithCanonicalMapping
+        }
+        func markUnreadable(_ url: URL) {
+            guard let relative = relativePath(url) else { return }
+            unreadable[relative] = unreadableNote(side: label, relativePath: relative)
+        }
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey,
                                       .fileSizeKey, .contentModificationDateKey]
         // Show hidden files and package contents. Treating packages as opaque made two folders that
@@ -168,13 +219,13 @@ enum FolderScanner {
             at: side.root, includingPropertiesForKeys: keys,
             options: [], errorHandler: { url, error in
                 issues.append("Side \(label) · \(url.path): \(error.localizedDescription)")
+                markUnreadable(url)
                 return true
             }) else {
-            return Inventory(issues: ["Side \(label) couldn’t be read: \(side.root.path)"])
+            return Inventory(issues: ["Side \(label) couldn’t be read: \(side.root.path)"],
+                             unreadable: ["": unreadableNote(side: label, relativePath: "")])
         }
 
-        let rootPath = side.root.standardizedFileURL.path
-        let prefix = rootPath == "/" ? "/" : rootPath + "/"
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
             let values: URLResourceValues
@@ -182,13 +233,10 @@ enum FolderScanner {
                 values = try url.resourceValues(forKeys: Set(keys))
             } catch {
                 issues.append("Side \(label) · \(url.path): \(error.localizedDescription)")
+                markUnreadable(url)
                 continue
             }
-            let full = url.standardizedFileURL.path
-            guard full.hasPrefix(prefix) else { continue }
-            // Canonicalize to NFC so paths from HFS+/archives (NFD) and APFS (NFC) pair
-            // deterministically and match FolderIgnoreRules / GitIgnoredPaths.
-            let relative = String(full.dropFirst(prefix.count)).precomposedStringWithCanonicalMapping
+            guard let relative = relativePath(url), !relative.isEmpty else { continue }
             // A symlink to a directory is not walked by the enumerator, so it is matched as a file.
             let isDirectory = values.isDirectory == true && values.isSymbolicLink != true
             // Prune ignored directories before descending: walking .git or node_modules would
@@ -220,7 +268,12 @@ enum FolderScanner {
                                         modified: values.contentModificationDate,
                                         gitIgnored: gitIgnored)
         }
-        return Inventory(files: result, issues: issues, ignored: ignored)
+        return Inventory(files: result, issues: issues, ignored: ignored, unreadable: unreadable)
+    }
+
+    private static func unreadableNote(side: String, relativePath: String) -> String {
+        let shown = relativePath.isEmpty ? "the folder" : "“\(relativePath)”"
+        return "Not compared: side \(side) couldn’t read \(shown). See scan issues."
     }
 
     private static func filesEqual(_ a: URL, _ b: URL) throws -> Bool {
@@ -271,6 +324,7 @@ extension FolderStatus {
         case .modified: return "M"
         case .added: return "A"
         case .removed: return "D"
+        case .unknown: return "?"
         }
     }
 }

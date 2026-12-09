@@ -128,7 +128,9 @@ struct FolderComparisonView: View {
             } else {
                 List(filtered, selection: $selection) { entry in
                     HStack(spacing: 8) {
-                        Text(entry.error == nil ? entry.status.letter : "!")
+                        // Unknown rows always carry a note, but keep their own "?" badge so they
+                        // read differently from files that couldn't be compared.
+                        Text(entry.error == nil || entry.status == .unknown ? entry.status.letter : "!")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(Theme.badgeForeground)
                             .frame(width: 18, height: 18)
@@ -314,7 +316,7 @@ struct FolderComparisonView: View {
     @ViewBuilder
     private func fileMenu(for entry: FolderEntry) -> some View {
         // Resolve the absolute path against whichever side actually contains the file.
-        let root = entry.status == .removed ? aRoot : (bRoot ?? aRoot)
+        let root = entry.bURL == nil && entry.aURL != nil ? aRoot : (bRoot ?? aRoot)
         Button("Copy Name") { copyToPasteboard(entry.name) }
         Button("Copy Path") { copyToPasteboard(entry.relativePath) }
         if let root {
@@ -366,7 +368,9 @@ struct FolderComparisonView: View {
             return Comparison.make(a: .empty(name: entry.name), b: .file(bURL), title: entry.relativePath)
         case .removed:
             return Comparison.make(a: .file(aURL), b: .empty(name: entry.name), title: entry.relativePath)
-        case .modified, .identical:
+        case .modified, .identical, .unknown:
+            // An unknown entry's missing side is in a folder that couldn't be read: opening it shows
+            // that read error instead of presenting the file as added or removed.
             return Comparison.make(a: .file(aURL), b: .file(bURL), title: entry.relativePath)
         }
     }
@@ -376,6 +380,7 @@ struct FolderComparisonView: View {
         case .added: return Theme.added
         case .removed: return Theme.removed
         case .modified: return Theme.modified
+        case .unknown: return Theme.conflict
         case .identical: return .secondary
         }
     }
