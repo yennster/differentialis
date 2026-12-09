@@ -8,6 +8,8 @@ struct FindBar: View {
     @Binding var query: String
     @Binding var options: TextSearchOptions
     let matchCount: Int
+    /// The search stopped at `TextSearch.matchLimit`; there are more matches than `matchCount`.
+    let hasMoreMatches: Bool
     /// 0-based index of the current match.
     let currentIndex: Int?
     /// Bumped by ⌘F while the bar is already open, to put the cursor back in the field.
@@ -96,13 +98,8 @@ struct FindBar: View {
     }
 
     private var countLabel: String {
-        if query.isEmpty { return "" }
-        if matchCount == 0 { return "No matches" }
-        // Views search for one more than the limit, so "+" means there really are more.
-        let total = matchCount > TextSearch.matchLimit
-            ? "\(TextSearch.matchLimit.formatted())+" : "\(matchCount)"
-        if let currentIndex { return "\(min(currentIndex + 1, TextSearch.matchLimit)) of \(total)" }
-        return "\(total) match\(matchCount == 1 ? "" : "es")"
+        TextSearch.countLabel(query: query, matchCount: matchCount, hasMore: hasMoreMatches,
+                              currentIndex: currentIndex)
     }
 
     private var countAccessibilityLabel: String {

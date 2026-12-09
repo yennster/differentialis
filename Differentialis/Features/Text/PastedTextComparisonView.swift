@@ -103,7 +103,7 @@ struct PastedTextComparisonView: View {
             DiffTextEditor(side: side,
                            text: side == .a ? $document.a : $document.b,
                            decorations: decorations(side),
-                           currentRange: currentRange(side),
+                           currentHunk: currentHunk,
                            style: .current(for: side),
                            controller: controller,
                            onCaretMove: { caretMoved(side, to: $0) })
@@ -264,12 +264,6 @@ struct PastedTextComparisonView: View {
     private func decorations(_ side: PastedTextSide) -> EditorDecorations {
         guard let analysis else { return EditorDecorations() }
         return side == .a ? analysis.a : analysis.b
-    }
-
-    private func currentRange(_ side: PastedTextSide) -> NSRange? {
-        guard let currentHunk else { return nil }
-        let ranges = decorations(side).hunkRanges
-        return currentHunk < ranges.count ? ranges[currentHunk] : nil
     }
 
     // MARK: - Analysis
