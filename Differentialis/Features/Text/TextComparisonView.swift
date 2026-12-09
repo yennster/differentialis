@@ -555,6 +555,11 @@ struct TextComparisonView: View {
             pendingFindStep = delta
             return
         }
+        // Still waiting on that search: the latest press decides the direction.
+        if findMatches.isEmpty, pendingFindStep != nil {
+            pendingFindStep = delta
+            return
+        }
         guard var next = TextSearch.step(from: findIndex, by: delta, count: findMatches.count) else { return }
         // After ⌘] / ⌘[ or Go to Line moved elsewhere, carry on from there instead.
         if findAnchor == nil, let rows = document?.allRows,

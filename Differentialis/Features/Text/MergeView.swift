@@ -208,6 +208,11 @@ struct MergeView: View {
             pendingFindStep = delta
             return
         }
+        // Still waiting on that search: the latest press decides the direction.
+        if findMatches.isEmpty, pendingFindStep != nil {
+            pendingFindStep = delta
+            return
+        }
         guard var next = TextSearch.step(from: findIndex, by: delta, count: findMatches.count) else { return }
         // After ⌘] / ⌘[ moved to another hunk, carry on from there instead.
         // The line-ending stop sits above every hunk.
