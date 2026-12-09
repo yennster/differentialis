@@ -235,6 +235,12 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   in as `.equal` rows (one-sided when unmatched). Equal rows whose sides differ, or that have
   only one side, carry `isIgnored`; they never count as changes or hunks, and views draw them
   dimmed rather than hiding them.
+- Line and character equality in the engines is **by UTF-8 bytes** (`ExactText`, `ExactCharacter`,
+  `String.hasSameBytes(as:)` in `DiffModels.swift`), never `String ==`, which calls NFC and NFD
+  text equal although git and patches see a change. Code that decides whether text changed
+  (Paste Text's analysis key, Copy Change, editor text adoption) must use the same rule, or a
+  change the diff shows can't be copied or redrawn. `DiffDocument` gaps keep three context lines
+  only next to a change: none above a gap at the start of the file or below one at the end.
 - `LineDiff.split` recognizes LF/CRLF/CR, drops the phantom segment after a final
   newline, and represents empty input as one empty line. Content equality therefore
   does not imply byte equality: `textFormatDifferences` in `TextComparisonView.swift`
@@ -255,7 +261,10 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   `rename from`/`to`) when both sides come from one repository, else a plain header.
   `Tests/UnifiedPatchTests.swift` round-trips patches through `git apply`; keep it passing.
 - `ThreeWayMerge.swift` merges base/left/right, deduplicates identical edits, and
-  allows compatible adjacent edits without falsely conflicting. Content hunks and
+  allows compatible adjacent edits without falsely conflicting. Same-length multi-line
+  replacements are split into one-line changes so a shared edit can sit next to a one-sided one,
+  but each keeps its whole `block`: an insertion from the other side strictly inside that block is
+  a conflict, while one at its edge merges. Content hunks and
   `MergeLineStyleDecision` are separate: two conflicting format edits also require
   resolution. `mergedText` emits git-style markers for unresolved content; never
   silently save just the chosen/left side of an unresolved conflict. User source

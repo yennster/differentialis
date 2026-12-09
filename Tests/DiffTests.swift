@@ -372,6 +372,18 @@ struct LineDiffTests {
         #expect(hiddenAbove == 8 && tail.map(\.leftNumber) == [9, 10, 11, 12])
     }
 
+    @Test("an unchanged document longer than the threshold is one gap")
+    func unchangedDocumentIsOneGap() {
+        let text = (1...20).map { "line \($0)" }.joined(separator: "\n")
+        let doc = LineDiff.document(text, text)
+        #expect(doc.isIdentical)
+        guard doc.sections.count == 1, case .gap(_, let hidden, _) = doc.sections[0] else {
+            Issue.record("expected one gap; got \(doc.sections.map(\.id))")
+            return
+        }
+        #expect(hidden == 20)
+    }
+
     @Test("short unchanged runs at the edges stay visible")
     func shortEdgeRunsStayVisible() {
         // Seven unchanged lines on each side of the change: at the threshold, nothing collapses.

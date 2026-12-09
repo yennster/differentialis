@@ -735,7 +735,7 @@ struct UnifiedRowView: View {
         VStack(spacing: 0) {
             switch row.kind {
             case .equal:
-                if let left = row.leftText, let right = row.rightText, left != right {
+                if let left = row.leftText, let right = row.rightText, !left.hasSameBytes(as: right) {
                     // A match only under the line-matching options: show both spellings, dimmed.
                     Group {
                         // −/+ say which line is A and which is B; the dimming says it isn't a change.

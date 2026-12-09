@@ -85,7 +85,8 @@ enum TextSearch {
                 }
             }
             // Unified draws an unchanged row once when both sides read the same.
-            if let text = row.rightText, !(unified && row.kind == .equal && row.leftText == text) {
+            if let text = row.rightText, !(unified && row.kind == .equal
+                                                 && row.leftText?.hasSameBytes(as: text) == true) {
                 for range in ranges(of: query, in: text, caseSensitive: options.caseSensitive) {
                     result.append(DiffSearchMatch(rowID: row.id, side: .right, range: range, position: position))
                 }

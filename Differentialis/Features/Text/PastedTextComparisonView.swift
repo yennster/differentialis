@@ -291,7 +291,8 @@ struct PastedTextComparisonView: View {
             guard !Task.isCancelled else { return }
         }
         let result = await offMain { PastedTextAnalysis.make(a: a, b: b, options: options) }
-        guard !Task.isCancelled, a == document.a, b == document.b, options == matchOptions else { return }
+        guard !Task.isCancelled, a.hasSameBytes(as: document.a), b.hasSameBytes(as: document.b),
+              options == matchOptions else { return }
 
         analysis = result
         controller.aToB = result.aToB
@@ -345,7 +346,7 @@ struct PastedTextComparisonView: View {
 
     private func swapSides() {
         let a = document.a, b = document.b
-        guard a != b else { return }
+        guard !a.hasSameBytes(as: b) else { return }
         caret = nil
         // Both replacements land in one undo group (the undo manager groups by event).
         setText(b, on: .a, actionName: "Swap A and B")
