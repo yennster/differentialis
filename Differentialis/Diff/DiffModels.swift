@@ -53,3 +53,33 @@ struct DiffDocument {
 extension DiffRow.Kind {
     var isChange: Bool { self != .equal }
 }
+
+/// A string compared by its exact UTF-8 bytes. Swift's `String ==` treats canonically equivalent
+/// text as equal (NFC "café" == NFD "cafe\u{0301}"), but the bytes on disk differ and `git diff`
+/// and Copy as Patch report a change, so the diff and merge engines align lines with this instead.
+struct ExactText: Hashable {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    static func == (lhs: ExactText, rhs: ExactText) -> Bool { lhs.text.utf8.elementsEqual(rhs.text.utf8) }
+
+    func hash(into hasher: inout Hasher) {
+        for byte in text.utf8 { hasher.combine(byte) }
+        hasher.combine(0xFF as UInt8)   // never a UTF-8 byte: terminates the sequence
+    }
+
+    /// Whether two line lists are equal byte for byte, line by line.
+    static func equal(_ lhs: [String], _ rhs: [String]) -> Bool {
+        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+    }
+}
+
+/// A character compared by its exact UTF-8 bytes, for the intra-line diff (see `ExactText`).
+struct ExactCharacter: Equatable {
+    let character: Character
+
+    static func == (lhs: ExactCharacter, rhs: ExactCharacter) -> Bool {
+        lhs.character.utf8.elementsEqual(rhs.character.utf8)
+    }
+}
