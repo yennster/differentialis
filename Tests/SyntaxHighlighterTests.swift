@@ -409,6 +409,11 @@ struct SyntaxHighlighterTests {
         #expect(item[1]["true"] == .string)
         #expect(item[2]["k"] == .property)
         #expect(lines("k: !!str |2 # c\n   x: y", .yaml)[1]["x: y"] == .string)
+        // The first line sets the content indentation; a comment left of it ends the scalar.
+        let dedented = lines("key: |\n  line one\n # less indented\nother: 1", .yaml)
+        #expect(dedented[1]["line one"] == .string)
+        #expect(dedented[2]["# less indented"] == .comment)
+        #expect(dedented[3]["other"] == .property)
     }
 
     @Test func yamlQuotedKeysWithEscapedQuotes() {

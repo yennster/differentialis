@@ -133,8 +133,9 @@ enum SyntaxLineState: Hashable, Sendable {
     /// Inside a multi-line string opened by `SyntaxGrammar.strings[rule]`; `depth` counts the
     /// open brackets of an interpolation (`${ … }`) the line ended in, or 0 in the string body.
     case string(rule: Int, depth: Int)
-    /// Inside a YAML block scalar (`key: |`), whose lines are indented past column `indent`.
-    case yamlBlockScalar(indent: Int)
+    /// Inside a YAML block scalar (`key: |`), whose lines are indented past its owner's column
+    /// `indent`, and once its first line has set it, at least `content` spaces.
+    case yamlBlockScalar(indent: Int, content: Int?)
     /// Inside a Markdown fenced code block opened by `fence` (e.g. "```").
     case fencedCode(fence: String)
     /// Inside a shell here-document, until a line that is exactly `terminator` (after leading
@@ -221,12 +222,14 @@ struct SyntaxGrammar: Sendable {
             emit(0, n, .string)
             return tokens
         }
-        if case .yamlBlockScalar(let indent) = state {
+        if case .yamlBlockScalar(let indent, let content) = state {
             var lead = 0
             while lead < n && c[lead] == " " { lead += 1 }
-            // Blank lines belong to the scalar; the first line at or left of `indent` ends it.
+            // Blank lines belong to the scalar. Its first line sets the content indentation, and
+            // the first line indented less than that ends it.
             if lead == n || c[lead...].allSatisfy(\.isWhitespace) { return tokens }
-            if lead > indent {
+            if lead >= (content ?? indent + 1) {
+                if content == nil { state = .yamlBlockScalar(indent: indent, content: lead) }
                 emit(lead, n, .string)
                 return tokens
             }
@@ -414,7 +417,7 @@ struct SyntaxGrammar: Sendable {
         }
         if let pendingHeredoc, state == .normal { state = pendingHeredoc }
         if let yamlOwner, state == .normal, Self.isYAMLBlockScalarHeader(c[yamlValueStart...]) {
-            state = .yamlBlockScalar(indent: yamlOwner)
+            state = .yamlBlockScalar(indent: yamlOwner, content: nil)
         }
         return tokens
     }
@@ -680,6 +683,12 @@ struct SyntaxGrammar: Sendable {
             }
         }
 
+        // Matching parentheses for link targets, found once per line so lexing stays linear.
+        var parens: [Int: Int]?
+        func closingParen(_ open: Int) -> Int? {
+            if parens == nil { parens = Self.balancedParens(c) }
+            return parens?[open]
+        }
         while i < n {
             let ch = c[i]
             if ch == "\\" {
@@ -722,7 +731,7 @@ struct SyntaxGrammar: Sendable {
                 }
                 emit(start, i, .comment)
             } else if ch == "]", i + 1 < n, c[i + 1] == "(",
-                      let close = Self.balancedClose(c, from: i + 1) {
+                      let close = closingParen(i + 1) {
                 // Link or image target: `[text](url)`, which may hold balanced parentheses.
                 emit(i + 1, close + 1, .property)
                 i = close + 1
@@ -741,18 +750,18 @@ struct SyntaxGrammar: Sendable {
         return true
     }
 
-    /// The index of the `)` that balances the `(` at `open`, or nil when it isn't on this line.
-    private static func balancedClose(_ c: [Character], from open: Int) -> Int? {
-        var depth = 0
-        for j in open..<c.count {
-            if c[j] == "(" {
-                depth += 1
-            } else if c[j] == ")" {
-                depth -= 1
-                if depth == 0 { return j }
+    /// The index of the `)` that balances each `(` that has one on the line, in one pass.
+    private static func balancedParens(_ c: [Character]) -> [Int: Int] {
+        var result: [Int: Int] = [:]
+        var open: [Int] = []
+        for (j, ch) in c.enumerated() {
+            if ch == "(" {
+                open.append(j)
+            } else if ch == ")", let start = open.popLast() {
+                result[start] = j
             }
         }
-        return nil
+        return result
     }
 
     /// Advances past a string body (the opener already consumed) through its closer, or to the
