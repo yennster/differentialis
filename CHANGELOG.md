@@ -11,6 +11,20 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Fixed
+- **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
+  the middle used to show its first and last three lines beside the collapsed gaps; now a long
+  unchanged start or end of the file (more than seven lines) folds into a single gap, with three
+  lines of context kept only next to the change ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Text that differs only in Unicode normalization is a difference.** `café` typed as one
+  character (NFC) and as `e` plus a combining accent (NFD) used to compare as identical in text
+  diffs and three-way merges, even though the bytes differ and `git diff` and Copy as Patch show a
+  change. They are now a modified line with the accent highlighted, Paste Text's Copy Change
+  writes the other side's exact bytes, and a merge keeps the edit
+  ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Merge: an insertion inside a block the other side rewrote is a conflict.** When one side
+  rewrote several adjacent lines and the other inserted a line between two of them, the merge
+  used to splice the insertion into the rewritten block silently. It is now flagged as a conflict
+  to resolve ([#95](https://github.com/yennster/differentialis/issues/95)).
 - **Syntax highlighting handles more real-world code.** Swift raw strings (`#"""…"""#`), nested
   JavaScript/TypeScript template literals, YAML `|` and `>` block scalars (such as `run: |`
   scripts in workflow files), and shell comments right after `;`, `&`, `|`, `<`, or `>`

@@ -26,7 +26,9 @@ func charDiff(_ a: String, _ b: String) -> CharDiffResult {
         return CharDiffResult(left: [], right: [], similarity: cheapSimilarity(aChars, bChars))
     }
 
-    let edits = myersDiff(aChars, bChars)
+    // By bytes: `Character ==` treats canonically equivalent "é" and "e\u{301}" as equal, which
+    // would leave an NFC/NFD-only change with nothing highlighted.
+    let edits = myersDiff(aChars.map(ExactCharacter.init), bChars.map(ExactCharacter.init))
     var left: [Range<Int>] = []
     var right: [Range<Int>] = []
     var equal = 0
