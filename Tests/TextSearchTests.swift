@@ -113,7 +113,7 @@ struct TextSearchTests {
                 == "\(total) matches")
         let last = TextSearch.countLabel(query: "x", matchCount: limit, hasMore: true, currentIndex: limit - 1)
         let previous = TextSearch.countLabel(query: "x", matchCount: limit, hasMore: true, currentIndex: limit - 2)
-        #expect(last == "\(limit) of \(total)")
+        #expect(last == "\(limit.formatted()) of \(total)")
         #expect(last != previous)
     }
 

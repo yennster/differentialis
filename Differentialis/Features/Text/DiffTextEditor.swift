@@ -178,13 +178,19 @@ final class DiffTextView: NSTextView {
             style.current.setFill()
             for lineRect in lineRects(for: currentRange) { lineRect.fill(using: .sourceOver) }
         }
-        for (index, range) in decorations.hunkRanges.enumerated() where range.length == 0 {
-            let isCurrent = index == currentHunk
+        func drawMarker(at location: Int, isCurrent: Bool) {
             (isCurrent ? style.currentMarker : style.insertionMarker).setFill()
-            let y = insertionY(at: range.location)
+            let y = insertionY(at: location)
             let thickness: CGFloat = isCurrent ? 3 : 2
             NSRect(x: 0, y: y - thickness / 2, width: bounds.width, height: thickness)
                 .fill(using: .sourceOver)
+        }
+        for (index, range) in decorations.hunkRanges.enumerated() where range.length == 0 && index != currentHunk {
+            drawMarker(at: range.location, isCurrent: false)
+        }
+        // Last, so another insertion point at the same offset can't paint over it.
+        if let currentRange, currentRange.length == 0 {
+            drawMarker(at: currentRange.location, isCurrent: true)
         }
     }
 
@@ -561,7 +567,9 @@ struct DiffTextEditor: NSViewRepresentable {
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
         // The controller (and its shared undo manager) outlives the editors, e.g. across Edit ->
-        // Diff -> Edit. Undo actions target this text view, so none may survive it.
+        // Diff -> Edit. Undo actions target the text views, so none may survive them. Both
+        // editors mount and unmount together (they are the Edit presentation), so clearing the
+        // shared history here never drops undo for an editor that is still on screen.
         coordinator.parent.controller.undoManager.removeAllActions()
     }
 

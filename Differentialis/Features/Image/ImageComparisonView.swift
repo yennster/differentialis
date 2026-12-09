@@ -110,7 +110,14 @@ struct ImageComparisonView: View {
         }
     }
 
-    private var taskKey: String { "\(a.subtitle)|\(b.subtitle)|\(a.displayName)|\(b.displayName)|\(changesetRevision)" }
+    /// What a load depends on: the sources themselves, not their labels, which omit the repository.
+    private struct LoadKey: Hashable {
+        let a: ComparisonSource
+        let b: ComparisonSource
+        let revision: Int
+    }
+
+    private var taskKey: LoadKey { LoadKey(a: a, b: b, revision: changesetRevision) }
     private var differenceTaskKey: String {
         "\(mode.rawValue)|\(imageRevision?.uuidString ?? "loading")"
     }

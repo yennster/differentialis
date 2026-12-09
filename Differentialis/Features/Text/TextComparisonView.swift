@@ -492,6 +492,7 @@ struct TextComparisonView: View {
 
     private func showGoToLine() {
         findVisible = false
+        pendingFindStep = nil
         goToLineVisible = true
         goToLineFocusRequest &+= 1
     }

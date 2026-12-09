@@ -25,21 +25,22 @@ When cutting a release, add a section here and use it as the release notes:
   rewrote several adjacent lines and the other inserted a line between two of them, the merge
   used to splice the insertion into the rewritten block silently. It is now flagged as a conflict
   to resolve ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Find Next and Previous work with the Find bar closed.** `⌘G` / `⇧⌘G` used to reopen Find
-  without moving anywhere (and `⇧⌘G` effectively went forward); they now reopen it and step to the
-  next or previous match from where you are, in text comparisons and merge Review
-  ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Find Previous works with the Find bar closed.** `⌘G` / `⇧⌘G` reopened Find and then ignored
+  the direction, so `⇧⌘G` went forward to the next match. Both now reopen Find and step to the next
+  or previous match from the current change (or the line Go to Line moved to), in text
+  comparisons and merge Review ([#95](https://github.com/yennster/differentialis/issues/95)).
 - **Find's count at the 10,000-match limit.** Stepping to the end of a capped search used to show
   "10000 of 10,000+" for two different matches; the search now keeps exactly 10,000 and numbers
   them once each ([#95](https://github.com/yennster/differentialis/issues/95)).
 - **Paste Text: undo after switching to Diff and back.** Undo no longer replays edits from editors
   that Diff replaced, which could corrupt the text, and text adopted wholesale starts a fresh undo
   history ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Paste Text: only the current insertion point is marked.** With Ignore Blank Lines, several
-  insertion points can sit at the same spot, and all of them were drawn as current
+- **Paste Text: the current insertion point stays marked.** With Ignore Blank Lines, several
+  insertion points can sit at the same spot; the current one is now tracked by its change and
+  drawn on top, so another marker there can't hide it
   ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **A text comparison reloads when only the repository changes.** The same file at the same ref in
-  two repositories used to keep showing the first repository's diff
+- **Text and image comparisons reload when only the repository changes.** The same file at the
+  same ref in two repositories used to keep showing the first repository's comparison
   ([#95](https://github.com/yennster/differentialis/issues/95)).
 
 ## [0.6.0] — 2026-12-05

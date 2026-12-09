@@ -57,8 +57,8 @@ enum TextSearch {
     static func countLabel(query: String, matchCount: Int, hasMore: Bool, currentIndex: Int?) -> String {
         if query.isEmpty { return "" }
         if matchCount == 0 { return "No matches" }
-        let total = hasMore ? "\(matchCount.formatted())+" : "\(matchCount)"
-        if let currentIndex { return "\(currentIndex + 1) of \(total)" }
+        let total = hasMore ? "\(matchCount.formatted())+" : matchCount.formatted()
+        if let currentIndex { return "\((currentIndex + 1).formatted()) of \(total)" }
         return "\(total) match\(matchCount == 1 && !hasMore ? "" : "es")"
     }
 
