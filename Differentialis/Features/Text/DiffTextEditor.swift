@@ -531,7 +531,8 @@ struct DiffTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? DiffTextView else { return }
         controller.attach(textView, side: side)
         textView.style = style
-        if textView.string != text {
+        // By bytes: an NFC-to-NFD replacement is `==` to the old text but still has to be adopted.
+        if !textView.string.hasSameBytes(as: text) {
             // Edits made through the controller are already in the view; anything else (a change
             // made while this editor was off screen) is adopted wholesale.
             context.coordinator.isAdoptingText = true
@@ -563,7 +564,7 @@ struct DiffTextEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? DiffTextView else { return }
             let string = textView.string
-            if parent.text != string { parent.text = string }
+            if !parent.text.hasSameBytes(as: string) { parent.text = string }
             textView.lineNumberRuler?.updateThickness()
         }
 

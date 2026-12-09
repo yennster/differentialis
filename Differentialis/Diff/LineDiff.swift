@@ -107,8 +107,10 @@ enum LineDiff {
                                               : Array(a.indices)
         let bLines = options.ignoreBlankLines ? b.indices.filter { !LineMatchOptions.isBlank(b[$0]) }
                                               : Array(b.indices)
-        let edits = myersDiff(aLines.map { options.comparisonKey(for: a[$0]) },
-                              bLines.map { options.comparisonKey(for: b[$0]) })
+        // Keys compare by bytes, so canonically equivalent but differently encoded lines (NFC vs
+        // NFD) are a change, as they are to git and to Copy as Patch.
+        let edits = myersDiff(aLines.map { ExactText(options.comparisonKey(for: a[$0])) },
+                              bLines.map { ExactText(options.comparisonKey(for: b[$0])) })
 
         var rows: [DiffRow] = []
         var pendingDeletes: [(Int, String)] = []
@@ -131,7 +133,8 @@ enum LineDiff {
         func equalRow(left: (Int, String)?, right: (Int, String)?) -> DiffRow {
             DiffRow(kind: .equal, leftNumber: left.map { $0.0 + 1 }, rightNumber: right.map { $0.0 + 1 },
                     leftText: left?.1, rightText: right?.1,
-                    isIgnored: left == nil || right == nil || left?.1 != right?.1)
+                    isIgnored: left == nil || right == nil
+                        || !(left!.1.hasSameBytes(as: right!.1)))
         }
 
         func appendChangeRows() {
@@ -287,11 +290,14 @@ enum LineDiff {
         var buffer: [DiffRow] = []
         var equalRun: [DiffRow] = []
 
-        func flushEqualRun(atDocumentEdge: Bool) {
+        // A run at the start of the document needs no context above its gap and a run at the end
+        // none below it: there is no change on that side for the context to frame.
+        func flushEqualRun(atDocumentEnd: Bool) {
             guard !equalRun.isEmpty else { return }
             if equalRun.count > collapseThreshold {
-                let leading = atDocumentEdge && buffer.isEmpty ? 0 : context
-                let trailing = context
+                let atDocumentStart = sections.isEmpty && buffer.isEmpty
+                let leading = atDocumentStart ? 0 : context
+                let trailing = atDocumentEnd ? 0 : context
                 let head = Array(equalRun.prefix(leading))
                 let tail = Array(equalRun.suffix(trailing))
                 let hidden = Array(equalRun.dropFirst(leading).dropLast(trailing))
@@ -309,11 +315,11 @@ enum LineDiff {
             if row.kind == .equal {
                 equalRun.append(row)
             } else {
-                flushEqualRun(atDocumentEdge: false)
+                flushEqualRun(atDocumentEnd: false)
                 buffer.append(row)
             }
         }
-        flushEqualRun(atDocumentEdge: true)
+        flushEqualRun(atDocumentEnd: true)
         if !buffer.isEmpty { sections.append(.rows(buffer)) }
 
         return DiffDocument(sections: sections, stats: stats, allRows: rows)

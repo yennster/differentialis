@@ -32,7 +32,7 @@ struct MergeHunk: Identifiable, Hashable {
         case .takeLeft: chosen = leftLines
         case .takeRight: chosen = rightLines
         // Identical edits on both sides are one change, so taking Both must not duplicate it.
-        case .takeBoth: chosen = leftLines == rightLines ? leftLines : leftLines + rightLines
+        case .takeBoth: chosen = ExactText.equal(leftLines, rightLines) ? leftLines : leftLines + rightLines
         case .takeBase: chosen = baseLines
         case .unchanged, .conflict: return
         }
@@ -64,44 +64,71 @@ struct MergeLineStyleDecision: Hashable {
     var hasConflict: Bool
 }
 
+private extension MergeHunk {
+    /// Context: the same lines on every side.
+    static func unchanged(_ lines: [ExactText]) -> MergeHunk {
+        let text = lines.map(\.text)
+        return MergeHunk(resolution: .unchanged, baseLines: text, leftLines: text, rightLines: text,
+                         chosen: text, resolved: true)
+    }
+}
+
 enum ThreeWayMerge {
     /// One contiguous edit expressed in the common ancestor's coordinate space.
     private struct BaseChange: Hashable {
         var range: Range<Int>
-        var replacement: [String]
+        var replacement: [ExactText]
+        /// The whole same-length rewrite this one-line change was split from (see `changes`), or
+        /// `range` itself. Not part of equality: the same one-line edit is the same change whether
+        /// or not its side also rewrote the lines next to it.
+        var block: Range<Int>
+
+        init(range: Range<Int>, replacement: [ExactText], block: Range<Int>? = nil) {
+            self.range = range
+            self.replacement = replacement
+            self.block = block ?? range
+        }
+
+        static func == (lhs: BaseChange, rhs: BaseChange) -> Bool {
+            lhs.range == rhs.range && lhs.replacement == rhs.replacement
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(range)
+            hasher.combine(replacement)
+        }
     }
 
     /// Produce merge hunks from a common ancestor (`base`) and two edited versions.
     static func merge(base: String, left: String, right: String) -> [MergeHunk] {
         // Distinguish a 0-byte empty side ([]) from a 1-line newline ("\n" -> [""]), so choosing
         // an empty base or side writes 0 bytes even when another side carries a final newline.
-        let b = base.isEmpty ? [] : LineDiff.split(base)
-        let l = left.isEmpty ? [] : LineDiff.split(left)
-        let r = right.isEmpty ? [] : LineDiff.split(right)
+        // Lines compare by bytes: canonically equivalent NFC and NFD text is still an edit.
+        let b = base.isEmpty ? [] : LineDiff.split(base).map(ExactText.init)
+        let l = left.isEmpty ? [] : LineDiff.split(left).map(ExactText.init)
+        let r = right.isEmpty ? [] : LineDiff.split(right).map(ExactText.init)
 
         let leftMatch = equalMatches(myersDiff(b, l))
         let rightMatch = equalMatches(myersDiff(b, r))
         let stable = Set(leftMatch.keys).intersection(rightMatch.keys).sorted()
 
         var hunks: [MergeHunk] = []
-        var unchanged: [String] = []
+        var unchanged: [ExactText] = []
         var prevB = -1, prevL = -1, prevR = -1
 
         func flushUnchanged() {
             guard !unchanged.isEmpty else { return }
-            hunks.append(MergeHunk(resolution: .unchanged,
-                                   baseLines: unchanged, leftLines: unchanged, rightLines: unchanged,
-                                   chosen: unchanged, resolved: true))
+            hunks.append(.unchanged(unchanged))
             unchanged = []
         }
 
-        func classify(_ baseSlice: [String], _ leftSlice: [String], _ rightSlice: [String]) {
+        func classify(_ baseSlice: [ExactText], _ leftSlice: [ExactText], _ rightSlice: [ExactText]) {
             if baseSlice.isEmpty && leftSlice.isEmpty && rightSlice.isEmpty { return }
             flushUnchanged()
             let leftChanged = leftSlice != baseSlice
             let rightChanged = rightSlice != baseSlice
             let resolution: MergeResolution
-            let chosen: [String]
+            let chosen: [ExactText]
             var resolved = true
             if !leftChanged && !rightChanged {
                 resolution = .unchanged; chosen = baseSlice
@@ -121,8 +148,9 @@ enum ThreeWayMerge {
                 resolution = .conflict; chosen = leftSlice; resolved = false
             }
             hunks.append(MergeHunk(resolution: resolution,
-                                   baseLines: baseSlice, leftLines: leftSlice, rightLines: rightSlice,
-                                   chosen: chosen, resolved: resolved))
+                                   baseLines: baseSlice.map(\.text), leftLines: leftSlice.map(\.text),
+                                   rightLines: rightSlice.map(\.text),
+                                   chosen: chosen.map(\.text), resolved: resolved))
         }
 
         for sb in stable {
@@ -280,9 +308,26 @@ enum ThreeWayMerge {
     /// If both sides' edits are compatible, return independently resolved hunks; otherwise return
     /// nil. Empty ranges are insertions. An insertion exactly at an edited range's boundary is
     /// independent, while one inside that range overlaps it.
-    private static func compatibleHunks(base: [String], left: [String], right: [String]) -> [MergeHunk]? {
+    private static func compatibleHunks(base: [ExactText], left: [ExactText], right: [ExactText]) -> [MergeHunk]? {
         let leftChanges = changes(from: base, to: left)
         let rightChanges = changes(from: base, to: right)
+
+        // A same-length rewrite is split into one-line changes, so an insertion between two of
+        // its lines touches none of them. It still lands inside a block the other side rewrote as
+        // a whole, which is a conflict, not two independent edits. The block is Myers' whole
+        // replacement run, so when Myers falls back to one block replacement for over-budget
+        // inputs, an insertion anywhere inside that span conflicts too: the safe direction.
+        func insertsInsideBlock(_ insertions: [BaseChange], _ edits: [BaseChange]) -> Bool {
+            let blocks = Set(edits.map(\.block).filter { $0.count > 1 })
+            return insertions.contains { change in
+                change.range.isEmpty && blocks.contains {
+                    change.range.lowerBound > $0.lowerBound && change.range.lowerBound < $0.upperBound
+                }
+            }
+        }
+        if insertsInsideBlock(leftChanges, rightChanges) || insertsInsideBlock(rightChanges, leftChanges) {
+            return nil
+        }
 
         // Changes on either individual side are ordered and non-overlapping, so a two-pointer scan
         // is enough to find every cross-side overlap without a quadratic all-pairs comparison.
@@ -330,31 +375,26 @@ enum ThreeWayMerge {
         for (change, resolution) in all {
             guard change.range.lowerBound >= cursor else { return nil }
             if cursor < change.range.lowerBound {
-                let stable = Array(base[cursor..<change.range.lowerBound])
-                hunks.append(MergeHunk(resolution: .unchanged,
-                                       baseLines: stable, leftLines: stable, rightLines: stable,
-                                       chosen: stable, resolved: true))
+                hunks.append(.unchanged(Array(base[cursor..<change.range.lowerBound])))
             }
 
-            let original = Array(base[change.range])
-            let leftLines = resolution == .takeRight ? original : change.replacement
-            let rightLines = resolution == .takeLeft ? original : change.replacement
+            let original = base[change.range].map(\.text)
+            let replacement = change.replacement.map(\.text)
+            let leftLines = resolution == .takeRight ? original : replacement
+            let rightLines = resolution == .takeLeft ? original : replacement
             hunks.append(MergeHunk(resolution: resolution,
                                    baseLines: original, leftLines: leftLines, rightLines: rightLines,
-                                   chosen: change.replacement, resolved: true))
+                                   chosen: replacement, resolved: true))
             cursor = change.range.upperBound
         }
         if cursor < base.count {
-            let stable = Array(base[cursor..<base.count])
-            hunks.append(MergeHunk(resolution: .unchanged,
-                                   baseLines: stable, leftLines: stable, rightLines: stable,
-                                   chosen: stable, resolved: true))
+            hunks.append(.unchanged(Array(base[cursor..<base.count])))
         }
         return hunks
     }
 
     /// Convert a Myers edit script into replacement ranges in base coordinates.
-    private static func changes(from base: [String], to edited: [String]) -> [BaseChange] {
+    private static func changes(from base: [ExactText], to edited: [ExactText]) -> [BaseChange] {
         var result: [BaseChange] = []
         var baseCursor = 0
         var editedCursor = 0
@@ -380,7 +420,7 @@ enum ThreeWayMerge {
                     let index = range.lowerBound + offset
                     guard base[index] != replacement[offset] else { continue }
                     result.append(BaseChange(range: index..<(index + 1),
-                                             replacement: [replacement[offset]]))
+                                             replacement: [replacement[offset]], block: range))
                 }
             } else {
                 result.append(BaseChange(range: range, replacement: replacement))
