@@ -134,7 +134,7 @@ enum LineDiff {
             DiffRow(kind: .equal, leftNumber: left.map { $0.0 + 1 }, rightNumber: right.map { $0.0 + 1 },
                     leftText: left?.1, rightText: right?.1,
                     isIgnored: left == nil || right == nil
-                        || !(left!.1.utf8.elementsEqual(right!.1.utf8)))
+                        || !(left!.1.hasSameBytes(as: right!.1)))
         }
 
         func appendChangeRows() {

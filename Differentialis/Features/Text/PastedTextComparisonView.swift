@@ -31,6 +31,11 @@ struct PastedTextComparisonView: View {
         var a: String
         var b: String
         var options: LineMatchOptions
+
+        // By bytes, so an NFC-to-NFD edit (`==` to the old text) still re-runs the analysis.
+        static func == (lhs: AnalysisKey, rhs: AnalysisKey) -> Bool {
+            lhs.a.hasSameBytes(as: rhs.a) && lhs.b.hasSameBytes(as: rhs.b) && lhs.options == rhs.options
+        }
     }
 
     private var matchOptions: LineMatchOptions {
@@ -204,7 +209,7 @@ struct PastedTextComparisonView: View {
 
         Button { swapSides() } label: { Image(systemName: "arrow.left.arrow.right") }
             .buttonStyle(.borderless)
-            .disabled(document.a == document.b)
+            .disabled(document.a.hasSameBytes(as: document.b))
             .help("Swap A and B (⇧⌘S)")
             .accessibilityLabel("Swap A and B")
 
@@ -242,7 +247,7 @@ struct PastedTextComparisonView: View {
     /// Whether `analysis` describes the texts currently in the editors.
     private var analysisIsCurrent: Bool {
         guard let analysis else { return false }
-        return analysis.aText == document.a && analysis.bText == document.b
+        return analysis.aText.hasSameBytes(as: document.a) && analysis.bText.hasSameBytes(as: document.b)
     }
 
     /// Next/Previous Change need a change to go to.
@@ -363,7 +368,8 @@ struct PastedTextComparisonView: View {
 
     /// Edits go through the editor when it's on screen, so they're undoable like typing.
     private func setText(_ newText: String, on side: PastedTextSide, actionName: String) {
-        guard newText != text(side) else { return }
+        // By bytes, as the diff compares: copying an NFC/NFD-only change must still write it.
+        guard !newText.hasSameBytes(as: text(side)) else { return }
         analyzeImmediately = true
         if !controller.replaceText(on: side, with: newText, actionName: actionName) {
             if side == .a { document.a = newText } else { document.b = newText }

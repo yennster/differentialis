@@ -350,6 +350,55 @@ struct LineDiffTests {
         #expect(doc.allRows.count == 30)
     }
 
+    @Test("a change on the first or last line leaves a single gap on the other side")
+    func oneSidedEdgeGap() {
+        let lines = (1...12).map { "line \($0)" }
+        var first = lines; first[0] = "edited"
+        let top = LineDiff.document(lines.joined(separator: "\n"), first.joined(separator: "\n"))
+        guard top.sections.count == 2, case .rows(let head) = top.sections[0],
+              case .gap(_, let hidden, _) = top.sections[1] else {
+            Issue.record("expected rows, gap; got \(top.sections.map(\.id))")
+            return
+        }
+        #expect(head.map(\.leftNumber) == [1, 2, 3, 4] && hidden == 8)
+
+        var last = lines; last[11] = "edited"
+        let bottom = LineDiff.document(lines.joined(separator: "\n"), last.joined(separator: "\n"))
+        guard bottom.sections.count == 2, case .gap(_, let hiddenAbove, _) = bottom.sections[0],
+              case .rows(let tail) = bottom.sections[1] else {
+            Issue.record("expected gap, rows; got \(bottom.sections.map(\.id))")
+            return
+        }
+        #expect(hiddenAbove == 8 && tail.map(\.leftNumber) == [9, 10, 11, 12])
+    }
+
+    @Test("short unchanged runs at the edges stay visible")
+    func shortEdgeRunsStayVisible() {
+        // Seven unchanged lines on each side of the change: at the threshold, nothing collapses.
+        let lines = (1...15).map { "line \($0)" }
+        var changed = lines; changed[7] = "edited"
+        let doc = LineDiff.document(lines.joined(separator: "\n"), changed.joined(separator: "\n"))
+        #expect(doc.sections.count == 1)
+        #expect(doc.allRows.count == 15)
+    }
+
+    @Test("edge gaps collapse ignored blank-line rows with the rest of the unchanged run")
+    func edgeGapsWithIgnoredBlankLines() {
+        var options = LineMatchOptions()
+        options.ignoreBlankLines = true
+        let a = (1...10).map { "line \($0)" } + ["value = 1"] + (1...10).map { "tail \($0)" }
+        var b = a; b[10] = "value = 2"; b.insert("", at: 2)   // a one-sided blank line in the top run
+        let doc = LineDiff.document(a.joined(separator: "\n"), b.joined(separator: "\n"), options: options)
+        guard case .gap(_, let topHidden, let top) = doc.sections.first,
+              case .gap(_, let bottomHidden, _) = doc.sections.last else {
+            Issue.record("expected gaps at both edges; got \(doc.sections.map(\.id))")
+            return
+        }
+        #expect(top.contains { $0.isIgnored })
+        #expect(topHidden == 8 && bottomHidden == 7)
+        #expect(doc.stats.modifications == 1 && doc.stats.totalChanges == 1)
+    }
+
     @Test("a long unchanged run between changes keeps context on both sides of its gap")
     func middleGapKeepsContext() {
         var a = (1...20).map { "line \($0)" }
@@ -500,6 +549,11 @@ struct ThreeWayMergeTests {
         let right = "keep\na\nb\nX\nc\nend"     // inserted X between b and c
         let hunks = ThreeWayMerge.merge(base: base, left: left, right: right)
         #expect(ThreeWayMerge.conflictCount(hunks) == 1)
+        // The whole rewritten block is the conflict; the shared lines around it stay context.
+        #expect(hunks.map(\.resolution) == [.unchanged, .conflict, .unchanged])
+        #expect(hunks[1].baseLines == ["a", "b", "c"])
+        #expect(hunks[1].leftLines == ["A", "B", "C"])
+        #expect(hunks[1].rightLines == ["a", "b", "X", "c"])
         let swapped = ThreeWayMerge.merge(base: base, left: right, right: left)
         #expect(ThreeWayMerge.conflictCount(swapped) == 1)
     }

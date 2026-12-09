@@ -50,6 +50,18 @@ struct TwoWayMergeTests {
         #expect(TwoWayMerge.apply(hunk, .bToA, a: a, b: b) == (b, b))
     }
 
+    @Test("copying an NFC/NFD-only change writes the other side's bytes")
+    func copiesNormalizationOnlyChange() {
+        let a = "caf\u{E9}\n", b = "cafe\u{301}\n"
+        let hunks = TwoWayMerge.hunks(in: LineDiff.rows(a, b))
+        #expect(hunks.count == 1)
+        guard let hunk = hunks.first else { return }
+        let copied = TwoWayMerge.apply(hunk, .aToB, a: a, b: b)
+        #expect(copied.b.hasSameBytes(as: a))
+        #expect(!copied.b.hasSameBytes(as: b))
+        #expect(TwoWayMerge.hunks(in: LineDiff.rows(copied.a, copied.b)).isEmpty)
+    }
+
     @Test("replacing lines keeps untouched terminators and the final-newline state")
     func replacingLines() {
         #expect(TwoWayMerge.replacingLines(1..<2, in: "a\r\nb\r\nc\r\n", with: ["X", "Y"])

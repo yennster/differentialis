@@ -314,7 +314,9 @@ enum ThreeWayMerge {
 
         // A same-length rewrite is split into one-line changes, so an insertion between two of
         // its lines touches none of them. It still lands inside a block the other side rewrote as
-        // a whole, which is a conflict, not two independent edits.
+        // a whole, which is a conflict, not two independent edits. The block is Myers' whole
+        // replacement run, so when Myers falls back to one block replacement for over-budget
+        // inputs, an insertion anywhere inside that span conflicts too: the safe direction.
         func insertsInsideBlock(_ insertions: [BaseChange], _ edits: [BaseChange]) -> Bool {
             let blocks = Set(edits.map(\.block).filter { $0.count > 1 })
             return insertions.contains { change in

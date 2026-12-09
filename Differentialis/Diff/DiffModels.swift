@@ -62,17 +62,24 @@ struct ExactText: Hashable {
 
     init(_ text: String) { self.text = text }
 
-    static func == (lhs: ExactText, rhs: ExactText) -> Bool { lhs.text.utf8.elementsEqual(rhs.text.utf8) }
+    static func == (lhs: ExactText, rhs: ExactText) -> Bool { lhs.text.hasSameBytes(as: rhs.text) }
 
     func hash(into hasher: inout Hasher) {
-        for byte in text.utf8 { hasher.combine(byte) }
-        hasher.combine(0xFF as UInt8)   // never a UTF-8 byte: terminates the sequence
+        var text = text
+        text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+        hasher.combine(text.utf8.count)
     }
 
     /// Whether two line lists are equal byte for byte, line by line.
     static func equal(_ lhs: [String], _ rhs: [String]) -> Bool {
-        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.hasSameBytes(as: $1) }
     }
+}
+
+extension String {
+    /// Byte equality, unlike `==`, which calls canonically equivalent NFC and NFD text equal.
+    /// Use it wherever "did the text change" decides what to write or redraw.
+    func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
 }
 
 /// A character compared by its exact UTF-8 bytes, for the intra-line diff (see `ExactText`).

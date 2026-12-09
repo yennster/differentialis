@@ -148,7 +148,7 @@ enum TextSearch {
                     offset = anchor.line
                 case (.takeBoth, .right):
                     // Identical sides are taken once.
-                    offset = hunk.leftLines == hunk.rightLines ? anchor.line : hunk.leftLines.count + anchor.line
+                    offset = ExactText.equal(hunk.leftLines, hunk.rightLines) ? anchor.line : hunk.leftLines.count + anchor.line
                 default:
                     offset = 0
                 }

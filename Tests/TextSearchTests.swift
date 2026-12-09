@@ -82,6 +82,16 @@ struct TextSearchTests {
         #expect(hidden.contains(matches[0].rowID))
     }
 
+    @Test("after Take Both on an NFC/NFD conflict, a right-side line follows the left lines")
+    func takeBothKeepsDistinctNormalizations() {
+        var hunks = ThreeWayMerge.merge(base: "x", left: "caf\u{E9}", right: "cafe\u{301}")
+        let conflict = try! #require(hunks.firstIndex { $0.isConflict })
+        let anchor = TextSearch.ReviewAnchor(hunk: hunks[conflict].id, part: .right, line: 0)
+        hunks[conflict].choose(.takeBoth)
+        #expect(hunks[conflict].chosen.count == 2)
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks) == 1)
+    }
+
     @Test("merge Review matches follow what Review shows for each hunk")
     func mergeMatches() {
         let base = "keep\nvalue = 0\ntail\n"
