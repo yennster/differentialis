@@ -96,8 +96,9 @@ struct TextComparisonView: View {
     @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
     /// The widest line number on either side, for sizing the gutters.
     @State private var maxLineNumber = 0
-    /// View File on the "No differences" / "formatting differs" summary: show the lines anyway.
-    @State private var viewingUnchangedFile = false
+    /// The sources View File was pressed for, on the "No differences" / "formatting differs"
+    /// summary. Kept through a refresh or an options change, dropped for other files.
+    @State private var unchangedFileSources: [ComparisonSource]?
 
     /// Rows inside collapsed gaps, by the gap's section ID, so Find and Go to Line can open them.
     @State private var gapByRow: [UUID: String] = [:]
@@ -228,12 +229,28 @@ struct TextComparisonView: View {
     private var allGapsExpanded: Bool { gapIDs.allSatisfy(expandedGaps.contains) }
 
     private func expandAllGaps() { expandedGaps.formUnion(gapIDs) }
-    private func collapseAllGaps() { expandedGaps = [] }
+    /// Folds every gap, then brings back the change or line the user was on (reopening its gap).
+    private func collapseAllGaps() {
+        expandedGaps = []
+        if let id = lineTargetID ?? currentChangeID { reveal(id) }
+    }
+
+    /// Showing an identical or format-only file's lines rather than its summary.
+    private var viewingUnchangedFile: Bool { unchangedFileSources == [a, b] }
 
     /// Shows an identical or format-only file's lines, all unfolded.
     private func viewUnchangedFile() {
-        viewingUnchangedFile = true
+        unchangedFileSources = [a, b]
         expandAllGaps()
+    }
+
+    /// View File for a file with lines to show (not two empty files).
+    @ViewBuilder
+    private var viewFileButton: some View {
+        if let document, !document.allRows.isEmpty {
+            Button("View File") { viewUnchangedFile() }
+                .foregroundStyle(.primary)
+        }
     }
 
     /// Re-run Find when the query, its options, or the loaded diff changes.
@@ -298,7 +315,7 @@ struct TextComparisonView: View {
             Text(matchOptions.ignoredSummary.map { "A and B match when \($0)." }
                  ?? "A and B are identical.")
         } actions: {
-            Button("View File") { viewUnchangedFile() }
+            viewFileButton
         }
         .foregroundStyle(Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -314,7 +331,7 @@ struct TextComparisonView: View {
                     .compactMap { $0 }).joined(separator: "\n"))
         } actions: {
             // With Show Invisibles on, the lines show each one's ending.
-            Button("View File") { viewUnchangedFile() }
+            viewFileButton
         }
         .foregroundStyle(Theme.modified)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -386,6 +403,7 @@ struct TextComparisonView: View {
                         }
                     }
                 }
+                .environment(\.copyDiffHunk, { lines in copyPatch(covering: (lines.old, lines.new)) })
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
@@ -435,19 +453,20 @@ struct TextComparisonView: View {
         let leftEnding = ending(row.leftNumber, in: lineEndings.left)
         let rightEnding = ending(row.rightNumber, in: lineEndings.right)
         // Exact, like Copy as Patch: a change the line-matching options hide still has a hunk.
-        let copyHunk: (() -> Void)? = row.kind.isChange && canPatch
-            ? { copyPatch(covering: (row.leftNumber, row.rightNumber)) } : nil
+        // Including rows the options call equal: the exact patch may still have a hunk there.
+        let hunkLines = (row.kind.isChange || row.isIgnored) && canPatch
+            ? HunkLines(old: row.leftNumber, new: row.rightNumber) : nil
         Group {
             if unified {
                 UnifiedRowView(row: row, isCurrent: isCurrent,
                                leftTokens: leftTokens, rightTokens: rightTokens, find: find,
                                leftEnding: leftEnding, rightEnding: rightEnding,
-                               gutter: gutter, copyHunk: copyHunk)
+                               gutter: gutter, hunkLines: hunkLines)
             } else {
                 DiffRowView(row: row, isCurrent: isCurrent, leftWidth: leftWidth,
                             leftTokens: leftTokens, rightTokens: rightTokens, find: find,
                             leftEnding: leftEnding, rightEnding: rightEnding,
-                            gutter: gutter, copyHunk: copyHunk)
+                            gutter: gutter, hunkLines: hunkLines)
             }
         }
         .id(row.id)
@@ -683,7 +702,6 @@ struct TextComparisonView: View {
         syntax = nil
         lineEndings = ([], [])
         maxLineNumber = 0
-        viewingUnchangedFile = false
         changeIDs = []
         expandedGaps = []
         gapByRow = [:]
@@ -738,6 +756,8 @@ struct TextComparisonView: View {
             textsIdentical = outcome.3
             lineEndings = (outcome.5, outcome.6)
             maxLineNumber = LineNumberGutter.maxLineNumber(in: doc.allRows)
+            // Still viewing an unchanged file after a refresh: its gaps are new, so unfold them.
+            if viewingUnchangedFile && doc.isIdentical { expandAllGaps() }
             changeIDs = hunkStartIDs(doc.allRows)
             var gaps: [UUID: String] = [:]
             for section in doc.sections {
@@ -861,8 +881,8 @@ struct UnifiedRowView: View {
     var leftEnding: LineEnding? = nil
     var rightEnding: LineEnding? = nil
     var gutter = GutterLayout()
-    /// Copies the hunk holding this row as a patch; nil for unchanged rows.
-    var copyHunk: (() -> Void)? = nil
+    /// The row's lines for Copy Hunk as Patch; nil where there's no change to copy.
+    var hunkLines: HunkLines? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -905,7 +925,7 @@ struct UnifiedRowView: View {
         }
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
         // Selecting a line copies what's drawn (tabs expanded); these copy the source text.
-        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText, copyHunk: copyHunk) }
+        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines) }
     }
 
     @ViewBuilder
@@ -918,9 +938,13 @@ struct UnifiedRowView: View {
             Text(old.map(String.init) ?? "")
                 .font(Theme.gutterFont).foregroundStyle(.secondary.opacity(0.7))
                 .frame(width: gutter.numberWidth, alignment: .trailing).padding(.leading, 4)
+                .accessibilityLabel(old.map { "Old line \($0)" } ?? "")
+                .accessibilityHidden(old == nil)
             Text(new.map(String.init) ?? "")
                 .font(Theme.gutterFont).foregroundStyle(.secondary.opacity(0.7))
                 .frame(width: gutter.numberWidth, alignment: .trailing).padding(.horizontal, 6)
+                .accessibilityLabel(new.map { "New line \($0)" } ?? "")
+                .accessibilityHidden(new == nil)
             Text(marker)
                 .font(Theme.codeFont).foregroundStyle(accent == .clear ? .secondary : accent)
                 .frame(width: 14)

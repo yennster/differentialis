@@ -21,4 +21,10 @@ enum LineNumberGutter {
     static func width(digits: Int, digitWidth: Double) -> Double {
         (Double(max(minimumDigits, digits)) * digitWidth + 2).rounded(.up)
     }
+
+    /// A split half's gutter for a number column `numberWidth` wide: the 2.5 pt change bar and
+    /// 11 pt of padding, but never under the 46 pt it always was, so short files look the same.
+    static func splitWidth(numberWidth: Double) -> Double {
+        max(46, numberWidth + 2.5 + 11)
+    }
 }

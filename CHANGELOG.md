@@ -15,14 +15,15 @@ When cutting a release, add a section here and use it as the release notes:
   draws spaces as `·`, tabs as `→`, and each line's ending as an `LF`, `CRLF`, or `CR` badge, with
   trailing whitespace marked in red. It works in split and unified diffs and in the Paste Text
   editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. The
-  marks are only drawn: the row menu's Copy Left / Right and the editors copy the original text, while a mouse selection in a diff row copies what's shown, including
-  spaces for an expanded tab ([#100](https://github.com/yennster/differentialis/issues/100)).
+  marks are only drawn: the row menu's Copy Left / Right and the editors copy the original text,
+  while a mouse selection in a diff row copies what's shown, including spaces for an expanded tab
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **Both line numbers in Unified.** Unified diffs show A's (old) and B's (new) line numbers in two
   columns, so B's numbers stay visible on unchanged lines after an insertion or deletion. Line
   number gutters in both layouts widen to fit the file's largest number, so files of 10,000+ lines
   are no longer clipped ([#100](https://github.com/yennster/differentialis/issues/100)).
-- **Copy in Unified, and Copy Hunk as Patch.** Unified rows get the Copy Left / Right / Both menu,
-  and changed rows in either layout get **Copy Hunk as Patch**, which copies that change's hunk
+- **Copy Hunk as Patch.** Changed rows in either layout (and rows that match only under the
+  line-matching options) get **Copy Hunk as Patch** in their menu, which copies that change's hunk
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **View File and Expand / Collapse All.** The "No differences" and "Text matches, formatting
   differs" summaries have a **View File** button that shows the lines (with Show Invisibles, each

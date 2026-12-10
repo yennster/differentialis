@@ -21,6 +21,11 @@ struct LineNumberGutterTests {
         #expect(LineNumberGutter.width(digits: 1, digitWidth: 6) == 20)
     }
 
+    @Test func splitGutterKeepsItsMinimum() {
+        #expect(LineNumberGutter.splitWidth(numberWidth: 20) == 46)
+        #expect(LineNumberGutter.splitWidth(numberWidth: 34) == 47.5)
+    }
+
     @Test func maxLineNumberReadsBothSides() {
         // A file that lost lines at the end: A's numbers run past B's.
         let rows = LineDiff.rows((1...12_000).map(String.init).joined(separator: "\n"), "1\n2\n3")
