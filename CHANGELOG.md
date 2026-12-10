@@ -14,11 +14,22 @@ When cutting a release, add a section here and use it as the release notes:
 - **Show Invisibles.** View ▸ Show Invisibles (`⇧⌘I`), or the ¶ button in a text diff's toolbar,
   draws spaces as `·`, tabs as `→`, and each line's ending as an `LF`, `CRLF`, or `CR` badge, with
   trailing whitespace marked in red. It works in split and unified diffs and in the Paste Text
-  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. Files
-  whose text matches and only formatting differs still show the summary rather than their lines.
-  The marks are only drawn: the row menu's Copy Left / Right (now in Unified too) and the editors
-  copy the original text, while a mouse selection in a diff row copies what's shown, including
-  spaces for an expanded tab ([#100](https://github.com/yennster/differentialis/issues/100)).
+  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. The
+  marks are only drawn: the row menu's Copy Left / Right and the editors copy the original text,
+  while a mouse selection in a diff row copies what's shown, including spaces for an expanded tab
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **Both line numbers in Unified.** Unified diffs show A's (old) and B's (new) line numbers in two
+  columns, so B's numbers stay visible on unchanged lines after an insertion or deletion. Line
+  number gutters in both layouts widen to fit the file's largest number, so files of 10,000+ lines
+  are no longer clipped ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **Copy Hunk as Patch.** Changed rows in either layout (and rows that match only under the
+  line-matching options) get **Copy Hunk as Patch** in their menu, which copies that change's hunk
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **View File and Expand / Collapse All.** The "No differences" and "Text matches, formatting
+  differs" summaries have a **View File** button that shows the lines (with Show Invisibles, each
+  line's ending). A toolbar button and View ▸ Expand / Collapse All Unchanged Lines unfold or
+  fold every run of unchanged lines at once
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **Tab width.** Settings ▸ Code Font ▸ Tab width (2, 4, or 8 spaces, default 4) sets where tabs
   stop in text diffs, the merge Review and Result, and the Paste Text editors. Tabs used to stop
   at AppKit's 28-point intervals in the editors and at a different width in diff rows, so

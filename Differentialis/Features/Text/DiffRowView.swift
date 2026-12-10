@@ -129,6 +129,9 @@ struct DiffRowView: View {
     /// Each side's line ending, drawn as a badge with invisibles shown.
     var leftEnding: LineEnding? = nil
     var rightEnding: LineEnding? = nil
+    var gutter = GutterLayout()
+    /// The row's lines for Copy Hunk as Patch; nil where there's no change to copy.
+    var hunkLines: HunkLines? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -142,7 +145,7 @@ struct DiffRowView: View {
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
-        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText) }
+        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines) }
     }
 
     private enum Side { case left, right }
@@ -173,7 +176,7 @@ struct DiffRowView: View {
                     .foregroundStyle(.secondary.opacity(0.7))
                     .padding(.trailing, 7)
             }
-            .frame(width: 46, alignment: .trailing)
+            .frame(width: gutter.splitWidth, alignment: .trailing)
 
             // line content
             lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending)
@@ -208,6 +211,8 @@ struct DiffRowView: View {
 struct DiffRowCopyMenu: View {
     let left: String?
     let right: String?
+    var hunkLines: HunkLines? = nil
+    @Environment(\.copyDiffHunk) private var copyHunk
 
     var body: some View {
         if let left {
@@ -219,11 +224,50 @@ struct DiffRowCopyMenu: View {
         if let left, let right {
             Button("Copy Both") { copy("\(left)\t\(right)") }
         }
+        if let hunkLines, let copyHunk {
+            Divider()
+            Button("Copy Hunk as Patch") { copyHunk(hunkLines) }
+        }
     }
 
     private func copy(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
+    }
+}
+
+/// A diff row's A and B line numbers, naming the hunk Copy Hunk as Patch copies. A value rather
+/// than a closure per row, so rows stay cheap to compare.
+struct HunkLines: Equatable {
+    var old: Int?
+    var new: Int?
+}
+
+extension EnvironmentValues {
+    /// Copies the patch hunk covering a row's lines; set by the text diff that owns the rows.
+    @Entry var copyDiffHunk: ((HunkLines) -> Void)? = nil
+}
+
+/// Line-number column widths for one diff, sized to its widest line number in the gutter font.
+struct GutterLayout: Equatable {
+    /// One number column, padding included.
+    var numberWidth: CGFloat = 22
+
+    /// A split half's gutter (change bar, number, padding), never narrower than it used to be.
+    var splitWidth: CGFloat { LineNumberGutter.splitWidth(numberWidth: numberWidth) }
+
+    @MainActor
+    static func current(maxLine: Int) -> GutterLayout {
+        // The same family rule as `Theme.gutterFont`: a custom font only if it's still installed.
+        let size = max(8, Theme.codeFontSize - 1.5)
+        var font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        if let name = ThemeManager.shared.codeFontName, ThemeManager.monospaceFontFamilies.contains(name),
+           let custom = NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: size) {
+            font = custom
+        }
+        let digitWidth = ("8" as NSString).size(withAttributes: [.font: font]).width
+        let digits = LineNumberGutter.digits(forMaxLine: maxLine)
+        return GutterLayout(numberWidth: LineNumberGutter.width(digits: digits, digitWidth: digitWidth))
     }
 }
 
