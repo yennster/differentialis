@@ -10,7 +10,20 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Added
+- **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
+  now, see when the app last checked, and clear a skipped version so the next check offers it
+  again ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **Updating asks before ending a `--wait` comparison.** If a comparison opened by
+  `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when
+  an update is ready to relaunch, the app asks first and can hold the relaunch until those
+  comparisons are closed ([#93](https://github.com/yennster/differentialis/issues/93)).
+
 ### Fixed
+- **Skip in the update banner uses Sparkle's own skip.** Skipping a version now ends the update
+  session the way Sparkle's alert does, so Check for Updates… and the next scheduled check agree
+  on what was skipped. A skip from an earlier version carries over
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
   the middle used to show its first and last three lines beside the collapsed gaps; now a long
   unchanged start or end of the file (more than seven lines) folds into a single gap, with three

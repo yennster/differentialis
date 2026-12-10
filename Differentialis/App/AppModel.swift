@@ -26,7 +26,10 @@ struct OpenChangeset: Identifiable {
 final class AppModel {
     static var shared: AppModel!
 
-    init() { AppModel.shared = self }
+    init() {
+        AppModel.shared = self
+        updater.activeCommandLineWaits = { [weak self] in self?.activeCommandLineWaitCount ?? 0 }
+    }
 
     enum Route: Hashable {
         case welcome
@@ -143,6 +146,12 @@ final class AppModel {
         let resolved = comparison.mergeSession.map(\.outputResolved) ?? true
         CommandLineWait.finish(token: token,
                                status: resolved ? CommandLineWait.success : CommandLineWait.unresolved)
+    }
+
+    /// Open comparisons whose `differentialis --wait` launcher is still blocked on them. Reads
+    /// `comparisons`, so observers see it change as they are opened and closed.
+    var activeCommandLineWaitCount: Int {
+        CommandLineWait.waitingCount(of: comparisons.map(\.waitToken))
     }
 
     /// Releases every waiting launcher as the app quits.

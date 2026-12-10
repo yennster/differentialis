@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,): appearance mode, per-appearance color themes
 /// (built-in, imported, and user-created), the code font size used by text comparisons, and
-/// the paths folder comparisons ignore.
+/// the paths folder comparisons ignore, and how the app checks for updates.
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
     @State private var theme = ThemeManager.shared
     @State private var themeError: String?
     @State private var editorContext: ThemeEditorContext?
@@ -157,6 +158,8 @@ struct SettingsView: View {
                     .padding(.top, 4)
                 }
             }
+
+            updatesSection
         }
         .padding(26)
         }
@@ -172,6 +175,48 @@ struct SettingsView: View {
             Button("OK", role: .cancel) { themeError = nil }
         } message: {
             Text(themeError ?? "")
+        }
+    }
+
+    /// Settings ▸ Updates: Sparkle's own preferences (it persists them), a manual check, and the
+    /// version the update banner's Skip recorded.
+    private var updatesSection: some View {
+        @Bindable var updater = model.updater
+        return section("Updates") {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Check for updates automatically", isOn: $updater.automaticallyChecksForUpdates)
+                    Toggle("Download and install updates automatically",
+                           isOn: $updater.automaticallyDownloadsUpdates)
+                        .disabled(!updater.automaticallyChecksForUpdates || !updater.allowsAutomaticUpdates)
+                        .padding(.leading, 20)
+                    Text("Automatic installs happen when you quit. Otherwise a banner offers each new version.")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 20)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button("Check Now") { updater.checkForUpdates() }
+                        .disabled(!updater.canCheckForUpdates)
+                    Group {
+                        if let last = updater.lastUpdateCheckDate {
+                            Text("Last checked \(last.formatted(.relative(presentation: .named)))")
+                        } else {
+                            Text("Not checked yet")
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button("Clear Skipped Version") { updater.clearSkippedVersion() }
+                        .disabled(updater.skippedVersionLabel == nil)
+                    Text(updater.skippedVersionLabel.map { "Skipped: \($0). Automatic checks won't offer it." }
+                         ?? "No version is skipped.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onAppear { updater.refreshSkippedVersion() }
         }
     }
 

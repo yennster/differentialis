@@ -63,6 +63,7 @@ struct DifferentialisApp: App {
         // Adds "Settings…" (⌘,) to the application menu.
         Settings {
             SettingsView()
+                .environment(model)
         }
     }
 }
