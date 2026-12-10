@@ -28,7 +28,6 @@ extension AvailableUpdate {
 /// The `SPUStandardUserDriverDelegate` callbacks are declared `nonisolated` because the
 /// protocol isn't main-actor isolated; Sparkle invokes them on the main thread, so each one
 /// re-enters the main actor via `assumeIsolated` to touch our state safely.
-/// `SPUUpdaterDelegate` is main-actor isolated already.
 @MainActor
 @Observable
 final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate {
@@ -269,6 +268,7 @@ private final class BannerUserDriver: SPUStandardUserDriver {
             reply(choice)
         }
         func cancel() { reply = nil }
+        var isPending: Bool { reply != nil }
     }
 
     private var pendingReply: Reply?
@@ -288,6 +288,8 @@ private final class BannerUserDriver: SPUStandardUserDriver {
         offeredVersion = appcastItem.displayVersionString
         let relaunches = state.stage == .installing && !appcastItem.isInformationOnlyUpdate
         let answered: (SPUUserUpdateChoice) -> Void = { [weak self] choice in
+            // A late second answer mustn't ask about `--wait` or label a skip that is dropped.
+            guard once.isPending else { return }
             once(self?.answer(choice, for: appcastItem, relaunches: relaunches) ?? choice)
         }
         pendingAnswer = answered
@@ -299,6 +301,7 @@ private final class BannerUserDriver: SPUStandardUserDriver {
         let once = Reply(reply)
         readyReply = once
         super.showReady { [weak self] choice in
+            guard once.isPending else { return }
             guard let self else { return once(choice) }
             once(choice == .install && !self.confirmRelaunch(self.offeredVersion) ? .dismiss : choice)
         }
