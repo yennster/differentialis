@@ -138,6 +138,21 @@ struct CommandLineWaitTests {
         #expect(!CommandLineWait.isWaiting(token: "T2", in: directory))
     }
 
+    @Test("only comparisons whose launcher still waits count against an update relaunch")
+    func waitingCount() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(CommandLineWait.waitingCount(of: [nil, "W1", "W2"], in: directory) == 0)
+
+        try Data().write(to: directory.appendingPathComponent("W1.differentialis-wait"))
+        try Data().write(to: directory.appendingPathComponent("W2.differentialis-wait"))
+        #expect(CommandLineWait.waitingCount(of: [nil, "W1", "W2", "W3"], in: directory) == 2)
+
+        // The launcher removes its request file when it exits (git moved on, or Ctrl-C).
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("W2.differentialis-wait"))
+        #expect(CommandLineWait.waitingCount(of: [nil, "W1", "W2"], in: directory) == 1)
+    }
+
     // MARK: - Opening
 
     @Test("a compare request opens a tagged comparison; /dev/null is an absent side")

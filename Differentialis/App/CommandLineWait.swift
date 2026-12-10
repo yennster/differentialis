@@ -141,6 +141,11 @@ enum CommandLineWait {
             atPath: directory.appendingPathComponent("\(token).\(requestExtension)").path)
     }
 
+    /// How many of `tokens` (nil for a comparison no launcher opened) still have a launcher waiting.
+    static func waitingCount(of tokens: [String?], in directory: URL = directory) -> Int {
+        tokens.compactMap { $0 }.filter { isWaiting(token: $0, in: directory) }.count
+    }
+
     static func acknowledge(token: String, in directory: URL = directory) {
         let pid = "\(ProcessInfo.processInfo.processIdentifier)\n"
         write(Data(pid.utf8), to: directory.appendingPathComponent("\(token).ack"), token: token, in: directory)

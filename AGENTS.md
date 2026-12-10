@@ -97,12 +97,13 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences), Character offsets, size limits |
-| `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, request-to-comparison routing, merge save result |
+| `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, waiting count, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
 | `Tests/MenuCommandTests.swift` | Menu command routing: ⌘+/⌘−/⌘0 run a view's own zoom (images) or else the code font size, repository ⌘R refresh requests and equality |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 | `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
+| `Tests/SkippedUpdateTests.swift` | Sparkle's skip keys: skipped build and Settings label, clearing, migrating the legacy key, forgetting a skip the app updated past |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
 suite for other behavioral changes; prefer observable results over private helper
@@ -472,9 +473,16 @@ session-only.
   notes, parsed per Sparkle's description format (Markdown, HTML, plain text), and the
   Notes URL order `<link>` → full notes → notes file → releases index. Scheduled checks
   use `Features/UpdateBanner.swift`; manual checks and actual installation use Sparkle's
-  UI. The updater isn't started while the app hosts unit tests. Skip persists a build
-  number, Later only dismisses the offer. Delegate/KVO callbacks re-enter MainActor
-  under Sparkle's main-thread callback contract.
+  UI. The updater isn't started while the app hosts unit tests. It is built from
+  `SPUUpdater` plus a `SPUStandardUserDriver` subclass that holds the offered update's
+  reply, so the banner's Skip and Later answer Sparkle's session with `.skip`/`.dismiss` and
+  Sparkle records a skip itself (a user-initiated check clears it). The same subclass asks
+  before the two replies that relaunch (Install at the `.installing` stage, and the Ready to
+  Install window) when `AppModel.activeCommandLineWaitCount` > 0; Not Now becomes `.dismiss`,
+  so the prepared update installs on quit. `Models/SkippedUpdate.swift` reads/clears Sparkle's
+  skip keys for Settings ▸ Updates (whose toggles write through to `SPUUpdater`), forgets a
+  skip the app has updated past, and migrates the pre-0.7 `skippedUpdateBuild` key. Delegate/KVO callbacks re-enter
+  MainActor under Sparkle's main-thread callback contract.
 - `Info.plist` contains the automatic-check setting, latest-release appcast URL,
   and public EdDSA key. Keep these aligned with release signing; private signing
   keys belong in CI secrets, never source or logs.

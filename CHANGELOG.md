@@ -11,6 +11,13 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
+  now, see when the app last checked, and clear a skipped version so the next check offers it
+  again ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **Updating asks before ending a `--wait` comparison.** If a comparison opened by
+  `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when
+  an update is about to relaunch the app, it asks first. **Not Now** leaves the update to install
+  the next time you quit ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Show Invisibles.** View ▸ Show Invisibles (`⇧⌘I`), or the ¶ button in a text diff's toolbar,
   draws spaces as `·`, tabs as `→`, and each line's ending as an `LF`, `CRLF`, or `CR` badge, with
   trailing whitespace marked in red. It works in split and unified diffs and in the Paste Text
@@ -37,6 +44,11 @@ When cutting a release, add a section here and use it as the release notes:
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 
 ### Fixed
+- **The update banner's Skip and Later use Sparkle's own update session.** Skip records the
+  version the way Sparkle's own alert does, so scheduled checks stop offering it (Check for
+  Updates… still finds it, and clears the skip), and a skip from an earlier version carries over.
+  Later now ends the offer properly, so the next scheduled check brings it back instead of
+  waiting for a relaunch ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
   the middle used to show its first and last three lines beside the collapsed gaps; now a long
   unchanged start or end of the file (more than seven lines) folds into a single gap, with three
