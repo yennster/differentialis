@@ -27,7 +27,7 @@ enum ComparisonPatch {
             switch source {
             case .gitBlob(let repo, _, let path, _), .workingCopy(let repo, let path):
                 return (repo.standardizedFileURL, path)
-            case .file, .text, .empty:
+            case .file, .symlink, .text, .empty:
                 return nil
             }
         }
@@ -50,7 +50,7 @@ enum ComparisonPatch {
 
     private static func plainLabel(_ source: ComparisonSource) -> String {
         switch source {
-        case .file(let url): return url.path
+        case .file(let url), .symlink(let url): return url.path
         case .text(_, let name): return name
         case .empty: return "/dev/null"
         case .gitBlob, .workingCopy: return source.subtitle
@@ -82,7 +82,7 @@ enum ComparisonPatch {
     static func suggestedFileName(a: ComparisonSource, b: ComparisonSource) -> String {
         func fileName(_ source: ComparisonSource) -> String? {
             switch source {
-            case .file(let url): return url.lastPathComponent
+            case .file(let url), .symlink(let url): return url.lastPathComponent
             case .gitBlob(_, _, let path, _), .workingCopy(_, let path):
                 return (path as NSString).lastPathComponent
             case .text, .empty: return nil

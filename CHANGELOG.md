@@ -11,6 +11,15 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Fixed
+- **Symbolic links compare their link paths, and submodules open.** In a folder comparison, a
+  changed link to a folder used to open a nested folder comparison, links to files with the same
+  contents said "Files are identical", and a broken link failed to open. Links now compare the
+  path they point to, as the folder list's status already did, and show a link icon; a link to a
+  file facing a regular file (as `git difftool --dir-diff` creates) still compares the file. In
+  repositories, the working copy reads a link's path instead of its target, and a submodule
+  update shows `Subproject commit <sha>` (with `-dirty` for uncommitted work inside it) instead of
+  failing. File Properties shows a link's own details and what it points to
+  ([#89](https://github.com/yennster/differentialis/issues/89)).
 - **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
   the middle used to show its first and last three lines beside the collapsed gaps; now a long
   unchanged start or end of the file (more than seven lines) folds into a single gap, with three

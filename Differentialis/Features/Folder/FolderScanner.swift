@@ -33,8 +33,12 @@ struct FolderEntry: Identifiable, Hashable {
     /// NFD, even though `relativePath` is canonically precomposed).
     var aURL: URL? = nil
     var bURL: URL? = nil
+    /// Whether each side's item is a symbolic link (false for a side that has no item).
+    var aIsSymlink = false
+    var bIsSymlink = false
 
     var id: String { relativePath }
+    var isSymlink: Bool { aIsSymlink || bIsSymlink }
 
     var name: String { (relativePath as NSString).lastPathComponent }
     var directory: String { (relativePath as NSString).deletingLastPathComponent }
@@ -131,7 +135,9 @@ enum FolderScanner {
             entries.append(FolderEntry(relativePath: path, status: status, isImage: isImage(path),
                                        error: readError ?? unreadableReason,
                                        size: info?.size, modified: info?.modified,
-                                       aURL: inA?.url, bURL: inB?.url))
+                                       aURL: inA?.url, bURL: inB?.url,
+                                       aIsSymlink: inA?.isSymlink ?? false,
+                                       bIsSymlink: inB?.isSymlink ?? false))
         }
         // A row under an unreadable folder points at that folder's scan issue; it isn't an issue of
         // its own, so a large unreadable folder still counts once.
@@ -164,6 +170,7 @@ enum FolderScanner {
         var url: URL
         var size: Int64?
         var modified: Date?
+        var isSymlink = false
         /// Git ignores this file on its own side; it is left out only if the other side's copy
         /// (if any) is ignored too.
         var gitIgnored = false
@@ -266,7 +273,7 @@ enum FolderScanner {
             guard isRegular || isSymlink else { continue }
             result[relative] = FileInfo(url: url, size: values.fileSize.map(Int64.init),
                                         modified: values.contentModificationDate,
-                                        gitIgnored: gitIgnored)
+                                        isSymlink: isSymlink, gitIgnored: gitIgnored)
         }
         return Inventory(files: result, issues: issues, ignored: ignored, unreadable: unreadable)
     }
@@ -314,6 +321,42 @@ enum FolderScanner {
         // SVG opens as a text diff (see `ComparisonSource.kind`), so it gets the text icon too.
         guard let type = UTType(filenameExtension: ext), !type.conforms(to: .svg) else { return false }
         return type.conforms(to: .image)
+    }
+}
+
+extension FolderEntry {
+    /// The comparison a row opens. A symbolic link compares its destination path (`.symlink`), as
+    /// the scan's status does, so a link to a folder never opens a nested folder comparison and a
+    /// broken link still opens. The exception is a link to a file facing a non-link (or nothing):
+    /// `git difftool --dir-diff` puts links to working-tree files on one side, and those must
+    /// compare the files' contents.
+    func comparison(aRoot: URL, bRoot: URL) -> Comparison {
+        let aURL = aURL ?? aRoot.appendingPathComponent(relativePath)
+        let bURL = bURL ?? bRoot.appendingPathComponent(relativePath)
+        let a = Self.source(at: aURL, isSymlink: aIsSymlink, otherIsSymlink: bIsSymlink)
+        let b = Self.source(at: bURL, isSymlink: bIsSymlink, otherIsSymlink: aIsSymlink)
+        switch status {
+        case .added:
+            return Comparison.make(a: .empty(name: name), b: b, title: relativePath)
+        case .removed:
+            return Comparison.make(a: a, b: .empty(name: name), title: relativePath)
+        case .modified, .identical, .unknown:
+            // An unknown entry's missing side is in a folder that couldn't be read: opening it shows
+            // that read error instead of presenting the file as added or removed.
+            return Comparison.make(a: a, b: b, title: relativePath)
+        }
+    }
+
+    private static func source(at url: URL, isSymlink: Bool, otherIsSymlink: Bool) -> ComparisonSource {
+        guard isSymlink else { return .file(url) }
+        if !otherIsSymlink {
+            // `fileExists` follows the link: true and not a folder means it reaches a file.
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+                return .file(url)
+            }
+        }
+        return .symlink(url)
     }
 }
 

@@ -32,6 +32,15 @@ extension GitRepository {
     func makeComparison(file: GitChangedFile,
                         a: GitSide, aLabel: String,
                         b: GitSide, bLabel: String) -> Comparison {
+        var comparison = comparisonFromSources(file: file, a: a, aLabel: aLabel, b: b, bLabel: bLabel)
+        // A link's destination or a submodule's commit is text, even in `logo.png` or `libfoo.dylib`.
+        if file.isLinkOrSubmodule { comparison.mode = .text }
+        return comparison
+    }
+
+    private func comparisonFromSources(file: GitChangedFile,
+                                       a: GitSide, aLabel: String,
+                                       b: GitSide, bLabel: String) -> Comparison {
         if let endpoints = file.comparison {
             return Comparison.make(
                 a: source(endpoints.a, path: endpoints.aPath, label: endpoints.aLabel),

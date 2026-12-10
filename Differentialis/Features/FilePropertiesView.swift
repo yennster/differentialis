@@ -13,7 +13,7 @@ struct FileProperty: Identifiable {
 }
 
 enum FilePropertiesBuilder {
-    static let order = ["Name", "Size", "Type", "Modified", "Created",
+    static let order = ["Name", "Size", "Type", "Points To", "Modified", "Created",
                         "Permissions", "Dimensions", "Format", "Color Space"]
 
     static func rows(a: ComparisonSource, b: ComparisonSource) -> [FileProperty] {
@@ -31,15 +31,18 @@ enum FilePropertiesBuilder {
         var p: [String: String] = [:]
 
         switch source {
-        case .file(let url): p["Name"] = url.lastPathComponent
+        case .file(let url), .symlink(let url): p["Name"] = url.lastPathComponent
         case .workingCopy(_, let path), .gitBlob(_, _, let path, _): p["Name"] = (path as NSString).lastPathComponent
         case .text(_, let name), .empty(let name): p["Name"] = name
         }
 
         let fileURL: URL? = {
             switch source {
-            case .file(let url): return url
-            case .workingCopy(let repo, let path): return repo.appendingPathComponent(path)
+            // A file the person opened through a link describes its target, as its contents do.
+            case .file(let url): return url.resolvingSymlinksInPath()
+            case .symlink(let url): return url
+            case .workingCopy(let repo, let path):
+                return URL(fileURLWithPath: ComparisonSource.workingCopyPath(repo: repo, path: path))
             default: return nil
             }
         }()
@@ -48,15 +51,26 @@ enum FilePropertiesBuilder {
             p["Type"] = type.localizedDescription ?? ext.uppercased()
         }
 
-        if let fileURL, let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path) {
-            if let size = attrs[.size] as? NSNumber {
-                p["Size"] = formattedSize(size.int64Value)
+        // `attributesOfItem` describes a symbolic link itself (`lstat`), so a link's size, dates and
+        // permissions are the link's own, and its target is never read for image metadata.
+        let followsLink: Bool = { if case .file = source { return true } else { return false } }()
+        if let fileURL, !followsLink, let type = ComparisonSource.itemType(atPath: fileURL.path),
+           type == .typeSymbolicLink || type == .typeDirectory {
+            if type == .typeSymbolicLink {
+                p["Type"] = "Symbolic link"
+                p["Points To"] = (try? FileManager.default.destinationOfSymbolicLink(atPath: fileURL.path)) ?? ""
+            } else {
+                let gitPath = (fileURL.path as NSString).appendingPathComponent(".git")
+                p["Type"] = FileManager.default.fileExists(atPath: gitPath) ? "Git submodule" : "Folder"
             }
-            let df = DateFormatter()
-            df.dateStyle = .short; df.timeStyle = .medium
-            if let m = attrs[.modificationDate] as? Date { p["Modified"] = df.string(from: m) }
-            if let c = attrs[.creationDate] as? Date { p["Created"] = df.string(from: c) }
-            if let mode = attrs[.posixPermissions] as? Int { p["Permissions"] = permissionString(mode) }
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path) {
+                addFileAttributes(attrs, to: &p)
+            }
+            return p
+        }
+
+        if let fileURL, let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path) {
+            addFileAttributes(attrs, to: &p)
 
             // ImageIO reads image headers from the URL without first materializing a potentially
             // multi-gigabyte file in Data merely to report dimensions and color metadata.
@@ -69,6 +83,17 @@ enum FilePropertiesBuilder {
         return p
     }
 
+    private static func addFileAttributes(_ attrs: [FileAttributeKey: Any], to p: inout [String: String]) {
+        if let size = attrs[.size] as? NSNumber {
+            p["Size"] = formattedSize(size.int64Value)
+        }
+        let df = DateFormatter()
+        df.dateStyle = .short; df.timeStyle = .medium
+        if let m = attrs[.modificationDate] as? Date { p["Modified"] = df.string(from: m) }
+        if let c = attrs[.creationDate] as? Date { p["Created"] = df.string(from: c) }
+        if let mode = attrs[.posixPermissions] as? Int { p["Permissions"] = permissionString(mode) }
+    }
+
     private static func addInMemoryProperties(for source: ComparisonSource,
                                               to properties: inout [String: String]) {
         // `.empty` represents an absent side of an added/deleted comparison, not a real zero-byte
@@ -79,6 +104,21 @@ enum FilePropertiesBuilder {
         if case let .gitBlob(repo, ref, path, _) = source {
             let repository = GitRepository(url: repo)
             let object = ComparisonSource.isIndexReference(ref) ? ":\(path)" : "\(ref):\(path)"
+            if let entry = gitEntry(repository: repository, ref: ref, path: path),
+               entry.isSymlink || entry.isSubmodule {
+                // A link stores its destination; a submodule stores only a commit ID, whose object
+                // isn't in this repository, so `cat-file -s` would fail on it.
+                if entry.isSymlink {
+                    properties["Type"] = "Symbolic link"
+                    if let data = try? source.loadData() {
+                        properties["Size"] = formattedSize(Int64(data.count))
+                        properties["Points To"] = String(decoding: data, as: UTF8.self)
+                    }
+                } else {
+                    properties["Type"] = "Git submodule"
+                }
+                return
+            }
             if let raw = try? repository.run(["cat-file", "-s", "--end-of-options", object]),
                let storedSize = Int64(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 addGitBlobProperties(for: source, repository: repository, object: object,
@@ -92,6 +132,14 @@ enum FilePropertiesBuilder {
         if let image = imageProperties(data: data) {
             add(image: image, to: &properties)
         }
+    }
+
+    private static func gitEntry(repository: GitRepository, ref: String, path: String) -> GitEntry? {
+        if ComparisonSource.isIndexReference(ref) { return try? repository.indexEntry(path: path) }
+        if ref.hasPrefix(":"), let stage = Int(ref.dropFirst()) {
+            return try? repository.indexEntry(path: path, stage: stage)
+        }
+        return try? repository.treeEntry(ref: ref, path: path)
     }
 
     /// Above this, the popover reports a size without reading the bytes for image metadata.

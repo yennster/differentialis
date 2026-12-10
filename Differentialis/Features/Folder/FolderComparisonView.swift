@@ -138,8 +138,9 @@ struct FolderComparisonView: View {
                                         in: RoundedRectangle(cornerRadius: 4))
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 5) {
-                                Image(systemName: entry.isImage ? "photo" : "doc.text")
+                                Image(systemName: entry.isSymlink ? "link" : entry.isImage ? "photo" : "doc.text")
                                     .font(.system(size: 10)).foregroundStyle(.secondary)
+                                    .help(entry.isSymlink ? "Symbolic link" : "")
                                 Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                             }
                             if !entry.directory.isEmpty {
@@ -361,18 +362,7 @@ struct FolderComparisonView: View {
 
     private func comparison(for entry: FolderEntry) -> Comparison? {
         guard let aRoot, let bRoot else { return nil }
-        let aURL = entry.aURL ?? aRoot.appendingPathComponent(entry.relativePath)
-        let bURL = entry.bURL ?? bRoot.appendingPathComponent(entry.relativePath)
-        switch entry.status {
-        case .added:
-            return Comparison.make(a: .empty(name: entry.name), b: .file(bURL), title: entry.relativePath)
-        case .removed:
-            return Comparison.make(a: .file(aURL), b: .empty(name: entry.name), title: entry.relativePath)
-        case .modified, .identical, .unknown:
-            // An unknown entry's missing side is in a folder that couldn't be read: opening it shows
-            // that read error instead of presenting the file as added or removed.
-            return Comparison.make(a: .file(aURL), b: .file(bURL), title: entry.relativePath)
-        }
+        return entry.comparison(aRoot: aRoot, bRoot: bRoot)
     }
 
     private func color(_ status: FolderStatus) -> Color {
