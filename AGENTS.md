@@ -95,6 +95,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
+| `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences), Character offsets, size limits |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
