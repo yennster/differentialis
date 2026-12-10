@@ -14,9 +14,11 @@ When cutting a release, add a section here and use it as the release notes:
 - **Show Invisibles.** View ▸ Show Invisibles (`⇧⌘I`), or the ¶ button in a text diff's toolbar,
   draws spaces as `·`, tabs as `→`, and each line's ending as an `LF`, `CRLF`, or `CR` badge, with
   trailing whitespace marked in red. It works in split and unified diffs and in the Paste Text
-  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`.
-  Copy Left / Right and the editors copy the original text
-  ([#100](https://github.com/yennster/differentialis/issues/100)).
+  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. Files
+  whose text matches and only formatting differs still show the summary rather than their lines.
+  The marks are only drawn: the row menu's Copy Left / Right (now in Unified too) and the editors
+  copy the original text, while a mouse selection in a diff row copies what's shown, including
+  spaces for an expanded tab ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **Tab width.** Settings ▸ Code Font ▸ Tab width (2, 4, or 8 spaces, default 4) sets where tabs
   stop in text diffs, the merge Review and Result, and the Paste Text editors. Tabs used to stop
   at AppKit's 28-point intervals in the editors and at a different width in diff rows, so

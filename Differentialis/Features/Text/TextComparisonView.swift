@@ -394,7 +394,7 @@ struct TextComparisonView: View {
             } else {
                 DiffRowView(row: row, isCurrent: isCurrent, leftWidth: leftWidth,
                             leftTokens: leftTokens, rightTokens: rightTokens, find: find,
-                            leftEnding: leftEnding?.rawValue, rightEnding: rightEnding?.rawValue)
+                            leftEnding: leftEnding, rightEnding: rightEnding)
             }
         }
         .id(row.id)
@@ -821,10 +821,8 @@ struct UnifiedRowView: View {
                          text: row.leftText ?? row.rightText, kind: .equal, highlights: [],
                          tokens: row.leftText != nil ? leftTokens : rightTokens,
                          find: row.leftText != nil ? find.left : find.right,
-                         // Drawn once for both sides: "CRLF → LF" when only the ending changed.
-                         ending: row.leftText != nil && row.rightText != nil
-                            ? LineEnding.label(leftEnding, rightEnding)
-                            : (row.leftText != nil ? leftEnding : rightEnding)?.rawValue)
+                         ending: LineEnding.label(left: leftEnding, right: rightEnding,
+                                                  hasLeft: row.leftText != nil, hasRight: row.rightText != nil))
                         .opacity(row.isIgnored ? 0.45 : 1)
                 }
             case .inserted:
@@ -841,6 +839,8 @@ struct UnifiedRowView: View {
             }
         }
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
+        // Selecting a line copies what's drawn (tabs expanded); these copy the source text.
+        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText) }
     }
 
     @ViewBuilder
@@ -855,13 +855,11 @@ struct UnifiedRowView: View {
             Text(marker)
                 .font(Theme.codeFont).foregroundStyle(accent == .clear ? .secondary : accent)
                 .frame(width: 14)
-            Text(highlightedLine(text ?? "", ranges: highlights,
-                                 color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
-                                 tokens: tokens, palette: Theme.syntax, find: find, lineEnding: ending))
-                .font(Theme.codeFont)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            CodeLineText(text: text ?? "",
+                         attributed: highlightedLine(text ?? "", ranges: highlights,
+                                                     color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
+                                                     tokens: tokens, palette: Theme.syntax, find: find),
+                         ending: ending)
         }
         .padding(.vertical, 1.5)
         .background(Theme.fill(for: kind))

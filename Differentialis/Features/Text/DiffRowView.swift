@@ -7,16 +7,17 @@ import AppKit
 /// `tokens`, `ranges`, and Find matches are Character offsets into `text`.
 ///
 /// Tabs are drawn expanded to the Tab Width setting. With Show Invisibles on (and `invisibles`
-/// allowed), spaces and tabs are drawn as dim marks and `lineEnding` as a badge after the text.
-/// Only the drawing changes: copy actions read the row's own text.
+/// allowed), spaces and tabs are drawn as dim marks (the line-ending badge is a separate view,
+/// `LineEndingBadge`). Only the drawing changes: copy actions read the row's own text.
 @MainActor
 func highlightedLine(_ text: String, ranges: [Range<Int>], color: Color,
                      tokens: [SyntaxToken] = [], palette: SyntaxPalette? = nil,
                      find: LineFindHighlights = LineFindHighlights(),
-                     invisibles: Bool = true, lineEnding: String? = nil) -> AttributedString {
+                     invisibles: Bool = true) -> AttributedString {
     let showInvisibles = invisibles && Theme.showInvisibles
     let display = DisplayLine(text, tabWidth: Theme.tabWidth, showInvisibles: showInvisibles)
-    let tokens = tokens.map { SyntaxToken(range: display.map($0.range), kind: $0.kind) }
+    let tokens = display.isOneToOne ? tokens
+        : tokens.map { SyntaxToken(range: display.map($0.range), kind: $0.kind) }
     var attr = syntaxColoredLine(display.text, tokens: tokens, palette: palette)
     let count = display.text.count
     // Walk each sorted set of ranges with one moving index, so many matches on a long line cost
@@ -39,15 +40,43 @@ func highlightedLine(_ text: String, ranges: [Range<Int>], color: Color,
     paint(display.map(ranges)) { $0.backgroundColor = color }
     paint(display.map(find.matches)) { $0.backgroundColor = Theme.findMatch }
     if let current = find.current { paint([display.map(current)]) { $0.backgroundColor = Theme.findCurrentMatch } }
-    if showInvisibles, let lineEnding {
-        attr.append(AttributedString(" "))
-        var badge = AttributedString("\u{2009}\(lineEnding)\u{2009}")
-        badge.font = .system(size: max(7, Theme.codeFontSize * 0.68), weight: .semibold, design: .rounded)
-        badge.foregroundColor = Theme.invisibleMark
-        badge.backgroundColor = Color.primary.opacity(0.06)
-        attr.append(badge)
-    }
     return attr
+}
+
+/// One line of code in a diff row, with its line-ending badge beside it when invisibles are shown.
+/// The badge is its own view, so selecting the line never copies it; VoiceOver reads the source
+/// text, not the drawn marks.
+struct CodeLineText: View {
+    let text: String
+    let attributed: AttributedString
+    var ending: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(attributed)
+                .font(Theme.codeFont)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text(verbatim: text))
+            if Theme.showInvisibles, let ending { LineEndingBadge(label: ending) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A dim LF / CRLF / CR tag after a line, drawn with Show Invisibles on.
+struct LineEndingBadge: View {
+    let label: String
+
+    var body: some View {
+        Text(verbatim: label)
+            .font(.system(size: max(7, Theme.codeFontSize * 0.68), weight: .semibold, design: .rounded))
+            .foregroundStyle(Theme.invisibleMark)
+            .padding(.horizontal, 3)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 3))
+            .fixedSize()
+            .accessibilityLabel("Line ending \(label)")
+    }
 }
 
 /// Assembles the line segment by segment (one walk over the string) rather than indexing into
@@ -97,18 +126,18 @@ struct DiffRowView: View {
     var leftTokens: [SyntaxToken] = []
     var rightTokens: [SyntaxToken] = []
     var find = RowFindHighlights()
-    /// Each side's line ending (`LineEnding` names), drawn as a badge with invisibles shown.
-    var leftEnding: String? = nil
-    var rightEnding: String? = nil
+    /// Each side's line ending, drawn as a badge with invisibles shown.
+    var leftEnding: LineEnding? = nil
+    var rightEnding: LineEnding? = nil
 
     var body: some View {
         HStack(spacing: 0) {
             half(number: row.leftNumber, text: row.leftText, highlights: row.leftHighlights,
-                 tokens: leftTokens, kind: leftKind, side: .left, find: find.left, ending: leftEnding)
+                 tokens: leftTokens, kind: leftKind, side: .left, find: find.left, ending: leftEnding?.rawValue)
                 .frame(width: leftWidth)
             Rectangle().fill(.primary.opacity(0.06)).frame(width: 1)
             half(number: row.rightNumber, text: row.rightText, highlights: row.rightHighlights,
-                 tokens: rightTokens, kind: rightKind, side: .right, find: find.right, ending: rightEnding)
+                 tokens: rightTokens, kind: rightKind, side: .right, find: find.right, ending: rightEnding?.rawValue)
         }
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
@@ -161,13 +190,11 @@ struct DiffRowView: View {
                           find: LineFindHighlights, ending: String?) -> some View {
         if let text {
             let highlightColor = side == .left ? Theme.removedHighlight : Theme.addedHighlight
-            Text(highlightedLine(text, ranges: highlights, color: highlightColor,
-                                 tokens: tokens, palette: Theme.syntax, find: find, lineEnding: ending))
-                .font(Theme.codeFont)
+            CodeLineText(text: text,
+                         attributed: highlightedLine(text, ranges: highlights, color: highlightColor,
+                                                     tokens: tokens, palette: Theme.syntax, find: find),
+                         ending: ending)
                 .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
         } else {
             // empty placeholder for the absent side
             Color.clear.frame(height: Theme.codeEmptyLineHeight)

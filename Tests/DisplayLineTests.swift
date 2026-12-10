@@ -62,6 +62,17 @@ struct DisplayLineTests {
         #expect(blank.trailingMarks == [0..<3])
     }
 
+    @Test func invisiblesAndTabsMapTogether() {
+        // "a\t b" at width 4: the tab runs columns 1–3, the space is column 4.
+        let line = DisplayLine("a\t b", tabWidth: 4, showInvisibles: true)
+        #expect(line.text == "a→  ·b")
+        #expect(!line.isOneToOne)
+        #expect(line.marks == [1..<5])
+        #expect(line.map(3..<4) == 5..<6)
+        #expect(line.map(1..<3) == 1..<5)
+        #expect(DisplayLine("a b", tabWidth: 4, showInvisibles: true).isOneToOne)
+    }
+
     @Test func tabWidthBelowOneIsTreatedAsOne() {
         #expect(DisplayLine("a\tb", tabWidth: 0, showInvisibles: false).text == "a b")
     }
@@ -90,5 +101,12 @@ struct LineEndingTests {
         #expect(LineEnding.label(.crlf, .lf) == "CRLF → LF")
         #expect(LineEnding.label(nil, .lf) == "none → LF")
         #expect(LineEnding.label(nil, nil) == nil)
+    }
+
+    @Test func unifiedLabelByWhichSidesTheLineHolds() {
+        #expect(LineEnding.label(left: .crlf, right: .lf, hasLeft: true, hasRight: true) == "CRLF → LF")
+        #expect(LineEnding.label(left: .crlf, right: .lf, hasLeft: true, hasRight: false) == "CRLF")
+        #expect(LineEnding.label(left: .crlf, right: .lf, hasLeft: false, hasRight: true) == "LF")
+        #expect(LineEnding.label(left: nil, right: nil, hasLeft: false, hasRight: false) == nil)
     }
 }

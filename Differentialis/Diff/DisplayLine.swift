@@ -82,6 +82,9 @@ struct DisplayLine: Equatable, Sendable {
         trailingMarks = Self.merged(trailing)
     }
 
+    /// Source and display offsets are the same (no tabs to expand), so ranges need no mapping.
+    var isOneToOne: Bool { offsets.isEmpty }
+
     /// The display range for a source range, clamped to the line.
     func map(_ range: Range<Int>) -> Range<Int> {
         guard !offsets.isEmpty else { return range }
@@ -153,5 +156,13 @@ enum LineEnding: String, Sendable {
     static func label(_ a: LineEnding?, _ b: LineEnding?) -> String? {
         if a == b { return a?.rawValue }
         return "\(a?.rawValue ?? "none") → \(b?.rawValue ?? "none")"
+    }
+
+    /// The badge for a unified line drawn once: both endings when it holds both sides' text
+    /// (so "CRLF → LF" when only the ending changed), else the ending of the side it shows.
+    static func label(left: LineEnding?, right: LineEnding?, hasLeft: Bool, hasRight: Bool) -> String? {
+        if hasLeft && hasRight { return label(left, right) }
+        if hasLeft { return left?.rawValue }
+        return hasRight ? right?.rawValue : nil
     }
 }
