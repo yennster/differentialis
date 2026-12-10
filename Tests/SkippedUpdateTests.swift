@@ -69,11 +69,23 @@ struct SkippedUpdateTests {
         }
     }
 
+    /// Builds are compared as integers here, like the release workflow's commit counts.
+    private func newerThan(_ current: Int) -> (String) -> Bool { { (Int($0) ?? 0) > current } }
+
     @Test func legacySkipMovesIntoSparklesKey() {
         withDefaults { defaults in
             defaults.set("640", forKey: "skippedUpdateBuild")
-            SkippedUpdate.migrateLegacySkip(in: defaults)
+            SkippedUpdate.migrateLegacySkip(in: defaults, isNewer: newerThan(600))
             #expect(defaults.string(forKey: "SUSkippedVersion") == "640")
+            #expect(defaults.object(forKey: "skippedUpdateBuild") == nil)
+        }
+    }
+
+    @Test func legacySkipTheAppAlreadyPassedIsDropped() {
+        withDefaults { defaults in
+            defaults.set("640", forKey: "skippedUpdateBuild")
+            SkippedUpdate.migrateLegacySkip(in: defaults, isNewer: newerThan(700))
+            #expect(defaults.object(forKey: "SUSkippedVersion") == nil)
             #expect(defaults.object(forKey: "skippedUpdateBuild") == nil)
         }
     }
@@ -82,27 +94,32 @@ struct SkippedUpdateTests {
         withDefaults { defaults in
             defaults.set("640", forKey: "skippedUpdateBuild")
             defaults.set("700", forKey: "SUSkippedVersion")
-            SkippedUpdate.migrateLegacySkip(in: defaults)
+            SkippedUpdate.migrateLegacySkip(in: defaults, isNewer: newerThan(600))
             #expect(defaults.string(forKey: "SUSkippedVersion") == "700")
             #expect(defaults.object(forKey: "skippedUpdateBuild") == nil)
         }
     }
-}
 
-@Suite("Relaunch gate for --wait")
-struct RelaunchGateTests {
-    @Test func waitsForAnIdleStretch() {
-        var gate = RelaunchGate()
-        for _ in 1..<RelaunchGate.settlePolls { #expect(!gate.poll(waiting: 0)) }
-        #expect(gate.poll(waiting: 0))
+    @Test func skipTheAppUpdatedPastIsForgotten() {
+        withDefaults { defaults in
+            defaults.set("812", forKey: "SUSkippedVersion")
+            SkippedUpdate.rememberDisplayVersion("0.7.0", forBuild: "812", in: defaults)
+            SkippedUpdate.dropReachedSkip(in: defaults, isNewer: newerThan(800))
+            #expect(SkippedUpdate.label(in: defaults) == "0.7.0")
+
+            SkippedUpdate.dropReachedSkip(in: defaults, isNewer: newerThan(812))
+            #expect(SkippedUpdate.label(in: defaults) == nil)
+            #expect(defaults.object(forKey: SkippedUpdate.displayVersionKey) == nil)
+        }
     }
 
-    @Test func aNewComparisonBetweenFilesRestartsTheStretch() {
-        var gate = RelaunchGate()
-        for _ in 1..<RelaunchGate.settlePolls { #expect(!gate.poll(waiting: 0)) }
-        // git difftool opened the next file's comparison.
-        #expect(!gate.poll(waiting: 1))
-        for _ in 1..<RelaunchGate.settlePolls { #expect(!gate.poll(waiting: 0)) }
-        #expect(gate.poll(waiting: 0))
+    @Test func reachedMajorUpgradeSkipIsForgottenWithItsMinimumVersion() {
+        withDefaults { defaults in
+            defaults.set("700", forKey: "SUSkippedMajorVersion")
+            defaults.set("950", forKey: "SUSkippedMajorSubreleaseVersion")
+            SkippedUpdate.dropReachedSkip(in: defaults, isNewer: newerThan(960))
+            #expect(!SkippedUpdate.isSkipping(in: defaults))
+        }
     }
 }
+

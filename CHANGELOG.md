@@ -16,10 +16,8 @@ When cutting a release, add a section here and use it as the release notes:
   again ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Updating asks before ending a `--wait` comparison.** If a comparison opened by
   `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when
-  you choose to install an update, the app asks before relaunching, and **Not Now** keeps the
-  update for later. One opened while the update downloads gets the same question, with the option
-  to relaunch once those comparisons are closed
-  ([#93](https://github.com/yennster/differentialis/issues/93)).
+  an update is about to relaunch the app, it asks first. **Not Now** leaves the update to install
+  the next time you quit ([#93](https://github.com/yennster/differentialis/issues/93)).
 
 ### Fixed
 - **The update banner's Skip and Later use Sparkle's own update session.** Skip records the

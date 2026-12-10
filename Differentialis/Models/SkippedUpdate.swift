@@ -59,13 +59,28 @@ enum SkippedUpdate {
         for key in sparkleKeys + [legacyKey, displayVersionKey] { defaults.removeObject(forKey: key) }
     }
 
-    /// Carries a skip made by 0.6.0 or earlier over to Sparkle's key, unless Sparkle already has
-    /// its own record, and removes the old key either way.
-    static func migrateLegacySkip(in defaults: UserDefaults) {
+    /// Carries a skip made by 0.6.0 or earlier over to Sparkle's key, when that build is still
+    /// newer than the app (`isNewer`) and Sparkle has no record of its own, and removes the old
+    /// key either way.
+    static func migrateLegacySkip(in defaults: UserDefaults, isNewer: (String) -> Bool) {
         guard let legacy = defaults.string(forKey: legacyKey) else { return }
         defaults.removeObject(forKey: legacyKey)
-        guard let build = nonEmpty(legacy), !isSkipping(in: defaults) else { return }
+        guard let build = nonEmpty(legacy), isNewer(build), !isSkipping(in: defaults) else { return }
         defaults.set(build, forKey: minorVersionKey)
+    }
+
+    /// Forgets a skip the app has already updated past (Sparkle clears skips only on a manual
+    /// check, so installing a later version from a scheduled offer leaves the old record), so
+    /// Settings never reports a skip that no longer holds anything back.
+    static func dropReachedSkip(in defaults: UserDefaults, isNewer: (String) -> Bool) {
+        if let build = nonEmpty(defaults.string(forKey: minorVersionKey)), !isNewer(build) {
+            defaults.removeObject(forKey: minorVersionKey)
+        }
+        if let build = nonEmpty(defaults.string(forKey: majorSubreleaseVersionKey)), !isNewer(build) {
+            defaults.removeObject(forKey: majorSubreleaseVersionKey)
+            defaults.removeObject(forKey: majorVersionKey)
+        }
+        if !isSkipping(in: defaults) { defaults.removeObject(forKey: displayVersionKey) }
     }
 
     private static func nonEmpty(_ string: String?) -> String? {
