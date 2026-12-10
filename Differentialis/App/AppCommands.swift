@@ -204,6 +204,9 @@ struct AppMenuCommands: Commands {
             Button("Toggle Split / Unified") { diff?.toggleLayout?() }
                 .keyboardShortcut("u", modifiers: .command)
                 .disabled(diff?.toggleLayout == nil)
+            // App-wide, like the Tab Width setting: it applies to every text diff and paste editor.
+            Toggle("Show Invisibles", isOn: Bindable(ThemeManager.shared).showInvisibles)
+                .keyboardShortcut("i", modifiers: [.command, .shift])
             Divider()
             Button("Image: Two-Up") { diff?.setImageMode?(1) }
                 .keyboardShortcut("1", modifiers: .command)

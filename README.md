@@ -35,7 +35,7 @@ new version in place.
 
 ## Features
 
-- **Text diff** — a from-scratch Myers diff engine with **character-level** intra-line highlights, **syntax highlighting** (Swift, JavaScript/TypeScript, Python, JSON, YAML, Markdown, shell, and C-family, colored by your theme), **side-by-side and unified** layouts, exact matching or ignoring whitespace, case, or blank lines, line-ending/final-newline diagnostics, change bars, collapsible unchanged regions, next/previous-change navigation, **Find** (`⌘F`) and **Go to Line** (`⌘L`), live insertion/deletion stats, and **Copy as Patch** / **Export ▸ Unified Diff…** for a `git apply`-ready unified diff of the whole comparison or the current change.
+- **Text diff** — a from-scratch Myers diff engine with **character-level** intra-line highlights, **syntax highlighting** (Swift, JavaScript/TypeScript, Python, JSON, YAML, Markdown, shell, and C-family, colored by your theme), **side-by-side and unified** layouts, exact matching or ignoring whitespace, case, or blank lines, line-ending/final-newline diagnostics, **Show Invisibles** (`⇧⌘I`: spaces, tabs, and `LF`/`CRLF` badges), a Tab Width setting (2, 4, or 8), change bars, collapsible unchanged regions, next/previous-change navigation, **Find** (`⌘F`) and **Go to Line** (`⌘L`), live insertion/deletion stats, and **Copy as Patch** / **Export ▸ Unified Diff…** for a `git apply`-ready unified diff of the whole comparison or the current change.
 - **Paste Text** — compare snippets without saving files: paste or type into two side-by-side editors (`⌘T`) and the diff updates live as you edit, with synced scrolling and line numbers. Copy any change from one side to the other (`⌥⌘→` / `⌥⌘←`), with full undo, or flip to the split/unified Diff view.
 
 - **Image diff** — four comparison modes with `⌘1`–`⌘4`:
@@ -96,6 +96,7 @@ Every command is in the menu bar, and **Help ▸ Keyboard Shortcuts** (`⌘/`) s
 | Save a 3-way merge | `⌘S` |
 | Refresh (a repository: history and working files) | `⌘R` |
 | Toggle Split / Unified | `⌘U` |
+| Show / hide invisibles | `⇧⌘I` |
 | Pasted text: copy change to B / A | `⌥⌘→` / `⌥⌘←` |
 | Image: Two-Up / One-Up / Split / Difference | `⌘1` / `⌘2` / `⌘3` / `⌘4` |
 | Code font size: bigger / smaller / reset (images: zoom in / out / fit) | `⌘+` / `⌘−` / `⌘0` |
