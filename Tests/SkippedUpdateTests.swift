@@ -43,6 +43,18 @@ struct SkippedUpdateTests {
             defaults.set("700", forKey: "SUSkippedMajorVersion")
             defaults.set("950", forKey: "SUSkippedMajorSubreleaseVersion")
             #expect(SkippedUpdate.skippedBuild(in: defaults) == "950")
+            // A later regular skip doesn't clear the major keys; it is the one to name.
+            defaults.set("990", forKey: "SUSkippedVersion")
+            #expect(SkippedUpdate.skippedBuild(in: defaults) == "990")
+        }
+    }
+
+    @Test func majorVersionAloneIsNotCalledABuild() {
+        withDefaults { defaults in
+            defaults.set("700", forKey: "SUSkippedMajorVersion")
+            #expect(SkippedUpdate.isSkipping(in: defaults))
+            #expect(SkippedUpdate.skippedBuild(in: defaults) == nil)
+            #expect(SkippedUpdate.label(in: defaults) == "a major upgrade")
         }
     }
 
@@ -74,5 +86,23 @@ struct SkippedUpdateTests {
             #expect(defaults.string(forKey: "SUSkippedVersion") == "700")
             #expect(defaults.object(forKey: "skippedUpdateBuild") == nil)
         }
+    }
+}
+
+@Suite("Relaunch gate for --wait")
+struct RelaunchGateTests {
+    @Test func waitsForAnIdleStretch() {
+        var gate = RelaunchGate()
+        for _ in 1..<RelaunchGate.settlePolls { #expect(!gate.poll(waiting: 0)) }
+        #expect(gate.poll(waiting: 0))
+    }
+
+    @Test func aNewComparisonBetweenFilesRestartsTheStretch() {
+        var gate = RelaunchGate()
+        for _ in 1..<RelaunchGate.settlePolls { #expect(!gate.poll(waiting: 0)) }
+        // git difftool opened the next file's comparison.
+        #expect(!gate.poll(waiting: 1))
+        for _ in 1..<RelaunchGate.settlePolls { #expect(!gate.poll(waiting: 0)) }
+        #expect(gate.poll(waiting: 0))
     }
 }

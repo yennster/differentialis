@@ -198,7 +198,8 @@ struct SettingsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Button("Check Now") { updater.checkForUpdates() }
                         .disabled(!updater.canCheckForUpdates)
-                    Group {
+                    // Re-rendered every minute so "5 minutes ago" doesn't go stale while open.
+                    TimelineView(.periodic(from: .now, by: 60)) { _ in
                         if let last = updater.lastUpdateCheckDate {
                             Text("Last checked \(last.formatted(.relative(presentation: .named)))")
                         } else {
@@ -210,7 +211,7 @@ struct SettingsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Button("Clear Skipped Version") { updater.clearSkippedVersion() }
                         .disabled(updater.skippedVersionLabel == nil)
-                    Text(updater.skippedVersionLabel.map { "Skipped: \($0). Automatic checks won't offer it." }
+                    Text(updater.skippedVersionLabel.map { "Skipped: \($0). Automatic checks won't offer it; Check Now also clears it." }
                          ?? "No version is skipped.")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

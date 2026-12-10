@@ -3,8 +3,8 @@ import Foundation
 /// Sparkle's own record of the update the user skipped, as Settings ▸ Updates shows and clears it.
 ///
 /// The banner's **Skip** answers Sparkle's update session with `.skip`, so Sparkle writes these
-/// keys itself (`SPUSkippedUpdate` in Sparkle) and honors them on scheduled checks while a manual
-/// **Check for Updates…** still offers the version. Sparkle keeps them in the host app's standard
+/// keys itself (`SPUSkippedUpdate` in Sparkle) and honors them on scheduled checks. Sparkle clears
+/// them at the start of every user-initiated check (**Check for Updates…**, **Check Now**). Sparkle keeps them in the host app's standard
 /// defaults because the updater's host bundle is the main bundle. Sparkle has no public call to
 /// read or clear a skip, so this reads and removes the same three keys `SPUSkippedUpdate` uses.
 enum SkippedUpdate {
@@ -23,17 +23,24 @@ enum SkippedUpdate {
     /// build number Sparkle stores. A label only: it never decides what is skipped.
     static let displayVersionKey = "skippedUpdateDisplayVersion"
 
-    /// The skipped build (`CFBundleVersion`), or nil when nothing is skipped.
+    /// True when Sparkle has any skip recorded.
+    static func isSkipping(in defaults: UserDefaults) -> Bool {
+        sparkleKeys.contains { nonEmpty(defaults.string(forKey: $0)) != nil }
+    }
+
+    /// The skipped build (`CFBundleVersion`), or nil when nothing is skipped or only a major
+    /// upgrade's minimum version is recorded. Sparkle never clears one kind of skip when it
+    /// writes the other, so a regular skip (the common case) wins over a leftover major one.
     static func skippedBuild(in defaults: UserDefaults) -> String? {
-        if let build = nonEmpty(defaults.string(forKey: majorSubreleaseVersionKey)) { return build }
-        if let build = nonEmpty(defaults.string(forKey: minorVersionKey)) { return build }
-        return nonEmpty(defaults.string(forKey: majorVersionKey))
+        nonEmpty(defaults.string(forKey: minorVersionKey))
+            ?? nonEmpty(defaults.string(forKey: majorSubreleaseVersionKey))
     }
 
     /// What Settings shows for the skipped update: its display version when the label still
     /// matches Sparkle's record, otherwise the build number. Nil when nothing is skipped.
     static func label(in defaults: UserDefaults) -> String? {
-        guard let build = skippedBuild(in: defaults) else { return nil }
+        guard isSkipping(in: defaults) else { return nil }
+        guard let build = skippedBuild(in: defaults) else { return "a major upgrade" }
         if let stored = defaults.dictionary(forKey: displayVersionKey),
            stored["build"] as? String == build,
            let version = nonEmpty(stored["version"] as? String) {
@@ -57,7 +64,7 @@ enum SkippedUpdate {
     static func migrateLegacySkip(in defaults: UserDefaults) {
         guard let legacy = defaults.string(forKey: legacyKey) else { return }
         defaults.removeObject(forKey: legacyKey)
-        guard let build = nonEmpty(legacy), skippedBuild(in: defaults) == nil else { return }
+        guard let build = nonEmpty(legacy), !isSkipping(in: defaults) else { return }
         defaults.set(build, forKey: minorVersionKey)
     }
 

@@ -43,6 +43,7 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
         didSet {
             if updater.automaticallyChecksForUpdates != automaticallyChecksForUpdates {
                 updater.automaticallyChecksForUpdates = automaticallyChecksForUpdates
+                syncFromSparkle()
             }
         }
     }
@@ -50,6 +51,8 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
         didSet {
             if updater.automaticallyDownloadsUpdates != automaticallyDownloadsUpdates {
                 updater.automaticallyDownloadsUpdates = automaticallyDownloadsUpdates
+                // Sparkle ignores this when automatic updates aren't allowed; show what it kept.
+                syncFromSparkle()
             }
         }
     }
@@ -70,6 +73,8 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
     @ObservationIgnored private var pendingItem: SUAppcastItem?
     /// Sparkle's go-ahead to relaunch, held while `--wait` comparisons are still open.
     @ObservationIgnored private var postponedRelaunch: (() -> Void)?
+    @ObservationIgnored private var relaunchGate = RelaunchGate()
+    @ObservationIgnored private var relaunchTimer: Timer?
     private let defaults = UserDefaults.standard
 
     /// True when the app is hosting the unit tests (`DifferentialisTests` runs inside the app).
@@ -85,6 +90,7 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
         // updater over the main bundle. Under `xcodebuild test` the updater is left stopped so a
         // test run never checks the network for updates.
         userDriver = BannerUserDriver(hostBundle: .main, delegate: self)
+        userDriver.confirmInstall = { [weak self] in self?.confirmInstallWithOpenWaits() ?? true }
         sparkle = SPUUpdater(hostBundle: .main, applicationBundle: .main,
                              userDriver: userDriver, delegate: self)
         if !Self.isHostingTests {
@@ -100,6 +106,8 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
             sparkle.observe(\.canCheckForUpdates, options: [.new]) { updater, _ in sync(updater) },
             sparkle.observe(\.automaticallyChecksForUpdates, options: [.new]) { updater, _ in sync(updater) },
             sparkle.observe(\.automaticallyDownloadsUpdates, options: [.new]) { updater, _ in sync(updater) },
+            // Sparkle posts the checks change before it updates this, so watch it on its own.
+            sparkle.observe(\.allowsAutomaticUpdates, options: [.new]) { updater, _ in sync(updater) },
             sparkle.observe(\.lastUpdateCheckDate, options: [.new]) { updater, _ in sync(updater) },
         ]
     }
@@ -132,7 +140,7 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
     // MARK: - Commands
 
     /// Manual check (menu, Settings ▸ Check Now). Uses Sparkle's standard UI, including "you're
-    /// up to date", and offers a skipped version too.
+    /// up to date". Sparkle clears a skipped version when a check is user-initiated.
     func checkForUpdates() { updater.checkForUpdates() }
 
     /// Banner "Update": hide our banner and let Sparkle take over the download/install/relaunch.
@@ -155,12 +163,17 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
                                                  in: defaults)
         }
         available = nil
+        // Sparkle writes the skip asynchronously; `standardUserDriverWillFinishUpdateSession`
+        // refreshes the Settings label once it has.
         userDriver.replyToPendingUpdate(.skip)
-        refreshSkippedVersion()
     }
 
-    /// Banner "Later": dismiss for now; the next scheduled check will offer it again.
-    func dismissAvailable() { available = nil }
+    /// Banner "Later": ends Sparkle's session with `.dismiss`, so the next scheduled check offers
+    /// the update again (a session left waiting would hold off further scheduled checks).
+    func dismissAvailable() {
+        available = nil
+        userDriver.replyToPendingUpdate(.dismiss)
+    }
 
     /// Settings ▸ Clear Skipped Version: the next scheduled check offers that version again.
     func clearSkippedVersion() {
@@ -168,11 +181,23 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
         refreshSkippedVersion()
     }
 
-    // MARK: - SPUUpdaterDelegate (relaunch while `--wait` is open)
+    // MARK: - Installing while `--wait` is open
 
-    /// Relaunching quits the app, which answers every waiting `differentialis --wait` launcher
-    /// (`AppDelegate.applicationWillTerminate`), so git would move on mid-review. Ask first, and
-    /// let the user hold the relaunch until those comparisons are closed.
+    /// Installing relaunches the app, and quitting answers every waiting `differentialis --wait`
+    /// launcher (`AppDelegate.applicationWillTerminate`), so git would move on mid-review.
+    /// Called when the user chooses Install in Sparkle's UI; false answers Sparkle with Dismiss,
+    /// which keeps a downloaded update for later.
+    private func confirmInstallWithOpenWaits() -> Bool {
+        let waiting = activeCommandLineWaits()
+        guard waiting > 0 else { return true }
+        let alert = waitAlert(waiting: waiting, version: nil)
+        alert.addButton(withTitle: "Not Now")
+        alert.addButton(withTitle: "Install and Relaunch")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// The fallback for a comparison opened after Install was confirmed (while the update was
+    /// downloading): ask again, and optionally hold the relaunch until those comparisons close.
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
         let waiting = activeCommandLineWaits()
@@ -185,43 +210,49 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterD
     }
 
     private func askBeforeRelaunching(waiting: Int, version: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = waiting == 1
-            ? "A command-line comparison is still open"
-            : "\(waiting) command-line comparisons are still open"
-        alert.informativeText = """
-            Relaunching to install Differentialis \(version) closes \(waiting == 1 ? "it" : "them"), \
-            and the waiting differentialis --wait (for example git difftool or git mergetool) \
-            continues as if \(waiting == 1 ? "it was" : "they were") closed. An unsaved merge is \
-            reported as unresolved.
-            """
+        let alert = waitAlert(waiting: waiting, version: version)
         alert.addButton(withTitle: "Relaunch When Closed")
         alert.addButton(withTitle: "Relaunch Now")
         if alert.runModal() == .alertSecondButtonReturn {
             resumePostponedRelaunch()
         } else {
-            relaunchWhenWaitsFinish()
+            relaunchGate = RelaunchGate()
+            relaunchTimer?.invalidate()
+            // Polled rather than observed: a launcher can exit on its own (Ctrl-C) without its
+            // comparison closing, and git opens the next file's comparison only after the last
+            // one closed, so the gate wants an idle stretch, not one moment with none open.
+            relaunchTimer = Timer.scheduledTimer(withTimeInterval: RelaunchGate.pollInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pollPostponedRelaunch() }
+            }
         }
     }
 
-    /// Re-checks whenever the open comparisons change and relaunches once none is waiting.
-    /// A launcher that exits on its own (Ctrl-C) is noticed at the next change.
-    private func relaunchWhenWaitsFinish() {
-        guard postponedRelaunch != nil else { return }
-        guard activeCommandLineWaits() > 0 else { return resumePostponedRelaunch() }
-        withObservationTracking {
-            _ = activeCommandLineWaits()
-        } onChange: { [weak self] in
-            // `onChange` runs before the change is applied; look again once it has been.
-            Task { @MainActor in self?.relaunchWhenWaitsFinish() }
-        }
+    private func pollPostponedRelaunch() {
+        if relaunchGate.poll(waiting: activeCommandLineWaits()) { resumePostponedRelaunch() }
     }
 
     private func resumePostponedRelaunch() {
+        relaunchTimer?.invalidate()
+        relaunchTimer = nil
         guard let relaunch = postponedRelaunch else { return }
         postponedRelaunch = nil
         relaunch()
+    }
+
+    private func waitAlert(waiting: Int, version: String?) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = waiting == 1
+            ? "A command-line comparison is still open"
+            : "\(waiting) command-line comparisons are still open"
+        let update = version.map { "Differentialis \($0)" } ?? "the update"
+        alert.informativeText = """
+            Installing \(update) relaunches the app and closes \(waiting == 1 ? "it" : "them"). \
+            The waiting differentialis --wait (for example git difftool or git mergetool) then \
+            continues as if \(waiting == 1 ? "it was" : "they were") closed, and an unsaved merge is \
+            reported as unresolved.
+            """
+        return alert
     }
 
     // MARK: - SPUStandardUserDriverDelegate (gentle reminders)
@@ -278,12 +309,28 @@ private final class BannerUserDriver: SPUStandardUserDriver {
     }
 
     private var pendingReply: Reply?
+    /// Asked when the user chooses Install; false turns the choice into Dismiss.
+    var confirmInstall: @MainActor () -> Bool = { true }
 
     override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
         let once = Reply(reply)
         pendingReply = once
-        super.showUpdateFound(with: appcastItem, state: state) { choice in once(choice) }
+        super.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
+            once(self?.confirmed(choice, informationOnly: appcastItem.isInformationOnlyUpdate) ?? choice)
+        }
+    }
+
+    /// The "Ready to Install" window's Install and Relaunch.
+    override func showReadyToInstallAndRelaunch(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        super.showReadyToInstallAndRelaunch { [weak self] choice in
+            reply(self?.confirmed(choice, informationOnly: false) ?? choice)
+        }
+    }
+
+    private func confirmed(_ choice: SPUUserUpdateChoice, informationOnly: Bool) -> SPUUserUpdateChoice {
+        guard choice == .install, !informationOnly else { return choice }
+        return confirmInstall() ? .install : .dismiss
     }
 
     override func dismissUpdateInstallation() {

@@ -101,7 +101,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/MenuCommandTests.swift` | Menu command routing: ⌘+/⌘−/⌘0 run a view's own zoom (images) or else the code font size, repository ⌘R refresh requests and equality |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 | `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
-| `Tests/SkippedUpdateTests.swift` | Sparkle's skip keys: skipped build and Settings label, clearing, migrating the legacy key |
+| `Tests/SkippedUpdateTests.swift` | Sparkle's skip keys: skipped build and Settings label, clearing, migrating the legacy key; `RelaunchGate` idle stretch |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
 suite for other behavioral changes; prefer observable results over private helper
@@ -465,12 +465,14 @@ session-only.
   use `Features/UpdateBanner.swift`; manual checks and actual installation use Sparkle's
   UI. The updater isn't started while the app hosts unit tests. It is built from
   `SPUUpdater` plus a `SPUStandardUserDriver` subclass that only holds the offered update's
-  reply, so the banner's Skip answers Sparkle's session with `.skip` and Sparkle records the
-  skip itself; Later only dismisses the banner. `Models/SkippedUpdate.swift` reads/clears
+  reply, so the banner's Skip and Later answer Sparkle's session with `.skip`/`.dismiss` and
+  Sparkle records a skip itself (a user-initiated check clears it). The same subclass routes an
+  Install choice through a `--wait` check first. `Models/SkippedUpdate.swift` reads/clears
   Sparkle's skip keys for Settings ▸ Updates (whose toggles write through to `SPUUpdater`)
-  and migrates the pre-0.7 `skippedUpdateBuild` key. Before relaunching into an update,
-  `shouldPostponeRelaunchForUpdate` asks when `AppModel.activeCommandLineWaitCount` > 0 and
-  can hold the relaunch until those comparisons close. Delegate/KVO callbacks re-enter
+  and migrates the pre-0.7 `skippedUpdateBuild` key. Choosing Install asks first when
+  `AppModel.activeCommandLineWaitCount` > 0 (Not Now replies `.dismiss`); for a comparison
+  opened during the download, `shouldPostponeRelaunchForUpdate` asks again and can hold the
+  relaunch until `RelaunchGate` sees an idle stretch. Delegate/KVO callbacks re-enter
   MainActor under Sparkle's main-thread callback contract.
 - `Info.plist` contains the automatic-check setting, latest-release appcast URL,
   and public EdDSA key. Keep these aligned with release signing; private signing

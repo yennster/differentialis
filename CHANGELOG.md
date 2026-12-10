@@ -16,14 +16,17 @@ When cutting a release, add a section here and use it as the release notes:
   again ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Updating asks before ending a `--wait` comparison.** If a comparison opened by
   `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when
-  an update is ready to relaunch, the app asks first and can hold the relaunch until those
-  comparisons are closed ([#93](https://github.com/yennster/differentialis/issues/93)).
+  you choose to install an update, the app asks before relaunching, and **Not Now** keeps the
+  update for later. One opened while the update downloads gets the same question, with the option
+  to relaunch once those comparisons are closed
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
 
 ### Fixed
-- **Skip in the update banner uses Sparkle's own skip.** Skipping a version now ends the update
-  session the way Sparkle's alert does, so Check for Updates… and the next scheduled check agree
-  on what was skipped. A skip from an earlier version carries over
-  ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **The update banner's Skip and Later use Sparkle's own update session.** Skip records the
+  version the way Sparkle's own alert does, so scheduled checks stop offering it (Check for
+  Updates… still finds it, and clears the skip), and a skip from an earlier version carries over.
+  Later now ends the offer properly, so the next scheduled check brings it back instead of
+  waiting for a relaunch ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
   the middle used to show its first and last three lines beside the collapsed gaps; now a long
   unchanged start or end of the file (more than seven lines) folds into a single gap, with three
