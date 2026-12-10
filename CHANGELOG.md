@@ -13,7 +13,7 @@ When cutting a release, add a section here and use it as the release notes:
 ### Fixed
 - **Symbolic links compare their link paths, and submodules open.** In a folder comparison, a
   changed link to a folder used to open a nested folder comparison, links to files with the same
-  contents said "Files are identical", and a broken link failed to open. Links now compare the
+  contents said "Files are identical", and a broken link was left out of the list. Links now compare the
   path they point to, as the folder list's status already did, and show a link icon; a link to a
   file facing a regular file (as `git difftool --dir-diff` creates) still compares the file. In
   repositories, the working copy reads a link's path instead of its target, and a submodule

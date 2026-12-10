@@ -279,7 +279,9 @@ enum FolderScanner {
                 continue
             }
             let isRegular = values.isRegularFile == true
+            // A broken link reports neither key, so ask `lstat` directly rather than drop it.
             let isSymlink = values.isSymbolicLink == true
+                || (!isRegular && ComparisonSource.itemType(atPath: url.path) == .typeSymbolicLink)
             guard isRegular || isSymlink else { continue }
             result[relative] = FileInfo(url: url, size: values.fileSize.map(Int64.init),
                                         modified: values.contentModificationDate,
