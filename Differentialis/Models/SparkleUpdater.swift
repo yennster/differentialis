@@ -295,10 +295,10 @@ private final class BannerUserDriver: SPUStandardUserDriver {
     }
 
     /// The Ready to Install window's Install and Relaunch.
-    override func showReadyToInstallAndRelaunch(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         let once = Reply(reply)
         readyReply = once
-        super.showReadyToInstallAndRelaunch { [weak self] choice in
+        super.showReady { [weak self] choice in
             guard let self else { return once(choice) }
             once(choice == .install && !self.confirmRelaunch(self.offeredVersion) ? .dismiss : choice)
         }
