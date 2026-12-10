@@ -92,6 +92,8 @@ struct TextComparisonView: View {
     @State private var loadRequest: UUID?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages.
     @State private var syntax: SyntaxLines?
+    /// Each side's line endings, indexed by line number − 1, for the Show Invisibles badges.
+    @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
 
     /// Rows inside collapsed gaps, by the gap's section ID, so Find and Go to Line can open them.
     @State private var gapByRow: [UUID: String] = [:]
@@ -307,6 +309,8 @@ struct TextComparisonView: View {
         LineMatchingMenu(whitespace: $whitespacePolicy, ignoreCase: $ignoreCase,
                          ignoreBlankLines: $ignoreBlankLines)
 
+        ShowInvisiblesButton()
+
         GlassSegmentedControl(
             selection: $unified,
             options: [
@@ -380,16 +384,26 @@ struct TextComparisonView: View {
         let rightTokens = lines?.right(row.rightNumber) ?? []
         let isCurrent = row.id == currentChangeID || row.id == lineTargetID
         let find = rowFindHighlights(row.id)
+        let leftEnding = ending(row.leftNumber, in: lineEndings.left)
+        let rightEnding = ending(row.rightNumber, in: lineEndings.right)
         Group {
             if unified {
                 UnifiedRowView(row: row, isCurrent: isCurrent,
-                               leftTokens: leftTokens, rightTokens: rightTokens, find: find)
+                               leftTokens: leftTokens, rightTokens: rightTokens, find: find,
+                               leftEnding: leftEnding, rightEnding: rightEnding)
             } else {
                 DiffRowView(row: row, isCurrent: isCurrent, leftWidth: leftWidth,
-                            leftTokens: leftTokens, rightTokens: rightTokens, find: find)
+                            leftTokens: leftTokens, rightTokens: rightTokens, find: find,
+                            leftEnding: leftEnding?.rawValue, rightEnding: rightEnding?.rawValue)
             }
         }
         .id(row.id)
+    }
+
+    /// A 1-based line's ending, if that line has one.
+    private func ending(_ line: Int?, in endings: [LineEnding?]) -> LineEnding? {
+        guard let line, line >= 1, line <= endings.count else { return nil }
+        return endings[line - 1]
     }
 
     /// The row's Find matches, with the current match marked on its side.
@@ -609,6 +623,7 @@ struct TextComparisonView: View {
         formatDifferences = []
         textsIdentical = false
         syntax = nil
+        lineEndings = ([], [])
         changeIDs = []
         expandedGaps = []
         gapByRow = [:]
@@ -626,7 +641,8 @@ struct TextComparisonView: View {
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
-        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?) in
+        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?,
+                                             [LineEnding?], [LineEnding?]) in
             do {
                 let aData = aAbsent ? Data() : try a.loadData()
                 let bData = bAbsent ? Data() : try b.loadData()
@@ -645,9 +661,11 @@ struct TextComparisonView: View {
                                           leftAbsent: aAbsent, rightAbsent: bAbsent),
                         textFormatDifferences(aText, bText,
                                               leftAbsent: aAbsent, rightAbsent: bAbsent),
-                        syntax, identical, nil)
+                        syntax, identical, nil,
+                        aAbsent ? [] : LineEnding.endings(in: aText),
+                        bAbsent ? [] : LineEnding.endings(in: bText))
             } catch {
-                return (nil, [], nil, false, error.localizedDescription)
+                return (nil, [], nil, false, error.localizedDescription, [], [])
             }
         }
         // Discard a result the user has already navigated past — otherwise an older, slower diff
@@ -658,6 +676,7 @@ struct TextComparisonView: View {
             formatDifferences = outcome.1
             syntax = outcome.2
             textsIdentical = outcome.3
+            lineEndings = (outcome.5, outcome.6)
             changeIDs = hunkStartIDs(doc.allRows)
             var gaps: [UUID: String] = [:]
             for section in doc.sections {
@@ -714,6 +733,21 @@ struct ColumnSplitHandle: View {
     }
 }
 
+/// Toolbar toggle for drawing spaces, tabs, and line endings (also View ▸ Show Invisibles, ⇧⌘I).
+struct ShowInvisiblesButton: View {
+    var body: some View {
+        let on = Theme.showInvisibles
+        Button { ThemeManager.shared.showInvisibles.toggle() } label: {
+            Image(systemName: "paragraphsign")
+                .foregroundStyle(on ? Theme.brandAlt : Color.gray)
+        }
+        .buttonStyle(.borderless)
+        .help(on ? "Hide Invisibles (⇧⌘I)" : "Show Invisibles (⇧⌘I)")
+        .accessibilityLabel("Show Invisibles")
+        .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
 /// Picks which differences count when matching lines: whitespace, letter case, blank lines.
 struct LineMatchingMenu: View {
     @Binding var whitespace: WhitespacePolicy
@@ -762,6 +796,9 @@ struct UnifiedRowView: View {
     var leftTokens: [SyntaxToken] = []
     var rightTokens: [SyntaxToken] = []
     var find = RowFindHighlights()
+    /// The A and B line endings, drawn as badges with invisibles shown.
+    var leftEnding: LineEnding? = nil
+    var rightEnding: LineEnding? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -772,9 +809,9 @@ struct UnifiedRowView: View {
                     Group {
                         // −/+ say which line is A and which is B; the dimming says it isn't a change.
                         line(marker: "−", number: row.leftNumber, text: left, kind: .equal, highlights: [],
-                             tokens: leftTokens, find: find.left)
+                             tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
                         line(marker: "+", number: row.rightNumber, text: right, kind: .equal, highlights: [],
-                             tokens: rightTokens, find: find.right)
+                             tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
                     }
                     .opacity(0.45)
                 } else {
@@ -783,20 +820,24 @@ struct UnifiedRowView: View {
                     line(marker: " ", number: row.leftNumber ?? row.rightNumber,
                          text: row.leftText ?? row.rightText, kind: .equal, highlights: [],
                          tokens: row.leftText != nil ? leftTokens : rightTokens,
-                         find: row.leftText != nil ? find.left : find.right)
+                         find: row.leftText != nil ? find.left : find.right,
+                         // Drawn once for both sides: "CRLF → LF" when only the ending changed.
+                         ending: row.leftText != nil && row.rightText != nil
+                            ? LineEnding.label(leftEnding, rightEnding)
+                            : (row.leftText != nil ? leftEnding : rightEnding)?.rawValue)
                         .opacity(row.isIgnored ? 0.45 : 1)
                 }
             case .inserted:
                 line(marker: "+", number: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
-                     tokens: rightTokens, find: find.right)
+                     tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
             case .deleted:
                 line(marker: "−", number: row.leftNumber, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
-                     tokens: leftTokens, find: find.left)
+                     tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
             case .modified:
                 line(marker: "−", number: row.leftNumber, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
-                     tokens: leftTokens, find: find.left)
+                     tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
                 line(marker: "+", number: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
-                     tokens: rightTokens, find: find.right)
+                     tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
             }
         }
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
@@ -804,7 +845,7 @@ struct UnifiedRowView: View {
 
     @ViewBuilder
     private func line(marker: String, number: Int?, text: String?, kind: DiffRow.Kind, highlights: [Range<Int>],
-                      tokens: [SyntaxToken], find: LineFindHighlights) -> some View {
+                      tokens: [SyntaxToken], find: LineFindHighlights, ending: String?) -> some View {
         let accent = Theme.color(for: kind)
         HStack(spacing: 0) {
             Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
@@ -816,7 +857,7 @@ struct UnifiedRowView: View {
                 .frame(width: 14)
             Text(highlightedLine(text ?? "", ranges: highlights,
                                  color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
-                                 tokens: tokens, palette: Theme.syntax, find: find))
+                                 tokens: tokens, palette: Theme.syntax, find: find, lineEnding: ending))
                 .font(Theme.codeFont)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -217,6 +217,15 @@ struct ThemeSettingsClampTests {
         manager.setFontSize(14)
         #expect(manager.codeFontSize == 14)
 
+        let originalTabWidth = manager.tabWidth
+        defer { manager.tabWidth = originalTabWidth }
+        manager.tabWidth = 8
+        #expect(manager.tabWidth == 8)
+        manager.tabWidth = 3
+        #expect(manager.tabWidth == DisplayLine.defaultTabWidth)
+        manager.tabWidth = -1
+        #expect(manager.tabWidth == DisplayLine.defaultTabWidth)
+
         // Signed hex strings must be rejected, and RGB(Color) must handle grayscale/catalog colors.
         #expect(RGB(hex: "#+12345") == nil)
         #expect(RGB(hex: "#-12345") == nil)

@@ -14,6 +14,11 @@ struct DiffEditorStyle: Equatable {
     var insertionMarker: NSColor
     var current: NSColor
     var currentMarker: NSColor
+    /// Spaces per tab stop (Settings ▸ Code Font ▸ Tab width).
+    var tabWidth: Int
+    /// Draw spaces, tabs, and line endings as dim marks (View ▸ Show Invisibles).
+    var showInvisibles: Bool
+    var invisibleMark: NSColor
 
     @MainActor
     static func current(for side: PastedTextSide) -> DiffEditorStyle {
@@ -28,7 +33,10 @@ struct DiffEditorStyle: Equatable {
             highlight: NSColor(side == .a ? Theme.removedHighlight : Theme.addedHighlight),
             insertionMarker: NSColor(side == .a ? Theme.added : Theme.removed),
             current: NSColor(Theme.brand.opacity(0.12)),
-            currentMarker: NSColor(Theme.brand))
+            currentMarker: NSColor(Theme.brand),
+            tabWidth: Theme.tabWidth,
+            showInvisibles: Theme.showInvisibles,
+            invisibleMark: NSColor(Theme.invisibleMark))
     }
 
     /// The user's chosen code font family at `size`, or the system mono font.
@@ -60,6 +68,21 @@ extension NSTextView {
         isContinuousSpellCheckingEnabled = false
         isGrammarCheckingEnabled = false
         smartInsertDeleteEnabled = false
+    }
+
+    /// Puts tab stops every `tabWidth` spaces of `font` on the whole text and on what's typed
+    /// next, instead of AppKit's default stops every 28 points.
+    func applyTabWidth(_ tabWidth: Int, font: NSFont) {
+        let spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width
+        let style = NSMutableParagraphStyle()
+        style.tabStops = []
+        style.defaultTabInterval = spaceWidth * CGFloat(max(1, tabWidth))
+        defaultParagraphStyle = style
+        typingAttributes[.paragraphStyle] = style
+        guard let storage = textStorage, storage.length > 0 else { return }
+        storage.beginEditing()
+        storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
+        storage.endEditing()
     }
 }
 
@@ -108,6 +131,9 @@ final class DiffTextView: NSTextView {
             if style.font != oldValue?.font {
                 font = style.font
                 typingAttributes[.font] = style.font
+            }
+            if style.font != oldValue?.font || style.tabWidth != oldValue?.tabWidth {
+                applyTabWidth(style.tabWidth, font: style.font)
             }
             applyCharacterHighlights()
             lineNumberRuler?.updateThickness()
@@ -162,6 +188,49 @@ final class DiffTextView: NSTextView {
     }
 
     // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if style?.showInvisibles == true { drawInvisibles(in: dirtyRect) }
+    }
+
+    /// Dim marks over the text for spaces (·) and tabs (→), and a badge after each line for its
+    /// ending (LF, CRLF, CR). Drawn, not inserted, so the text and what's copied stay as they are.
+    private func drawInvisibles(in rect: NSRect) {
+        guard let layoutManager, let style, let storage = textStorage, storage.length > 0 else { return }
+        let text = storage.string as NSString
+        let range = NSIntersectionRange(visibleCharacterRange(in: rect), NSRange(location: 0, length: text.length))
+        guard range.length > 0 else { return }
+        let origin = textContainerOrigin
+        let badgeFont = NSFont.systemFont(ofSize: max(7, style.font.pointSize * 0.68), weight: .semibold)
+        let markAttributes: [NSAttributedString.Key: Any] = [.font: style.font, .foregroundColor: style.invisibleMark]
+        let badgeAttributes: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: style.invisibleMark]
+        for index in range.location..<NSMaxRange(range) {
+            let mark: String
+            let isBadge: Bool
+            switch text.character(at: index) {
+            case 0x20: (mark, isBadge) = (String(DisplayLine.spaceMark), false)
+            case 0x09: (mark, isBadge) = (String(DisplayLine.tabMark), false)
+            case 0x0D:
+                let crlf = index + 1 < text.length && text.character(at: index + 1) == 0x0A
+                (mark, isBadge) = (crlf ? LineEnding.crlf.rawValue : LineEnding.cr.rawValue, true)
+            case 0x0A:
+                // The LF of a CRLF was badged with its CR.
+                if index > 0 && text.character(at: index - 1) == 0x0D { continue }
+                (mark, isBadge) = (LineEnding.lf.rawValue, true)
+            default: continue
+            }
+            let glyph = layoutManager.glyphIndexForCharacter(at: index)
+            let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let location = layoutManager.location(forGlyphAt: glyph)
+            let font = isBadge ? badgeFont : style.font
+            // The view is flipped: a string's draw point is its top-left, so lift it by the ascent
+            // to sit on the line's baseline.
+            let point = NSPoint(x: origin.x + fragment.minX + location.x + (isBadge ? 4 : 0),
+                                y: origin.y + fragment.minY + location.y - font.ascender)
+            (mark as NSString).draw(at: point, withAttributes: isBadge ? badgeAttributes : markAttributes)
+        }
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -514,6 +583,7 @@ struct DiffTextEditor: NSViewRepresentable {
         textView.style = style
         textView.string = text
         textView.font = style.font
+        textView.applyTabWidth(style.tabWidth, font: style.font)
         textView.delegate = context.coordinator
 
         scrollView.documentView = textView
@@ -558,6 +628,7 @@ struct DiffTextEditor: NSViewRepresentable {
             controller.undoManager.removeAllActions()
             textView.string = text
             textView.font = style.font
+            textView.applyTabWidth(style.tabWidth, font: style.font)
             textView.lineNumberRuler?.updateThickness()
         }
         textView.decorations = decorations
