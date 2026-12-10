@@ -7,6 +7,8 @@ import AppKit
 struct PlainCodeEditor: NSViewRepresentable {
     @Binding var text: String
     var font: NSFont
+    /// Spaces per tab stop.
+    var tabWidth: Int = DisplayLine.defaultTabWidth
     var accessibilityLabel: String
     /// Lets the owning view run Find and Go to Line in this editor.
     var handle: CodeEditorHandle? = nil
@@ -29,6 +31,8 @@ struct PlainCodeEditor: NSViewRepresentable {
         textView.setAccessibilityLabel(accessibilityLabel)
         textView.string = text
         textView.font = font
+        textView.applyTabWidth(tabWidth, font: font)
+        context.coordinator.appliedTabStops = TabStops(width: tabWidth, font: font)
         textView.delegate = context.coordinator
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         handle?.attach(textView)
@@ -51,10 +55,23 @@ struct PlainCodeEditor: NSViewRepresentable {
             textView.breakUndoCoalescing()
             textView.string = text
             textView.font = font
+            // New text arrives without the tab stops; set them again.
+            textView.applyTabWidth(tabWidth, font: font)
+            context.coordinator.appliedTabStops = TabStops(width: tabWidth, font: font)
             context.coordinator.textUndoManager.removeAllActions()
         } else if textView.font != font {
             textView.font = font
         }
+        let tabStops = TabStops(width: tabWidth, font: font)
+        if context.coordinator.appliedTabStops != tabStops {
+            textView.applyTabWidth(tabWidth, font: font)
+            context.coordinator.appliedTabStops = tabStops
+        }
+    }
+
+    struct TabStops: Equatable {
+        var width: Int
+        var font: NSFont
     }
 
     @MainActor
@@ -63,6 +80,8 @@ struct PlainCodeEditor: NSViewRepresentable {
         /// The editor's own undo stack, so no undo action outlives this text view on the window's
         /// shared undo manager.
         let textUndoManager = UndoManager()
+        /// The tab width and font the editor's tab stops were last set for.
+        var appliedTabStops: TabStops?
 
         init(_ parent: PlainCodeEditor) { self.parent = parent }
 

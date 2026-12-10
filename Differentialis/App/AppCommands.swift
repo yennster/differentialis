@@ -7,6 +7,9 @@ struct DiffCommandActions {
     var nextChange: (() -> Void)? = nil
     var prevChange: (() -> Void)? = nil
     var toggleLayout: (() -> Void)? = nil
+    /// View ▸ Expand All / Collapse All: unfold or fold every run of unchanged lines.
+    var expandAllGaps: (() -> Void)? = nil
+    var collapseAllGaps: (() -> Void)? = nil
     var setImageMode: ((Int) -> Void)? = nil
     var swapAB: (() -> Void)? = nil
     var refresh: (() -> Void)? = nil
@@ -204,6 +207,13 @@ struct AppMenuCommands: Commands {
             Button("Toggle Split / Unified") { diff?.toggleLayout?() }
                 .keyboardShortcut("u", modifiers: .command)
                 .disabled(diff?.toggleLayout == nil)
+            // App-wide, like the Tab Width setting: it applies to every text diff and paste editor.
+            Toggle("Show Invisibles", isOn: Bindable(ThemeManager.shared).showInvisibles)
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("Expand All Unchanged Lines") { diff?.expandAllGaps?() }
+                .disabled(diff?.expandAllGaps == nil)
+            Button("Collapse All Unchanged Lines") { diff?.collapseAllGaps?() }
+                .disabled(diff?.collapseAllGaps == nil)
             Divider()
             Button("Image: Two-Up") { diff?.setImageMode?(1) }
                 .keyboardShortcut("1", modifiers: .command)

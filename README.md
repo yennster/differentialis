@@ -35,7 +35,7 @@ new version in place.
 
 ## Features
 
-- **Text diff** — a from-scratch Myers diff engine with **character-level** intra-line highlights, **syntax highlighting** (Swift, JavaScript/TypeScript, Python, JSON, YAML, Markdown, shell, and C-family, colored by your theme), **side-by-side and unified** layouts, exact matching or ignoring whitespace, case, or blank lines, line-ending/final-newline diagnostics, change bars, collapsible unchanged regions, next/previous-change navigation, **Find** (`⌘F`) and **Go to Line** (`⌘L`), live insertion/deletion stats, and **Copy as Patch** / **Export ▸ Unified Diff…** for a `git apply`-ready unified diff of the whole comparison or the current change.
+- **Text diff** — a from-scratch Myers diff engine with **character-level** intra-line highlights, **syntax highlighting** (Swift, JavaScript/TypeScript, Python, JSON, YAML, Markdown, shell, and C-family, colored by your theme), **side-by-side and unified** layouts (unified shows both old and new line numbers), exact matching or ignoring whitespace, case, or blank lines, line-ending/final-newline diagnostics, **Show Invisibles** (`⇧⌘I`: spaces, tabs, and `LF`/`CRLF` badges), a Tab Width setting (2, 4, or 8), change bars, collapsible unchanged regions (Expand / Collapse All), next/previous-change navigation, **Find** (`⌘F`) and **Go to Line** (`⌘L`), live insertion/deletion stats, and **Copy as Patch** / **Export ▸ Unified Diff…** for a `git apply`-ready unified diff of the whole comparison or the current change.
 - **Paste Text** — compare snippets without saving files: paste or type into two side-by-side editors (`⌘T`) and the diff updates live as you edit, with synced scrolling and line numbers. Copy any change from one side to the other (`⌥⌘→` / `⌥⌘←`), with full undo, or flip to the split/unified Diff view.
 
 - **Image diff** — four comparison modes with `⌘1`–`⌘4`:
@@ -50,7 +50,7 @@ new version in place.
 - **Custom Comparison** — a Liquid Glass popover to compare **any** _Reference_ or _Commit_ (pick from history or **paste a commit hash**) against the **Working Copy**, another _Reference_, or _Commit_ — with swap, and **Save** to revisit named comparisons later.
 - **Appearance & themes** — Light, Dark, or Auto (follows the system), with a theme per appearance: Differentialis, Mariana, Monokai, One Dark, Solarized, and GitHub. Build your own in the theme editor, import JSON or `.tmTheme` color schemes, and pick the code font family and size (`⌘+` / `⌘−` / `⌘0`, or pinch). All in **Settings** (`⌘,`).
 - **Liquid Glass throughout** — glass toolbars, mode switchers, popovers, and panels native to macOS 26 Tahoe.
-- **In-app updates** — a quiet banner (Skip / Later / **Update**) offers new versions and installs them in place — download, EdDSA-verify, swap, and relaunch — without leaving the app, plus **Check for Updates…** in the app menu. Powered by [Sparkle](https://sparkle-project.org) reading an appcast attached to the latest GitHub release.
+- **In-app updates** — a quiet banner (Skip / Later / **Update**) offers new versions and installs them in place — download, EdDSA-verify, swap, and relaunch — without leaving the app, plus **Check for Updates…** in the app menu. **Settings ▸ Updates** turns automatic checks and downloads on or off and clears a skipped version. Powered by [Sparkle](https://sparkle-project.org) reading an appcast attached to the latest GitHub release.
 
 ## Screenshots
 
@@ -96,6 +96,7 @@ Every command is in the menu bar, and **Help ▸ Keyboard Shortcuts** (`⌘/`) s
 | Save a 3-way merge | `⌘S` |
 | Refresh (a repository: history and working files) | `⌘R` |
 | Toggle Split / Unified | `⌘U` |
+| Show / hide invisibles | `⇧⌘I` |
 | Pasted text: copy change to B / A | `⌥⌘→` / `⌥⌘←` |
 | Image: Two-Up / One-Up / Split / Difference | `⌘1` / `⌘2` / `⌘3` / `⌘4` |
 | Code font size: bigger / smaller / reset (images: zoom in / out / fit) | `⌘+` / `⌘−` / `⌘0` |

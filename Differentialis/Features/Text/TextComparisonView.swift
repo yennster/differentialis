@@ -92,6 +92,13 @@ struct TextComparisonView: View {
     @State private var loadRequest: UUID?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages.
     @State private var syntax: SyntaxLines?
+    /// Each side's line endings, indexed by line number − 1, for the Show Invisibles badges.
+    @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
+    /// The widest line number on either side, for sizing the gutters.
+    @State private var maxLineNumber = 0
+    /// The sources View File was pressed for, on the "No differences" / "formatting differs"
+    /// summary. Kept through a refresh or an options change, dropped for other files.
+    @State private var unchangedFileSources: [ComparisonSource]?
 
     /// Rows inside collapsed gaps, by the gap's section ID, so Find and Go to Line can open them.
     @State private var gapByRow: [UUID: String] = [:]
@@ -158,6 +165,8 @@ struct TextComparisonView: View {
             nextChange: changeIDs.isEmpty ? nil : { navigate(1) },
             prevChange: changeIDs.isEmpty ? nil : { navigate(-1) },
             toggleLayout: { unified.toggle() },
+            expandAllGaps: canFoldGaps && !allGapsExpanded ? { expandAllGaps() } : nil,
+            collapseAllGaps: canFoldGaps && !expandedGaps.isEmpty ? { collapseAllGaps() } : nil,
             refresh: { refresh() },
             find: canSearch ? { showFind() } : nil,
             findNext: canSearch ? { stepFind(1) } : nil,
@@ -201,7 +210,47 @@ struct TextComparisonView: View {
     /// Find and Go to Line work on a loaded diff that has rows to show.
     private var canSearch: Bool {
         guard let document else { return false }
-        return !document.isIdentical
+        return !document.isIdentical || viewingUnchangedFile
+    }
+
+    /// The diff's collapsed-gap IDs, for Expand All / Collapse All.
+    private var gapIDs: [String] {
+        document?.sections.compactMap { section in
+            if case .gap = section { return section.id } else { return nil }
+        } ?? []
+    }
+
+    /// Rows are on screen (not a summary placeholder) and some unchanged run can fold.
+    private var canFoldGaps: Bool {
+        guard let document, !isEmptyFileChange(document), !gapIDs.isEmpty else { return false }
+        return !document.isIdentical || viewingUnchangedFile
+    }
+
+    private var allGapsExpanded: Bool { gapIDs.allSatisfy(expandedGaps.contains) }
+
+    private func expandAllGaps() { expandedGaps.formUnion(gapIDs) }
+    /// Folds every gap, then brings back the change or line the user was on (reopening its gap).
+    private func collapseAllGaps() {
+        expandedGaps = []
+        if let id = lineTargetID ?? currentChangeID { reveal(id) }
+    }
+
+    /// Showing an identical or format-only file's lines rather than its summary.
+    private var viewingUnchangedFile: Bool { unchangedFileSources == [a, b] }
+
+    /// Shows an identical or format-only file's lines, all unfolded.
+    private func viewUnchangedFile() {
+        unchangedFileSources = [a, b]
+        expandAllGaps()
+    }
+
+    /// View File for a file with lines to show (not two empty files).
+    @ViewBuilder
+    private var viewFileButton: some View {
+        if let document, !document.allRows.isEmpty {
+            Button("View File") { viewUnchangedFile() }
+                .foregroundStyle(.primary)
+        }
     }
 
     /// Re-run Find when the query, its options, or the loaded diff changes.
@@ -229,9 +278,9 @@ struct TextComparisonView: View {
         if let document {
             if isEmptyFileChange(document) {
                 emptyFileState(added: a.isAbsent)
-            } else if document.isIdentical && formatDifferences.isEmpty {
+            } else if document.isIdentical && !viewingUnchangedFile && formatDifferences.isEmpty {
                 identicalState
-            } else if document.isIdentical {
+            } else if document.isIdentical && !viewingUnchangedFile {
                 formatOnlyState
             } else {
                 diffScroll(document)
@@ -265,6 +314,8 @@ struct TextComparisonView: View {
         } description: {
             Text(matchOptions.ignoredSummary.map { "A and B match when \($0)." }
                  ?? "A and B are identical.")
+        } actions: {
+            viewFileButton
         }
         .foregroundStyle(Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -278,6 +329,9 @@ struct TextComparisonView: View {
             // text that differs only in formatting.
             Text((formatDifferences + [matchOptions.ignoredSummary.map { "Text compared \($0)." }]
                     .compactMap { $0 }).joined(separator: "\n"))
+        } actions: {
+            // With Show Invisibles on, the lines show each one's ending.
+            viewFileButton
         }
         .foregroundStyle(Theme.modified)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -307,6 +361,18 @@ struct TextComparisonView: View {
         LineMatchingMenu(whitespace: $whitespacePolicy, ignoreCase: $ignoreCase,
                          ignoreBlankLines: $ignoreBlankLines)
 
+        ShowInvisiblesButton()
+
+        Button { allGapsExpanded ? collapseAllGaps() : expandAllGaps() } label: {
+            Image(systemName: allGapsExpanded && canFoldGaps ? "rectangle.compress.vertical"
+                                                             : "rectangle.expand.vertical")
+        }
+        .buttonStyle(.borderless)
+        .disabled(!canFoldGaps)
+        .help(allGapsExpanded && canFoldGaps ? "Collapse All Unchanged Lines" : "Expand All Unchanged Lines")
+        .accessibilityLabel(allGapsExpanded && canFoldGaps ? "Collapse all unchanged lines"
+                                                           : "Expand all unchanged lines")
+
         GlassSegmentedControl(
             selection: $unified,
             options: [
@@ -326,15 +392,18 @@ struct TextComparisonView: View {
     private func diffScroll(_ document: DiffDocument) -> some View {
         // The GeometryReader turns the shared split fraction into a concrete left-column
         // width for every row, so all rows (and the PathBar) divide at the same x.
-        GeometryReader { geo in
+        let gutter = GutterLayout.current(maxLine: maxLineNumber)
+        return GeometryReader { geo in
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(document.sections) { section in
-                            sectionView(section, leftWidth: unified ? nil : leftColumnWidth(in: geo.size.width))
+                            sectionView(section, leftWidth: unified ? nil : leftColumnWidth(in: geo.size.width),
+                                        gutter: gutter)
                         }
                     }
                 }
+                .environment(\.copyDiffHunk, { lines in copyPatch(covering: (lines.old, lines.new)) })
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
@@ -358,13 +427,14 @@ struct TextComparisonView: View {
     }
 
     @ViewBuilder
-    private func sectionView(_ section: DiffDocument.Section, leftWidth: CGFloat?) -> some View {
+    private func sectionView(_ section: DiffDocument.Section, leftWidth: CGFloat?,
+                             gutter: GutterLayout) -> some View {
         switch section {
         case .rows(let rows):
-            ForEach(rows) { row in rowView(row, leftWidth: leftWidth) }
+            ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter) }
         case .gap(_, let hiddenCount, let rows):
             if expandedGaps.contains(section.id) {
-                ForEach(rows) { row in rowView(row, leftWidth: leftWidth) }
+                ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter) }
             } else {
                 DiffGapView(count: hiddenCount) {
                     _ = expandedGaps.insert(section.id)
@@ -374,22 +444,38 @@ struct TextComparisonView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: DiffRow, leftWidth: CGFloat?) -> some View {
+    private func rowView(_ row: DiffRow, leftWidth: CGFloat?, gutter: GutterLayout) -> some View {
         let lines = Theme.syntaxHighlighting ? syntax : nil
         let leftTokens = lines?.left(row.leftNumber) ?? []
         let rightTokens = lines?.right(row.rightNumber) ?? []
         let isCurrent = row.id == currentChangeID || row.id == lineTargetID
         let find = rowFindHighlights(row.id)
+        let leftEnding = ending(row.leftNumber, in: lineEndings.left)
+        let rightEnding = ending(row.rightNumber, in: lineEndings.right)
+        // Exact, like Copy as Patch: a change the line-matching options hide still has a hunk.
+        // Including rows the options call equal: the exact patch may still have a hunk there.
+        let hunkLines = (row.kind.isChange || row.isIgnored) && canPatch
+            ? HunkLines(old: row.leftNumber, new: row.rightNumber) : nil
         Group {
             if unified {
                 UnifiedRowView(row: row, isCurrent: isCurrent,
-                               leftTokens: leftTokens, rightTokens: rightTokens, find: find)
+                               leftTokens: leftTokens, rightTokens: rightTokens, find: find,
+                               leftEnding: leftEnding, rightEnding: rightEnding,
+                               gutter: gutter, hunkLines: hunkLines)
             } else {
                 DiffRowView(row: row, isCurrent: isCurrent, leftWidth: leftWidth,
-                            leftTokens: leftTokens, rightTokens: rightTokens, find: find)
+                            leftTokens: leftTokens, rightTokens: rightTokens, find: find,
+                            leftEnding: leftEnding, rightEnding: rightEnding,
+                            gutter: gutter, hunkLines: hunkLines)
             }
         }
         .id(row.id)
+    }
+
+    /// A 1-based line's ending, if that line has one.
+    private func ending(_ line: Int?, in endings: [LineEnding?]) -> LineEnding? {
+        guard let line, line >= 1, line <= endings.count else { return nil }
+        return endings[line - 1]
     }
 
     /// The row's Find matches, with the current match marked on its side.
@@ -452,6 +538,11 @@ struct TextComparisonView: View {
     private func copyPatch(currentChangeOnly: Bool) {
         let line = currentChangeOnly ? currentChangeLines : nil
         if currentChangeOnly && line == nil { NSSound.beep(); return }
+        copyPatch(covering: line)
+    }
+
+    /// Copies the whole patch, or only the hunk covering `line` (a row's A and B line numbers).
+    private func copyPatch(covering line: (old: Int?, new: Int?)?) {
         Task {
             guard let patch = await makePatch(onlyHunkCovering: line) else { return }
             let pasteboard = NSPasteboard.general
@@ -609,6 +700,8 @@ struct TextComparisonView: View {
         formatDifferences = []
         textsIdentical = false
         syntax = nil
+        lineEndings = ([], [])
+        maxLineNumber = 0
         changeIDs = []
         expandedGaps = []
         gapByRow = [:]
@@ -626,7 +719,8 @@ struct TextComparisonView: View {
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
-        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?) in
+        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?,
+                                             [LineEnding?], [LineEnding?]) in
             do {
                 let aData = aAbsent ? Data() : try a.loadData()
                 let bData = bAbsent ? Data() : try b.loadData()
@@ -645,9 +739,11 @@ struct TextComparisonView: View {
                                           leftAbsent: aAbsent, rightAbsent: bAbsent),
                         textFormatDifferences(aText, bText,
                                               leftAbsent: aAbsent, rightAbsent: bAbsent),
-                        syntax, identical, nil)
+                        syntax, identical, nil,
+                        aAbsent ? [] : LineEnding.endings(in: aText),
+                        bAbsent ? [] : LineEnding.endings(in: bText))
             } catch {
-                return (nil, [], nil, false, error.localizedDescription)
+                return (nil, [], nil, false, error.localizedDescription, [], [])
             }
         }
         // Discard a result the user has already navigated past — otherwise an older, slower diff
@@ -658,6 +754,10 @@ struct TextComparisonView: View {
             formatDifferences = outcome.1
             syntax = outcome.2
             textsIdentical = outcome.3
+            lineEndings = (outcome.5, outcome.6)
+            maxLineNumber = LineNumberGutter.maxLineNumber(in: doc.allRows)
+            // Still viewing an unchanged file after a refresh: its gaps are new, so unfold them.
+            if viewingUnchangedFile && doc.isIdentical { expandAllGaps() }
             changeIDs = hunkStartIDs(doc.allRows)
             var gaps: [UUID: String] = [:]
             for section in doc.sections {
@@ -714,6 +814,21 @@ struct ColumnSplitHandle: View {
     }
 }
 
+/// Toolbar toggle for drawing spaces, tabs, and line endings (also View ▸ Show Invisibles, ⇧⌘I).
+struct ShowInvisiblesButton: View {
+    var body: some View {
+        let on = Theme.showInvisibles
+        Button { ThemeManager.shared.showInvisibles.toggle() } label: {
+            Image(systemName: "paragraphsign")
+                .foregroundStyle(on ? Theme.brandAlt : Color.gray)
+        }
+        .buttonStyle(.borderless)
+        .help(on ? "Hide Invisibles (⇧⌘I)" : "Show Invisibles (⇧⌘I)")
+        .accessibilityLabel("Show Invisibles")
+        .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
 /// Picks which differences count when matching lines: whitespace, letter case, blank lines.
 struct LineMatchingMenu: View {
     @Binding var whitespace: WhitespacePolicy
@@ -762,6 +877,12 @@ struct UnifiedRowView: View {
     var leftTokens: [SyntaxToken] = []
     var rightTokens: [SyntaxToken] = []
     var find = RowFindHighlights()
+    /// The A and B line endings, drawn as badges with invisibles shown.
+    var leftEnding: LineEnding? = nil
+    var rightEnding: LineEnding? = nil
+    var gutter = GutterLayout()
+    /// The row's lines for Copy Hunk as Patch; nil where there's no change to copy.
+    var hunkLines: HunkLines? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -771,56 +892,67 @@ struct UnifiedRowView: View {
                     // A match only under the line-matching options: show both spellings, dimmed.
                     Group {
                         // −/+ say which line is A and which is B; the dimming says it isn't a change.
-                        line(marker: "−", number: row.leftNumber, text: left, kind: .equal, highlights: [],
-                             tokens: leftTokens, find: find.left)
-                        line(marker: "+", number: row.rightNumber, text: right, kind: .equal, highlights: [],
-                             tokens: rightTokens, find: find.right)
+                        line(marker: "−", old: row.leftNumber, new: nil, text: left, kind: .equal, highlights: [],
+                             tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
+                        line(marker: "+", old: nil, new: row.rightNumber, text: right, kind: .equal, highlights: [],
+                             tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
                     }
                     .opacity(0.45)
                 } else {
                     // An ignored blank line exists on only one side; show whichever side has it.
                     // Otherwise the two sides are identical and A's text is drawn once.
-                    line(marker: " ", number: row.leftNumber ?? row.rightNumber,
+                    // Both numbers: B's line numbers drift from A's after any insertion or deletion.
+                    line(marker: " ", old: row.leftNumber, new: row.rightNumber,
                          text: row.leftText ?? row.rightText, kind: .equal, highlights: [],
                          tokens: row.leftText != nil ? leftTokens : rightTokens,
-                         find: row.leftText != nil ? find.left : find.right)
+                         find: row.leftText != nil ? find.left : find.right,
+                         ending: LineEnding.label(left: leftEnding, right: rightEnding,
+                                                  hasLeft: row.leftText != nil, hasRight: row.rightText != nil))
                         .opacity(row.isIgnored ? 0.45 : 1)
                 }
             case .inserted:
-                line(marker: "+", number: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
-                     tokens: rightTokens, find: find.right)
+                line(marker: "+", old: nil, new: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
+                     tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
             case .deleted:
-                line(marker: "−", number: row.leftNumber, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
-                     tokens: leftTokens, find: find.left)
+                line(marker: "−", old: row.leftNumber, new: nil, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
+                     tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
             case .modified:
-                line(marker: "−", number: row.leftNumber, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
-                     tokens: leftTokens, find: find.left)
-                line(marker: "+", number: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
-                     tokens: rightTokens, find: find.right)
+                line(marker: "−", old: row.leftNumber, new: nil, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
+                     tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
+                line(marker: "+", old: nil, new: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
+                     tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
             }
         }
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
+        // Selecting a line copies what's drawn (tabs expanded); these copy the source text.
+        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines) }
     }
 
     @ViewBuilder
-    private func line(marker: String, number: Int?, text: String?, kind: DiffRow.Kind, highlights: [Range<Int>],
-                      tokens: [SyntaxToken], find: LineFindHighlights) -> some View {
+    private func line(marker: String, old: Int?, new: Int?, text: String?, kind: DiffRow.Kind, highlights: [Range<Int>],
+                      tokens: [SyntaxToken], find: LineFindHighlights, ending: String?) -> some View {
         let accent = Theme.color(for: kind)
         HStack(spacing: 0) {
             Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
-            Text(number.map(String.init) ?? "")
+            // A's (old) and B's (new) line numbers, each sized to the file's widest number.
+            Text(old.map(String.init) ?? "")
                 .font(Theme.gutterFont).foregroundStyle(.secondary.opacity(0.7))
-                .frame(width: 44, alignment: .trailing).padding(.trailing, 6)
+                .frame(width: gutter.numberWidth, alignment: .trailing).padding(.leading, 4)
+                .accessibilityLabel(old.map { "Old line \($0)" } ?? "")
+                .accessibilityHidden(old == nil)
+            Text(new.map(String.init) ?? "")
+                .font(Theme.gutterFont).foregroundStyle(.secondary.opacity(0.7))
+                .frame(width: gutter.numberWidth, alignment: .trailing).padding(.horizontal, 6)
+                .accessibilityLabel(new.map { "New line \($0)" } ?? "")
+                .accessibilityHidden(new == nil)
             Text(marker)
                 .font(Theme.codeFont).foregroundStyle(accent == .clear ? .secondary : accent)
                 .frame(width: 14)
-            Text(highlightedLine(text ?? "", ranges: highlights,
-                                 color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
-                                 tokens: tokens, palette: Theme.syntax, find: find))
-                .font(Theme.codeFont)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            CodeLineText(text: text ?? "",
+                         attributed: highlightedLine(text ?? "", ranges: highlights,
+                                                     color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
+                                                     tokens: tokens, palette: Theme.syntax, find: find),
+                         ending: ending)
         }
         .padding(.vertical, 1.5)
         .background(Theme.fill(for: kind))

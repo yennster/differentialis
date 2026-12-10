@@ -10,6 +10,39 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Added
+- **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
+  now, see when the app last checked, and clear a skipped version so the next check offers it
+  again ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **Updating asks before ending a `--wait` comparison.** If a comparison opened by
+  `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when
+  an update is about to relaunch the app, it asks first. **Not Now** leaves the update to install
+  the next time you quit ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **Show Invisibles.** View ▸ Show Invisibles (`⇧⌘I`), or the ¶ button in a text diff's toolbar,
+  draws spaces as `·`, tabs as `→`, and each line's ending as an `LF`, `CRLF`, or `CR` badge, with
+  trailing whitespace marked in red. It works in split and unified diffs and in the Paste Text
+  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. The
+  marks are only drawn: the row menu's Copy Left / Right and the editors copy the original text,
+  while a mouse selection in a diff row copies what's shown, including spaces for an expanded tab
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **Both line numbers in Unified.** Unified diffs show A's (old) and B's (new) line numbers in two
+  columns, so B's numbers stay visible on unchanged lines after an insertion or deletion. Line
+  number gutters in both layouts widen to fit the file's largest number, so files of 10,000+ lines
+  are no longer clipped ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **Copy Hunk as Patch.** Changed rows in either layout (and rows that match only under the
+  line-matching options) get **Copy Hunk as Patch** in their menu, which copies that change's hunk
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **View File and Expand / Collapse All.** The "No differences" and "Text matches, formatting
+  differs" summaries have a **View File** button that shows the lines (with Show Invisibles, each
+  line's ending). A toolbar button and View ▸ Expand / Collapse All Unchanged Lines unfold or
+  fold every run of unchanged lines at once
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
+- **Tab width.** Settings ▸ Code Font ▸ Tab width (2, 4, or 8 spaces, default 4) sets where tabs
+  stop in text diffs, the merge Review and Result, and the Paste Text editors. Tabs used to stop
+  at AppKit's 28-point intervals in the editors and at a different width in diff rows, so
+  tab-indented code didn't line up between them
+  ([#100](https://github.com/yennster/differentialis/issues/100)).
+
 ### Fixed
 - **Symbolic links compare their link paths, and submodules open.** In a folder comparison, a
   changed link to a folder used to open a nested folder comparison, links to files with the same
@@ -20,6 +53,11 @@ When cutting a release, add a section here and use it as the release notes:
   update shows `Subproject commit <sha>` (with `-dirty` for uncommitted work inside it) instead of
   failing. File Properties shows a link's own details and what it points to
   ([#89](https://github.com/yennster/differentialis/issues/89)).
+- **The update banner's Skip and Later use Sparkle's own update session.** Skip records the
+  version the way Sparkle's own alert does, so scheduled checks stop offering it (Check for
+  Updates… still finds it, and clears the skip), and a skip from an earlier version carries over.
+  Later now ends the offer properly, so the next scheduled check brings it back instead of
+  waiting for a relaunch ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
   the middle used to show its first and last three lines beside the collapsed gaps; now a long
   unchanged start or end of the file (more than seven lines) folds into a single gap, with three

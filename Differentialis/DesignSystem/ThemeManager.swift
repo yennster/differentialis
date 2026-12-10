@@ -211,6 +211,23 @@ final class ThemeManager {
         didSet { defaults.set(syntaxHighlighting, forKey: "syntaxHighlighting") }
     }
 
+    /// Spaces per tab stop in text diffs and code editors: one of `DisplayLine.tabWidths`.
+    var tabWidth: Int {
+        didSet {
+            let valid = DisplayLine.tabWidths.contains(tabWidth) ? tabWidth : DisplayLine.defaultTabWidth
+            if tabWidth != valid {
+                tabWidth = valid
+                return
+            }
+            defaults.set(tabWidth, forKey: "tabWidth")
+        }
+    }
+
+    /// Draws spaces, tabs, and line endings visibly in text diffs and the paste editors.
+    var showInvisibles: Bool {
+        didSet { defaults.set(showInvisibles, forKey: "showInvisibles") }
+    }
+
     /// Installed fixed-pitch font families, for the Settings font picker.
     static let monospaceFontFamilies: [String] = {
         NSFontManager.shared.availableFontFamilies.filter { family in
@@ -296,6 +313,9 @@ final class ThemeManager {
                                    : CGFloat(stored).clamped(to: Self.minFontSize...Self.maxFontSize)
         codeFontName = defaults.string(forKey: "codeFontName")
         syntaxHighlighting = defaults.object(forKey: "syntaxHighlighting") as? Bool ?? true
+        let storedTabWidth = defaults.integer(forKey: "tabWidth")
+        tabWidth = DisplayLine.tabWidths.contains(storedTabWidth) ? storedTabWidth : DisplayLine.defaultTabWidth
+        showInvisibles = defaults.bool(forKey: "showInvisibles")
         let storedLightGradient = defaults.object(forKey: "lightCanvasGradient") as? Double ?? 1
         lightCanvasGradient = storedLightGradient.isFinite
             ? min(max(storedLightGradient, 0), Self.maxCanvasGradient) : 1

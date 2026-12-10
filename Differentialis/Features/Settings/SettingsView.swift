@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,): appearance mode, per-appearance color themes
 /// (built-in, imported, and user-created), the code font size used by text comparisons, and
-/// the paths folder comparisons ignore.
+/// the paths folder comparisons ignore, and how the app checks for updates.
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
     @State private var theme = ThemeManager.shared
     @State private var themeError: String?
     @State private var editorContext: ThemeEditorContext?
@@ -113,6 +114,22 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
+                    HStack(spacing: 12) {
+                        Text("Tab width")
+                        Picker("Tab width", selection: $theme.tabWidth) {
+                            ForEach(DisplayLine.tabWidths, id: \.self) { width in
+                                Text("\(width)").tag(width)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        Text("spaces")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Toggle("Show invisibles", isOn: $theme.showInvisibles)
+                    }
+                    .padding(.top, 4)
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Syntax highlighting", isOn: $theme.syntaxHighlighting)
                         Text("Colors code in text comparisons for Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files. Colors come from the theme.")
@@ -157,6 +174,8 @@ struct SettingsView: View {
                     .padding(.top, 4)
                 }
             }
+
+            updatesSection
         }
         .padding(26)
         }
@@ -175,7 +194,51 @@ struct SettingsView: View {
         }
     }
 
-    private static let codeSample = #"func compare(a: Line, b: Line) -> Diff { "same" }"#
+    /// Settings ▸ Updates: Sparkle's own preferences (it persists them), a manual check, and the
+    /// version the update banner's Skip recorded.
+    private var updatesSection: some View {
+        @Bindable var updater = model.updater
+        return section("Updates") {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Check for updates automatically", isOn: $updater.automaticallyChecksForUpdates)
+                    Toggle("Download and install updates automatically",
+                           isOn: $updater.automaticallyDownloadsUpdates)
+                        .disabled(!updater.automaticallyChecksForUpdates || !updater.allowsAutomaticUpdates)
+                        .padding(.leading, 20)
+                    Text("Automatic installs happen when you quit. Otherwise a banner offers each new version.")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 20)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button("Check Now") { updater.checkForUpdates() }
+                        .disabled(!updater.canCheckForUpdates)
+                    // Re-rendered every minute so "5 minutes ago" doesn't go stale while open.
+                    TimelineView(.periodic(from: .now, by: 60)) { _ in
+                        if let last = updater.lastUpdateCheckDate {
+                            Text("Last checked \(last.formatted(.relative(presentation: .named)))")
+                        } else {
+                            Text("Not checked yet")
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button("Clear Skipped Version") { updater.clearSkippedVersion() }
+                        .disabled(updater.skippedVersionLabel == nil)
+                    Text(updater.skippedVersionLabel.map { "Skipped: \($0). Automatic checks won't offer it; Check Now also clears it." }
+                         ?? "No version is skipped.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onAppear { updater.refreshSkippedVersion() }
+        }
+    }
+
+    /// Indented with a tab, so the sample shows the Tab Width setting.
+    private static let codeSample = "\tfunc compare(a: Line, b: Line) -> Diff { \"same\" }"
     private static let codeSampleTokens =
         SyntaxHighlighter.tokenize(lines: [codeSample], language: .swift)[0]
 
