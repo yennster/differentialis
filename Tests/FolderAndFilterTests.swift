@@ -398,7 +398,8 @@ struct FolderScannerTests {
         let expected = ["current": ("v1", "v2"), "link.txt": ("one.txt", "two.txt"),
                         "broken.png": ("gone-1.png", "gone-2.png")]
         for (path, destinations) in expected {
-            let entry = try #require(result.entries.first { $0.relativePath == path })
+            let entry = try #require(result.entries.first { $0.relativePath == path },
+                                     "\(path) not listed: \(result.entries.map(\.relativePath)) \(result.issues)")
             #expect(entry.status == .modified)
             #expect(entry.aIsSymlink && entry.bIsSymlink && entry.opensLinkPath)
             let comparison = entry.comparison(aRoot: a, bRoot: b)
