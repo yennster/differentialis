@@ -213,7 +213,7 @@ struct ThemePreview: View {
                 .foregroundStyle(inkFaint)
                 .frame(width: 24, alignment: .trailing)
                 .padding(.trailing, 7)
-            Text(highlight.map { highlightedLine(text, ranges: [$0.start..<$0.end], color: $0.color) }
+            Text(highlight.map { highlightedLine(text, ranges: [$0.start..<$0.end], color: $0.color, invisibles: false) }
                  ?? AttributedString(text))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(ink)

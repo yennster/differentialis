@@ -14,6 +14,12 @@ struct DiffEditorStyle: Equatable {
     var insertionMarker: NSColor
     var current: NSColor
     var currentMarker: NSColor
+    /// Spaces per tab stop (Settings ▸ Code Font ▸ Tab width).
+    var tabWidth: Int
+    /// Draw spaces, tabs, and line endings as dim marks (View ▸ Show Invisibles).
+    var showInvisibles: Bool
+    var invisibleMark: NSColor
+    var trailingWhitespaceMark: NSColor
 
     @MainActor
     static func current(for side: PastedTextSide) -> DiffEditorStyle {
@@ -28,7 +34,11 @@ struct DiffEditorStyle: Equatable {
             highlight: NSColor(side == .a ? Theme.removedHighlight : Theme.addedHighlight),
             insertionMarker: NSColor(side == .a ? Theme.added : Theme.removed),
             current: NSColor(Theme.brand.opacity(0.12)),
-            currentMarker: NSColor(Theme.brand))
+            currentMarker: NSColor(Theme.brand),
+            tabWidth: Theme.tabWidth,
+            showInvisibles: Theme.showInvisibles,
+            invisibleMark: NSColor(Theme.invisibleMark),
+            trailingWhitespaceMark: NSColor(Theme.trailingWhitespaceMark))
     }
 
     /// The user's chosen code font family at `size`, or the system mono font.
@@ -60,6 +70,21 @@ extension NSTextView {
         isContinuousSpellCheckingEnabled = false
         isGrammarCheckingEnabled = false
         smartInsertDeleteEnabled = false
+    }
+
+    /// Puts tab stops every `tabWidth` spaces of `font` on the whole text and on what's typed
+    /// next, instead of AppKit's default stops every 28 points.
+    func applyTabWidth(_ tabWidth: Int, font: NSFont) {
+        let spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width
+        let style = NSMutableParagraphStyle()
+        style.tabStops = []
+        style.defaultTabInterval = spaceWidth * CGFloat(max(1, tabWidth))
+        defaultParagraphStyle = style
+        typingAttributes[.paragraphStyle] = style
+        guard let storage = textStorage, storage.length > 0 else { return }
+        storage.beginEditing()
+        storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
+        storage.endEditing()
     }
 }
 
@@ -108,6 +133,10 @@ final class DiffTextView: NSTextView {
             if style.font != oldValue?.font {
                 font = style.font
                 typingAttributes[.font] = style.font
+            }
+            invisibleMarks = nil
+            if style.font != oldValue?.font || style.tabWidth != oldValue?.tabWidth {
+                applyTabWidth(style.tabWidth, font: style.font)
             }
             applyCharacterHighlights()
             lineNumberRuler?.updateThickness()
@@ -162,6 +191,99 @@ final class DiffTextView: NSTextView {
     }
 
     // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if style?.showInvisibles == true { drawInvisibles(in: dirtyRect) }
+    }
+
+    /// The strings `drawInvisibles` draws, built once per style rather than per character.
+    private struct InvisibleMarks {
+        let space, tab, trailingSpace, trailingTab: NSAttributedString
+        let badges: [LineEnding: NSAttributedString]
+        let markAscent, badgeAscent: CGFloat
+
+        init(style: DiffEditorStyle) {
+            let font = style.font
+            let badgeFont = NSFont.systemFont(ofSize: max(7, font.pointSize * 0.68), weight: .semibold)
+            func mark(_ character: Character, _ color: NSColor) -> NSAttributedString {
+                NSAttributedString(string: String(character), attributes: [.font: font, .foregroundColor: color])
+            }
+            space = mark(DisplayLine.spaceMark, style.invisibleMark)
+            tab = mark(DisplayLine.tabMark, style.invisibleMark)
+            trailingSpace = mark(DisplayLine.spaceMark, style.trailingWhitespaceMark)
+            trailingTab = mark(DisplayLine.tabMark, style.trailingWhitespaceMark)
+            var badges: [LineEnding: NSAttributedString] = [:]
+            for ending in [LineEnding.lf, .crlf, .cr] {
+                badges[ending] = NSAttributedString(string: ending.rawValue, attributes: [
+                    .font: badgeFont, .foregroundColor: style.invisibleMark])
+            }
+            self.badges = badges
+            markAscent = font.ascender
+            badgeAscent = badgeFont.ascender
+        }
+    }
+
+    private var invisibleMarks: InvisibleMarks?
+
+    /// Dim marks over the text for spaces (·) and tabs (→), trailing whitespace in the removed
+    /// color, and a badge after each line for its ending (LF, CRLF, CR). Drawn, not inserted, so
+    /// the text and what's copied stay as they are.
+    private func drawInvisibles(in rect: NSRect) {
+        guard let layoutManager, let style, let storage = textStorage, storage.length > 0 else { return }
+        let marks = invisibleMarks ?? InvisibleMarks(style: style)
+        invisibleMarks = marks
+        let text = storage.string as NSString
+        let length = text.length
+        let range = NSIntersectionRange(visibleCharacterRange(in: rect), NSRange(location: 0, length: length))
+        guard range.length > 0 else { return }
+        let origin = textContainerOrigin
+        // The current line fragment, reused until a character falls outside it.
+        var fragment = NSRect.zero
+        var fragmentGlyphs = NSRange(location: 0, length: 0)
+        // The whitespace run the current character belongs to, and whether it ends its line.
+        var runEnd = 0
+        var runIsTrailing = false
+        for index in range.location..<NSMaxRange(range) {
+            let unit = text.character(at: index)
+            let string: NSAttributedString
+            let ascent: CGFloat
+            var offset: CGFloat = 0
+            switch unit {
+            case 0x20, 0x09:
+                if index >= runEnd {
+                    runEnd = index
+                    while runEnd < length, text.character(at: runEnd) == 0x20 || text.character(at: runEnd) == 0x09 {
+                        runEnd += 1
+                    }
+                    runIsTrailing = runEnd == length || text.character(at: runEnd) == 0x0A
+                        || text.character(at: runEnd) == 0x0D
+                }
+                string = unit == 0x20 ? (runIsTrailing ? marks.trailingSpace : marks.space)
+                                      : (runIsTrailing ? marks.trailingTab : marks.tab)
+                ascent = marks.markAscent
+            case 0x0D, 0x0A:
+                // The LF of a CRLF was badged with its CR.
+                if unit == 0x0A, index > 0, text.character(at: index - 1) == 0x0D { continue }
+                let ending: LineEnding = unit == 0x0A ? .lf
+                    : index + 1 < length && text.character(at: index + 1) == 0x0A ? .crlf : .cr
+                guard let badge = marks.badges[ending] else { continue }
+                string = badge
+                ascent = marks.badgeAscent
+                offset = 4
+            default: continue
+            }
+            let glyph = layoutManager.glyphIndexForCharacter(at: index)
+            if !NSLocationInRange(glyph, fragmentGlyphs) {
+                fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &fragmentGlyphs)
+            }
+            let location = layoutManager.location(forGlyphAt: glyph)
+            // The view is flipped: a string's draw point is its top-left, so lift it by the ascent
+            // to sit on the line's baseline.
+            string.draw(at: NSPoint(x: origin.x + fragment.minX + location.x + offset,
+                                    y: origin.y + fragment.minY + location.y - ascent))
+        }
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -514,6 +636,7 @@ struct DiffTextEditor: NSViewRepresentable {
         textView.style = style
         textView.string = text
         textView.font = style.font
+        textView.applyTabWidth(style.tabWidth, font: style.font)
         textView.delegate = context.coordinator
 
         scrollView.documentView = textView
@@ -558,6 +681,7 @@ struct DiffTextEditor: NSViewRepresentable {
             controller.undoManager.removeAllActions()
             textView.string = text
             textView.font = style.font
+            textView.applyTabWidth(style.tabWidth, font: style.font)
             textView.lineNumberRuler?.updateThickness()
         }
         textView.decorations = decorations

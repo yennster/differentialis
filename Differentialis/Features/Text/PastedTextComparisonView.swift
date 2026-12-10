@@ -207,6 +207,8 @@ struct PastedTextComparisonView: View {
         LineMatchingMenu(whitespace: $whitespacePolicy, ignoreCase: $ignoreCase,
                          ignoreBlankLines: $ignoreBlankLines)
 
+        ShowInvisiblesButton()
+
         Button { swapSides() } label: { Image(systemName: "arrow.left.arrow.right") }
             .buttonStyle(.borderless)
             .disabled(document.a.hasSameBytes(as: document.b))

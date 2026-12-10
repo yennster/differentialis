@@ -43,6 +43,13 @@ enum Theme {
     /// keeps their compact badges legible.
     static var badgeForeground: Color { palette.badgeForeground }
 
+    static var tabWidth: Int { ThemeManager.shared.tabWidth }
+    static var showInvisibles: Bool { ThemeManager.shared.showInvisibles }
+    /// Marks for spaces, tabs, and line endings with invisibles shown.
+    static var invisibleMark: Color { .secondary.opacity(0.45) }
+    /// Marks for whitespace at the end of a line, which is usually a mistake.
+    static var trailingWhitespaceMark: Color { removed.opacity(0.75) }
+
     static var codeFontSize: CGFloat { ThemeManager.shared.codeFontSize }
     static var codeFont: Font { monospacedFont(size: codeFontSize) }
     static var gutterFont: Font { monospacedFont(size: max(8, codeFontSize - 1.5)) }

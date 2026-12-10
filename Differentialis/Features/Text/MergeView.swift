@@ -399,6 +399,7 @@ struct MergeView: View {
                 get: { session.resultText },
                 set: { session.editResult($0) }),
                 font: DiffEditorStyle.codeFont(Theme.codeFontSize),
+                tabWidth: Theme.tabWidth,
                 accessibilityLabel: "Merged result",
                 handle: resultEditorHandle)
                 .padding(8)
@@ -679,9 +680,11 @@ private struct HunkBlock: View {
         // Only lines with matches pay for an attributed string.
         Group {
             if let find, !text.isEmpty {
-                Text(highlightedLine(text, ranges: [], color: .clear, find: find))
+                Text(highlightedLine(text, ranges: [], color: .clear, find: find, invisibles: false))
             } else {
-                Text(verbatim: text.isEmpty ? " " : text)
+                // Tabs drawn at the Tab Width setting, like the text diff.
+                Text(verbatim: text.isEmpty ? " " : DisplayLine(text, tabWidth: Theme.tabWidth,
+                                                                showInvisibles: false).text)
             }
         }
         .font(Theme.codeFont)

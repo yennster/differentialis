@@ -114,6 +114,22 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
+                    HStack(spacing: 12) {
+                        Text("Tab width")
+                        Picker("Tab width", selection: $theme.tabWidth) {
+                            ForEach(DisplayLine.tabWidths, id: \.self) { width in
+                                Text("\(width)").tag(width)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        Text("spaces")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Toggle("Show invisibles", isOn: $theme.showInvisibles)
+                    }
+                    .padding(.top, 4)
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Syntax highlighting", isOn: $theme.syntaxHighlighting)
                         Text("Colors code in text comparisons for Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files. Colors come from the theme.")
@@ -221,7 +237,8 @@ struct SettingsView: View {
         }
     }
 
-    private static let codeSample = #"func compare(a: Line, b: Line) -> Diff { "same" }"#
+    /// Indented with a tab, so the sample shows the Tab Width setting.
+    private static let codeSample = "\tfunc compare(a: Line, b: Line) -> Diff { \"same\" }"
     private static let codeSampleTokens =
         SyntaxHighlighter.tokenize(lines: [codeSample], language: .swift)[0]
 
