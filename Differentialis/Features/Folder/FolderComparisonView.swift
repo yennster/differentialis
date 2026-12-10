@@ -138,9 +138,9 @@ struct FolderComparisonView: View {
                                         in: RoundedRectangle(cornerRadius: 4))
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 5) {
-                                Image(systemName: entry.isSymlink ? "link" : entry.isImage ? "photo" : "doc.text")
+                                Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
                                     .font(.system(size: 10)).foregroundStyle(.secondary)
-                                    .help(entry.isSymlink ? "Symbolic link" : "")
+                                    .help(entry.opensLinkPath ? "Symbolic link" : "")
                                 Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                             }
                             if !entry.directory.isEmpty {

@@ -387,8 +387,10 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   commits); root commits use `diff-tree --root`.
 - Unborn HEAD is valid: empty history, usable staged/worktree comparisons. Derive
   the empty tree through git, not a hard-coded SHA-1 hash (SHA-256 repos are tested).
-- Keep `-z` NUL-delimited filename parsing. Rename order is **old/new** in
-  `diff --name-status -z` but **new/old** in `status --porcelain -z`.
+- Keep `-z` NUL-delimited filename parsing. Changed-file listings use `diff --raw -z`: a
+  `:<old mode> <new mode> <old obj> <new obj> <STATUS>` token, then the path(s); modes 120000/160000
+  set `GitChangedFile.isLinkOrSubmodule`. Rename order is **old/new** in `diff --raw -z`
+  but **new/old** in `status --porcelain -z`.
   `GitChangedFile.id` derives from status and paths so refresh preserves selection.
 - `runData` uses `Process` argument arrays, null stdin, disabled terminal prompts
   and optional locks, and stable locale. Drain stdout/stderr concurrently before

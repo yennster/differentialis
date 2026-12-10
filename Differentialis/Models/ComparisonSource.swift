@@ -116,9 +116,7 @@ enum ComparisonSource: Hashable {
 
     /// The type of the item at `path` itself, without following a symbolic link (`lstat`).
     static func itemType(atPath path: String) -> FileAttributeType? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-              let raw = attributes[.type] as? String else { return nil }
-        return FileAttributeType(rawValue: raw)
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
     }
 
     /// A source whose bytes are text describing an entry rather than the entry's own bytes: a

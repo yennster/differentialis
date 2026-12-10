@@ -765,6 +765,11 @@ extension GitComparisonTests {
         #expect(try workingComparison.b.loadText() == "Subproject commit \(second)\n")
         #expect(FilePropertiesBuilder.properties(for: workingComparison.b)["Type"] == "Git submodule")
 
+        // An untracked file inside the submodule doesn't make `git diff` print `-dirty`.
+        try fixture.write("scratch\n", to: "vendor/lib/scratch.txt")
+        #expect(try workingComparison.b.loadText() == "Subproject commit \(second)\n")
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("vendor/lib/scratch.txt"))
+
         // Uncommitted work inside the submodule marks the working copy dirty, as `git diff` does.
         try fixture.write("three\n", to: "vendor/lib/lib.txt")
         #expect(try workingComparison.b.loadText() == "Subproject commit \(second)-dirty\n")

@@ -39,6 +39,16 @@ struct FolderEntry: Identifiable, Hashable {
 
     var id: String { relativePath }
     var isSymlink: Bool { aIsSymlink || bIsSymlink }
+    /// Whether the row opens a link's destination path rather than file contents (see
+    /// `comparison(aRoot:bRoot:)`). Only these rows show the link icon: `--dir-diff` links to
+    /// working-tree files open their contents and look like ordinary files.
+    var opensLinkPath: Bool {
+        guard let url = aURL ?? bURL else { return false }
+        if aIsSymlink && bIsSymlink { return true }
+        if aIsSymlink { return Self.source(at: url, isSymlink: true, otherIsSymlink: false) != .file(url) }
+        if bIsSymlink, let bURL { return Self.source(at: bURL, isSymlink: true, otherIsSymlink: false) != .file(bURL) }
+        return false
+    }
 
     var name: String { (relativePath as NSString).lastPathComponent }
     var directory: String { (relativePath as NSString).deletingLastPathComponent }
@@ -347,7 +357,7 @@ extension FolderEntry {
         }
     }
 
-    private static func source(at url: URL, isSymlink: Bool, otherIsSymlink: Bool) -> ComparisonSource {
+    fileprivate static func source(at url: URL, isSymlink: Bool, otherIsSymlink: Bool) -> ComparisonSource {
         guard isSymlink else { return .file(url) }
         if !otherIsSymlink {
             // `fileExists` follows the link: true and not a folder means it reaches a file.

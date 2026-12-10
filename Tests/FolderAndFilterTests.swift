@@ -400,7 +400,7 @@ struct FolderScannerTests {
         for (path, destinations) in expected {
             let entry = try #require(result.entries.first { $0.relativePath == path })
             #expect(entry.status == .modified)
-            #expect(entry.aIsSymlink && entry.bIsSymlink && entry.isSymlink)
+            #expect(entry.aIsSymlink && entry.bIsSymlink && entry.opensLinkPath)
             let comparison = entry.comparison(aRoot: a, bRoot: b)
             #expect(comparison.mode == .text)
             #expect(!comparison.a.isDirectory && !comparison.b.isDirectory)
@@ -435,7 +435,7 @@ struct FolderScannerTests {
 
         let result = FolderScanner.scanDetailed(a: a, b: b, options: .unfiltered)
         let changed = try #require(result.entries.first { $0.relativePath == "file.txt" })
-        #expect(!changed.aIsSymlink && changed.bIsSymlink)
+        #expect(!changed.aIsSymlink && changed.bIsSymlink && !changed.opensLinkPath)
         let comparison = changed.comparison(aRoot: a, bRoot: b)
         #expect(try comparison.a.loadText() == "old\n")
         #expect(try comparison.b.loadText() == "new\n")

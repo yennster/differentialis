@@ -301,9 +301,12 @@ struct GitRepository {
             throw GitError.commandFailed("“\(directory.lastPathComponent)” is a folder, not a checked-out submodule.")
         }
         let submodule = GitRepository(url: directory)
-        let commit = try submodule.run(["rev-parse", "--verify", "HEAD"])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let status = try submodule.run(["status", "--porcelain", "--ignore-submodules=none"])
+        guard let head = try? submodule.run(["rev-parse", "--verify", "--quiet", "HEAD"]) else {
+            throw GitError.commandFailed("“\(directory.lastPathComponent)” is a repository with no commits yet.")
+        }
+        let commit = head.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Untracked files don't make `git diff` print `-dirty`, so they don't count here either.
+        let status = try submodule.run(["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"])
         let dirty = !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return Data(GitEntry.submoduleText(commit: commit, dirty: dirty).utf8)
     }
@@ -459,10 +462,12 @@ struct GitRepository {
         let status = try run(["status", "--porcelain", "-uall", "-z"])
         let parsedConflicts = parsePorcelain(status).filter { $0.status == .conflicted }
         guard !parsedConflicts.isEmpty else { return files }
-        let stagesByPath = try unmergedStages()
+        let (stagesByPath, linkPaths) = try unmergedStages()
         let conflicts = parsedConflicts.map { file -> GitChangedFile in
             var file = file
             let stages = stagesByPath[file.path, default: []]
+            // Porcelain has no modes; a conflicted link or submodule still opens as text.
+            file.isLinkOrSubmodule = linkPaths.contains(file.path)
             file.comparison = GitFileComparison(
                 a: stages.contains(2) ? .indexStage(2) : nil,
                 aPath: file.path,
@@ -494,18 +499,20 @@ struct GitRepository {
     /// Index stages present for each unresolved path. Stage 2 is ours and stage 3 is theirs; a
     /// missing stage represents a deletion and is intentionally modeled as an empty comparison
     /// source rather than making `git show :path` fail on the absent stage-0 entry.
-    private func unmergedStages() throws -> [String: Set<Int>] {
+    private func unmergedStages() throws -> (stages: [String: Set<Int>], linkPaths: Set<String>) {
         let out = try run(["ls-files", "--unmerged", "-z", "--"])
         var result: [String: Set<Int>] = [:]
+        var linkPaths: Set<String> = []
         for record in out.split(separator: "\u{0}", omittingEmptySubsequences: true) {
+            // `<mode> SP <object> SP <stage> TAB <path>`
             guard let tab = record.firstIndex(of: "\t") else { continue }
-            let header = record[..<tab]
-            guard let stageText = header.split(separator: " ").last,
-                  let stage = Int(stageText) else { continue }
+            let fields = record[..<tab].split(separator: " ")
+            guard let stageText = fields.last, let stage = Int(stageText) else { continue }
             let path = String(record[record.index(after: tab)...])
             result[path, default: []].insert(stage)
+            if let mode = fields.first, GitEntry.isLinkOrSubmoduleMode(mode) { linkPaths.insert(path) }
         }
-        return result
+        return (result, linkPaths)
     }
 
     // MARK: - Process
