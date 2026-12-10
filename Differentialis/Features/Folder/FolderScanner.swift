@@ -243,6 +243,8 @@ enum FolderScanner {
                              unreadable: ["": unreadableNote(side: label, relativePath: "")])
         }
 
+        // Folders actually walked, swept afterwards for broken links (see below).
+        var walkedDirectories: [URL] = [side.root]
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
             let values: URLResourceValues
@@ -275,6 +277,8 @@ enum FolderScanner {
                 if gitIgnored, !other.hasDirectory(relative) || other.gitIgnores(relative, isDirectory: true) {
                     enumerator.skipDescendants()
                     ignored.insert(relative)
+                } else {
+                    walkedDirectories.append(url)
                 }
                 continue
             }
@@ -287,6 +291,29 @@ enum FolderScanner {
                                         modified: values.contentModificationDate,
                                         isSymlink: isSymlink, gitIgnored: gitIgnored)
         }
+        // The enumerator leaves out a symbolic link whose destination doesn't exist, without an
+        // error. Such a link is still part of the folder, so list each walked folder's entries and
+        // add the links it missed.
+        let fm = FileManager.default
+        for directory in walkedDirectories {
+            if Task.isCancelled { break }
+            guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
+            for name in names {
+                let url = directory.appendingPathComponent(name, isDirectory: false)
+                guard let relative = relativePath(url), !relative.isEmpty, result[relative] == nil,
+                      !ignored.contains(relative),
+                      ComparisonSource.itemType(atPath: url.path) == .typeSymbolicLink else { continue }
+                if rules.matches(relativePath: relative, isDirectory: false) {
+                    ignored.insert(relative)
+                    continue
+                }
+                let attributes = try? fm.attributesOfItem(atPath: url.path)
+                result[relative] = FileInfo(url: url, size: (attributes?[.size] as? NSNumber)?.int64Value,
+                                            modified: attributes?[.modificationDate] as? Date,
+                                            isSymlink: true,
+                                            gitIgnored: side.gitIgnores(relative, isDirectory: false))
+            }
+        }
         return Inventory(files: result, issues: issues, ignored: ignored, unreadable: unreadable)
     }
 
@@ -296,8 +323,9 @@ enum FolderScanner {
     }
 
     private static func filesEqual(_ a: URL, _ b: URL) throws -> Bool {
-        let aLink = try a.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
-        let bLink = try b.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
+        // `lstat`: resource values report nothing for a broken link.
+        let aLink = ComparisonSource.itemType(atPath: a.path) == .typeSymbolicLink
+        let bLink = ComparisonSource.itemType(atPath: b.path) == .typeSymbolicLink
         if aLink || bLink {
             // Compare link destinations rather than following the links.
             guard aLink == bLink else { return false }
