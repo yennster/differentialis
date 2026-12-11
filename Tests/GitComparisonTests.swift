@@ -483,6 +483,25 @@ struct GitComparisonTests {
         #expect(unknown?.localizedDescription == "Unknown commit or reference “missing”.")
     }
 
+    @Test("a merge base beyond a shallow clone's history says so instead of 'unrelated'")
+    func mergeBaseShallowClone() throws {
+        let origin = try TemporaryGitRepository()
+        try divergedBranches(origin)
+        let clone = try TemporaryGitRepository()
+        try clone.git(["fetch", "--quiet", "--depth", "1", "file://\(origin.directory.path)",
+                       "+refs/heads/*:refs/remotes/origin/*"])
+
+        let error = #expect(throws: GitError.self) {
+            try clone.repository.customChangeset(
+                a: .reference("refs/remotes/origin/main"), b: .reference("refs/remotes/origin/feature"),
+                sinceMergeBase: true)
+        }
+        guard case .shallowHistory? = error else {
+            Issue.record("Expected shallowHistory, got \(String(describing: error))")
+            return
+        }
+    }
+
     @Test("unstaged changes compare index to working tree whatever Side A or the toggle say")
     func unstagedIgnoresSideA() throws {
         let fixture = try TemporaryGitRepository()
@@ -535,6 +554,14 @@ struct GitComparisonTests {
         #expect(resolved.bLabel == "heads/same")
         #expect(CustomSide.title(a: .reference("refs/tags/same"), b: .reference("refs/heads/same"),
                                  sinceMergeBase: false, refs: refs) == "tags/same ↔ heads/same")
+
+        // The popover's default "with:" ref is the checked-out branch's full name, even when a
+        // tag shares its name (git's short form would be the ambiguous-looking `heads/same`).
+        try fixture.git(["checkout", "--quiet", "same"])
+        #expect(fixture.repository.currentBranchRef() == "refs/heads/same")
+        try fixture.git(["checkout", "--quiet", "--detach"])
+        #expect(fixture.repository.currentBranchRef() == nil)
+        #expect(try TemporaryGitRepository().repository.currentBranchRef() == nil)  // unborn
 
         #expect(CustomSide.reference("").isEmptyRef)
         #expect(CustomSide.commit("  ").isEmptyRef)

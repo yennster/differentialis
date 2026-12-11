@@ -77,7 +77,10 @@ struct SavedComparison: Identifiable, Codable, Hashable {
 
     var repoURL: URL { URL(fileURLWithPath: repoPath) }
     var repoName: String { (repoPath as NSString).lastPathComponent }
-    var sidesLabel: String { CustomSide.title(a: a, b: b, sinceMergeBase: sinceMergeBase) }
+    var sidesLabel: String { sidesLabel(refs: []) }
+    func sidesLabel(refs: [GitRef]) -> String {
+        CustomSide.title(a: a, b: b, sinceMergeBase: sinceMergeBase, refs: refs)
+    }
 
     init(id: UUID = UUID(), name: String, repoPath: String, a: CustomSide, b: CustomSide,
          sinceMergeBase: Bool = false, createdAt: Date) {

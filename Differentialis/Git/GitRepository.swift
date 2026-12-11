@@ -81,12 +81,13 @@ struct GitRepository {
 
     /// The best common ancestor of two revisions, as `git diff A...B` uses it. With several
     /// candidates (criss-cross merges) git picks one, like the three-dot diff does. Histories that
-    /// share no commit throw `noCommonAncestor` instead of a raw git error.
-    func mergeBase(_ a: String, _ b: String) throws -> String {
+    /// share no commit throw `noCommonAncestor` (named with `aLabel`/`bLabel` when given) instead
+    /// of a raw git error.
+    func mergeBase(_ a: String, _ b: String, aLabel: String? = nil, bLabel: String? = nil) throws -> String {
         try validateRevision(a)
         try validateRevision(b)
-        let noCommonAncestor = GitError.noCommonAncestor(CustomSide.displayName(forReference: a),
-                                                         CustomSide.displayName(forReference: b))
+        let noCommonAncestor = GitError.noCommonAncestor(aLabel ?? CustomSide.displayName(forReference: a),
+                                                         bLabel ?? CustomSide.displayName(forReference: b))
         let out: String
         do {
             out = try run(["merge-base", "--end-of-options", a, b])
@@ -249,6 +250,17 @@ struct GitRepository {
             result.append(GitRef(name: short, fullName: full, kind: kind))
         }
         return result
+    }
+
+    /// The checked-out branch's full ref name (`refs/heads/x`), or nil for a detached or unborn
+    /// HEAD. Unlike `currentBranch()`, this never comes back as a disambiguated `heads/x`.
+    func currentBranchRef() -> String? {
+        guard let out = try? run(["symbolic-ref", "--quiet", "HEAD"]) else { return nil }
+        let ref = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ref.hasPrefix("refs/heads/"),
+              (try? run(["rev-parse", "--verify", "--quiet", "--end-of-options", "\(ref)^{commit}"])) != nil
+        else { return nil }
+        return ref
     }
 
     func currentBranch() -> String? {

@@ -15,6 +15,8 @@ struct CustomComparisonPopover: View {
     @State private var aRef = "HEAD"
     @AppStorage private var aCommit: String
     @State private var bRef = "HEAD"
+    /// Set once the user picks a "with:" reference, so the current-branch default can't replace it.
+    @State private var bRefPicked = false
     @AppStorage private var bCommit: String
     @State private var bScope: WorkingScope = .all
     @State private var sinceMergeBase = false
@@ -54,11 +56,11 @@ struct CustomComparisonPopover: View {
             if trimmed(bCommit).isEmpty { bCommit = commits.first?.id ?? "HEAD" }
         }
         .task {
-            let branch = await offMain { repo.currentBranch() }
-            // Select the branch by its full name; a detached HEAD has no branch to select. Leave a
-            // ref the user already picked while git was answering.
-            guard bRef == "HEAD", let branch, branch != "HEAD" else { return }
-            bRef = "refs/heads/\(branch)"
+            // Select the branch by its full name; a detached or unborn HEAD has no branch to select.
+            // Leave a ref the user already picked (or swapped in) while git was answering.
+            let branch = await offMain { repo.currentBranchRef() }
+            guard !bRefPicked, let branch else { return }
+            bRef = branch
         }
         .alert("Save comparison", isPresented: $saving) {
             TextField("Name", text: $saveName)
@@ -128,7 +130,8 @@ struct CustomComparisonPopover: View {
                 compact: true)
             switch bKind {
             case .workingCopy: scopeMenu(selection: $bScope)
-            case .reference: refMenu(selection: $bRef)
+            case .reference:
+                refMenu(selection: Binding(get: { bRef }, set: { bRef = $0; bRefPicked = true }))
             case .commit: commitMenu(selection: $bCommit)
             }
         }
@@ -345,6 +348,7 @@ struct CustomComparisonPopover: View {
             aRef = bRef; aCommit = bCommit
             bKind = oldAKind == .reference ? .reference : .commit
             bRef = oldARef; bCommit = oldACommit
+            bRefPicked = true
         }
     }
 }

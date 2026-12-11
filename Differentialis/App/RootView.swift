@@ -300,7 +300,7 @@ struct SavedComparisonRow: View {
             Label {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(saved.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                    Text(saved.sidesLabel)
+                    Text(saved.sidesLabel(refs: saved.repoPath == model.openRepoPath ? model.repoRefs : []))
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
             } icon: {

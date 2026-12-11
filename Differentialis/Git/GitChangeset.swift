@@ -83,7 +83,8 @@ extension GitRepository {
         // keeps an unborn HEAD (no commits yet) comparable against the empty tree.
         let usesMergeBase = sinceMergeBase && !(b.isWorkingCopy && aRef == "HEAD")
         if usesMergeBase {
-            let base = try mergeBase(aRef, b.refString)
+            let base = try mergeBase(aRef, b.refString,
+                                     aLabel: aLabel, bLabel: b.isWorkingCopy ? "HEAD" : bLabel)
             aRef = base
             aLabel = "\(aLabel) (merge base \(base.prefix(7)))"
         } else {

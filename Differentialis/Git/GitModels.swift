@@ -134,7 +134,7 @@ enum GitError: LocalizedError {
         case .noCommonAncestor(let a, let b):
             return "“\(a)” and “\(b)” have no common ancestor, so there is no “since common ancestor” comparison. Compare them directly instead."
         case .shallowHistory:
-            return "The common ancestor isn't in this shallow clone. Fetch more history (git fetch --unshallow) to compare since it."
+            return "The common ancestor isn't in this shallow clone. Fetch more history (git fetch --unshallow) to compare since the common ancestor."
         }
     }
 }
