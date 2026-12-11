@@ -33,6 +33,13 @@ final class MergeSession {
     private(set) var hasUnsavedChanges = false
     /// The last save to `output` left no conflict markers: what git mergetool's exit status reports.
     private(set) var outputResolved = false
+    /// What differs between Left and Right in each conflict card, by hunk id. Computed once per
+    /// load, so it still applies when undo brings a resolved conflict back.
+    private(set) var conflictHighlights: [UUID: MergeConflictHighlights] = [:]
+    /// Where Review hunk choices and line-ending choices register their undo (Edit ▸ Undo, ⌘Z).
+    /// `MergeView` sets the window's undo manager here while Review is on screen. The Result
+    /// editor keeps its own undo stack for typing. Nil means choices aren't undoable.
+    @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored private var loadToken: UUID?
 
     init(base: ComparisonSource, left: ComparisonSource, right: ComparisonSource, output: URL? = nil) {
@@ -77,7 +84,8 @@ final class MergeSession {
         let base = base, left = left, right = right
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
-        let outcome: (([MergeHunk], MergeLineStyleDecision)?, String?) = await offMain {
+        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights])?, String?)
+            = await offMain {
             do {
                 let baseText = try base.loadText()
                 let leftText = try left.loadText()
@@ -86,7 +94,8 @@ final class MergeSession {
                 let style = ThreeWayMerge.lineStyleDecision(base: baseText,
                                                             left: leftText,
                                                             right: rightText)
-                return ((hunks, style), nil)
+                let highlights = ThreeWayMerge.conflictHighlights(for: hunks)
+                return ((hunks, style, highlights), nil)
             } catch {
                 return (nil, error.localizedDescription)
             }
@@ -96,14 +105,21 @@ final class MergeSession {
         guard token == loadToken else { return }
         loadToken = nil
         if let result = outcome.0 {
-            install(hunks: result.0, style: result.1)
+            install(hunks: result.0, style: result.1, highlights: result.2)
         } else {
             loadError = outcome.1
         }
     }
 
-    func install(hunks: [MergeHunk], style: MergeLineStyleDecision) {
+    /// Replaces the merge with freshly computed hunks. `highlights` defaults to computing them here;
+    /// `load()` passes the ones it computed off the main actor.
+    @MainActor
+    func install(hunks: [MergeHunk], style: MergeLineStyleDecision,
+                 highlights: [UUID: MergeConflictHighlights]? = nil) {
+        // Undo steps describe the merge being replaced; they must not apply to the new one.
+        undoManager?.removeAllActions(withTarget: self)
         self.hunks = hunks
+        conflictHighlights = highlights ?? ThreeWayMerge.conflictHighlights(for: hunks)
         lineEnding = style.selected.ending
         finalNewline = style.selected.finalNewline
         baseLineStyle = style.base
@@ -116,15 +132,19 @@ final class MergeSession {
         loaded = true
     }
 
+    @MainActor
     func resolve(hunk id: MergeHunk.ID, as source: MergeResolution) {
         guard let index = hunks.firstIndex(where: { $0.id == id }),
               source != .unchanged, source != .conflict else { return }
+        registerUndo(of: reviewState, named: "Take \(source.label)")
         hunks[index].choose(source)
         hasUnsavedChanges = true
         if !resultDirty { synchronizeResult() }
     }
 
+    @MainActor
     func resolveLineStyle(_ style: TextLineStyle) {
+        registerUndo(of: reviewState, named: "Choose Line Ending")
         lineEnding = style.ending
         finalNewline = style.finalNewline
         lineStyleConflict = false
@@ -143,8 +163,11 @@ final class MergeSession {
         hasUnsavedChanges = true
     }
 
+    @MainActor
     func resetResultFromReview() {
         guard resultDirty else { return }
+        // Undoable: it throws away hand edits that may have taken a while.
+        registerUndo(of: ReviewState(of: self, includingResult: true), named: "Reset from Review")
         resultDirty = false
         synchronizeResult()
         hasUnsavedChanges = true
@@ -165,6 +188,59 @@ final class MergeSession {
         if url.standardizedFileURL == output?.standardizedFileURL {
             outputResolved = !containsConflictMarkers(text)
         }
+    }
+
+    // MARK: - Undo
+
+    /// The Review decisions one undo step restores. Hunk and line-ending choices leave a hand-edited
+    /// Result alone, so undoing them must too; only Reset from Review also captures the Result.
+    struct ReviewState {
+        var hunks: [MergeHunk]
+        var lineEnding: String
+        var finalNewline: Bool
+        var lineStyleConflict: Bool
+        var result: (text: String, dirty: Bool)?
+
+        @MainActor
+        init(of session: MergeSession, includingResult: Bool = false) {
+            hunks = session.hunks
+            lineEnding = session.lineEnding
+            finalNewline = session.finalNewline
+            lineStyleConflict = session.lineStyleConflict
+            result = includingResult ? (session.resultText, session.resultDirty) : nil
+        }
+    }
+
+    @MainActor private var reviewState: ReviewState { ReviewState(of: self) }
+
+    /// Records `state` (taken just before a change) as the step that undoes it.
+    @MainActor
+    private func registerUndo(of state: ReviewState, named name: String) {
+        guard let undoManager else { return }
+        // A window's undo manager groups by event; one used directly (tests, scripts) needs a group.
+        let ownGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
+        if ownGroup { undoManager.beginUndoGrouping() }
+        // The undo manager holds `self` unowned; MergeView clears these steps when it goes away.
+        undoManager.registerUndo(withTarget: self) { $0.restore(state, named: name) }
+        undoManager.setActionName(name)
+        if ownGroup { undoManager.endUndoGrouping() }
+    }
+
+    /// Puts back a recorded state, registering the current one so the step can be redone.
+    @MainActor
+    private func restore(_ state: ReviewState, named name: String) {
+        // Called while the undo manager is undoing (or redoing), so this lands on the other stack.
+        registerUndo(of: ReviewState(of: self, includingResult: state.result != nil), named: name)
+        hunks = state.hunks
+        lineEnding = state.lineEnding
+        finalNewline = state.finalNewline
+        lineStyleConflict = state.lineStyleConflict
+        if let result = state.result {
+            resultText = result.text
+            resultDirty = result.dirty
+        }
+        hasUnsavedChanges = true
+        if !resultDirty { synchronizeResult() }
     }
 
     private func synchronizeResult() {

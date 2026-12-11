@@ -186,4 +186,120 @@ struct MergeSessionTests {
         #expect(copy.mergeSession?.resultText == "z")
         #expect(Comparison.make(a: .empty(name: "a"), b: .empty(name: "b")).mergeSession == nil)
     }
+
+    // MARK: - Undo and redo of Review choices
+
+    /// An undo manager used directly, as MergeView's window manager would be: each change is its
+    /// own step.
+    private func undoable(_ session: MergeSession) -> UndoManager {
+        let undoManager = UndoManager()
+        undoManager.groupsByEvent = false
+        session.undoManager = undoManager
+        return undoManager
+    }
+
+    @Test("undo and redo step through hunk choices and regenerate the Result")
+    func undoRedoHunkChoices() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        #expect(!undoManager.canUndo)
+
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.resolve(hunk: conflict.id, as: .takeRight)
+        #expect(session.resultText == "value = 3\nshared")
+        #expect(undoManager.undoActionName == "Take Right")
+
+        undoManager.undo()
+        #expect(session.resultText == "value = 2\nshared")
+        #expect(session.hunks.first { $0.id == conflict.id }?.resolution == .takeLeft)
+        #expect(undoManager.undoActionName == "Take Left")
+
+        undoManager.undo()
+        #expect(session.unresolvedConflicts == 1)
+        #expect(session.resultText.contains("<<<<<<<"))
+        #expect(!undoManager.canUndo)
+        #expect(undoManager.redoActionName == "Take Left")
+
+        undoManager.redo()
+        #expect(session.resultText == "value = 2\nshared")
+        undoManager.redo()
+        #expect(session.resultText == "value = 3\nshared")
+        #expect(!undoManager.canRedo)
+        #expect(session.hasUnsavedChanges)
+    }
+
+    @Test("undoing a line-ending choice brings the format conflict back")
+    func undoLineStyle() async {
+        let session = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")
+        let undoManager = undoable(session)
+        session.resolveLineStyle(session.leftLineStyle)
+        #expect(session.resultText == "a\r\nb\r\n")
+
+        undoManager.undo()
+        #expect(session.lineStyleConflict)
+        #expect(session.unresolvedConflicts == 1)
+        undoManager.redo()
+        #expect(!session.lineStyleConflict)
+        #expect(session.resultText == "a\r\nb\r\n")
+    }
+
+    @Test("undoing a hunk choice leaves hand edits to the Result alone")
+    func undoKeepsManualEdits() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.editResult("hand written")
+
+        undoManager.undo()
+        #expect(session.resultText == "hand written")
+        #expect(session.resultDirty)
+        #expect(session.unresolvedConflicts == 1)
+    }
+
+    @Test("Reset from Review can be undone, restoring the hand-edited Result")
+    func undoReset() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeRight)
+        session.editResult("hand written")
+        session.resetResultFromReview()
+        #expect(session.resultText == "value = 3\nshared")
+        #expect(undoManager.undoActionName == "Reset from Review")
+
+        undoManager.undo()
+        #expect(session.resultText == "hand written")
+        #expect(session.resultDirty)
+        undoManager.redo()
+        #expect(session.resultText == "value = 3\nshared")
+        #expect(!session.resultDirty)
+    }
+
+    @Test("reloading clears the undo history; choices without an undo manager still work")
+    func reloadClearsUndo() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        #expect(undoManager.canUndo)
+
+        await session.load()
+        #expect(!undoManager.canUndo)
+
+        session.undoManager = nil
+        let reloaded = try #require(firstConflict(session))
+        session.resolve(hunk: reloaded.id, as: .takeRight)
+        #expect(session.resultText == "value = 3\nshared")
+    }
+
+    @Test("conflict highlights are kept per hunk for the whole load")
+    func conflictHighlightsSurviveResolve() async throws {
+        let session = await loadedSession()
+        let conflict = try #require(firstConflict(session))
+        #expect(session.conflictHighlights[conflict.id]?.left[0] == [8..<9])
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        #expect(session.conflictHighlights[conflict.id] != nil)
+    }
 }

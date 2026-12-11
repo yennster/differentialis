@@ -11,6 +11,18 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **3-Way Merge line numbers.** The Result editor has a line-number gutter, and Review numbers
+  every line by where it lands in the Result, conflict markers included, so the numbers match Go
+  to Line (`⌘L`). Review hides them while the Result has hand edits, since they no longer match
+  ([#101](https://github.com/yennster/differentialis/issues/101)).
+- **Changed characters in merge conflicts.** A conflict card highlights what differs between its
+  Left and Right lines: only the changed characters of similar lines, and the whole line where the
+  other side has no counterpart ([#101](https://github.com/yennster/differentialis/issues/101)).
+- **Undo and redo in merge Review.** Edit ▸ Undo (`⌘Z`) and Redo (`⇧⌘Z`) step back and forward
+  through conflict and hunk choices, the line-ending choice, and Reset from Review. Undoing a choice
+  leaves hand edits in the Result alone; typing in the Result keeps its own undo. The history is
+  cleared when the merge is reloaded or you switch to another item
+  ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
   now, see when the app last checked, and clear a skipped version so the next check offers it
   again ([#93](https://github.com/yennster/differentialis/issues/93)).
