@@ -88,7 +88,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, staged reversions, conflicts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules |
+| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules |
+| `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, composed git filters, file properties |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
@@ -407,6 +408,16 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   `GitSide`s and files. The custom comparison's A side is reference/commit, while B
   may be working copy. Commit changesets compare the first parent (including merge
   commits); root commits use `diff-tree --root`.
+- **Since common ancestor** (`sinceMergeBase`, persisted on `SavedComparison` and
+  `PersistedChangeset`, absent key = `false`) replaces A with `git merge-base A B`
+  (B is HEAD for a working-copy side), like `git diff A...B`. No common ancestor is
+  `GitError.noCommonAncestor` (`shallowHistory` in a shallow clone), never a raw git
+  error. HEAD against a working copy skips the lookup, so an unborn HEAD still works. **Unstaged** ignores both A and
+  the toggle; the popover locks A to "Index (staged)" and stores A as `HEAD`.
+- The ref picker stores **full** ref names (`refs/heads/x`, `refs/tags/x`) so a branch
+  and a tag sharing a name stay distinct. `CustomSide.label(among:)` and
+  `CustomSide.title(a:b:sinceMergeBase:refs:)` show git's short names (`tags/x` vs
+  `heads/x` on a collision); without refs, `displayName(forReference:)` strips the prefix.
 - Unborn HEAD is valid: empty history, usable staged/worktree comparisons. Derive
   the empty tree through git, not a hard-coded SHA-1 hash (SHA-256 repos are tested).
 - Keep `-z` NUL-delimited filename parsing. Rename order is **old/new** in
