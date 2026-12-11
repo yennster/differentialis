@@ -289,6 +289,22 @@ struct MergeSessionTests {
         #expect(session.hasUnsavedChanges)
     }
 
+    @Test("undo never claims a saved hand-edited Result after Reset from Review regenerated it")
+    func undoAfterSavedManualEdit() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.editResult("hand")
+        session.markSaved()
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.resetResultFromReview()
+        undoManager.undo()
+        #expect(session.resultText.contains("<<<<<<<"))
+        #expect(session.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(session.hasUnsavedChanges)
+    }
+
     @Test("choosing what is already chosen leaves no undo step")
     func repeatChoiceIsNotUndoable() async throws {
         let styled = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")

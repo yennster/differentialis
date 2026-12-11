@@ -37,8 +37,9 @@ final class MergeSession {
     /// load, so it still applies when undo brings a resolved conflict back.
     private(set) var conflictHighlights: [UUID: MergeConflictHighlights] = [:]
     /// Where Review hunk choices and line-ending choices register their undo (Edit ▸ Undo, ⌘Z).
-    /// `MergeView` sets the window's undo manager here while Review is on screen. The Result
-    /// editor keeps its own undo stack for typing. Nil means choices aren't undoable.
+    /// `MergeView` sets the window's undo manager here while the merge is on screen (Review or
+    /// Result). The Result editor keeps its own undo stack for typing. Nil means choices aren't
+    /// undoable.
     @ObservationIgnored weak var undoManager: UndoManager?
     /// Identifies the Review state: every choice or Result edit gets a new one, and undo puts the
     /// old one back, so undoing to what was last saved or loaded clears `hasUnsavedChanges`.
@@ -220,7 +221,9 @@ final class MergeSession {
         var lineEnding: String
         var finalNewline: Bool
         var lineStyleConflict: Bool
-        var id: Int
+        /// The state's id, only when the Result was generated from it. With hand edits the saved
+        /// file may be those edits, so a restore can never be matched against it.
+        var id: Int?
 
         @MainActor
         init(of session: MergeSession) {
@@ -228,7 +231,7 @@ final class MergeSession {
             lineEnding = session.lineEnding
             finalNewline = session.finalNewline
             lineStyleConflict = session.lineStyleConflict
-            id = session.stateID
+            id = session.resultDirty ? nil : session.stateID
         }
     }
 
@@ -239,7 +242,9 @@ final class MergeSession {
     private func registerUndo(of state: ReviewState, named name: String) {
         guard let undoManager else { return }
         // A window's undo manager groups by event; one used directly (tests, scripts) needs a group.
+        // Undo and redo open their own group for the inverse step.
         let ownGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
+            && !undoManager.isUndoing && !undoManager.isRedoing
         if ownGroup { undoManager.beginUndoGrouping() }
         // The undo manager holds `self` unowned; MergeView clears these steps when it goes away.
         undoManager.registerUndo(withTarget: self) { $0.restore(state, named: name) }
@@ -256,13 +261,14 @@ final class MergeSession {
         lineEnding = state.lineEnding
         finalNewline = state.finalNewline
         lineStyleConflict = state.lineStyleConflict
-        if resultDirty {
-            // The hand-edited Result stays, so this is not the state that was saved or loaded.
-            changed()
-        } else {
-            stateID = state.id
+        if !resultDirty { synchronizeResult() }
+        if !resultDirty, let id = state.id {
+            stateID = id
             hasUnsavedChanges = stateID != savedStateID
-            synchronizeResult()
+        } else {
+            // A hand-edited Result stays as it is, or the recorded state had one: either way this
+            // isn't known to be what was saved or loaded.
+            changed()
         }
     }
 

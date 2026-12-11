@@ -721,8 +721,8 @@ private struct HunkBlock: View {
                     .font(Theme.gutterFont)
                     .foregroundStyle(.secondary.opacity(0.7))
                     .frame(width: gutterWidth, alignment: .trailing)
-                    .accessibilityLabel(number.map { "Line \($0)" } ?? "")
-                    .accessibilityHidden(number == nil)
+                    // Read once per line would drown the text; VoiceOver users have Go to Line.
+                    .accessibilityHidden(true)
             }
             // Only lines with matches or changed characters pay for an attributed string.
             Group {
