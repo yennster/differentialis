@@ -387,7 +387,8 @@ final class AppModel {
                   self.repo?.url == repo.url,
                   route == expectedRoute else { return }
             if let resolved = outcome.0 {
-                let title = name ?? CustomSide.title(a: a, b: b, sinceMergeBase: sinceMergeBase)
+                let title = name ?? CustomSide.title(a: a, b: b, sinceMergeBase: sinceMergeBase,
+                                                          refs: repoRefs)
                 openChangeset(OpenChangeset(title: title, subtitle: repoName, repo: repo,
                                             a: a, b: b, sinceMergeBase: sinceMergeBase,
                                             resolved: resolved))

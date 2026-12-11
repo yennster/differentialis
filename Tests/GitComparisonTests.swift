@@ -412,6 +412,35 @@ struct GitComparisonTests {
         #expect(all.files.map(\.path).sorted() == ["feature.txt", "shared.txt", "worked.txt"])
     }
 
+    @Test("since common ancestor accepts commits, annotated tags, and an unborn HEAD")
+    func mergeBaseOtherSides() throws {
+        let fixture = try TemporaryGitRepository()
+        let base = try divergedBranches(fixture)
+        try fixture.git(["checkout", "--quiet", "main"])
+        let mainTip = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try fixture.git(["tag", "--no-sign", "-a", "-m", "release", "release", "main"])
+        try fixture.git(["checkout", "--quiet", "feature"])
+
+        let fromCommit = try fixture.repository.customChangeset(
+            a: .commit(mainTip), b: .reference("feature"), sinceMergeBase: true)
+        #expect(fromCommit.a == .ref(base))
+        #expect(fromCommit.aLabel == "\(mainTip.prefix(7)) (merge base \(base.prefix(7)))")
+        #expect(fromCommit.files.map(\.path).sorted() == ["feature.txt", "shared.txt"])
+
+        let fromTag = try fixture.repository.customChangeset(
+            a: .reference("refs/tags/release"), b: .reference("refs/heads/feature"), sinceMergeBase: true)
+        #expect(fromTag.a == .ref(base))
+        #expect(fromTag.aLabel.hasPrefix("release (merge base "))
+        #expect(fromTag.files.map(\.path).sorted() == ["feature.txt", "shared.txt"])
+
+        // HEAD against the working copy is its own merge base, so an unborn HEAD still works.
+        let unborn = try TemporaryGitRepository()
+        try unborn.write("new\n", to: "new.txt")
+        let resolved = try unborn.repository.customChangeset(
+            a: .reference("HEAD"), b: .workingCopy(.all), sinceMergeBase: true)
+        #expect(resolved.files.map(\.path) == ["new.txt"])
+    }
+
     @Test("since common ancestor reports unrelated histories cleanly")
     func mergeBaseUnrelatedHistories() throws {
         let fixture = try TemporaryGitRepository()
@@ -434,7 +463,7 @@ struct GitComparisonTests {
         }
         #expect(a == "main")
         #expect(b == "other")
-        #expect(error?.localizedDescription.hasPrefix("“main” and “other” have no common ancestor.") == true)
+        #expect(error?.localizedDescription.hasPrefix("“main” and “other” have no common ancestor") == true)
 
         // The working copy (HEAD = other) has no common ancestor with main either.
         #expect(throws: GitError.self) {
@@ -473,7 +502,7 @@ struct GitComparisonTests {
         #expect(CustomSide.title(a: .reference("main"), b: .workingCopy(.unstaged), sinceMergeBase: true)
                 == "Index ↔ Working Copy · Unstaged")
         #expect(CustomSide.title(a: .reference("refs/heads/main"), b: .reference("refs/remotes/origin/x"),
-                                 sinceMergeBase: true) == "main … origin/x")
+                                 sinceMergeBase: true) == "main…origin/x")
         #expect(CustomSide.title(a: .reference("refs/tags/v1"), b: .commit("0123456789abcdef"),
                                  sinceMergeBase: false) == "v1 ↔ 0123456")
     }
@@ -501,7 +530,11 @@ struct GitComparisonTests {
             file: file, a: resolved.a, aLabel: resolved.aLabel, b: resolved.b, bLabel: resolved.bLabel)
         #expect(try comparison.a.loadText() == "tagged\n")
         #expect(try comparison.b.loadText() == "branched\n")
-        #expect(resolved.aLabel == "same")
+        // Labels use git's short names, which stay distinct when a branch and a tag collide.
+        #expect(resolved.aLabel == "tags/same")
+        #expect(resolved.bLabel == "heads/same")
+        #expect(CustomSide.title(a: .reference("refs/tags/same"), b: .reference("refs/heads/same"),
+                                 sinceMergeBase: false, refs: refs) == "tags/same ↔ heads/same")
 
         #expect(CustomSide.reference("").isEmptyRef)
         #expect(CustomSide.commit("  ").isEmptyRef)

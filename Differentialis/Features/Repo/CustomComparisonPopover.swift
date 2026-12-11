@@ -55,8 +55,10 @@ struct CustomComparisonPopover: View {
         }
         .task {
             let branch = await offMain { repo.currentBranch() }
-            // Select the branch by its full name; a detached HEAD has no branch to select.
-            bRef = model.repoRefs.first { $0.kind == .branch && $0.name == branch }?.fullName ?? "HEAD"
+            // Select the branch by its full name; a detached HEAD has no branch to select. Leave a
+            // ref the user already picked while git was answering.
+            guard bRef == "HEAD", let branch, branch != "HEAD" else { return }
+            bRef = "refs/heads/\(branch)"
         }
         .alert("Save comparison", isPresented: $saving) {
             TextField("Name", text: $saveName)
@@ -164,7 +166,7 @@ struct CustomComparisonPopover: View {
     }
 
     private func refDisplayName(_ value: String) -> String {
-        model.repoRefs.first { $0.fullName == value }?.name ?? CustomSide.displayName(forReference: value)
+        CustomSide.reference(value).label(among: model.repoRefs)
     }
 
     /// Paste/type any commit hash, or pick one from history. Arbitrary SHAs resolve at compare time.
@@ -222,7 +224,7 @@ struct CustomComparisonPopover: View {
         Toggle(isOn: $sinceMergeBase) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Since common ancestor (A…B)").font(.system(size: 12.5, weight: .medium))
-                Text("Show only the changes made on the right side since it branched off, like a pull request.")
+                Text("Only changes made since the sides diverged, like a pull request.")
                     .font(.system(size: 10.5)).foregroundStyle(.secondary)
             }
         }
@@ -323,7 +325,7 @@ struct CustomComparisonPopover: View {
         [makeA(), makeB()].contains { $0.hasOptionLikeRef || $0.isEmptyRef }
     }
     private var defaultName: String {
-        CustomSide.title(a: makeA(), b: makeB(), sinceMergeBase: usesMergeBase)
+        CustomSide.title(a: makeA(), b: makeB(), sinceMergeBase: usesMergeBase, refs: model.repoRefs)
     }
 
     private func compare() {

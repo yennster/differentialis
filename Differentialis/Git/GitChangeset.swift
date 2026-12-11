@@ -74,12 +74,18 @@ extension GitRepository {
                                      b: .workingCopy, bLabel: "Working Copy")
         }
 
+        // Full ref names label as git's short form, which stays unambiguous (`tags/x` vs `heads/x`).
+        let refs = [a, b].contains { $0.refString.hasPrefix("refs/") } ? ((try? self.refs()) ?? []) : []
         var aRef = a.refString
-        var aLabel = a.label
-        if sinceMergeBase {
+        var aLabel = a.label(among: refs)
+        let bLabel = b.label(among: refs)
+        // HEAD is its own merge base with the working copy's HEAD, so skip the lookup; this also
+        // keeps an unborn HEAD (no commits yet) comparable against the empty tree.
+        let usesMergeBase = sinceMergeBase && !(b.isWorkingCopy && aRef == "HEAD")
+        if usesMergeBase {
             let base = try mergeBase(aRef, b.refString)
             aRef = base
-            aLabel = "\(a.label) (merge base \(base.prefix(7)))"
+            aLabel = "\(aLabel) (merge base \(base.prefix(7)))"
         } else {
             try validateRevision(aRef, allowsUnbornHead: b.isWorkingCopy)
             if !b.isWorkingCopy { try validateRevision(b.refString) }
@@ -93,11 +99,11 @@ extension GitRepository {
         case .workingCopy:
             let files = try changedFilesAcrossWorkingLayers(aRef, refLabel: aLabel)
             return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: aLabel,
-                                     b: .workingCopy, bLabel: b.label)
+                                     b: .workingCopy, bLabel: bLabel)
         case .reference, .commit:
             let files = try changedFiles(from: aRef, to: b.refString)
             return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: aLabel,
-                                     b: .ref(b.refString), bLabel: b.label)
+                                     b: .ref(b.refString), bLabel: bLabel)
         }
     }
 

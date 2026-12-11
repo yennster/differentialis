@@ -14,9 +14,14 @@ enum CustomSide: Codable, Hashable {
         }
     }
 
-    var label: String {
+    var label: String { label(among: []) }
+
+    /// With the repository's refs, a full ref name shows git's own unambiguous short name
+    /// (`heads/same` and `tags/same` when a branch and a tag share a name).
+    func label(among refs: [GitRef]) -> String {
         switch self {
-        case .reference(let name): return Self.displayName(forReference: name)
+        case .reference(let name):
+            return refs.first { $0.fullName == name }?.name ?? Self.displayName(forReference: name)
         case .commit(let sha): return String(sha.prefix(7))
         case .workingCopy(let scope): return "Working Copy · \(scope.label)"
         }
@@ -51,10 +56,11 @@ enum CustomSide: Codable, Hashable {
     /// The title of a custom comparison. Working Copy · Unstaged always compares the index with the
     /// working tree, whatever Side A says, so the title names that instead of the unused Side A.
     /// A merge-base comparison uses git's three-dot spelling, `A…B`.
-    static func title(a: CustomSide, b: CustomSide, sinceMergeBase: Bool) -> String {
+    static func title(a: CustomSide, b: CustomSide, sinceMergeBase: Bool, refs: [GitRef] = []) -> String {
         if case .workingCopy(.unstaged) = b { return "Index ↔ \(b.label)" }
-        if sinceMergeBase { return "\(a.label) … \(b.label)" }
-        return "\(a.label) ↔ \(b.label)"
+        let aLabel = a.label(among: refs), bLabel = b.label(among: refs)
+        if sinceMergeBase { return "\(aLabel)…\(bLabel)" }
+        return "\(aLabel) ↔ \(bLabel)"
     }
 }
 

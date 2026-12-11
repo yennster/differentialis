@@ -92,8 +92,10 @@ struct GitRepository {
             out = try run(["merge-base", "--end-of-options", a, b])
         } catch GitError.commandFailed(let message) where message.isEmpty {
             // No common ancestor: git exits 1 and prints nothing. Real failures carry a message
-            // and are rethrown as they are.
-            throw noCommonAncestor
+            // and are rethrown as they are. In a shallow clone the ancestor may just be missing.
+            let shallow = (try? run(["rev-parse", "--is-shallow-repository"]))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+            throw shallow ? GitError.shallowHistory : noCommonAncestor
         }
         let sha = out.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sha.isEmpty else { throw noCommonAncestor }

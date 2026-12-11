@@ -63,7 +63,7 @@ struct PersistenceStoreTests {
         encoder.dateEncodingStrategy = .iso8601
         let roundTripped = try decoder.decode(SavedComparison.self, from: encoder.encode(threeDot))
         #expect(roundTripped == threeDot)
-        #expect(roundTripped.sidesLabel == "main … feature")
+        #expect(roundTripped.sidesLabel == "main…feature")
 
         let (dir, file) = try temporaryStoreURL()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -77,7 +77,7 @@ struct PersistenceStoreTests {
             a: .reference("main"), b: .workingCopy(.all))])
 
         let threeDotItem = PersistedChangeset(
-            title: "main … feature", subtitle: "repo", repoPath: "/tmp/repo",
+            title: "main…feature", subtitle: "repo", repoPath: "/tmp/repo",
             a: .reference("refs/heads/main"), b: .reference("refs/heads/feature"), sinceMergeBase: true)
         legacyStore.replace(with: [threeDotItem])
         #expect(OpenChangesetStore(fileURL: file).items == [threeDotItem])
