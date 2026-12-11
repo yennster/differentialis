@@ -12,6 +12,7 @@ struct OpenChangeset: Identifiable {
     // on the next launch (see OpenChangesetStore / restoreOpenChangesets).
     var a: CustomSide
     var b: CustomSide
+    var sinceMergeBase = false
     var resolved: ResolvedChangeset
     /// Counts finished refreshes, so the open file's diff reloads along with the list
     /// (see `EnvironmentValues.changesetRevision`).
@@ -19,6 +20,11 @@ struct OpenChangeset: Identifiable {
 
     /// Matches RecentProject.path (both standardize the working-tree root) for sidebar nesting.
     var repoPath: String { repo.url.standardizedFileURL.path }
+
+    var persisted: PersistedChangeset {
+        PersistedChangeset(title: title, subtitle: subtitle, repoPath: repoPath,
+                           a: a, b: b, sinceMergeBase: sinceMergeBase)
+    }
 }
 
 @MainActor
@@ -213,8 +219,7 @@ final class AppModel {
     private var didStartRestore = false
 
     func openChangeset(_ changeset: OpenChangeset) {
-        let persisted = PersistedChangeset(title: changeset.title, subtitle: changeset.subtitle,
-                                           repoPath: changeset.repoPath, a: changeset.a, b: changeset.b)
+        let persisted = changeset.persisted
         unmountedChangesets.removeAll { $0 == persisted }
         changesets.append(changeset)
         route = .changeset(changeset.id)
@@ -222,10 +227,7 @@ final class AppModel {
     }
 
     private func persistOpenChangesets() {
-        let active = changesets.map {
-            PersistedChangeset(title: $0.title, subtitle: $0.subtitle,
-                               repoPath: $0.repoPath, a: $0.a, b: $0.b)
-        }
+        let active = changesets.map(\.persisted)
         openStore.replace(with: OpenChangesetStore.merged(active: active, preserved: unmountedChangesets))
     }
 
@@ -251,7 +253,8 @@ final class AppModel {
             let repository = GitRepository(url: url)
             let outcome = await offMain { () -> (isRepository: Bool, resolved: ResolvedChangeset?) in
                 guard GitRepository.isRepository(url) else { return (false, nil) }
-                return (true, try? repository.customChangeset(a: item.a, b: item.b))
+                return (true, try? repository.customChangeset(
+                    a: item.a, b: item.b, sinceMergeBase: item.sinceMergeBase))
             }
             // The user opened (and maybe closed) this same changeset meanwhile: their action wins.
             guard unmountedChangesets.contains(item) else { continue }
@@ -259,12 +262,11 @@ final class AppModel {
             unmountedChangesets.removeAll { $0 == item }
             changed = true
             guard let resolved = outcome.resolved else { continue }  // unresolvable: dropped
-            let alreadyOpen = changesets.contains {
-                $0.repoPath == item.repoPath && $0.a == item.a && $0.b == item.b && $0.title == item.title
-            }
+            let alreadyOpen = changesets.contains { $0.persisted == item }
             if !alreadyOpen {
                 changesets.append(OpenChangeset(title: item.title, subtitle: item.subtitle,
                                                 repo: repository, a: item.a, b: item.b,
+                                                sinceMergeBase: item.sinceMergeBase,
                                                 resolved: resolved))
             }
         }
@@ -286,8 +288,9 @@ final class AppModel {
         guard let current = changeset(id) else { return }
         let request = changesetRefreshes.begin(id)
         let repository = current.repo, a = current.a, b = current.b
+        let sinceMergeBase = current.sinceMergeBase
         let outcome = await offMain { () -> (ResolvedChangeset?, String?) in
-            do { return (try repository.customChangeset(a: a, b: b), nil) }
+            do { return (try repository.customChangeset(a: a, b: b, sinceMergeBase: sinceMergeBase), nil) }
             catch { return (nil, error.localizedDescription) }
         }
         guard changesetRefreshes.finish(id, request),
@@ -385,35 +388,38 @@ final class AppModel {
 
     // MARK: - Custom comparison
 
-    func runCustomComparison(a: CustomSide, b: CustomSide, name: String? = nil) {
+    func runCustomComparison(a: CustomSide, b: CustomSide, sinceMergeBase: Bool = false,
+                             name: String? = nil) {
         guard let repo else { return }
         let request = UUID()
         repositoryOpenRequest = request
         let expectedRoute = route
         Task {
             let outcome = await offMain { () -> (ResolvedChangeset?, String?) in
-                do { return (try repo.customChangeset(a: a, b: b), nil) }
+                do { return (try repo.customChangeset(a: a, b: b, sinceMergeBase: sinceMergeBase), nil) }
                 catch { return (nil, error.localizedDescription) }
             }
             guard repositoryOpenRequest == request,
                   self.repo?.url == repo.url,
                   route == expectedRoute else { return }
             if let resolved = outcome.0 {
-                let title = name ?? "\(a.label) ↔ \(b.label)"
+                let title = name ?? CustomSide.title(a: a, b: b, sinceMergeBase: sinceMergeBase,
+                                                          refs: repoRefs)
                 openChangeset(OpenChangeset(title: title, subtitle: repoName, repo: repo,
-                                            a: a, b: b, resolved: resolved))
+                                            a: a, b: b, sinceMergeBase: sinceMergeBase,
+                                            resolved: resolved))
             } else {
                 errorMessage = outcome.1
             }
         }
     }
 
-    func saveCustomComparison(name: String, a: CustomSide, b: CustomSide) {
+    func saveCustomComparison(name: String, a: CustomSide, b: CustomSide, sinceMergeBase: Bool = false) {
         guard let repo else { return }
         Task {
             let root = await offMain { (try? repo.root()) ?? repo.url }
             store.add(SavedComparison(name: name, repoPath: root.standardizedFileURL.path,
-                                      a: a, b: b, createdAt: Date()))
+                                      a: a, b: b, sinceMergeBase: sinceMergeBase, createdAt: Date()))
         }
     }
 
@@ -439,7 +445,10 @@ final class AppModel {
         // Keyed on the working-tree root so makeComparison's rootURL never runs git (see GitChangeset).
         let repository = GitRepository(url: info.root)
         let outcome = await offMain { () -> (ResolvedChangeset?, String?) in
-            do { return (try repository.customChangeset(a: saved.a, b: saved.b), nil) }
+            do {
+                return (try repository.customChangeset(a: saved.a, b: saved.b,
+                                                       sinceMergeBase: saved.sinceMergeBase), nil)
+            }
             catch { return (nil, error.localizedDescription) }
         }
         guard request == repositoryOpenRequest else { return }
@@ -454,6 +463,7 @@ final class AppModel {
             projects.record(name: info.name, url: info.root)
             openChangeset(OpenChangeset(title: saved.name, subtitle: saved.repoName,
                                         repo: repository, a: saved.a, b: saved.b,
+                                        sinceMergeBase: saved.sinceMergeBase,
                                         resolved: resolved))
         } else {
             errorMessage = outcome.1

@@ -27,6 +27,13 @@ When cutting a release, add a section here and use it as the release notes:
   copy its name or path, or reveal it in Finder; right-click a commit to copy its SHA or full
   message, compare it with HEAD or the working copy, or open it in its own tab
   ([#99](https://github.com/yennster/differentialis/issues/99)).
+- **Since common ancestor (A…B).** Custom Comparison has a checkbox that compares from the point
+  where the right side branched off, like a pull request or `git diff A...B`, so commits added to
+  the base branch afterwards no longer show up. Saved comparisons remember it, and branches with
+  no shared history say so plainly ([#98](https://github.com/yennster/differentialis/issues/98)).
+- **Grouped reference picker.** Custom Comparison's reference menu groups Local Branches, Remote
+  Branches, and Tags, and keeps a branch and a tag with the same name apart
+  ([#98](https://github.com/yennster/differentialis/issues/98)).
 - **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
   now, see when the app last checked, and clear a skipped version so the next check offers it
   again ([#93](https://github.com/yennster/differentialis/issues/93)).
@@ -60,6 +67,10 @@ When cutting a release, add a section here and use it as the release notes:
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 
 ### Fixed
+- **Custom Comparison with Working Copy · Unstaged** now shows Side A as "Index (staged)" and
+  titles the comparison `Index ↔ Working Copy · Unstaged`, since that is what it compares. Swap is
+  disabled while the right side is the working copy, and an empty commit field can no longer be
+  compared or saved ([#98](https://github.com/yennster/differentialis/issues/98)).
 - **The update banner's Skip and Later use Sparkle's own update session.** Skip records the
   version the way Sparkle's own alert does, so scheduled checks stop offering it (Check for
   Updates… still finds it, and clears the skip), and a skip from an earlier version carries over.

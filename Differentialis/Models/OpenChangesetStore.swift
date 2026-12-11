@@ -9,6 +9,32 @@ struct PersistedChangeset: Codable, Hashable {
     var repoPath: String
     var a: CustomSide
     var b: CustomSide
+    var sinceMergeBase: Bool = false
+
+    init(title: String, subtitle: String, repoPath: String, a: CustomSide, b: CustomSide,
+         sinceMergeBase: Bool = false) {
+        self.title = title
+        self.subtitle = subtitle
+        self.repoPath = repoPath
+        self.a = a
+        self.b = b
+        self.sinceMergeBase = sinceMergeBase
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, subtitle, repoPath, a, b, sinceMergeBase
+    }
+
+    // Entries persisted before `sinceMergeBase` existed decode as two-dot comparisons.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        subtitle = try container.decode(String.self, forKey: .subtitle)
+        repoPath = try container.decode(String.self, forKey: .repoPath)
+        a = try container.decode(CustomSide.self, forKey: .a)
+        b = try container.decode(CustomSide.self, forKey: .b)
+        sinceMergeBase = try container.decodeIfPresent(Bool.self, forKey: .sinceMergeBase) ?? false
+    }
 }
 
 /// Persists the currently open changesets to Application Support so they survive a
