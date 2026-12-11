@@ -11,6 +11,19 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **3-Way Merge line numbers.** The Result editor has a line-number gutter, and Review numbers
+  every line by where it lands in the Result, conflict markers included, so the numbers match Go
+  to Line (`⌘L`). Review hides them while the Result has hand edits, since they no longer match
+  ([#101](https://github.com/yennster/differentialis/issues/101)).
+- **Changed characters in merge conflicts.** A conflict card highlights what differs between its
+  Left and Right lines: only the changed characters of similar lines, and the whole line where the
+  other side has no counterpart ([#101](https://github.com/yennster/differentialis/issues/101)).
+- **Undo and redo in merge Review.** Edit ▸ Undo (`⌘Z`) and Redo (`⇧⌘Z`) step back and forward
+  through conflict and hunk choices and the line-ending choice. Undoing back to what was last saved
+  clears the unsaved-changes prompt. Undoing a choice leaves hand edits in the Result alone; typing
+  in the Result keeps its own undo. The history is cleared when the merge is reloaded or you switch
+  to another item
+  ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Since common ancestor (A…B).** Custom Comparison has a checkbox that compares from the point
   where the right side branched off, like a pull request or `git diff A...B`, so commits added to
   the base branch afterwards no longer show up. Saved comparisons remember it, and branches with

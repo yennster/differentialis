@@ -83,8 +83,8 @@ includes `Tests/` automatically through XcodeGen.
 
 | Test file | Coverage |
 | --- | --- |
-| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles |
-| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison` |
+| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, merge Review Result line numbers and conflict-card highlights |
+| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
@@ -278,6 +278,11 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   choices go through `MergeSession.resolve(hunk:as:)`, which calls `MergeHunk.choose`;
   choosing Base records `.takeBase`, never `.unchanged`, which `MergeView` renders
   as plain context with no source menu.
+  `ThreeWayMerge.resultLines` numbers Review lines as `mergedText` (markers included) lays them
+  out, so they match Result and Go to Line; Review hides them while `resultDirty`.
+  `ThreeWayMerge.conflictHighlights` aligns a conflict's Left and Right with `LineDiff.rows` and is
+  computed once per load (off-main, by hunk id), since a resolved hunk no longer says it was a
+  conflict but undo can bring the card back.
 
 - `DisplayLine.swift` is how a diff line is **drawn**, never what it is: tabs expand to the Tab
   Width setting's column stops and, with Show Invisibles, spaces/tabs become `·`/`→` marks. It maps
@@ -334,6 +339,15 @@ Important feature invariants:
   conflict marker fragments; an unresolved line-style choice blocks saving, edited
   or not, until reviewed. Save rewrites every terminator to the chosen line ending
   (`ThreeWayMerge.normalizingLineEndings`), so typed or pasted lines can't mix styles.
+- Review choices (`resolve`, `resolveLineStyle`) register undo on `MergeSession.undoManager`,
+  which `MergeView` sets to the window's undo manager and clears (with its actions) on disappear,
+  because that manager is shared by every sidebar item and holds the session unowned. `load()`
+  drops the history before reading, so a failed reload can't be changed behind its error. Undoing
+  restores only Review state, never a hand-edited Result; Reset from Review is not on this stack.
+  A choice that changes nothing registers no step. Each state carries an id, so undoing to the
+  loaded or saved state clears `hasUnsavedChanges` (unless the Result has hand edits).
+- `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
+  `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use
   `NSTextView.configureForPlainCode()`; never use SwiftUI `TextEditor` for code,
   since it follows the system's smart-quote, dash, and autocorrect settings.

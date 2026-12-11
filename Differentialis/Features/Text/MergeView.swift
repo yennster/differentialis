@@ -14,6 +14,8 @@ func containsConflictMarkers(_ text: String) -> Bool {
 struct MergeView: View {
     @Bindable var session: MergeSession
     @Environment(AppModel.self) private var model
+    /// The window's undo manager: Review choices register here so Edit ▸ Undo (⌘Z) reverts them.
+    @Environment(\.undoManager) private var undoManager
     /// The region Next/Previous Change last moved to, highlighted in Review.
     @State private var currentStopID: UUID?
     /// Bumped on every navigation so pressing ⌘] on the only conflict scrolls back to it.
@@ -78,6 +80,17 @@ struct MergeView: View {
         // The session outlives this view, so coming back to an already-loaded merge keeps its
         // choices and edits instead of re-reading the sources.
         .task { if session.needsLoad { await session.load() } }
+        .onAppear { session.undoManager = undoManager }
+        .onChange(of: undoManager) { old, new in
+            old?.removeAllActions(withTarget: session)
+            session.undoManager = new
+        }
+        // The window's undo manager is shared by every sidebar item, so a choice must not stay
+        // undoable from another comparison (and it holds the session unowned).
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: session)
+            session.undoManager = nil
+        }
         .task(id: findKey) { await search() }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
             nextChange: canNavigate ? { navigate(1) } : nil,
@@ -100,7 +113,13 @@ struct MergeView: View {
     }
 
     private var review: some View {
-        ScrollViewReader { proxy in
+        // Review numbers its lines as the Result it generates, which is what Go to Line opens.
+        // Once the Result is edited by hand those numbers no longer match it, so they're hidden.
+        let resultLines = session.resultDirty ? nil : ThreeWayMerge.resultLines(session.hunks)
+        let gutterWidth = resultLines.map { lines in
+            GutterLayout.current(maxLine: lines.last.map { $0.start + $0.count - 1 } ?? 0).numberWidth
+        }
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if session.lineStyleConflict {
@@ -111,9 +130,11 @@ struct MergeView: View {
                                                choose: session.resolveLineStyle)
                             .id(lineStyleStopID)
                     }
-                    ForEach(session.hunks) { hunk in
+                    ForEach(Array(session.hunks.enumerated()), id: \.element.id) { index, hunk in
                         HunkBlock(hunk: hunk, isCurrent: hunk.id == currentStopID,
-                                  find: findHighlights(for: hunk.id)) { source in
+                                  find: findHighlights(for: hunk.id),
+                                  numbers: resultLines?[index], gutterWidth: gutterWidth ?? 0,
+                                  differences: session.conflictHighlights[hunk.id]) { source in
                             session.resolve(hunk: hunk.id, as: source)
                             // Navigation carries on from the hunk the user just worked on.
                             currentStopID = hunk.id
@@ -191,7 +212,8 @@ struct MergeView: View {
         goToLineFocusRequest &+= 1
     }
 
-    /// Review has no line numbers, so Go to Line opens the line in the Result the merge saves.
+    /// Go to Line opens the line in the Result the merge saves; Review's line numbers are the same
+    /// lines while the Result hasn't been edited by hand.
     private func goToResultLine(_ line: Int) {
         session.presentation = .result
         resultEditorHandle.goToLine(line)
@@ -401,7 +423,8 @@ struct MergeView: View {
                 font: DiffEditorStyle.codeFont(Theme.codeFontSize),
                 tabWidth: Theme.tabWidth,
                 accessibilityLabel: "Merged result",
-                handle: resultEditorHandle)
+                handle: resultEditorHandle,
+                showsLineNumbers: true)
                 .padding(8)
                 .background(Theme.well)
         }
@@ -565,6 +588,11 @@ private struct HunkBlock: View {
     let hunk: MergeHunk
     var isCurrent = false
     var find: HunkFindHighlights = [:]
+    /// Where this hunk's lines are in the generated Result, or nil to show no line numbers.
+    var numbers: MergeResultLines? = nil
+    var gutterWidth: CGFloat = 0
+    /// What differs between Left and Right, for a conflict card.
+    var differences: MergeConflictHighlights? = nil
     let choose: (MergeResolution) -> Void
 
     var body: some View {
@@ -580,7 +608,8 @@ private struct HunkBlock: View {
     private var unchangedView: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
-                lineText(line, color: .secondary.opacity(0.7), find: find[.chosen]?[index])
+                lineText(line, color: .secondary.opacity(0.7), find: find[.chosen]?[index],
+                         number: numbers.map { $0.start + index })
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -598,7 +627,8 @@ private struct HunkBlock: View {
             }
             .padding(.bottom, 3)
             ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
-                lineText(line, color: .primary, find: find[.chosen]?[index])
+                lineText(line, color: .primary, find: find[.chosen]?[index],
+                         number: numbers.map { $0.start + index })
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -618,11 +648,13 @@ private struct HunkBlock: View {
             }
             HStack(alignment: .top, spacing: 8) {
                 conflictColumn(title: "Left", part: .left, lines: hunk.leftLines, color: Theme.removed,
-                               find: find[.left] ?? [:]) {
+                               find: find[.left] ?? [:], firstNumber: numbers?.left,
+                               differences: differences?.left ?? [:], differenceColor: Theme.removedHighlight) {
                     choose(.takeLeft)
                 }
                 conflictColumn(title: "Right", part: .right, lines: hunk.rightLines, color: Theme.modified,
-                               find: find[.right] ?? [:]) {
+                               find: find[.right] ?? [:], firstNumber: numbers?.right,
+                               differences: differences?.right ?? [:], differenceColor: Theme.modifiedHighlight) {
                     choose(.takeRight)
                 }
             }
@@ -642,7 +674,8 @@ private struct HunkBlock: View {
     }
 
     private func conflictColumn(title: String, part: MergeSearchPart, lines: [String], color: Color,
-                                find: [Int: LineFindHighlights],
+                                find: [Int: LineFindHighlights], firstNumber: Int?,
+                                differences: [Int: [Range<Int>]], differenceColor: Color,
                                 choose: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -652,10 +685,11 @@ private struct HunkBlock: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    lineText(line, color: .primary, find: find[index])
+                    lineText(line, color: .primary, find: find[index], number: firstNumber.map { $0 + index },
+                             differences: differences[index] ?? [], differenceColor: differenceColor)
                         .id(MergeLineID(hunk: hunk.id, part: part, line: index))
                 }
-                if lines.isEmpty { lineText("(empty)", color: .secondary) }
+                if lines.isEmpty { lineText("(empty)", color: .secondary, number: nil, numbered: firstNumber != nil) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(6)
@@ -676,21 +710,36 @@ private struct HunkBlock: View {
         .fixedSize()
     }
 
-    private func lineText(_ text: String, color: Color, find: LineFindHighlights? = nil) -> some View {
-        // Only lines with matches pay for an attributed string.
-        Group {
-            if let find, !text.isEmpty {
-                Text(highlightedLine(text, ranges: [], color: .clear, find: find, invisibles: false))
-            } else {
-                // Tabs drawn at the Tab Width setting, like the text diff.
-                Text(verbatim: text.isEmpty ? " " : DisplayLine(text, tabWidth: Theme.tabWidth,
-                                                                showInvisibles: false).text)
+    /// One line of a hunk. `number` is its Result line number; `numbered` reserves the gutter for
+    /// a line without one, so it stays aligned with numbered lines.
+    private func lineText(_ text: String, color: Color, find: LineFindHighlights? = nil,
+                          number: Int?, numbered: Bool? = nil,
+                          differences: [Range<Int>] = [], differenceColor: Color = .clear) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if numbered ?? (number != nil) {
+                Text(number.map(String.init) ?? "")
+                    .font(Theme.gutterFont)
+                    .foregroundStyle(.secondary.opacity(0.7))
+                    .frame(width: gutterWidth, alignment: .trailing)
+                    // Read once per line would drown the text; VoiceOver users have Go to Line.
+                    .accessibilityHidden(true)
             }
+            // Only lines with matches or changed characters pay for an attributed string.
+            Group {
+                if !text.isEmpty, find != nil || !differences.isEmpty {
+                    Text(highlightedLine(text, ranges: differences, color: differenceColor,
+                                         find: find ?? LineFindHighlights(), invisibles: false))
+                } else {
+                    // Tabs drawn at the Tab Width setting, like the text diff.
+                    Text(verbatim: text.isEmpty ? " " : DisplayLine(text, tabWidth: Theme.tabWidth,
+                                                                    showInvisibles: false).text)
+                }
+            }
+            .font(Theme.codeFont)
+            .foregroundStyle(color)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(Theme.codeFont)
-        .foregroundStyle(color)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
