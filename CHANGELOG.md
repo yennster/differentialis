@@ -11,6 +11,21 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
+  Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
+  git's Base, Ours, and Theirs stages, with an absent side for add/add and modify/delete
+  conflicts. **Save** writes the working-copy file; staging it is still up to you. Opening the
+  same conflict again returns to its merge
+  ([#99](https://github.com/yennster/differentialis/issues/99)).
+- **All / Staged / Unstaged in Changed Files.** A switch above the list shows every working
+  change, only the index (HEAD → Index), or only the working tree (Index → Working Copy). In All,
+  each row is marked Staged, Unstaged, or Staged + Unstaged, and its tooltip names the two
+  snapshots it compares ([#99](https://github.com/yennster/differentialis/issues/99)).
+- **Richer file and commit rows.** A commit's files show their folder, a renamed file's
+  `old → new` path, and added/deleted line counts. Right-click a file to open it in a new tab,
+  copy its name or path, or reveal it in Finder; right-click a commit to copy its SHA or full
+  message, compare it with HEAD or the working copy, or open it in its own tab
+  ([#99](https://github.com/yennster/differentialis/issues/99)).
 - **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
   now, see when the app last checked, and clear a skipped version so the next check offers it
   again ([#93](https://github.com/yennster/differentialis/issues/93)).

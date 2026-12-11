@@ -185,6 +185,19 @@ final class AppModel {
         route = .comparison(comparison.id)
     }
 
+    /// Opens a 3-way merge that saves to `output`, or switches to the merge already open for that
+    /// file, so a second click doesn't start over beside unsaved choices.
+    func openMerge(_ merge: Comparison) {
+        if let output = merge.mergeSession?.output?.standardizedFileURL,
+           let existing = comparisons.first(where: {
+               $0.mode == .merge && $0.mergeSession?.output?.standardizedFileURL == output
+           }) {
+            route = .comparison(existing.id)
+            return
+        }
+        open(merge)
+    }
+
     /// Opens an empty pasted-text comparison: two editors to type or paste into, no files needed.
     func newPastedTextComparison() {
         pastedTextCount += 1

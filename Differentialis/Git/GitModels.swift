@@ -52,6 +52,10 @@ struct GitChangedFile: Identifiable, Hashable {
     /// index layer, and lets unresolved conflicts point at index stages 2/3 without running git
     /// from a SwiftUI view body. A nil side represents an absent file at that snapshot.
     var comparison: GitFileComparison? = nil
+    /// Which working-tree layer a Working Copy row comes from. Nil for commit and ref-to-ref rows.
+    var layer: GitWorkingLayer? = nil
+    /// Added/deleted line counts (`git diff --numstat`), where they were asked for.
+    var lineStat: GitLineStat? = nil
 
     // Content-derived identity so the same file keeps its ID across reloads/refreshes — otherwise a
     // fresh UUID per parse reset the list selection and scroll position on every refresh.
@@ -76,6 +80,37 @@ struct GitFileComparison: Hashable {
     var b: GitSide?
     var bPath: String
     var bLabel: String
+    /// Only for an unresolved conflict: the common ancestor's stage 1, nil when it is missing
+    /// (an add/add conflict has no base). With `a` (stage 2) and `b` (stage 3) it is what
+    /// `GitRepository.conflictMerge(for:)` opens as a 3-way merge.
+    var base: GitSide? = nil
+
+    /// The endpoints a row shows, such as "HEAD → Index".
+    var endpointsLabel: String { "\(aLabel) → \(bLabel)" }
+}
+
+/// The working-tree layer a Working Copy row compares: reference → index (staged), index →
+/// working copy (unstaged, untracked included), both at once, or an unresolved conflict.
+enum GitWorkingLayer: Hashable {
+    case staged, unstaged, stagedAndUnstaged, conflict
+
+    var label: String {
+        switch self {
+        case .staged: return "Staged"
+        case .unstaged: return "Unstaged"
+        case .stagedAndUnstaged: return "Staged + Unstaged"
+        case .conflict: return "Conflict"
+        }
+    }
+}
+
+/// A file's added and deleted line counts. Both are nil for a binary file, which git reports as
+/// `-` in `--numstat`.
+struct GitLineStat: Hashable {
+    var added: Int?
+    var deleted: Int?
+
+    var isBinary: Bool { added == nil && deleted == nil }
 }
 
 enum GitRefKind: Hashable { case head, branch, remoteBranch, tag }

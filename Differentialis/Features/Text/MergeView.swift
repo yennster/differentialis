@@ -368,8 +368,10 @@ struct MergeView: View {
     /// The Save button and File ▸ Save (⌘S).
     private func save() {
         // A merge from git mergetool is finished by saving it resolved: git is waiting on the
-        // close. A save that keeps conflict markers is progress, so the merge stays open.
-        let finishes = session.savesToOutput
+        // close. A save that keeps conflict markers is progress, so the merge stays open. A
+        // conflict opened from the Repository view also saves to its file, but nothing is waiting
+        // on it, so its tab stays open.
+        let finishes = session.waitToken != nil && session.savesToOutput
         if session.saveInteractively(), finishes, session.outputResolved {
             model.finishMerge(session)
         }

@@ -20,6 +20,7 @@ struct RepositoryView: View {
     @State private var changesetLoadToken: UUID?
 
     @State private var workingFiles: [GitChangedFile] = []
+    @State private var workingScope: WorkingScope = .all
     @State private var selectedFile: GitChangedFile.ID?
     @State private var workingFilter = GitFileFilter()
     @State private var changesetFilter = GitFileFilter()
@@ -59,6 +60,7 @@ struct RepositoryView: View {
         }
         .onChange(of: selectedCommit) { _, _ in Task { await loadChangeset() } }
         .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
+        .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
         .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
         .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
     }
@@ -172,23 +174,56 @@ struct RepositoryView: View {
                                    description: Text("This repository does not have a first commit yet."))
         } else {
             List(commits, selection: $selectedCommit) { commit in
-                CommitRow(commit: commit).tag(commit.id)
+                CommitRow(commit: commit)
+                    .tag(commit.id)
+                    .contextMenu { commitMenu(commit) }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
         }
     }
 
-    @ViewBuilder
     private var filesListContent: some View {
+        VStack(spacing: 0) {
+            GlassSegmentedControl(selection: $workingScope, options: [
+                .init(value: .all, title: "All"),
+                .init(value: .staged, title: "Staged"),
+                .init(value: .unstaged, title: "Unstaged"),
+            ], compact: true)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .help(workingScopeHelp)
+            workingFilesList
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var workingScopeHelp: String {
+        switch workingScope {
+        case .all: return "Staged, unstaged, and untracked changes; each row says which layer it shows"
+        case .staged: return "Staged changes: HEAD → Index"
+        case .unstaged: return "Unstaged changes: Index → Working Copy"
+        }
+    }
+
+    @ViewBuilder
+    private var workingFilesList: some View {
         if workingLoading {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let workingError {
             ContentUnavailableView("Couldn’t load working changes", systemImage: "exclamationmark.triangle",
                                    description: Text(workingError))
         } else if workingFiles.isEmpty {
-            ContentUnavailableView("No working changes", systemImage: "checkmark.circle",
-                                   description: Text("Your working tree matches HEAD."))
+            switch workingScope {
+            case .all:
+                ContentUnavailableView("No working changes", systemImage: "checkmark.circle",
+                                       description: Text("Your working tree matches HEAD."))
+            case .staged:
+                ContentUnavailableView("Nothing staged", systemImage: "checkmark.circle",
+                                       description: Text("The index matches HEAD."))
+            case .unstaged:
+                ContentUnavailableView("No unstaged changes", systemImage: "checkmark.circle",
+                                       description: Text("The working tree matches the index."))
+            }
         } else {
             VStack(spacing: 0) {
                 if filteredWorkingFiles.isEmpty {
@@ -199,7 +234,12 @@ struct RepositoryView: View {
                         ForEach(groupedWorkingFiles, id: \.dir) { group in
                             Section(group.dir.isEmpty ? "/" : group.dir) {
                                 ForEach(group.files) { file in
-                                    fileRow(file).tag(file.id)
+                                    GitFileRow(file: file, showsDirectory: false,
+                                               showsLayer: workingScope == .all)
+                                        .tag(file.id)
+                                        .contextMenu {
+                                            GitFileMenu(repo: repo, file: file) { workingComparison(for: file) }
+                                        }
                                 }
                             }
                         }
@@ -210,20 +250,6 @@ struct RepositoryView: View {
                 GitFileFilterBar(filter: $workingFilter, files: workingFiles,
                                  resultCount: filteredWorkingFiles.count)
             }
-        }
-    }
-
-    private func fileRow(_ file: GitChangedFile) -> some View {
-        HStack(spacing: 8) {
-            Text(file.status.letter)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(Theme.badgeForeground)
-                .frame(width: 18, height: 18)
-                .background(file.status.tint, in: RoundedRectangle(cornerRadius: 4))
-                .help(file.status.label)
-            Text((file.path as NSString).lastPathComponent)
-                .font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
-            Spacer()
         }
     }
 
@@ -280,9 +306,16 @@ struct RepositoryView: View {
         } else if let changesetError {
             ContentUnavailableView("Couldn’t load changes", systemImage: "exclamationmark.triangle",
                                    description: Text(changesetError))
-        } else if changeset != nil, !filteredChangesetFiles.isEmpty {
+        } else if let changeset, !filteredChangesetFiles.isEmpty {
             List(filteredChangesetFiles, selection: $selectedChangesetFile) { file in
-                fileRow(file).tag(file.id)
+                GitFileRow(file: file)
+                    .tag(file.id)
+                    .contextMenu {
+                        GitFileMenu(repo: repo, file: file) {
+                            repo.makeComparison(file: file, a: changeset.a, aLabel: changeset.aLabel,
+                                                b: changeset.b, bLabel: changeset.bLabel)
+                        }
+                    }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
@@ -363,14 +396,84 @@ struct RepositoryView: View {
                                        description: Text(workingError))
                     .focusedSceneValue(\.diffCommands, refreshCommands)
             } else if let file = filteredWorkingFiles.first(where: { $0.id == selectedFile }) ?? filteredWorkingFiles.first {
-                ComparisonDetailView(comparison: repo.makeComparison(
-                    file: file, a: .ref("HEAD"), aLabel: "HEAD", b: .workingCopy, bLabel: "Working Copy"))
-                    .id(file.id)
+                VStack(spacing: 0) {
+                    if let merge = repo.conflictMerge(for: file) {
+                        conflictBanner(file: file, merge: merge)
+                        Divider().opacity(0.4)
+                    }
+                    ComparisonDetailView(comparison: workingComparison(for: file))
+                }
+                .id(file.id)
             } else {
                 ContentUnavailableView("Working copy", systemImage: "pencil.and.list.clipboard",
-                                       description: Text("Select a changed file to see its diff against HEAD."))
+                                       description: Text("Select a changed file to see its diff."))
                     .focusedSceneValue(\.diffCommands, refreshCommands)
             }
+        }
+    }
+
+    /// The endpoints a working row compares when it doesn't carry its own: the scope's layer.
+    /// (All Changes rows and conflicts always carry theirs.)
+    private func workingComparison(for file: GitChangedFile) -> Comparison {
+        switch workingScope {
+        case .all:
+            return repo.makeComparison(file: file, a: .ref("HEAD"), aLabel: "HEAD",
+                                       b: .workingCopy, bLabel: "Working Copy")
+        case .staged:
+            return repo.makeComparison(file: file, a: .ref("HEAD"), aLabel: "HEAD",
+                                       b: .index, bLabel: "Index")
+        case .unstaged:
+            return repo.makeComparison(file: file, a: .index, aLabel: "Index",
+                                       b: .workingCopy, bLabel: "Working Copy")
+        }
+    }
+
+    /// Above an unresolved conflict's Ours ↔ Theirs diff: the way into a real 3-way merge.
+    private func conflictBanner(file: GitChangedFile, merge: Comparison) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.conflict)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Unresolved conflict").font(.system(size: 12.5, weight: .semibold))
+                Text("Showing Ours ↔ Theirs. Merge with Base to resolve it; Save writes \((file.path as NSString).lastPathComponent).")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Button { model.openMerge(merge) } label: {
+                Label("Open in 3-Way Merge", systemImage: "arrow.triangle.merge")
+            }
+            .buttonStyle(.glass)
+            .help("Merge Base, Ours, and Theirs, saving the result to the working-copy file")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func commitMenu(_ commit: GitCommit) -> some View {
+        Button("Copy Full SHA") { Pasteboard.copy(commit.id) }
+        Button("Copy Short SHA") { Pasteboard.copy(commit.shortSHA) }
+        Button("Copy Message") { copyMessage(of: commit) }
+        Divider()
+        Button("Compare with HEAD") {
+            model.runCustomComparison(a: .commit(commit.id), b: .reference("HEAD"))
+        }
+        Button("Compare with Working Copy") {
+            model.runCustomComparison(a: .commit(commit.id), b: .workingCopy(.all))
+        }
+        // A changeset tab is defined by two endpoints; a root commit has no parent to start from.
+        Button("Open Commit in Tab") {
+            guard let parent = commit.firstParent else { return }
+            model.runCustomComparison(a: .commit(parent), b: .commit(commit.id),
+                                      name: "\(commit.shortSHA) \(commit.summary)")
+        }
+        .disabled(commit.firstParent == nil)
+    }
+
+    /// The list only has the subject line; the whole message comes from git, off the main actor.
+    private func copyMessage(of commit: GitCommit) {
+        let repo = repo
+        Task {
+            let message = await offMain { try? repo.fullMessage(of: commit.id) }
+            Pasteboard.copy(message ?? commit.summary)
         }
     }
 
@@ -532,8 +635,9 @@ struct RepositoryView: View {
             workingError = nil
         }
         let repo = repo
+        let scope = workingScope
         let outcome = await Task.detached { () -> ([GitChangedFile]?, String?) in
-            do { return (try repo.workingChanges(scope: .all), nil) }
+            do { return (try repo.workingChanges(scope: scope), nil) }
             catch { return (nil, error.localizedDescription) }
         }.value
         guard !Task.isCancelled, token == workingLoadToken else { return }

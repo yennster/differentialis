@@ -50,6 +50,12 @@ struct GitRepository {
         }
     }
 
+    /// A commit's whole message (subject and body), as written.
+    func fullMessage(of sha: String) throws -> String {
+        try run(["log", "-1", "--no-show-signature", "--format=%B", "--end-of-options", sha, "--"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func parentSHA(of sha: String) -> String? {
         let out = try? run(["rev-parse", "--verify", "--quiet", "--end-of-options", "\(sha)^"])
         let trimmed = out?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,6 +85,18 @@ struct GitRepository {
         return parseNameStatus(out)
     }
 
+    /// Line counts for `changedFiles(inCommit:)`.
+    func lineStats(inCommit sha: String) throws -> [String: GitLineStat] {
+        parseNumstat(try run([
+            "diff-tree", "--no-commit-id", "--numstat", "-r", "--root", "-M", "-z", "--end-of-options", sha,
+        ]))
+    }
+
+    /// Line counts for `changedFiles(from:to:)`.
+    func lineStats(from: String, to: String) throws -> [String: GitLineStat] {
+        parseNumstat(try run(["diff", "--numstat", "-M", "-z", "--end-of-options", from, to, "--"]))
+    }
+
     func changedFiles(from: String, to: String) throws -> [GitChangedFile] {
         // `--` also keeps a ref that shares its name with a tracked file from being "ambiguous".
         let out = try run(["diff", "--name-status", "-M", "-z", "--end-of-options", from, to, "--"])
@@ -89,7 +107,7 @@ struct GitRepository {
     func untrackedFiles() throws -> [GitChangedFile] {
         let out = try run(["ls-files", "--others", "--exclude-standard", "-z"])
         return out.split(separator: "\u{0}", omittingEmptySubsequences: true).map {
-            GitChangedFile(path: String($0), oldPath: nil, status: .untracked)
+            GitChangedFile(path: String($0), oldPath: nil, status: .untracked, layer: .unstaged)
         }
     }
 
@@ -110,7 +128,11 @@ struct GitRepository {
         let base = try diffBase(for: ref)
         let files = parseNameStatus(try run([
             "diff", "--name-status", "-M", "-z", "--cached", "--end-of-options", base, "--",
-        ]))
+        ])).map { file -> GitChangedFile in
+            var file = file
+            file.layer = .staged
+            return file
+        }
         return try applyingCurrentConflicts(to: files)
     }
 
@@ -118,7 +140,11 @@ struct GitRepository {
     func changedFilesFromIndexToWorkingTree() throws -> [GitChangedFile] {
         let files = parseNameStatus(try run([
             "diff", "--name-status", "-M", "-z", "--",
-        ]))
+        ])).map { file -> GitChangedFile in
+            var file = file
+            file.layer = .unstaged
+            return file
+        }
         return try applyingCurrentConflicts(to: files)
     }
 
@@ -169,7 +195,8 @@ struct GitRepository {
                 status: workLayer.status,
                 comparison: GitFileComparison(
                     a: indexSide, aPath: indexPath, aLabel: "Index",
-                    b: workingSide, bPath: workLayer.path, bLabel: "Working Copy"))
+                    b: workingSide, bPath: workLayer.path, bLabel: "Working Copy"),
+                layer: .stagedAndUnstaged)
         }
 
         if var staged = layers.staged {
@@ -326,6 +353,39 @@ struct GitRepository {
         return files
     }
 
+    /// Parses NUL-delimited `git diff --numstat -z` output into line counts keyed by the new path.
+    /// A record is `added\tdeleted\tpath\0`; a rename or copy leaves the path empty and follows it
+    /// with `old\0new\0`. Binary files report `-` for both counts.
+    func parseNumstat(_ out: String) -> [String: GitLineStat] {
+        var result: [String: GitLineStat] = [:]
+        let tokens = out.split(separator: "\u{0}", omittingEmptySubsequences: false).map(String.init)
+        var i = 0
+        while i < tokens.count {
+            let record = tokens[i]
+            i += 1
+            let fields = record.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3 else { continue }   // skips the trailing empty token
+            let stat = GitLineStat(added: Int(fields[0]), deleted: Int(fields[1]))
+            var path = String(fields[2])
+            if path.isEmpty {
+                guard i + 1 < tokens.count else { break }
+                path = tokens[i + 1]   // old path, then new path
+                i += 2
+            }
+            if !path.isEmpty { result[path] = stat }
+        }
+        return result
+    }
+
+    /// Fills in each file's `lineStat` from a `--numstat` run of the same diff.
+    func attachingLineStats(_ stats: [String: GitLineStat], to files: [GitChangedFile]) -> [GitChangedFile] {
+        files.map { file in
+            var file = file
+            file.lineStat = stats[file.path]
+            return file
+        }
+    }
+
     /// Parses NUL-delimited `git status --porcelain -z` output. Each record is `XY <path>`; for a
     /// rename/copy the ORIGINAL path follows as a separate NUL token AFTER the record (new-then-old,
     /// the reverse of `diff -z`). The previous tab/line parser produced phantom garbled entries from
@@ -395,7 +455,9 @@ struct GitRepository {
                 aLabel: "Ours",
                 b: stages.contains(3) ? .indexStage(3) : nil,
                 bPath: file.path,
-                bLabel: "Theirs")
+                bLabel: "Theirs",
+                base: stages.contains(1) ? .indexStage(1) : nil)
+            file.layer = .conflict
             return file
         }
 
@@ -417,8 +479,8 @@ struct GitRepository {
         return result
     }
 
-    /// Index stages present for each unresolved path. Stage 2 is ours and stage 3 is theirs; a
-    /// missing stage represents a deletion and is intentionally modeled as an empty comparison
+    /// Index stages present for each unresolved path. Stage 1 is the common ancestor (absent for
+    /// add/add), stage 2 is ours and stage 3 is theirs; a missing stage represents a deletion and is intentionally modeled as an empty comparison
     /// source rather than making `git show :path` fail on the absent stage-0 entry.
     private func unmergedStages() throws -> [String: Set<Int>] {
         let out = try run(["ls-files", "--unmerged", "-z", "--"])

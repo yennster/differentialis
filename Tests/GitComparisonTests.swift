@@ -210,7 +210,123 @@ struct GitComparisonTests {
             #expect(try comparison.b.loadText() == "primary\n", "scope: \(scope)")
             #expect(comparison.a.displayName == "conflict.txt — Ours")
             #expect(comparison.b.displayName == "conflict.txt — Theirs")
+            #expect(file.layer == .conflict, "scope: \(scope)")
+
+            // Open in 3-Way Merge: stage 1 is Base, 2 Ours (left), 3 Theirs (right), saving to the file.
+            let merge = try #require(fixture.repository.conflictMerge(for: file), "scope: \(scope)")
+            #expect(merge.mode == .merge)
+            let base = try #require(merge.base)
+            #expect(base == .gitBlob(repo: fixture.directory, ref: ":1", path: "conflict.txt", label: "Base"))
+            #expect(merge.a == .gitBlob(repo: fixture.directory, ref: ":2", path: "conflict.txt", label: "Ours"))
+            #expect(merge.b == .gitBlob(repo: fixture.directory, ref: ":3", path: "conflict.txt", label: "Theirs"))
+            #expect(try base.loadText() == "base\n", "scope: \(scope)")
+            #expect(try merge.a.loadText() == "other\n", "scope: \(scope)")
+            #expect(try merge.b.loadText() == "primary\n", "scope: \(scope)")
+            let session = try #require(merge.mergeSession)
+            #expect(session.output?.path == fixture.directory.appendingPathComponent("conflict.txt").path)
+            #expect(session.savesToOutput)
         }
+    }
+
+    @Test("only text conflicts open in 3-way merge")
+    func conflictMergeAvailability() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("base\n", to: "plain.txt")
+        try fixture.commitAll("base")
+        try fixture.write("changed\n", to: "plain.txt")
+
+        let modified = try #require(try fixture.repository.workingChanges(scope: .all).first)
+        #expect(modified.status == .modified)
+        #expect(fixture.repository.conflictMerge(for: modified) == nil)
+
+        let image = GitChangedFile(
+            path: "icon.png", oldPath: nil, status: .conflicted,
+            comparison: GitFileComparison(a: .indexStage(2), aPath: "icon.png", aLabel: "Ours",
+                                          b: .indexStage(3), bPath: "icon.png", bLabel: "Theirs",
+                                          base: .indexStage(1)),
+            layer: .conflict)
+        #expect(fixture.repository.conflictMerge(for: image) == nil)
+    }
+
+    @Test("working rows record which layer they come from")
+    func workingLayers() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("base\n", to: "staged.txt")
+        try fixture.write("base\n", to: "unstaged.txt")
+        try fixture.write("base\n", to: "both.txt")
+        try fixture.commitAll("base")
+        try fixture.write("staged\n", to: "staged.txt")
+        try fixture.write("staged\n", to: "both.txt")
+        try fixture.git(["add", "--", "staged.txt", "both.txt"])
+        try fixture.write("working\n", to: "both.txt")
+        try fixture.write("working\n", to: "unstaged.txt")
+        try fixture.write("new\n", to: "untracked.txt")
+
+        let all = try fixture.repository.workingChanges(scope: .all)
+        let layers = Dictionary(uniqueKeysWithValues: all.map { ($0.path, $0.layer) })
+        #expect(layers["staged.txt"] == .staged)
+        #expect(layers["unstaged.txt"] == .unstaged)
+        #expect(layers["both.txt"] == .stagedAndUnstaged)
+        #expect(layers["untracked.txt"] == .unstaged)
+        #expect(all.first { $0.path == "staged.txt" }?.comparison?.endpointsLabel == "HEAD → Index")
+        #expect(all.first { $0.path == "both.txt" }?.comparison?.endpointsLabel == "Index → Working Copy")
+
+        let staged = try fixture.repository.workingChanges(scope: .staged)
+        #expect(Set(staged.map(\.path)) == ["staged.txt", "both.txt"])
+        #expect(staged.allSatisfy { $0.layer == .staged })
+        let unstaged = try fixture.repository.workingChanges(scope: .unstaged)
+        #expect(Set(unstaged.map(\.path)) == ["unstaged.txt", "both.txt"])
+        #expect(unstaged.allSatisfy { $0.layer == .unstaged })
+    }
+
+    @Test("commit changesets carry line counts, including renames, binaries and the root commit")
+    func commitLineStats() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\ntwo\nthree\nfour\nfive\nsix\n", to: "old/name.txt")
+        try fixture.write("a\nb\n", to: "edited.txt")
+        try Data([0, 1, 2, 3]).write(to: fixture.directory.appendingPathComponent("blob.bin"))
+        try fixture.commitAll("root")
+        try fixture.git(["mv", "old/name.txt", "new name.txt"])
+        try fixture.write("one\ntwo\nthree\nfour\nfive\nsix\nseven\n", to: "new name.txt")
+        try fixture.write("a\nB\nc\n", to: "edited.txt")
+        try Data([4, 0, 5]).write(to: fixture.directory.appendingPathComponent("blob.bin"))
+        try fixture.commitAll("second")
+
+        let commits = try fixture.repository.commits(limit: 10)
+        let second = try fixture.repository.changeset(forCommit: commits[0])
+        let byPath = Dictionary(uniqueKeysWithValues: second.files.map { ($0.path, $0) })
+        let renamed = try #require(byPath["new name.txt"])
+        #expect(renamed.status == .renamed)
+        #expect(renamed.oldPath == "old/name.txt")
+        #expect(renamed.lineStat == GitLineStat(added: 1, deleted: 0))
+        #expect(byPath["edited.txt"]?.lineStat == GitLineStat(added: 2, deleted: 1))
+        #expect(byPath["blob.bin"]?.lineStat?.isBinary == true)
+
+        let root = try fixture.repository.changeset(forCommit: commits[1])
+        #expect(root.files.first { $0.path == "edited.txt" }?.lineStat == GitLineStat(added: 2, deleted: 0))
+    }
+
+    @Test("numstat parsing handles renames and binary files")
+    func numstatParsing() throws {
+        let fixture = try TemporaryGitRepository()
+        let output = "3\t1\tsrc/a.swift\u{0}-\t-\timage.png\u{0}0\t2\t\u{0}old\tname.txt\u{0}new name.txt\u{0}"
+        let stats = fixture.repository.parseNumstat(output)
+        #expect(stats["src/a.swift"] == GitLineStat(added: 3, deleted: 1))
+        #expect(stats["image.png"]?.isBinary == true)
+        #expect(stats["new name.txt"] == GitLineStat(added: 0, deleted: 2))
+        #expect(stats["old\tname.txt"] == nil)
+        #expect(stats.count == 3)
+    }
+
+    @Test("Copy Message reads the whole commit message")
+    func fullCommitMessage() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("x\n", to: "file.txt")
+        try fixture.git(["add", "--all"])
+        try fixture.git(["commit", "--quiet", "--message", "Subject line", "--message", "Body paragraph."])
+        let commit = try #require(try fixture.repository.commits(limit: 1).first)
+        #expect(commit.summary == "Subject line")
+        #expect(try fixture.repository.fullMessage(of: commit.id) == "Subject line\n\nBody paragraph.")
     }
 
     @Test("add-add conflicts load ours and theirs in every scope")
@@ -240,6 +356,14 @@ struct GitComparisonTests {
                 b: .workingCopy, bLabel: "Working Copy")
             #expect(try comparison.a.loadText() == "other addition\n", "scope: \(scope)")
             #expect(try comparison.b.loadText() == "primary addition\n", "scope: \(scope)")
+
+            // No common ancestor: the merge's Base is an absent side, not a failed `:1:` read.
+            let merge = try #require(fixture.repository.conflictMerge(for: file), "scope: \(scope)")
+            let base = try #require(merge.base)
+            #expect(base.isAbsent, "scope: \(scope)")
+            #expect(try base.loadData().isEmpty)
+            #expect(try merge.a.loadText() == "other addition\n", "scope: \(scope)")
+            #expect(try merge.b.loadText() == "primary addition\n", "scope: \(scope)")
         }
     }
 
@@ -272,6 +396,11 @@ struct GitComparisonTests {
             #expect(try comparison.b.loadText() == "primary modification\n", "scope: \(scope)")
             #expect(comparison.a.displayName == "conflict.txt — Ours (absent)")
             #expect(comparison.b.displayName == "conflict.txt — Theirs")
+
+            let merge = try #require(fixture.repository.conflictMerge(for: file), "scope: \(scope)")
+            #expect(try merge.base?.loadText() == "base\n", "scope: \(scope)")
+            #expect(merge.a.isAbsent, "scope: \(scope)")
+            #expect(try merge.b.loadText() == "primary modification\n", "scope: \(scope)")
         }
     }
 

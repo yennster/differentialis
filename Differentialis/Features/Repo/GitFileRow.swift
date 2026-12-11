@@ -1,0 +1,130 @@
+import SwiftUI
+import AppKit
+
+/// One changed file in a git file list: status badge, name, a subtitle with its folder (or, for a
+/// rename or copy, where it came from), and on the trailing edge its working-tree layer and line
+/// counts when known. Shared by the Repository view's lists and open changesets.
+struct GitFileRow: View {
+    let file: GitChangedFile
+    /// Off where the list is already grouped under folder headers.
+    var showsDirectory = true
+    /// Shows the Staged / Unstaged pill. Off where every row is in the same layer; a conflict's
+    /// pill shows regardless.
+    var showsLayer = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(file.status.letter)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(Theme.badgeForeground)
+                .frame(width: 18, height: 18)
+                .background(file.status.tint, in: RoundedRectangle(cornerRadius: 4))
+                .help(file.status.label)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(subtitle)
+                }
+            }
+            Spacer(minLength: 4)
+            if let layer = file.layer, showsLayer || layer == .conflict {
+                layerPill(layer)
+            }
+            if let stat = file.lineStat {
+                lineStatLabel(stat)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var name: String { (file.path as NSString).lastPathComponent }
+
+    /// For a rename or copy, `old → new` (full paths, so a move between folders reads plainly);
+    /// otherwise the folder, when shown.
+    private var subtitle: String? {
+        if let oldPath = file.oldPath, oldPath != file.path {
+            return "\(oldPath) → \(file.path)"
+        }
+        guard showsDirectory else { return nil }
+        let directory = (file.path as NSString).deletingLastPathComponent
+        return directory.isEmpty ? nil : directory
+    }
+
+    private func layerPill(_ layer: GitWorkingLayer) -> some View {
+        let color: Color = layer == .conflict ? Theme.conflict : .secondary
+        return Text(layer.label)
+            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(color.opacity(0.14), in: Capsule())
+            .fixedSize()
+            .help(file.comparison.map { "\(layer.label): \($0.endpointsLabel)" } ?? layer.label)
+    }
+
+    @ViewBuilder
+    private func lineStatLabel(_ stat: GitLineStat) -> some View {
+        if stat.isBinary {
+            Text("binary")
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                .fixedSize()
+        } else {
+            HStack(spacing: 4) {
+                Text("+\(stat.added ?? 0)").foregroundStyle(Theme.added)
+                Text("−\(stat.deleted ?? 0)").foregroundStyle(Theme.removed)
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .fixedSize()
+            .help("\(stat.added ?? 0) line\(stat.added == 1 ? "" : "s") added, \(stat.deleted ?? 0) deleted")
+        }
+    }
+}
+
+/// The context menu for a changed file. Building it runs no git: the comparison and the merge are
+/// made only when their item is chosen.
+struct GitFileMenu: View {
+    let repo: GitRepository
+    let file: GitChangedFile
+    /// The file's diff, as shown beside the list, for Open in New Tab.
+    let comparison: () -> Comparison
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let merge = repo.conflictMerge(for: file) {
+            Button("Open in 3-Way Merge") { model.openMerge(merge) }
+            Divider()
+        }
+        Button("Open in New Tab") { model.open(comparison()) }
+        Divider()
+        Button("Copy Name") { Pasteboard.copy((file.path as NSString).lastPathComponent) }
+        Button("Copy Relative Path") { Pasteboard.copy(file.path) }
+        Button("Copy Full Path") { Pasteboard.copy(fullURL.path) }
+        Divider()
+        Button("Reveal in Finder") { revealInFinder() }
+    }
+
+    private var fullURL: URL { repo.url.appendingPathComponent(file.path) }
+
+    /// A deleted file has nothing to select, so its folder opens instead (or the repository root,
+    /// if the folder went with it).
+    private func revealInFinder() {
+        let fileManager = FileManager.default
+        var url = fullURL
+        while !fileManager.fileExists(atPath: url.path), url.path.count > repo.url.path.count {
+            url = url.deletingLastPathComponent()
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+}
+
+enum Pasteboard {
+    @MainActor static func copy(_ string: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: .string)
+    }
+}

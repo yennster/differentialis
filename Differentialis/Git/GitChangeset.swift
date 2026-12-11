@@ -59,6 +59,22 @@ extension GitRepository {
         return Comparison.make(a: aSource, b: bSource, title: file.path)
     }
 
+    /// A 3-way merge of an unresolved conflict's index stages: Base is stage 1, Left (Ours) stage 2,
+    /// Right (Theirs) stage 3, each an absent (empty) source when git has no such stage, as in an
+    /// add/add or modify/delete conflict. Save writes the working-copy file. Nil for a row that is
+    /// not a conflict, or whose sides are images or binary files, which the merge view can't show.
+    /// Like `makeComparison`, called from view bodies, so it must not run git.
+    func conflictMerge(for file: GitChangedFile) -> Comparison? {
+        guard file.status == .conflicted, let stages = file.comparison else { return nil }
+        let base = source(stages.base, path: file.path, label: "Base")
+        let left = source(stages.a, path: stages.aPath, label: stages.aLabel)
+        let right = source(stages.b, path: stages.bPath, label: stages.bLabel)
+        guard [base, left, right].allSatisfy({ $0.kind == .text }) else { return nil }
+        return Comparison.merge(base: base, left: left, right: right,
+                                output: rootURL.appendingPathComponent(file.path),
+                                title: "Merge: \(file.path)")
+    }
+
     /// Resolve a custom comparison (the "Custom Comparison" popover) into a file list + sides.
     /// The "Compare:" (A) side is always a reference/commit; "with:" (B) may be the working copy.
     func customChangeset(a: CustomSide, b: CustomSide) throws -> ResolvedChangeset {
@@ -92,12 +108,20 @@ extension GitRepository {
         let parent = commit.firstParent
         // For a merge commit, `diff-tree <sha>` emits nothing — diff against the first parent so
         // the changeset isn't empty. `diff-tree --root` still handles the parentless root commit.
-        let files: [GitChangedFile]
+        var files: [GitChangedFile]
         if let parent {
             files = try changedFiles(from: parent, to: commit.id)
         } else {
             files = try changedFiles(inCommit: commit.id)
         }
+        // Line counts are decoration: a failure leaves the rows without them, not the commit empty.
+        let stats: [String: GitLineStat]?
+        if let parent {
+            stats = try? lineStats(from: parent, to: commit.id)
+        } else {
+            stats = try? lineStats(inCommit: commit.id)
+        }
+        if let stats { files = attachingLineStats(stats, to: files) }
         let a: GitSide = .ref(parent ?? "\(commit.id)^")
         let aLabel = parent.map { String($0.prefix(7)) } ?? "—"
         return (files, a, .ref(commit.id), aLabel, commit.shortSHA)
