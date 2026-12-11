@@ -213,4 +213,194 @@ struct MergeSessionTests {
         try FileManager.default.removeItem(at: output)
         #expect(session.outputChangedOnDisk)
     }
+
+    // MARK: - Undo and redo of Review choices
+
+    /// An undo manager used directly, as MergeView's window manager would be: each change is its
+    /// own step.
+    private func undoable(_ session: MergeSession) -> UndoManager {
+        let undoManager = UndoManager()
+        undoManager.groupsByEvent = false
+        session.undoManager = undoManager
+        return undoManager
+    }
+
+    @Test("undo and redo step through hunk choices and regenerate the Result")
+    func undoRedoHunkChoices() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        #expect(!undoManager.canUndo)
+
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.resolve(hunk: conflict.id, as: .takeRight)
+        #expect(session.resultText == "value = 3\nshared")
+        #expect(undoManager.undoActionName == "Take Right")
+
+        undoManager.undo()
+        #expect(session.resultText == "value = 2\nshared")
+        #expect(session.hunks.first { $0.id == conflict.id }?.resolution == .takeLeft)
+        #expect(undoManager.undoActionName == "Take Left")
+
+        undoManager.undo()
+        #expect(session.unresolvedConflicts == 1)
+        #expect(session.resultText.contains("<<<<<<<"))
+        #expect(!undoManager.canUndo)
+        #expect(undoManager.redoActionName == "Take Left")
+
+        undoManager.redo()
+        #expect(session.resultText == "value = 2\nshared")
+        undoManager.redo()
+        #expect(session.resultText == "value = 3\nshared")
+        #expect(!undoManager.canRedo)
+        #expect(session.hasUnsavedChanges)
+    }
+
+    @Test("undoing a line-ending choice brings the format conflict back")
+    func undoLineStyle() async {
+        let session = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")
+        let undoManager = undoable(session)
+        session.resolveLineStyle(session.leftLineStyle)
+        #expect(session.resultText == "a\r\nb\r\n")
+
+        undoManager.undo()
+        #expect(session.lineStyleConflict)
+        #expect(session.unresolvedConflicts == 1)
+        undoManager.redo()
+        #expect(!session.lineStyleConflict)
+        #expect(session.resultText == "a\r\nb\r\n")
+    }
+
+    @Test("undoing a hunk choice leaves hand edits to the Result alone")
+    func undoKeepsManualEdits() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.editResult("hand written")
+
+        undoManager.undo()
+        #expect(session.resultText == "hand written")
+        #expect(session.resultDirty)
+        #expect(session.unresolvedConflicts == 1)
+    }
+
+    @Test("undoing back to the loaded or saved state clears unsaved work")
+    func undoToSavedState() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        undoManager.undo()
+        #expect(!session.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(session.hasUnsavedChanges)
+
+        session.markSaved()
+        session.resolve(hunk: conflict.id, as: .takeRight)
+        #expect(session.hasUnsavedChanges)
+        undoManager.undo()
+        #expect(!session.hasUnsavedChanges)
+        undoManager.undo()
+        #expect(session.hasUnsavedChanges)  // back before the save
+    }
+
+    @Test("an undone choice under a hand-edited Result is still unsaved work")
+    func undoUnderManualEditStaysUnsaved() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.editResult("hand written")
+        undoManager.undo()
+        #expect(session.hasUnsavedChanges)
+    }
+
+    @Test("undo never claims a saved hand-edited Result after Reset from Review regenerated it")
+    func undoAfterSavedManualEdit() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.editResult("hand")
+        session.markSaved()
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.resetResultFromReview()
+        undoManager.undo()
+        #expect(session.resultText.contains("<<<<<<<"))
+        #expect(session.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(session.hasUnsavedChanges)
+    }
+
+    @Test("choosing what is already chosen leaves no undo step")
+    func repeatChoiceIsNotUndoable() async throws {
+        let styled = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")
+        let styleUndo = undoable(styled)
+        styled.resolveLineStyle(styled.leftLineStyle)
+        styled.resolveLineStyle(styled.leftLineStyle)
+        styleUndo.undo()
+        #expect(!styleUndo.canUndo)
+
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        undoManager.undo()
+        #expect(!undoManager.canUndo)
+    }
+
+    @Test("Reset from Review is not a Review undo step")
+    func resetIsNotUndoable() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        session.editResult("hand written")
+        session.resetResultFromReview()
+        #expect(!undoManager.canUndo)
+    }
+
+    @Test("a failed reload drops the undo history")
+    func failedReloadClearsUndo() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("differentialis-merge-undo-\(UUID().uuidString).txt")
+        try "value = 2\nshared".write(to: url, atomically: true, encoding: .utf8)
+        let session = MergeSession(base: .text(content: "value = 1\nshared", name: "base"),
+                                   left: .file(url),
+                                   right: .text(content: "value = 3\nshared", name: "right"))
+        await session.load()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        try FileManager.default.removeItem(at: url)
+        await session.load()
+        #expect(session.loadError != nil)
+        #expect(!undoManager.canUndo)
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test("reloading clears the undo history; choices without an undo manager still work")
+    func reloadClearsUndo() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        #expect(undoManager.canUndo)
+
+        await session.load()
+        #expect(!undoManager.canUndo)
+
+        session.undoManager = nil
+        let reloaded = try #require(firstConflict(session))
+        session.resolve(hunk: reloaded.id, as: .takeRight)
+        #expect(session.resultText == "value = 3\nshared")
+    }
+
+    @Test("conflict highlights are kept per hunk for the whole load")
+    func conflictHighlightsSurviveResolve() async throws {
+        let session = await loadedSession()
+        let conflict = try #require(firstConflict(session))
+        #expect(session.conflictHighlights[conflict.id]?.left[0] == [8..<9])
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        #expect(session.conflictHighlights[conflict.id] != nil)
+    }
 }

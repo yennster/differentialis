@@ -817,3 +817,75 @@ struct ThreeWayMergeTests {
         #expect(ThreeWayMerge.mergedText(deletedLeft, lineEnding: "\n", finalNewline: true) == "")
     }
 }
+
+@Suite("Three-way merge Review numbering and conflict highlights")
+struct MergeReviewDisplayTests {
+    @Test("Result line numbers follow mergedText, markers included, and move when a conflict resolves")
+    func resultLineNumbers() throws {
+        var hunks = ThreeWayMerge.merge(base: "a\nx\nz", left: "a\nL1\nL2\nz", right: "a\nR\nz")
+        #expect(hunks.map(\.resolution) == [.unchanged, .conflict, .unchanged])
+        let output = ThreeWayMerge.mergedText(hunks).components(separatedBy: "\n")
+
+        let lines = ThreeWayMerge.resultLines(hunks)
+        #expect(lines.map(\.start) == [1, 2, 8])
+        let conflict = lines[1]
+        #expect(conflict.count == 6)  // <<<<<<<, L1, L2, =======, R, >>>>>>>
+        #expect(output[conflict.start - 1].hasPrefix("<<<<<<<"))
+        #expect(output[conflict.left - 1] == "L1")
+        #expect(output[conflict.right - 1] == "R")
+        #expect(output[lines[2].start - 1] == "z")
+        #expect(lines.last.map { $0.start + $0.count - 1 } == output.count)
+
+        let id = hunks[1].id
+        let index = try #require(hunks.firstIndex { $0.id == id })
+        hunks[index].choose(.takeRight)
+        let resolved = ThreeWayMerge.resultLines(hunks)
+        #expect(resolved.map(\.start) == [1, 2, 3])
+        #expect(resolved[1] == MergeResultLines(start: 2, left: 2, right: 2, count: 1))
+        #expect(ThreeWayMerge.mergedText(hunks).components(separatedBy: "\n")[resolved[2].start - 1] == "z")
+    }
+
+    @Test("an empty conflict side takes no Result lines between its markers")
+    func emptySideNumbers() throws {
+        let hunks = ThreeWayMerge.merge(base: "a\nb", left: "a", right: "a\nB")
+        let lines = ThreeWayMerge.resultLines(hunks)
+        let conflict = try #require(hunks.firstIndex { $0.isConflict })
+        #expect(hunks[conflict].leftLines.isEmpty)
+        #expect(lines[conflict].count == hunks[conflict].rightLines.count + 3)
+        #expect(lines[conflict].right == lines[conflict].left + 1)
+    }
+
+    @Test("conflict highlights mark changed characters of similar lines and whole unmatched lines")
+    func conflictHighlights() {
+        let highlights = ThreeWayMerge.conflictHighlights(
+            left: ["let value = 1", "shared", "only left"],
+            right: ["let value = 2", "shared"])
+        #expect(highlights.left[0] == [12..<13])
+        #expect(highlights.right[0] == [12..<13])
+        #expect(highlights.left[1] == nil)
+        #expect(highlights.right[1] == nil)
+        #expect(highlights.left[2] == [0..<9])
+
+        let oneSided = ThreeWayMerge.conflictHighlights(left: [], right: ["new", ""])
+        #expect(oneSided.left.isEmpty)
+        #expect(oneSided.right[0] == [0..<3])
+        #expect(oneSided.right[1] == nil)  // nothing to paint on an empty line
+
+        // Offsets are Characters: an emoji before the change counts once.
+        let emoji = ThreeWayMerge.conflictHighlights(left: ["👍🏽 a"], right: ["👍🏽 b"])
+        #expect(emoji.left[0] == [2..<3])
+        // By bytes: an NFC/NFD-only change is still highlighted.
+        let nfd = ThreeWayMerge.conflictHighlights(left: ["caf\u{e9} x"], right: ["cafe\u{301} x"])
+        #expect(!(nfd.left[0] ?? []).isEmpty)
+    }
+
+    @Test("highlights are computed for conflicts only, keyed by hunk id")
+    func highlightsForHunks() {
+        let hunks = ThreeWayMerge.merge(base: "a\nvalue = 1\nz", left: "a2\nvalue = 2\nz",
+                                        right: "a\nvalue = 3\nz")
+        let map = ThreeWayMerge.conflictHighlights(for: hunks)
+        let conflicts = hunks.filter(\.isConflict)
+        #expect(conflicts.count == 1)
+        #expect(Set(map.keys) == Set(conflicts.map(\.id)))
+    }
+}

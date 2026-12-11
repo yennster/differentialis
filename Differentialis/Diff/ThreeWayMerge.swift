@@ -460,3 +460,95 @@ enum ThreeWayMerge {
         return map
     }
 }
+
+/// Where one hunk's lines land in the generated Result (`ThreeWayMerge.mergedText` with conflict
+/// markers), as 1-based line numbers, so Review can number its lines the way Result and Go to
+/// Line do.
+struct MergeResultLines: Hashable {
+    /// The hunk's first output line. For an unresolved conflict this is its `<<<<<<<` marker.
+    var start: Int
+    /// The first Left line of an unresolved conflict (just after the `<<<<<<<` marker).
+    var left: Int
+    /// The first Right line of an unresolved conflict (just after the `=======` marker).
+    var right: Int
+    /// How many Result lines the hunk occupies, markers included.
+    var count: Int
+}
+
+/// Changed characters between the two sides of a conflict, by 0-based line index within each
+/// side. Ranges are `Character` offsets, the same coordinates as `DiffRow` highlights.
+struct MergeConflictHighlights: Hashable {
+    var left: [Int: [Range<Int>]] = [:]
+    var right: [Int: [Range<Int>]] = [:]
+
+    var isEmpty: Bool { left.isEmpty && right.isEmpty }
+}
+
+extension ThreeWayMerge {
+    /// The Result line numbers of every hunk, in order, matching `mergedText` with markers.
+    static func resultLines(_ hunks: [MergeHunk]) -> [MergeResultLines] {
+        var next = 1
+        return hunks.map { hunk in
+            let lines: MergeResultLines
+            if hunk.isConflict && !hunk.resolved {
+                // <<<<<<< · left lines · ======= · right lines · >>>>>>>
+                lines = MergeResultLines(start: next, left: next + 1,
+                                         right: next + 2 + hunk.leftLines.count,
+                                         count: hunk.leftLines.count + hunk.rightLines.count + 3)
+            } else {
+                lines = MergeResultLines(start: next, left: next, right: next, count: hunk.chosen.count)
+            }
+            next += lines.count
+            return lines
+        }
+    }
+
+    /// What differs between a conflict's Left and Right lines. Lines are aligned as the text diff
+    /// aligns them: a similar pair highlights only its changed characters, and a line with no
+    /// counterpart on the other side is highlighted whole.
+    static func conflictHighlights(left: [String], right: [String]) -> MergeConflictHighlights {
+        var result = MergeConflictHighlights()
+        guard !left.isEmpty || !right.isEmpty else { return result }
+        // Lines from `LineDiff.split` never hold a terminator, so joining with LF and splitting
+        // again gives back the same lines, except that one trailing blank line is dropped. That
+        // is harmless: a blank line has nothing to highlight and every earlier line keeps its
+        // index. An empty side is absent, not one blank line.
+        let rows = LineDiff.rows(left.joined(separator: "\n"), right.joined(separator: "\n"),
+                                 options: LineMatchOptions(),
+                                 leftAbsent: left.isEmpty, rightAbsent: right.isEmpty)
+        for row in rows {
+            switch row.kind {
+            case .equal:
+                continue
+            case .modified:
+                if let number = row.leftNumber, !row.leftHighlights.isEmpty {
+                    result.left[number - 1] = row.leftHighlights
+                }
+                if let number = row.rightNumber, !row.rightHighlights.isEmpty {
+                    result.right[number - 1] = row.rightHighlights
+                }
+            case .deleted:
+                if let number = row.leftNumber, let text = row.leftText, !text.isEmpty {
+                    result.left[number - 1] = [0..<text.count]
+                }
+            case .inserted:
+                if let number = row.rightNumber, let text = row.rightText, !text.isEmpty {
+                    result.right[number - 1] = [0..<text.count]
+                }
+            }
+        }
+        return result
+    }
+
+    /// Highlights for every conflict in a freshly merged `hunks`, by hunk id. Call it before any
+    /// choice is made: a resolved conflict no longer says it was one, and undo can bring its card
+    /// back. Hunks that merged cleanly have no Left/Right card and get none.
+    static func conflictHighlights(for hunks: [MergeHunk]) -> [UUID: MergeConflictHighlights] {
+        var result: [UUID: MergeConflictHighlights] = [:]
+        for hunk in hunks where hunk.isConflict {
+            let highlights = conflictHighlights(left: hunk.leftLines, right: hunk.rightLines)
+            if !highlights.isEmpty { result[hunk.id] = highlights }
+        }
+        return result
+    }
+}

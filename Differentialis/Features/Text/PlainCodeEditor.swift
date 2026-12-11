@@ -12,17 +12,40 @@ struct PlainCodeEditor: NSViewRepresentable {
     var accessibilityLabel: String
     /// Lets the owning view run Find and Go to Line in this editor.
     var handle: CodeEditorHandle? = nil
+    /// Shows a line-number gutter (the merge Result, whose lines Go to Line counts).
+    var showsLineNumbers = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    /// The gutter's font and the editor's font and tab stops. Invisibles stay off: this is the
+    /// exact text being saved, not a diff.
+    @MainActor
+    private var gutterStyle: DiffEditorStyle {
+        var style = DiffEditorStyle.current(for: .a)
+        style.font = font
+        style.gutterFont = DiffEditorStyle.codeFont(max(8, font.pointSize - 1.5))
+        style.tabWidth = tabWidth
+        style.showInvisibles = false
+        return style
+    }
+
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollablePlainDocumentContentTextView()
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.automaticallyAdjustsContentInsets = false
-        guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
+        // TextKit 1, like the paste editors, so the line-number ruler can read line geometry.
+        let textView = DiffTextView.make()
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        scrollView.documentView = textView
+        textView.frame = NSRect(origin: .zero, size: scrollView.contentSize)
         textView.configureForPlainCode()
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 4, height: 8)
@@ -35,8 +58,27 @@ struct PlainCodeEditor: NSViewRepresentable {
         context.coordinator.appliedTabStops = TabStops(width: tabWidth, font: font)
         textView.delegate = context.coordinator
         textView.setSelectedRange(NSRange(location: 0, length: 0))
+        if showsLineNumbers {
+            textView.style = gutterStyle
+            context.coordinator.appliedGutter = TabStops(width: tabWidth, font: font)
+            let ruler = LineNumberRulerView(textView: textView, scrollView: scrollView)
+            scrollView.verticalRulerView = ruler
+            scrollView.hasVerticalRuler = true
+            scrollView.rulersVisible = true
+            ruler.updateThickness()
+            // The ruler draws only the visible lines, so it redraws as the text scrolls.
+            scrollView.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(context.coordinator,
+                                                   selector: #selector(Coordinator.boundsDidChange(_:)),
+                                                   name: NSView.boundsDidChangeNotification,
+                                                   object: scrollView.contentView)
+        }
         handle?.attach(textView)
         return scrollView
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator)
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
@@ -59,8 +101,17 @@ struct PlainCodeEditor: NSViewRepresentable {
             textView.applyTabWidth(tabWidth, font: font)
             context.coordinator.appliedTabStops = TabStops(width: tabWidth, font: font)
             context.coordinator.textUndoManager.removeAllActions()
+            (textView as? DiffTextView)?.lineNumberRuler?.updateThickness()
         } else if textView.font != font {
             textView.font = font
+        }
+        // Keeps the gutter's font in step with the code font. Only when that changes: a new style
+        // re-lays out the decorations and the ruler, too much for every keystroke.
+        let gutter = TabStops(width: tabWidth, font: font)
+        if showsLineNumbers, context.coordinator.appliedGutter != gutter,
+           let diffView = textView as? DiffTextView {
+            diffView.style = gutterStyle
+            context.coordinator.appliedGutter = gutter
         }
         let tabStops = TabStops(width: tabWidth, font: font)
         if context.coordinator.appliedTabStops != tabStops {
@@ -82,6 +133,8 @@ struct PlainCodeEditor: NSViewRepresentable {
         let textUndoManager = UndoManager()
         /// The tab width and font the editor's tab stops were last set for.
         var appliedTabStops: TabStops?
+        /// The font and tab width the line-number gutter's style was last built for.
+        var appliedGutter: TabStops?
 
         init(_ parent: PlainCodeEditor) { self.parent = parent }
 
@@ -91,6 +144,13 @@ struct PlainCodeEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             let string = textView.string
             if !(string as NSString).isEqual(to: parent.text) { parent.text = string }
+            (textView as? DiffTextView)?.lineNumberRuler?.updateThickness()
+        }
+
+        @objc func boundsDidChange(_ notification: Notification) {
+            guard let clip = notification.object as? NSClipView,
+                  let scrollView = clip.superview as? NSScrollView else { return }
+            scrollView.verticalRulerView?.needsDisplay = true
         }
     }
 }
