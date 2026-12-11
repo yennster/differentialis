@@ -355,6 +355,160 @@ struct GitComparisonTests {
         }
     }
 
+    /// main: base → main-only; feature (from base): feature-only. Returns the base commit's SHA.
+    @discardableResult
+    private func divergedBranches(_ fixture: TemporaryGitRepository) throws -> String {
+        try fixture.write("shared\n", to: "shared.txt")
+        try fixture.commitAll("base")
+        try fixture.git(["branch", "-M", "main"])
+        let base = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try fixture.git(["checkout", "--quiet", "-b", "feature"])
+        try fixture.write("feature\n", to: "feature.txt")
+        try fixture.write("shared on feature\n", to: "shared.txt")
+        try fixture.commitAll("feature work")
+        try fixture.git(["checkout", "--quiet", "main"])
+        try fixture.write("main only\n", to: "main-only.txt")
+        try fixture.commitAll("unrelated work on main")
+        try fixture.git(["checkout", "--quiet", "feature"])
+        return base
+    }
+
+    @Test("since common ancestor lists only the right side's changes, like a pull request")
+    func mergeBaseExcludesBaseBranchCommits() throws {
+        let fixture = try TemporaryGitRepository()
+        let base = try divergedBranches(fixture)
+
+        // Two-dot also shows main's later commit, as a deletion from main's point of view.
+        let twoDot = try fixture.repository.customChangeset(
+            a: .reference("main"), b: .reference("feature"))
+        #expect(Set(twoDot.files.map(\.path)) == ["feature.txt", "main-only.txt", "shared.txt"])
+
+        let threeDot = try fixture.repository.customChangeset(
+            a: .reference("refs/heads/main"), b: .reference("refs/heads/feature"), sinceMergeBase: true)
+        #expect(threeDot.files.map(\.path).sorted() == ["feature.txt", "shared.txt"])
+        #expect(threeDot.a == .ref(base))
+        #expect(threeDot.aLabel == "main (merge base \(base.prefix(7)))")
+        #expect(threeDot.b == .ref("refs/heads/feature"))
+        #expect(threeDot.bLabel == "feature")
+        #expect(try fixture.repository.mergeBase("main", "feature") == base)
+
+        let shared = try #require(threeDot.files.first { $0.path == "shared.txt" })
+        let comparison = fixture.repository.makeComparison(
+            file: shared, a: threeDot.a, aLabel: threeDot.aLabel, b: threeDot.b, bLabel: threeDot.bLabel)
+        #expect(try comparison.a.loadText() == "shared\n")
+        #expect(try comparison.b.loadText() == "shared on feature\n")
+
+        // A working-copy side uses HEAD's merge base with A, then compares to the index/worktree.
+        try fixture.write("worked\n", to: "worked.txt")
+        try fixture.git(["add", "--", "worked.txt"])
+        let staged = try fixture.repository.customChangeset(
+            a: .reference("main"), b: .workingCopy(.staged), sinceMergeBase: true)
+        #expect(staged.a == .ref(base))
+        #expect(staged.b == .index)
+        #expect(staged.files.map(\.path).sorted() == ["feature.txt", "shared.txt", "worked.txt"])
+        let all = try fixture.repository.customChangeset(
+            a: .reference("main"), b: .workingCopy(.all), sinceMergeBase: true)
+        #expect(all.a == .ref(base))
+        #expect(all.files.map(\.path).sorted() == ["feature.txt", "shared.txt", "worked.txt"])
+    }
+
+    @Test("since common ancestor reports unrelated histories cleanly")
+    func mergeBaseUnrelatedHistories() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "one.txt")
+        try fixture.commitAll("first history")
+        try fixture.git(["branch", "-M", "main"])
+        try fixture.git(["checkout", "--quiet", "--orphan", "other"])
+        try fixture.git(["rm", "-r", "--cached", "--quiet", "."])
+        try fixture.write("two\n", to: "two.txt")
+        try fixture.git(["add", "--", "two.txt"])
+        try fixture.git(["commit", "--quiet", "--message", "second history"])
+
+        let error = #expect(throws: GitError.self) {
+            try fixture.repository.customChangeset(
+                a: .reference("refs/heads/main"), b: .reference("refs/heads/other"), sinceMergeBase: true)
+        }
+        guard case .noCommonAncestor(let a, let b)? = error else {
+            Issue.record("Expected noCommonAncestor, got \(String(describing: error))")
+            return
+        }
+        #expect(a == "main")
+        #expect(b == "other")
+        #expect(error?.localizedDescription.hasPrefix("“main” and “other” have no common ancestor.") == true)
+
+        // The working copy (HEAD = other) has no common ancestor with main either.
+        #expect(throws: GitError.self) {
+            try fixture.repository.customChangeset(
+                a: .reference("main"), b: .workingCopy(.all), sinceMergeBase: true)
+        }
+        // Without the toggle, unrelated histories still compare directly.
+        let direct = try fixture.repository.customChangeset(
+            a: .reference("main"), b: .reference("other"))
+        #expect(Set(direct.files.map(\.path)) == ["one.txt", "two.txt"])
+        // Unknown and option-like refs keep their own errors rather than "no common ancestor".
+        #expect(throws: GitError.self) { try fixture.repository.mergeBase("--output=x", "main") }
+        let unknown = #expect(throws: GitError.self) {
+            try fixture.repository.customChangeset(
+                a: .reference("missing"), b: .reference("main"), sinceMergeBase: true)
+        }
+        #expect(unknown?.localizedDescription == "Unknown commit or reference “missing”.")
+    }
+
+    @Test("unstaged changes compare index to working tree whatever Side A or the toggle say")
+    func unstagedIgnoresSideA() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("base\n", to: "file.txt")
+        try fixture.commitAll("base")
+        try fixture.write("working\n", to: "file.txt")
+
+        for sinceMergeBase in [false, true] {
+            let resolved = try fixture.repository.customChangeset(
+                a: .reference("deleted-branch"), b: .workingCopy(.unstaged), sinceMergeBase: sinceMergeBase)
+            #expect(resolved.a == .index)
+            #expect(resolved.b == .workingCopy)
+            #expect(resolved.files.map(\.path) == ["file.txt"])
+        }
+        #expect(CustomSide.title(a: .reference("main"), b: .workingCopy(.unstaged), sinceMergeBase: false)
+                == "Index ↔ Working Copy · Unstaged")
+        #expect(CustomSide.title(a: .reference("main"), b: .workingCopy(.unstaged), sinceMergeBase: true)
+                == "Index ↔ Working Copy · Unstaged")
+        #expect(CustomSide.title(a: .reference("refs/heads/main"), b: .reference("refs/remotes/origin/x"),
+                                 sinceMergeBase: true) == "main … origin/x")
+        #expect(CustomSide.title(a: .reference("refs/tags/v1"), b: .commit("0123456789abcdef"),
+                                 sinceMergeBase: false) == "v1 ↔ 0123456")
+    }
+
+    @Test("full ref names keep a branch and a tag with the same name apart")
+    func fullRefNamesDisambiguate() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("tagged\n", to: "file.txt")
+        try fixture.commitAll("tagged")
+        try fixture.git(["tag", "--no-sign", "same"])
+        try fixture.write("branched\n", to: "file.txt")
+        try fixture.commitAll("branched")
+        try fixture.git(["branch", "same"])
+        try fixture.write("head\n", to: "file.txt")
+        try fixture.commitAll("head")
+
+        let refs = try fixture.repository.refs()
+        #expect(refs.contains { $0.fullName == "refs/heads/same" && $0.kind == .branch })
+        #expect(refs.contains { $0.fullName == "refs/tags/same" && $0.kind == .tag })
+
+        let resolved = try fixture.repository.customChangeset(
+            a: .reference("refs/tags/same"), b: .reference("refs/heads/same"))
+        let file = try #require(resolved.files.first)
+        let comparison = fixture.repository.makeComparison(
+            file: file, a: resolved.a, aLabel: resolved.aLabel, b: resolved.b, bLabel: resolved.bLabel)
+        #expect(try comparison.a.loadText() == "tagged\n")
+        #expect(try comparison.b.loadText() == "branched\n")
+        #expect(resolved.aLabel == "same")
+
+        #expect(CustomSide.reference("").isEmptyRef)
+        #expect(CustomSide.commit("  ").isEmptyRef)
+        #expect(!CustomSide.workingCopy(.all).isEmptyRef)
+        #expect(!CustomSide.reference("HEAD").isEmptyRef)
+    }
+
     @Test("a branch named like a tracked file still compares")
     func branchNamedLikeFile() throws {
         let fixture = try TemporaryGitRepository()

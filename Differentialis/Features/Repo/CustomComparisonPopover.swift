@@ -17,6 +17,7 @@ struct CustomComparisonPopover: View {
     @State private var bRef = "HEAD"
     @AppStorage private var bCommit: String
     @State private var bScope: WorkingScope = .all
+    @State private var sinceMergeBase = false
     @State private var saving = false
     @State private var saveName = ""
 
@@ -38,6 +39,9 @@ struct CustomComparisonPopover: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 6)
+            mergeBaseToggle
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
             Divider().padding(.horizontal, 20).padding(.vertical, 14)
             footer
         }
@@ -50,12 +54,15 @@ struct CustomComparisonPopover: View {
             if trimmed(bCommit).isEmpty { bCommit = commits.first?.id ?? "HEAD" }
         }
         .task {
-            bRef = await offMain { repo.currentBranch() ?? "HEAD" }
+            let branch = await offMain { repo.currentBranch() }
+            // Select the branch by its full name; a detached HEAD has no branch to select.
+            bRef = model.repoRefs.first { $0.kind == .branch && $0.name == branch }?.fullName ?? "HEAD"
         }
         .alert("Save comparison", isPresented: $saving) {
             TextField("Name", text: $saveName)
             Button("Save") {
-                model.saveCustomComparison(name: saveName.isEmpty ? defaultName : saveName, a: makeA(), b: makeB())
+                model.saveCustomComparison(name: saveName.isEmpty ? defaultName : saveName,
+                                           a: makeA(), b: makeB(), sinceMergeBase: usesMergeBase)
                 onClose()
             }
             Button("Cancel", role: .cancel) {}
@@ -94,7 +101,12 @@ struct CustomComparisonPopover: View {
                 selection: $aKind,
                 options: [.init(value: .reference, title: "Reference"), .init(value: .commit, title: "Commit")],
                 compact: true)
-            if aKind == .reference {
+                .disabled(comparesIndexToWorkingTree)
+            if comparesIndexToWorkingTree {
+                // Unstaged changes are by definition the index against the working tree.
+                lockedLabel(icon: "tray.full", text: "Index (staged)")
+                    .help("Unstaged changes always compare the index with the working copy")
+            } else if aKind == .reference {
                 refMenu(selection: $aRef)
             } else {
                 commitMenu(selection: $aCommit)
@@ -121,17 +133,38 @@ struct CustomComparisonPopover: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Refs grouped like Tower/Fork. The selection is the ref's full name (`refs/heads/x`,
+    /// `refs/tags/x`), so a branch and a tag that share a short name stay distinct to git.
     private func refMenu(selection: Binding<String>) -> some View {
-        Menu {
-            ForEach(model.repoRefs) { ref in
-                Button { selection.wrappedValue = ref.name } label: {
-                    Label(ref.name, systemImage: ref.symbol)
-                }
-            }
+        let refs = model.repoRefs
+        return Menu {
+            ForEach(refs.filter { $0.kind == .head }) { ref in refButton(ref, selection: selection) }
+            refSection("Local Branches", refs.filter { $0.kind == .branch }, selection: selection)
+            refSection("Remote Branches", refs.filter { $0.kind == .remoteBranch }, selection: selection)
+            refSection("Tags", refs.filter { $0.kind == .tag }, selection: selection)
         } label: {
-            menuLabel(icon: "arrow.triangle.branch", text: selection.wrappedValue)
+            menuLabel(icon: "arrow.triangle.branch", text: refDisplayName(selection.wrappedValue))
         }
         .menuStyle(.borderlessButton)
+    }
+
+    @ViewBuilder
+    private func refSection(_ title: String, _ refs: [GitRef], selection: Binding<String>) -> some View {
+        if !refs.isEmpty {
+            Section(title) {
+                ForEach(refs) { ref in refButton(ref, selection: selection) }
+            }
+        }
+    }
+
+    private func refButton(_ ref: GitRef, selection: Binding<String>) -> some View {
+        Button { selection.wrappedValue = ref.fullName } label: {
+            Label(ref.name, systemImage: ref.symbol)
+        }
+    }
+
+    private func refDisplayName(_ value: String) -> String {
+        model.repoRefs.first { $0.fullName == value }?.name ?? CustomSide.displayName(forReference: value)
     }
 
     /// Paste/type any commit hash, or pick one from history. Arbitrary SHAs resolve at compare time.
@@ -185,6 +218,35 @@ struct CustomComparisonPopover: View {
         .menuStyle(.borderlessButton)
     }
 
+    private var mergeBaseToggle: some View {
+        Toggle(isOn: $sinceMergeBase) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Since common ancestor (A…B)").font(.system(size: 12.5, weight: .medium))
+                Text("Show only the changes made on the right side since it branched off, like a pull request.")
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .disabled(comparesIndexToWorkingTree)
+        .help(comparesIndexToWorkingTree
+              ? "Unstaged changes always compare the index with the working copy"
+              : "Compare from the merge base of both sides (git diff A...B)")
+    }
+
+    private func lockedLabel(icon: String, text: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(text).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            Spacer()
+            Image(systemName: "lock").font(.system(size: 9)).foregroundStyle(.secondary)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Theme.wellDeep, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
+    }
+
     private func menuLabel(icon: String, text: String) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -208,7 +270,8 @@ struct CustomComparisonPopover: View {
             }
             .buttonStyle(.borderless)
             .background(Theme.wellDeep, in: Circle())
-            .help("Swap sides")
+            .help(bKind == .workingCopy ? "The working copy can only be on the right" : "Swap sides")
+            .disabled(bKind == .workingCopy)
 
             Spacer()
 
@@ -230,8 +293,16 @@ struct CustomComparisonPopover: View {
 
     // MARK: - Logic
 
+    /// Working Copy · Unstaged compares the index with the working tree, so Side A is unused.
+    private var comparesIndexToWorkingTree: Bool { bKind == .workingCopy && bScope == .unstaged }
+    /// The merge-base toggle has no effect on an index ↔ working tree comparison.
+    private var usesMergeBase: Bool { sinceMergeBase && !comparesIndexToWorkingTree }
+
     private func makeA() -> CustomSide {
-        aKind == .reference ? .reference(trimmed(aRef)) : .commit(trimmed(aCommit))
+        // Side A is ignored for unstaged changes; store HEAD rather than a stale ref that could
+        // later fail to resolve (a deleted branch) and drop the saved or restored comparison.
+        if comparesIndexToWorkingTree { return .reference("HEAD") }
+        return aKind == .reference ? .reference(trimmed(aRef)) : .commit(trimmed(aCommit))
     }
     private func makeB() -> CustomSide {
         switch bKind {
@@ -246,10 +317,14 @@ struct CustomComparisonPopover: View {
     private func trimmed(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    /// A side git would parse as an option can't be compared or saved (unknown refs still fail
-    /// cleanly at compare time, once git can look them up off the main thread).
-    private var hasInvalidSide: Bool { makeA().hasOptionLikeRef || makeB().hasOptionLikeRef }
-    private var defaultName: String { "\(makeA().label) ↔ \(makeB().label)" }
+    /// An empty side, or one git would parse as an option, can't be compared or saved (unknown
+    /// refs still fail cleanly at compare time, once git can look them up off the main thread).
+    private var hasInvalidSide: Bool {
+        [makeA(), makeB()].contains { $0.hasOptionLikeRef || $0.isEmptyRef }
+    }
+    private var defaultName: String {
+        CustomSide.title(a: makeA(), b: makeB(), sinceMergeBase: usesMergeBase)
+    }
 
     private func compare() {
         let a = makeA()
@@ -257,11 +332,11 @@ struct CustomComparisonPopover: View {
         // Commit dismissal first so the AppKit popover is gone before a fast git operation can
         // replace RepositoryView (and therefore dismantle the popover's positioning view).
         onClose()
-        model.runCustomComparison(a: a, b: b)
+        model.runCustomComparison(a: a, b: b, sinceMergeBase: usesMergeBase)
     }
 
     private func swap() {
-        // Swap is only meaningful when both sides are refs/commits.
+        // Swap is only meaningful when both sides are refs/commits (the button is disabled otherwise).
         let oldARef = aRef, oldACommit = aCommit, oldAKind = aKind
         if bKind != .workingCopy {
             aKind = bKind == .reference ? .reference : .commit

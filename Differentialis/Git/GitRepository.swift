@@ -79,6 +79,27 @@ struct GitRepository {
         return parseNameStatus(out)
     }
 
+    /// The best common ancestor of two revisions, as `git diff A...B` uses it. With several
+    /// candidates (criss-cross merges) git picks one, like the three-dot diff does. Histories that
+    /// share no commit throw `noCommonAncestor` instead of a raw git error.
+    func mergeBase(_ a: String, _ b: String) throws -> String {
+        try validateRevision(a)
+        try validateRevision(b)
+        let noCommonAncestor = GitError.noCommonAncestor(CustomSide.displayName(forReference: a),
+                                                         CustomSide.displayName(forReference: b))
+        let out: String
+        do {
+            out = try run(["merge-base", "--end-of-options", a, b])
+        } catch GitError.commandFailed(let message) where message.isEmpty {
+            // No common ancestor: git exits 1 and prints nothing. Real failures carry a message
+            // and are rethrown as they are.
+            throw noCommonAncestor
+        }
+        let sha = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sha.isEmpty else { throw noCommonAncestor }
+        return sha
+    }
+
     func changedFiles(from: String, to: String) throws -> [GitChangedFile] {
         // `--` also keeps a ref that shares its name with a tracked file from being "ambiguous".
         let out = try run(["diff", "--name-status", "-M", "-z", "--end-of-options", from, to, "--"])

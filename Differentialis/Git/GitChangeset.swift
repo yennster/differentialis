@@ -61,28 +61,42 @@ extension GitRepository {
 
     /// Resolve a custom comparison (the "Custom Comparison" popover) into a file list + sides.
     /// The "Compare:" (A) side is always a reference/commit; "with:" (B) may be the working copy.
-    func customChangeset(a: CustomSide, b: CustomSide) throws -> ResolvedChangeset {
-        let aRef = a.refString
-        try validateRevision(aRef, allowsUnbornHead: b.isWorkingCopy)
-        if !b.isWorkingCopy { try validateRevision(b.refString) }
-        if case .workingCopy(let scope) = b {
-            switch scope {
-            case .staged:
-                let files = try changedFilesFromReferenceToIndex(aRef)
-                return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: a.label,
-                                         b: .index, bLabel: "Index")
-            case .unstaged:
-                let files = try changedFilesFromIndexToWorkingTree()
-                return ResolvedChangeset(files: files, a: .index, aLabel: "Index",
-                                         b: .workingCopy, bLabel: "Working Copy")
-            case .all:
-                let files = try changedFilesAcrossWorkingLayers(aRef, refLabel: a.label)
-                return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: a.label,
-                                         b: .workingCopy, bLabel: b.label)
-            }
+    ///
+    /// With `sinceMergeBase`, Side A is replaced by the common ancestor of A and B (B's commit is
+    /// HEAD for a working-copy side), like `git diff A...B` or a pull request diff: only the
+    /// changes made on B since it diverged from A are listed, not commits A gained afterwards.
+    /// Working Copy · Unstaged always compares the index with the working tree, so it ignores both
+    /// Side A and `sinceMergeBase`.
+    func customChangeset(a: CustomSide, b: CustomSide, sinceMergeBase: Bool = false) throws -> ResolvedChangeset {
+        if case .workingCopy(.unstaged) = b {
+            let files = try changedFilesFromIndexToWorkingTree()
+            return ResolvedChangeset(files: files, a: .index, aLabel: "Index",
+                                     b: .workingCopy, bLabel: "Working Copy")
+        }
+
+        var aRef = a.refString
+        var aLabel = a.label
+        if sinceMergeBase {
+            let base = try mergeBase(aRef, b.refString)
+            aRef = base
+            aLabel = "\(a.label) (merge base \(base.prefix(7)))"
         } else {
+            try validateRevision(aRef, allowsUnbornHead: b.isWorkingCopy)
+            if !b.isWorkingCopy { try validateRevision(b.refString) }
+        }
+
+        switch b {
+        case .workingCopy(.staged):
+            let files = try changedFilesFromReferenceToIndex(aRef)
+            return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: aLabel,
+                                     b: .index, bLabel: "Index")
+        case .workingCopy:
+            let files = try changedFilesAcrossWorkingLayers(aRef, refLabel: aLabel)
+            return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: aLabel,
+                                     b: .workingCopy, bLabel: b.label)
+        case .reference, .commit:
             let files = try changedFiles(from: aRef, to: b.refString)
-            return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: a.label,
+            return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: aLabel,
                                      b: .ref(b.refString), bLabel: b.label)
         }
     }

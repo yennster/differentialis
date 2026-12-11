@@ -122,6 +122,7 @@ enum GitError: LocalizedError {
     case commandFailed(String)
     case unknownRevision(String)
     case missingRevision
+    case noCommonAncestor(String, String)
 
     var errorDescription: String? {
         switch self {
@@ -129,6 +130,8 @@ enum GitError: LocalizedError {
         case .commandFailed(let message): return message
         case .unknownRevision(let ref): return "Unknown commit or reference “\(ref)”."
         case .missingRevision: return "Enter a commit hash or choose a reference."
+        case .noCommonAncestor(let a, let b):
+            return "“\(a)” and “\(b)” have no common ancestor. Turn off Since Common Ancestor to compare them directly."
         }
     }
 }
