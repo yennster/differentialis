@@ -32,6 +32,15 @@ extension GitRepository {
     func makeComparison(file: GitChangedFile,
                         a: GitSide, aLabel: String,
                         b: GitSide, bLabel: String) -> Comparison {
+        var comparison = comparisonFromSources(file: file, a: a, aLabel: aLabel, b: b, bLabel: bLabel)
+        // A link's destination or a submodule's commit is text, even in `logo.png` or `libfoo.dylib`.
+        if file.isLinkOrSubmodule { comparison.mode = .text }
+        return comparison
+    }
+
+    private func comparisonFromSources(file: GitChangedFile,
+                                       a: GitSide, aLabel: String,
+                                       b: GitSide, bLabel: String) -> Comparison {
         if let endpoints = file.comparison {
             return Comparison.make(
                 a: source(endpoints.a, path: endpoints.aPath, label: endpoints.aLabel),
@@ -69,7 +78,7 @@ extension GitRepository {
     /// can't show and a UTF-8 save would corrupt. Like `makeComparison`, called from view bodies,
     /// so it must not run git: kinds come from the name, or a 4 KB sniff of the working file.
     func conflictMerge(for file: GitChangedFile) -> Comparison? {
-        guard file.status == .conflicted, let stages = file.comparison,
+        guard file.status == .conflicted, !file.isLinkOrSubmodule, let stages = file.comparison,
               stages.a != nil, stages.b != nil else { return nil }
         let base = source(stages.base, path: file.path, label: "Base")
         let left = source(stages.a, path: stages.aPath, label: stages.aLabel)

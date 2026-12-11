@@ -1046,6 +1046,136 @@ struct GitComparisonTests {
     }
 }
 
+extension GitComparisonTests {
+    private func link(_ path: String, to destination: String, in fixture: TemporaryGitRepository) throws {
+        let url = fixture.directory.appendingPathComponent(path)
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: destination)
+    }
+
+    private func comparison(for path: String, in changeset: ResolvedChangeset,
+                            fixture: TemporaryGitRepository) throws -> Comparison {
+        let file = try #require(changeset.files.first { $0.path == path })
+        #expect(file.isLinkOrSubmodule)
+        return fixture.repository.makeComparison(file: file, a: changeset.a, aLabel: changeset.aLabel,
+                                                 b: changeset.b, bLabel: changeset.bLabel)
+    }
+
+    @Test("changed symlinks compare their destinations in commits and the working copy")
+    func symlinksCompareDestinations() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("same\n", to: "one.txt")
+        try fixture.write("same\n", to: "two.txt")
+        try fixture.write("x\n", to: "dirA/file.txt")
+        try fixture.write("x\n", to: "dirB/file.txt")
+        try link("file-link.txt", to: "one.txt", in: fixture)
+        try link("dir-link", to: "dirA", in: fixture)
+        try link("broken.png", to: "missing-1.png", in: fixture)
+        try fixture.commitAll("base")
+        try fixture.git(["tag", "--no-sign", "base"])
+        try link("file-link.txt", to: "two.txt", in: fixture)
+        try link("dir-link", to: "dirB", in: fixture)
+        try link("broken.png", to: "missing-2.png", in: fixture)
+        try fixture.commitAll("retarget")
+
+        let expected = ["file-link.txt": ("one.txt", "two.txt"), "dir-link": ("dirA", "dirB"),
+                        "broken.png": ("missing-1.png", "missing-2.png")]
+        let commits = try fixture.repository.customChangeset(a: .reference("base"), b: .reference("HEAD"))
+        for (path, destinations) in expected {
+            let compared = try comparison(for: path, in: commits, fixture: fixture)
+            #expect(compared.mode == .text)
+            #expect(try compared.a.loadText() == destinations.0)
+            #expect(try compared.b.loadText() == destinations.1)
+        }
+
+        // Retarget again in the working tree; the working copy reads each link, never its target.
+        try link("file-link.txt", to: "one.txt", in: fixture)
+        try link("dir-link", to: "dirA", in: fixture)
+        try link("broken.png", to: "missing-3.png", in: fixture)
+        let working = try fixture.repository.customChangeset(a: .reference("HEAD"), b: .workingCopy(.unstaged))
+        let workingExpected = ["file-link.txt": ("two.txt", "one.txt"), "dir-link": ("dirB", "dirA"),
+                               "broken.png": ("missing-2.png", "missing-3.png")]
+        for (path, destinations) in workingExpected {
+            let compared = try comparison(for: path, in: working, fixture: fixture)
+            #expect(compared.mode == .text)
+            #expect(!compared.b.isDirectory)
+            #expect(compared.b.kind == .text)
+            #expect(try compared.a.loadText() == destinations.0)
+            #expect(try compared.b.loadText() == destinations.1)
+        }
+
+        let all = try fixture.repository.customChangeset(a: .reference("base"), b: .workingCopy(.all))
+        let dirLink = try comparison(for: "dir-link", in: all, fixture: fixture)
+        #expect(dirLink.mode == .text)
+        let workingLink = try comparison(for: "file-link.txt", in: working, fixture: fixture)
+        let properties = FilePropertiesBuilder.properties(for: workingLink.b)
+        #expect(properties["Type"] == "Symbolic link")
+        #expect(properties["Points To"] == "one.txt")
+        let committed = FilePropertiesBuilder.properties(for: workingLink.a)
+        #expect(committed["Type"] == "Symbolic link")
+        #expect(committed["Points To"] == "two.txt")
+    }
+
+    @Test("submodule updates show their recorded commits instead of failing")
+    func submoduleGitlinks() throws {
+        let fixture = try TemporaryGitRepository()
+        let upstream = try TemporaryGitRepository()
+        try upstream.write("one\n", to: "lib.txt")
+        try upstream.commitAll("lib one")
+        let first = try upstream.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        try fixture.write("app\n", to: "app.txt")
+        try fixture.git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet",
+                         upstream.directory.path, "vendor/lib"])
+        try fixture.commitAll("add submodule")
+        try fixture.git(["tag", "--no-sign", "base"])
+
+        // Advance the submodule's checkout: an unstaged gitlink change.
+        let submodule = ["-C", "vendor/lib", "-c", "user.name=Differentialis Tests",
+                         "-c", "user.email=tests@example.invalid", "-c", "commit.gpgSign=false"]
+        try fixture.write("two\n", to: "vendor/lib/lib.txt")
+        try fixture.git(submodule + ["commit", "--quiet", "--all", "--message", "lib two"])
+        let second = try fixture.git(["-C", "vendor/lib", "rev-parse", "HEAD"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let unstaged = try fixture.repository.customChangeset(a: .reference("HEAD"), b: .workingCopy(.unstaged))
+        let workingComparison = try comparison(for: "vendor/lib", in: unstaged, fixture: fixture)
+        #expect(workingComparison.mode == .text)
+        #expect(try workingComparison.a.loadText() == "Subproject commit \(first)\n")
+        #expect(try workingComparison.b.loadText() == "Subproject commit \(second)\n")
+        #expect(FilePropertiesBuilder.properties(for: workingComparison.b)["Type"] == "Git submodule")
+
+        // An untracked file inside the submodule doesn't make `git diff` print `-dirty`.
+        try fixture.write("scratch\n", to: "vendor/lib/scratch.txt")
+        #expect(try workingComparison.b.loadText() == "Subproject commit \(second)\n")
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("vendor/lib/scratch.txt"))
+
+        // Uncommitted work inside the submodule marks the working copy dirty, as `git diff` does.
+        try fixture.write("three\n", to: "vendor/lib/lib.txt")
+        #expect(try workingComparison.b.loadText() == "Subproject commit \(second)-dirty\n")
+        try fixture.git(["-C", "vendor/lib", "checkout", "--quiet", "--", "lib.txt"])
+
+        // Commit the update: the commit-to-commit diff reads both gitlinks from the trees, although
+        // neither commit object exists in this repository.
+        try fixture.git(["add", "vendor/lib"])
+        let staged = try fixture.repository.customChangeset(a: .reference("HEAD"), b: .workingCopy(.staged))
+        let stagedComparison = try comparison(for: "vendor/lib", in: staged, fixture: fixture)
+        #expect(try stagedComparison.b.loadText() == "Subproject commit \(second)\n")
+        #expect(FilePropertiesBuilder.properties(for: stagedComparison.b)["Type"] == "Git submodule")
+
+        try fixture.git(["commit", "--quiet", "--message", "bump lib"])
+        let head = try #require(try fixture.repository.commits().first)
+        let commit = try fixture.repository.changeset(forCommit: head)
+        let file = try #require(commit.files.first { $0.path == "vendor/lib" })
+        #expect(file.isLinkOrSubmodule)
+        let committed = fixture.repository.makeComparison(file: file, a: commit.a, aLabel: commit.aLabel,
+                                                          b: commit.b, bLabel: commit.bLabel)
+        #expect(committed.mode == .text)
+        #expect(try committed.a.loadText() == "Subproject commit \(first)\n")
+        #expect(try committed.b.loadText() == "Subproject commit \(second)\n")
+    }
+}
+
 private final class TemporaryGitRepository {
     let directory: URL
     let repository: GitRepository

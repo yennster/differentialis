@@ -88,9 +88,9 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules |
+| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
-| `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, composed git filters, file properties |
+| `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
@@ -188,8 +188,11 @@ Menus / Welcome / drop / CLI / Finder
 
 ### Comparison sources and loading
 
-`Models/ComparisonSource.swift` is the byte-loading boundary: `.file`, `.text`,
-`.gitBlob`, `.workingCopy`, or `.empty`. The index is represented by `.gitIndex(...)`
+`Models/ComparisonSource.swift` is the byte-loading boundary: `.file`, `.symlink`, `.text`,
+`.gitBlob`, `.workingCopy`, or `.empty`. `.file` follows a symbolic link (the person picked it);
+`.symlink` (folder rows) and `.workingCopy` never do and read a link as its destination path, the
+way git stores it. A working-copy submodule folder, and a gitlink in a tree or the index, read as
+`Subproject commit <sha>` (see `GitEntry`). The index is represented by `.gitIndex(...)`
 using a private sentinel ref inside `.gitBlob`; use the constructor and
 `isIndexReference`, not a duplicate magic value. Conflict stages use `:2` / `:3`.
 
@@ -424,8 +427,10 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   `heads/x` on a collision); without refs, `displayName(forReference:)` strips the prefix.
 - Unborn HEAD is valid: empty history, usable staged/worktree comparisons. Derive
   the empty tree through git, not a hard-coded SHA-1 hash (SHA-256 repos are tested).
-- Keep `-z` NUL-delimited filename parsing. Rename order is **old/new** in
-  `diff --name-status -z` but **new/old** in `status --porcelain -z`.
+- Keep `-z` NUL-delimited filename parsing. Changed-file listings use `diff --raw -z`: a
+  `:<old mode> <new mode> <old obj> <new obj> <STATUS>` token, then the path(s); modes 120000/160000
+  set `GitChangedFile.isLinkOrSubmodule`. Rename order is **old/new** in `diff --raw -z`
+  but **new/old** in `status --porcelain -z`.
   `GitChangedFile.id` derives from status and paths so refresh preserves selection.
 - `runData` uses `Process` argument arrays, null stdin, disabled terminal prompts
   and optional locks, and stable locale. Drain stdout/stderr concurrently before

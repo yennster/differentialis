@@ -178,7 +178,9 @@ struct BinaryComparisonView: View {
             func localURL(for source: ComparisonSource) -> URL? {
                 switch source {
                 case .file(let url): return url
-                case .workingCopy(let repo, let path): return repo.appendingPathComponent(path)
+                // A link or submodule reads as text describing it (see `loadData`), not as bytes.
+                case .workingCopy(let repo, let path) where !source.isLinkOrSubmoduleOnDisk:
+                    return repo.appendingPathComponent(path)
                 default: return nil
                 }
             }
