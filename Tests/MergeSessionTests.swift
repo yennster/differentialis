@@ -258,23 +258,81 @@ struct MergeSessionTests {
         #expect(session.unresolvedConflicts == 1)
     }
 
-    @Test("Reset from Review can be undone, restoring the hand-edited Result")
-    func undoReset() async throws {
+    @Test("undoing back to the loaded or saved state clears unsaved work")
+    func undoToSavedState() async throws {
         let session = await loadedSession()
         let undoManager = undoable(session)
         let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        undoManager.undo()
+        #expect(!session.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(session.hasUnsavedChanges)
+
+        session.markSaved()
         session.resolve(hunk: conflict.id, as: .takeRight)
+        #expect(session.hasUnsavedChanges)
+        undoManager.undo()
+        #expect(!session.hasUnsavedChanges)
+        undoManager.undo()
+        #expect(session.hasUnsavedChanges)  // back before the save
+    }
+
+    @Test("an undone choice under a hand-edited Result is still unsaved work")
+    func undoUnderManualEditStaysUnsaved() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.editResult("hand written")
+        undoManager.undo()
+        #expect(session.hasUnsavedChanges)
+    }
+
+    @Test("choosing what is already chosen leaves no undo step")
+    func repeatChoiceIsNotUndoable() async throws {
+        let styled = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")
+        let styleUndo = undoable(styled)
+        styled.resolveLineStyle(styled.leftLineStyle)
+        styled.resolveLineStyle(styled.leftLineStyle)
+        styleUndo.undo()
+        #expect(!styleUndo.canUndo)
+
+        let session = await loadedSession()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        undoManager.undo()
+        #expect(!undoManager.canUndo)
+    }
+
+    @Test("Reset from Review is not a Review undo step")
+    func resetIsNotUndoable() async throws {
+        let session = await loadedSession()
+        let undoManager = undoable(session)
         session.editResult("hand written")
         session.resetResultFromReview()
-        #expect(session.resultText == "value = 3\nshared")
-        #expect(undoManager.undoActionName == "Reset from Review")
+        #expect(!undoManager.canUndo)
+    }
 
-        undoManager.undo()
-        #expect(session.resultText == "hand written")
-        #expect(session.resultDirty)
-        undoManager.redo()
-        #expect(session.resultText == "value = 3\nshared")
-        #expect(!session.resultDirty)
+    @Test("a failed reload drops the undo history")
+    func failedReloadClearsUndo() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("differentialis-merge-undo-\(UUID().uuidString).txt")
+        try "value = 2\nshared".write(to: url, atomically: true, encoding: .utf8)
+        let session = MergeSession(base: .text(content: "value = 1\nshared", name: "base"),
+                                   left: .file(url),
+                                   right: .text(content: "value = 3\nshared", name: "right"))
+        await session.load()
+        let undoManager = undoable(session)
+        let conflict = try #require(firstConflict(session))
+        session.resolve(hunk: conflict.id, as: .takeLeft)
+        try FileManager.default.removeItem(at: url)
+        await session.load()
+        #expect(session.loadError != nil)
+        #expect(!undoManager.canUndo)
+        #expect(!session.hasUnsavedChanges)
     }
 
     @Test("reloading clears the undo history; choices without an undo manager still work")

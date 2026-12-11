@@ -510,7 +510,9 @@ extension ThreeWayMerge {
         var result = MergeConflictHighlights()
         guard !left.isEmpty || !right.isEmpty else { return result }
         // Lines from `LineDiff.split` never hold a terminator, so joining with LF and splitting
-        // again gives back the same lines. An empty side is absent, not one blank line.
+        // again gives back the same lines, except that one trailing blank line is dropped. That
+        // is harmless: a blank line has nothing to highlight and every earlier line keeps its
+        // index. An empty side is absent, not one blank line.
         let rows = LineDiff.rows(left.joined(separator: "\n"), right.joined(separator: "\n"),
                                  options: LineMatchOptions(),
                                  leftAbsent: left.isEmpty, rightAbsent: right.isEmpty)

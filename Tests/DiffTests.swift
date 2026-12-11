@@ -831,15 +831,13 @@ struct MergeReviewDisplayTests {
     }
 
     @Test("an empty conflict side takes no Result lines between its markers")
-    func emptySideNumbers() {
+    func emptySideNumbers() throws {
         let hunks = ThreeWayMerge.merge(base: "a\nb", left: "a", right: "a\nB")
         let lines = ThreeWayMerge.resultLines(hunks)
-        let conflict = hunks.firstIndex { $0.isConflict }
-        #expect(conflict != nil)
-        if let conflict {
-            #expect(lines[conflict].count == hunks[conflict].rightLines.count + 3)
-            #expect(lines[conflict].right == lines[conflict].left + 1)
-        }
+        let conflict = try #require(hunks.firstIndex { $0.isConflict })
+        #expect(hunks[conflict].leftLines.isEmpty)
+        #expect(lines[conflict].count == hunks[conflict].rightLines.count + 3)
+        #expect(lines[conflict].right == lines[conflict].left + 1)
     }
 
     @Test("conflict highlights mark changed characters of similar lines and whole unmatched lines")

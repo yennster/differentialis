@@ -60,6 +60,7 @@ struct PlainCodeEditor: NSViewRepresentable {
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         if showsLineNumbers {
             textView.style = gutterStyle
+            context.coordinator.appliedGutter = TabStops(width: tabWidth, font: font)
             let ruler = LineNumberRulerView(textView: textView, scrollView: scrollView)
             scrollView.verticalRulerView = ruler
             scrollView.hasVerticalRuler = true
@@ -104,8 +105,14 @@ struct PlainCodeEditor: NSViewRepresentable {
         } else if textView.font != font {
             textView.font = font
         }
-        // Keeps the gutter's font in step with the code font; setting the same style is a no-op.
-        if showsLineNumbers, let diffView = textView as? DiffTextView { diffView.style = gutterStyle }
+        // Keeps the gutter's font in step with the code font. Only when that changes: a new style
+        // re-lays out the decorations and the ruler, too much for every keystroke.
+        let gutter = TabStops(width: tabWidth, font: font)
+        if showsLineNumbers, context.coordinator.appliedGutter != gutter,
+           let diffView = textView as? DiffTextView {
+            diffView.style = gutterStyle
+            context.coordinator.appliedGutter = gutter
+        }
         let tabStops = TabStops(width: tabWidth, font: font)
         if context.coordinator.appliedTabStops != tabStops {
             textView.applyTabWidth(tabWidth, font: font)
@@ -126,6 +133,8 @@ struct PlainCodeEditor: NSViewRepresentable {
         let textUndoManager = UndoManager()
         /// The tab width and font the editor's tab stops were last set for.
         var appliedTabStops: TabStops?
+        /// The font and tab width the line-number gutter's style was last built for.
+        var appliedGutter: TabStops?
 
         init(_ parent: PlainCodeEditor) { self.parent = parent }
 

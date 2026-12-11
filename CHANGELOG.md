@@ -19,9 +19,10 @@ When cutting a release, add a section here and use it as the release notes:
   Left and Right lines: only the changed characters of similar lines, and the whole line where the
   other side has no counterpart ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Undo and redo in merge Review.** Edit ▸ Undo (`⌘Z`) and Redo (`⇧⌘Z`) step back and forward
-  through conflict and hunk choices, the line-ending choice, and Reset from Review. Undoing a choice
-  leaves hand edits in the Result alone; typing in the Result keeps its own undo. The history is
-  cleared when the merge is reloaded or you switch to another item
+  through conflict and hunk choices and the line-ending choice. Undoing back to what was last saved
+  clears the unsaved-changes prompt. Undoing a choice leaves hand edits in the Result alone; typing
+  in the Result keeps its own undo. The history is cleared when the merge is reloaded or you switch
+  to another item
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
   now, see when the app last checked, and clear a skipped version so the next check offers it
