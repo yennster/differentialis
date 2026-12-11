@@ -390,8 +390,10 @@ struct MergeView: View {
     /// The Save button and File ▸ Save (⌘S).
     private func save() {
         // A merge from git mergetool is finished by saving it resolved: git is waiting on the
-        // close. A save that keeps conflict markers is progress, so the merge stays open.
-        let finishes = session.savesToOutput
+        // close. A save that keeps conflict markers is progress, so the merge stays open. A
+        // conflict opened from the Repository view also saves to its file, but nothing is waiting
+        // on it, so its tab stays open.
+        let finishes = session.waitToken != nil && session.savesToOutput
         if session.saveInteractively(), finishes, session.outputResolved {
             model.finishMerge(session)
         }
@@ -508,7 +510,18 @@ extension MergeSession {
 
         let url: URL
         if savesToOutput, let output {
-            // git mergetool named the file to write; asking again would just invite a wrong answer.
+            // git mergetool (or a conflict opened from the Repository view) named the file to
+            // write; asking again would just invite a wrong answer. But never write over changes
+            // made to it since this merge was loaded without asking.
+            if outputChangedOnDisk {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "“\(output.lastPathComponent)” changed on disk"
+                alert.informativeText = "It was modified, resolved, or removed after this merge was opened. Saving replaces it with the merge result."
+                alert.addButton(withTitle: "Replace")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return false }
+            }
             url = output
         } else {
             let panel = NSSavePanel()

@@ -191,6 +191,22 @@ final class AppModel {
         route = .comparison(comparison.id)
     }
 
+    /// Opens a 3-way merge that saves to `output`, or switches to the merge already open for that
+    /// file, so a second click doesn't start over and lose its choices. Its Refresh reloads the
+    /// stages; a save still asks if the file changed after it first loaded. A `git mergetool`
+    /// merge of the same file is not reused: its sources are temporary files git removes.
+    func openMerge(_ merge: Comparison) {
+        if let output = merge.mergeSession?.output?.standardizedFileURL,
+           let existing = comparisons.first(where: {
+               $0.mode == .merge && $0.waitToken == nil
+                   && $0.mergeSession?.output?.standardizedFileURL == output
+           }) {
+            route = .comparison(existing.id)
+            return
+        }
+        open(merge)
+    }
+
     /// Opens an empty pasted-text comparison: two editors to type or paste into, no files needed.
     func newPastedTextComparison() {
         pastedTextCount += 1

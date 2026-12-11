@@ -187,6 +187,33 @@ struct MergeSessionTests {
         #expect(Comparison.make(a: .empty(name: "a"), b: .empty(name: "b")).mergeSession == nil)
     }
 
+    @Test("a save notices when the output file changed after the merge loaded")
+    func outputChangedOnDisk() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DifferentialisMergeOutput-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let output = directory.appendingPathComponent("merged.txt")
+        try Data("<<<<<<< ours\n".utf8).write(to: output)
+
+        let session = MergeSession(base: .text(content: "a\n", name: "base"),
+                                   left: .text(content: "b\n", name: "left"),
+                                   right: .text(content: "c\n", name: "right"),
+                                   output: output)
+        await session.load()
+        #expect(!session.outputChangedOnDisk)
+
+        try Data("resolved by hand, a little longer\n".utf8).write(to: output)
+        #expect(session.outputChangedOnDisk)
+
+        // Saving there makes the written file the new reference point.
+        try session.write(to: output)
+        #expect(!session.outputChangedOnDisk)
+
+        try FileManager.default.removeItem(at: output)
+        #expect(session.outputChangedOnDisk)
+    }
+
     // MARK: - Undo and redo of Review choices
 
     /// An undo manager used directly, as MergeView's window manager would be: each change is its

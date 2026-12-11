@@ -84,11 +84,11 @@ includes `Tests/` automatically through XcodeGen.
 | Test file | Coverage |
 | --- | --- |
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, merge Review Result line numbers and conflict-card highlights |
-| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights |
+| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, noticing an output file changed on disk |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
+| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
@@ -316,7 +316,7 @@ highlighted yet.
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
 | Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up |
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering, issues, selection, embedded file comparison |
-| Git | `Features/Repo/RepositoryView.swift`: history/working changes; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering |
+| Git | `Features/Repo/RepositoryView.swift`: history/working changes, scope switch, conflict banner, commit context menu; `GitFileRow.swift`: shared file row and file context menu; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering |
 | Metadata/binary | `Features/FilePropertiesView.swift`: async metadata comparison for sources; `BinaryComparisonView.swift`: non-text fallback |
 
 Important feature invariants:
@@ -407,6 +407,24 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
 - Unmerged porcelain state is authoritative. Coalesce duplicate conflict entries,
   compare stage 2 (Ours) with stage 3 (Theirs), and represent missing stages as
   absent sources. Do not try to read stage 0 for an unresolved conflict.
+  `GitFileComparison.base` records stage 1 when present; `conflictMerge(for:)` turns a
+  text conflict into a `.merge` comparison (Base `:1`, `.empty` for add/add; Left `:2`,
+  Right `:3`) whose `output` is the working-copy file. It returns nil when Ours or Theirs is
+  missing (a merge can't save "deleted", and an empty file is not that) and for image/binary
+  sides (the working file's 4 KB sniff included). `AppModel.openMerge` reuses an open merge
+  for the same output (never a `--wait` one). `MergeSession` fingerprints `output` at its
+  first load and after each save there (not on reload, which reads only the sources), and a
+  save to it asks first if the file changed meanwhile. Symlink/submodule conflicts aren't
+  offered. Only a
+  merge with a `waitToken` closes itself after a clean save; one from the Repository view
+  stays open. The Unstaged scope (`unstagedChanges()`, also used by Custom Comparison) lists untracked
+  files too, carrying absent → Working Copy endpoints.
+- Working rows carry `layer` (`GitWorkingLayer`: staged, unstaged, both, conflict) so the
+  Repository view's All / Staged / Unstaged switch can label rows; Staged and tracked Unstaged rows
+  carry no per-file endpoints, so the view supplies the scope's (HEAD → Index, Index →
+  Working Copy). The Repository view attaches `lineStat` to a commit's rows from
+  `lineStats(forCommit:)`, a `--numstat -z` run of the same diff loaded after the file list
+  (best-effort: a failure leaves rows without counts).
 - `CustomSide` is the persisted UI definition; `ResolvedChangeset` has concrete
   `GitSide`s and files. The custom comparison's A side is reference/commit, while B
   may be working copy. Commit changesets compare the first parent (including merge

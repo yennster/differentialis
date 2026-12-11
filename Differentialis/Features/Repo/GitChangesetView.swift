@@ -73,24 +73,13 @@ struct GitChangesetView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(filteredFiles, selection: $selection) { file in
-                    HStack(spacing: 8) {
-                        Text(file.status.letter)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Theme.badgeForeground)
-                            .frame(width: 18, height: 18)
-                            .background(file.status.tint, in: RoundedRectangle(cornerRadius: 4))
-                            .help(file.status.label)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text((file.path as NSString).lastPathComponent)
-                                .font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                            Text((file.path as NSString).deletingLastPathComponent)
-                                .font(.system(size: 10)).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
+                    GitFileRow(file: file, showsLayer: showsLayers)
+                        .tag(file.id)
+                        .contextMenu {
+                            GitFileMenu(repo: repo, file: file) {
+                                repo.makeComparison(file: file, a: a, aLabel: aLabel, b: b, bLabel: bLabel)
+                            }
                         }
-                        Spacer()
-                    }
-                    .tag(file.id)
-                    .contextMenu { fileMenu(for: file) }
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
@@ -99,19 +88,11 @@ struct GitChangesetView: View {
         }
     }
 
-    @ViewBuilder
-    private func fileMenu(for file: GitChangedFile) -> some View {
-        let name = (file.path as NSString).lastPathComponent
-        let fullPath = repo.url.appendingPathComponent(file.path).path
-        Button("Copy Name") { copyToPasteboard(name) }
-        Button("Copy Path") { copyToPasteboard(file.path) }
-        Button("Copy Full Path") { copyToPasteboard(fullPath) }
-    }
-
-    private func copyToPasteboard(_ string: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
+    /// All Changes mixes staged and unstaged rows (A is a reference, B the working copy), so each
+    /// row says which it is; a Staged or Unstaged changeset is one layer throughout.
+    private var showsLayers: Bool {
+        if case .ref = a, b == .workingCopy { return true }
+        return false
     }
 
     // ZStack-wrapped so the HSplitView pane keeps one stable view identity while its

@@ -47,6 +47,11 @@ final class MergeSession {
     @ObservationIgnored private var nextStateID = 1
     @ObservationIgnored private var savedStateID = 0
     @ObservationIgnored private var loadToken: UUID?
+    /// `output` as it was when the merge first loaded or the Result was last saved there, so a save
+    /// can tell that something else (an editor, `git checkout`, a finished merge) has since written
+    /// the file. A reload doesn't retake it: it reads the sources, not `output`, so it says nothing
+    /// about whether the file's current contents are safe to replace.
+    @ObservationIgnored private var outputFingerprint: FileFingerprint?
 
     init(base: ComparisonSource, left: ComparisonSource, right: ComparisonSource, output: URL? = nil) {
         self.base = base
@@ -91,6 +96,7 @@ final class MergeSession {
         // the session claiming unsaved changes it can no longer show or save.
         hasUnsavedChanges = false
         let base = base, left = left, right = right
+        if outputFingerprint == nil { outputFingerprint = output.map(FileFingerprint.init(of:)) }
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
         let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights])?, String?)
@@ -203,6 +209,7 @@ final class MergeSession {
         markSaved()
         if url.standardizedFileURL == output?.standardizedFileURL {
             outputResolved = !containsConflictMarkers(text)
+            outputFingerprint = FileFingerprint(of: url)
         }
     }
 
@@ -275,6 +282,32 @@ final class MergeSession {
     private func synchronizeResult() {
         resultText = ThreeWayMerge.mergedText(hunks, lineEnding: lineEnding,
                                                finalNewline: finalNewline)
+    }
+}
+
+extension MergeSession {
+    /// True when `output` has been modified, created, or removed since the merge was loaded (or
+    /// last saved there). A stat, cheap enough for the main actor.
+    var outputChangedOnDisk: Bool {
+        guard let output, let outputFingerprint else { return false }
+        return FileFingerprint(of: output) != outputFingerprint
+    }
+}
+
+/// What a save checks to notice that a file changed underneath it: existence, file number (an
+/// atomic rewrite replaces it), size, and modification date.
+struct FileFingerprint: Equatable {
+    var exists: Bool
+    var fileNumber: UInt64?
+    var size: UInt64?
+    var modified: Date?
+
+    init(of url: URL) {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        exists = attributes != nil
+        fileNumber = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
+        size = (attributes?[.size] as? NSNumber)?.uint64Value
+        modified = attributes?[.modificationDate] as? Date
     }
 }
 

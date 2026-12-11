@@ -68,17 +68,52 @@ extension GitRepository {
         return Comparison.make(a: aSource, b: bSource, title: file.path)
     }
 
+    /// A 3-way merge of an unresolved conflict's index stages: Base is stage 1, Left (Ours) stage 2,
+    /// Right (Theirs) stage 3, each an absent (empty) source when git has no such stage, as in an
+    /// add/add conflict (no common ancestor). Save writes the working-copy file.
+    ///
+    /// Nil for a row that is not a conflict; for a conflict where Ours or Theirs deleted the file
+    /// (modify/delete, delete/delete), since a merge can only save text, never "deleted", and an
+    /// empty file is the wrong resolution; and for images or binary files, which the merge view
+    /// can't show and a UTF-8 save would corrupt. Like `makeComparison`, called from view bodies,
+    /// so it must not run git: kinds come from the name, or a 4 KB sniff of the working file.
+    func conflictMerge(for file: GitChangedFile) -> Comparison? {
+        guard file.status == .conflicted, !file.isLinkOrSubmodule, let stages = file.comparison,
+              stages.a != nil, stages.b != nil else { return nil }
+        let base = source(stages.base, path: file.path, label: "Base")
+        let left = source(stages.a, path: stages.aPath, label: stages.aLabel)
+        let right = source(stages.b, path: stages.bPath, label: stages.bLabel)
+        // A symlink or submodule conflict is not file text: the save would replace a link with a
+        // regular file, and a gitlink has no blob to read.
+        let workingURL = rootURL.appendingPathComponent(file.path)
+        if let type = (try? FileManager.default.attributesOfItem(atPath: workingURL.path))?[.type] as? FileAttributeType,
+           type != .typeRegular { return nil }
+        let workingFile = ComparisonSource.workingCopy(repo: rootURL, path: file.path)
+        guard [base, left, right, workingFile].allSatisfy({ $0.kind == .text }) else { return nil }
+        return Comparison.merge(base: base, left: left, right: right,
+                                output: rootURL.appendingPathComponent(file.path),
+                                title: "Merge: \(file.path)")
+    }
+
+    /// Added/deleted line counts for the files of `changeset(forCommit:)`, by path. A separate call
+    /// because `--numstat` reads every blob: the file list shows first and the counts follow.
+    func lineStats(forCommit commit: GitCommit) throws -> [String: GitLineStat] {
+        if let parent = commit.firstParent { return try lineStats(from: parent, to: commit.id) }
+        return try lineStats(inCommit: commit.id)
+    }
+
     /// Resolve a custom comparison (the "Custom Comparison" popover) into a file list + sides.
     /// The "Compare:" (A) side is always a reference/commit; "with:" (B) may be the working copy.
     ///
     /// With `sinceMergeBase`, Side A is replaced by the common ancestor of A and B (B's commit is
     /// HEAD for a working-copy side), like `git diff A...B` or a pull request diff: only the
     /// changes made on B since it diverged from A are listed, not commits A gained afterwards.
-    /// Working Copy · Unstaged always compares the index with the working tree, so it ignores both
+    /// Working Copy · Unstaged always compares the index with the working tree (untracked files
+    /// included, see `unstagedChanges`), so it ignores both
     /// Side A and `sinceMergeBase`.
     func customChangeset(a: CustomSide, b: CustomSide, sinceMergeBase: Bool = false) throws -> ResolvedChangeset {
         if case .workingCopy(.unstaged) = b {
-            let files = try changedFilesFromIndexToWorkingTree()
+            let files = try unstagedChanges()
             return ResolvedChangeset(files: files, a: .index, aLabel: "Index",
                                      b: .workingCopy, bLabel: "Working Copy")
         }
