@@ -74,6 +74,11 @@ extension GitRepository {
         let base = source(stages.base, path: file.path, label: "Base")
         let left = source(stages.a, path: stages.aPath, label: stages.aLabel)
         let right = source(stages.b, path: stages.bPath, label: stages.bLabel)
+        // A symlink or submodule conflict is not file text: the save would replace a link with a
+        // regular file, and a gitlink has no blob to read.
+        let workingURL = rootURL.appendingPathComponent(file.path)
+        if let type = (try? FileManager.default.attributesOfItem(atPath: workingURL.path))?[.type] as? FileAttributeType,
+           type != .typeRegular { return nil }
         let workingFile = ComparisonSource.workingCopy(repo: rootURL, path: file.path)
         guard [base, left, right, workingFile].allSatisfy({ $0.kind == .text }) else { return nil }
         return Comparison.merge(base: base, left: left, right: right,
@@ -101,7 +106,7 @@ extension GitRepository {
                 return ResolvedChangeset(files: files, a: .ref(aRef), aLabel: a.label,
                                          b: .index, bLabel: "Index")
             case .unstaged:
-                let files = try changedFilesFromIndexToWorkingTree()
+                let files = try unstagedChanges()
                 return ResolvedChangeset(files: files, a: .index, aLabel: "Index",
                                          b: .workingCopy, bLabel: "Working Copy")
             case .all:

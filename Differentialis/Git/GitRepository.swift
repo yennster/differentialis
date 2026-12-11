@@ -117,17 +117,7 @@ struct GitRepository {
         case .staged:
             return try changedFilesFromReferenceToIndex("HEAD")
         case .unstaged:
-            // Untracked files are unstaged work too (All marks them so): absent in the index.
-            let tracked = try changedFilesFromIndexToWorkingTree()
-            let listed = Set(tracked.map(\.path))
-            let untracked = try untrackedFiles().filter { !listed.contains($0.path) }.map { file -> GitChangedFile in
-                var file = file
-                file.comparison = GitFileComparison(
-                    a: nil, aPath: file.path, aLabel: "Index",
-                    b: .workingCopy, bPath: file.path, bLabel: "Working Copy")
-                return file
-            }
-            return tracked + untracked
+            return try unstagedChanges()
         case .all:
             return try changedFilesAcrossWorkingLayers("HEAD", refLabel: "HEAD")
         }
@@ -156,6 +146,21 @@ struct GitRepository {
             return file
         }
         return try applyingCurrentConflicts(to: files)
+    }
+
+    /// The Unstaged layer: index → working tree, plus untracked files (All marks them Unstaged
+    /// too), which are absent from the index and carry that as their own endpoints.
+    func unstagedChanges() throws -> [GitChangedFile] {
+        let tracked = try changedFilesFromIndexToWorkingTree()
+        let listed = Set(tracked.map(\.path))
+        let untracked = try untrackedFiles().filter { !listed.contains($0.path) }.map { file -> GitChangedFile in
+            var file = file
+            file.comparison = GitFileComparison(
+                a: nil, aPath: file.path, aLabel: "Index",
+                b: .workingCopy, bPath: file.path, bLabel: "Working Copy")
+            return file
+        }
+        return tracked + untracked
     }
 
     /// One coherent row per path across the reference→index and index→working-copy layers.

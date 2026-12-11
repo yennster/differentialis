@@ -186,18 +186,16 @@ final class AppModel {
     }
 
     /// Opens a 3-way merge that saves to `output`, or switches to the merge already open for that
-    /// file, so a second click doesn't start over beside unsaved choices.
+    /// file, so a second click doesn't start over and lose its choices. Its Refresh reloads the
+    /// stages; a save still asks if the file changed after it first loaded. A `git mergetool`
+    /// merge of the same file is not reused: its sources are temporary files git removes.
     func openMerge(_ merge: Comparison) {
         if let output = merge.mergeSession?.output?.standardizedFileURL,
            let existing = comparisons.first(where: {
-               $0.mode == .merge && $0.mergeSession?.output?.standardizedFileURL == output
+               $0.mode == .merge && $0.waitToken == nil
+                   && $0.mergeSession?.output?.standardizedFileURL == output
            }) {
             route = .comparison(existing.id)
-            // Untouched, it may predate a change to the conflict (a new merge, a checkout of one
-            // side), so it reloads from git's current stages; work in progress is kept.
-            if let session = existing.mergeSession, session.loaded, !session.hasUnsavedChanges {
-                Task { await session.load() }
-            }
             return
         }
         open(merge)

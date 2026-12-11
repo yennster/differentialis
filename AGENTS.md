@@ -84,7 +84,7 @@ includes `Tests/` automatically through XcodeGen.
 | Test file | Coverage |
 | --- | --- |
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles |
-| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison` |
+| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, noticing an output file changed on disk |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
@@ -394,12 +394,15 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   Right `:3`) whose `output` is the working-copy file. It returns nil when Ours or Theirs is
   missing (a merge can't save "deleted", and an empty file is not that) and for image/binary
   sides (the working file's 4 KB sniff included). `AppModel.openMerge` reuses an open merge
-  for the same output, reloading it if it has no unsaved work. `MergeSession` fingerprints
-  `output` at load and save, and a save to it asks first if the file changed meanwhile. Only a
+  for the same output (never a `--wait` one). `MergeSession` fingerprints `output` at its
+  first load and after each save there (not on reload, which reads only the sources), and a
+  save to it asks first if the file changed meanwhile. Symlink/submodule conflicts aren't
+  offered. Only a
   merge with a `waitToken` closes itself after a clean save; one from the Repository view
-  stays open. The Unstaged scope lists untracked files too.
+  stays open. The Unstaged scope (`unstagedChanges()`, also used by Custom Comparison) lists untracked
+  files too, carrying absent → Working Copy endpoints.
 - Working rows carry `layer` (`GitWorkingLayer`: staged, unstaged, both, conflict) so the
-  Repository view's All / Staged / Unstaged switch can label rows; Staged and Unstaged rows
+  Repository view's All / Staged / Unstaged switch can label rows; Staged and tracked Unstaged rows
   carry no per-file endpoints, so the view supplies the scope's (HEAD → Index, Index →
   Working Copy). The Repository view attaches `lineStat` to a commit's rows from
   `lineStats(forCommit:)`, a `--numstat -z` run of the same diff loaded after the file list

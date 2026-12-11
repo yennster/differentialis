@@ -606,7 +606,14 @@ struct RepositoryView: View {
         changesetLoading = false
         if let result = outcome.0 {
             changesetError = nil
-            changeset = ResolvedChangeset(files: result.files, a: result.a, aLabel: result.aLabel,
+            // A refresh of the same commit keeps the counts on screen until new ones arrive.
+            var files = result.files
+            if inPlace, let previous = changeset {
+                let stats = Dictionary(previous.files.compactMap { file in file.lineStat.map { (file.path, $0) } },
+                                       uniquingKeysWith: { first, _ in first })
+                files = repo.attachingLineStats(stats, to: files)
+            }
+            changeset = ResolvedChangeset(files: files, a: result.a, aLabel: result.aLabel,
                                           b: result.b, bLabel: result.bLabel)
             // Preserve the current file selection across a refresh when it still exists.
             selectedChangesetFile = previousFileSelection
@@ -627,7 +634,7 @@ struct RepositoryView: View {
     private func loadLineStats(for commit: GitCommit, token: UUID) async {
         let repo = repo
         let stats = await offMain { try? repo.lineStats(forCommit: commit) }
-        guard !Task.isCancelled, token == changesetLoadToken, commit.id == selectedCommit,
+        guard token == changesetLoadToken, commit.id == selectedCommit,
               let stats, let current = changeset else { return }
         changeset = ResolvedChangeset(files: repo.attachingLineStats(stats, to: current.files),
                                       a: current.a, aLabel: current.aLabel,

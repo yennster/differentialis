@@ -159,6 +159,14 @@ struct GitComparisonTests {
             b: unstaged.b, bLabel: unstaged.bLabel)
         #expect(try unstagedComparison.a.loadText() == "index bytes\n")
         #expect(try unstagedComparison.b.loadText() == "working bytes\n")
+        // Custom Comparison's Unstaged lists untracked files too, like the Repository view's.
+        let untrackedFile = try #require(unstaged.files.first { $0.path == "untracked.txt" })
+        let untrackedComparison = fixture.repository.makeComparison(
+            file: untrackedFile,
+            a: unstaged.a, aLabel: unstaged.aLabel,
+            b: unstaged.b, bLabel: unstaged.bLabel)
+        #expect(untrackedComparison.a.isAbsent)
+        #expect(try untrackedComparison.b.loadText() == "untracked bytes\n")
 
         let all = try fixture.repository.workingChanges(scope: .all)
         #expect(all.contains { $0.path == "tracked.txt" && $0.status == .modified })

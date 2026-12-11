@@ -494,7 +494,7 @@ extension MergeSession {
                 let alert = NSAlert()
                 alert.alertStyle = .warning
                 alert.messageText = "“\(output.lastPathComponent)” changed on disk"
-                alert.informativeText = "It was modified, resolved, or removed after this merge was opened. Saving replaces it with the merge result. Refresh the merge to start again from git's current stages."
+                alert.informativeText = "It was modified, resolved, or removed after this merge was opened. Saving replaces it with the merge result."
                 alert.addButton(withTitle: "Replace")
                 alert.addButton(withTitle: "Cancel")
                 guard alert.runModal() == .alertFirstButtonReturn else { return false }
