@@ -117,7 +117,17 @@ struct GitRepository {
         case .staged:
             return try changedFilesFromReferenceToIndex("HEAD")
         case .unstaged:
-            return try changedFilesFromIndexToWorkingTree()
+            // Untracked files are unstaged work too (All marks them so): absent in the index.
+            let tracked = try changedFilesFromIndexToWorkingTree()
+            let listed = Set(tracked.map(\.path))
+            let untracked = try untrackedFiles().filter { !listed.contains($0.path) }.map { file -> GitChangedFile in
+                var file = file
+                file.comparison = GitFileComparison(
+                    a: nil, aPath: file.path, aLabel: "Index",
+                    b: .workingCopy, bPath: file.path, bLabel: "Working Copy")
+                return file
+            }
+            return tracked + untracked
         case .all:
             return try changedFilesAcrossWorkingLayers("HEAD", refLabel: "HEAD")
         }

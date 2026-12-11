@@ -246,6 +246,27 @@ struct GitComparisonTests {
                                           base: .indexStage(1)),
             layer: .conflict)
         #expect(fixture.repository.conflictMerge(for: image) == nil)
+
+        // A binary file with an unrecognised name: the working file's bytes give it away.
+        try Data([0, 159, 146, 150, 0, 1]).write(to: fixture.directory.appendingPathComponent("data.custom"))
+        let binary = GitChangedFile(
+            path: "data.custom", oldPath: nil, status: .conflicted,
+            comparison: GitFileComparison(a: .indexStage(2), aPath: "data.custom", aLabel: "Ours",
+                                          b: .indexStage(3), bPath: "data.custom", bLabel: "Theirs",
+                                          base: .indexStage(1)),
+            layer: .conflict)
+        #expect(fixture.repository.conflictMerge(for: binary) == nil)
+        try fixture.write("text after all\n", to: "data.custom")
+        #expect(fixture.repository.conflictMerge(for: binary) != nil)
+
+        // Delete/delete leaves only stage 1: nothing to merge.
+        let bothDeleted = GitChangedFile(
+            path: "gone.txt", oldPath: nil, status: .conflicted,
+            comparison: GitFileComparison(a: nil, aPath: "gone.txt", aLabel: "Ours",
+                                          b: nil, bPath: "gone.txt", bLabel: "Theirs",
+                                          base: .indexStage(1)),
+            layer: .conflict)
+        #expect(fixture.repository.conflictMerge(for: bothDeleted) == nil)
     }
 
     @Test("working rows record which layer they come from")
@@ -263,20 +284,26 @@ struct GitComparisonTests {
         try fixture.write("new\n", to: "untracked.txt")
 
         let all = try fixture.repository.workingChanges(scope: .all)
-        let layers = Dictionary(uniqueKeysWithValues: all.map { ($0.path, $0.layer) })
-        #expect(layers["staged.txt"] == .staged)
-        #expect(layers["unstaged.txt"] == .unstaged)
-        #expect(layers["both.txt"] == .stagedAndUnstaged)
-        #expect(layers["untracked.txt"] == .unstaged)
+        func layer(_ path: String) -> GitWorkingLayer? { all.first { $0.path == path }?.layer }
+        #expect(layer("staged.txt") == .staged)
+        #expect(layer("unstaged.txt") == .unstaged)
+        #expect(layer("both.txt") == .stagedAndUnstaged)
+        #expect(layer("untracked.txt") == .unstaged)
         #expect(all.first { $0.path == "staged.txt" }?.comparison?.endpointsLabel == "HEAD → Index")
         #expect(all.first { $0.path == "both.txt" }?.comparison?.endpointsLabel == "Index → Working Copy")
 
         let staged = try fixture.repository.workingChanges(scope: .staged)
         #expect(Set(staged.map(\.path)) == ["staged.txt", "both.txt"])
         #expect(staged.allSatisfy { $0.layer == .staged })
+        // Unstaged lists untracked files too, as All's "Unstaged" pill promises.
         let unstaged = try fixture.repository.workingChanges(scope: .unstaged)
-        #expect(Set(unstaged.map(\.path)) == ["unstaged.txt", "both.txt"])
+        #expect(Set(unstaged.map(\.path)) == ["unstaged.txt", "both.txt", "untracked.txt"])
         #expect(unstaged.allSatisfy { $0.layer == .unstaged })
+        let untracked = try #require(unstaged.first { $0.path == "untracked.txt" })
+        let untrackedComparison = fixture.repository.makeComparison(
+            file: untracked, a: .index, aLabel: "Index", b: .workingCopy, bLabel: "Working Copy")
+        #expect(untrackedComparison.a.isAbsent)
+        #expect(try untrackedComparison.b.loadText() == "new\n")
     }
 
     @Test("commit changesets carry line counts, including renames, binaries and the root commit")
@@ -294,7 +321,9 @@ struct GitComparisonTests {
 
         let commits = try fixture.repository.commits(limit: 10)
         let second = try fixture.repository.changeset(forCommit: commits[0])
-        let byPath = Dictionary(uniqueKeysWithValues: second.files.map { ($0.path, $0) })
+        let secondFiles = fixture.repository.attachingLineStats(
+            try fixture.repository.lineStats(forCommit: commits[0]), to: second.files)
+        let byPath = Dictionary(uniqueKeysWithValues: secondFiles.map { ($0.path, $0) })
         let renamed = try #require(byPath["new name.txt"])
         #expect(renamed.status == .renamed)
         #expect(renamed.oldPath == "old/name.txt")
@@ -302,8 +331,9 @@ struct GitComparisonTests {
         #expect(byPath["edited.txt"]?.lineStat == GitLineStat(added: 2, deleted: 1))
         #expect(byPath["blob.bin"]?.lineStat?.isBinary == true)
 
-        let root = try fixture.repository.changeset(forCommit: commits[1])
-        #expect(root.files.first { $0.path == "edited.txt" }?.lineStat == GitLineStat(added: 2, deleted: 0))
+        let rootStats = try fixture.repository.lineStats(forCommit: commits[1])
+        #expect(rootStats["edited.txt"] == GitLineStat(added: 2, deleted: 0))
+        #expect(rootStats["old/name.txt"] == GitLineStat(added: 6, deleted: 0))
     }
 
     @Test("numstat parsing handles renames and binary files")
@@ -397,10 +427,9 @@ struct GitComparisonTests {
             #expect(comparison.a.displayName == "conflict.txt — Ours (absent)")
             #expect(comparison.b.displayName == "conflict.txt — Theirs")
 
-            let merge = try #require(fixture.repository.conflictMerge(for: file), "scope: \(scope)")
-            #expect(try merge.base?.loadText() == "base\n", "scope: \(scope)")
-            #expect(merge.a.isAbsent, "scope: \(scope)")
-            #expect(try merge.b.loadText() == "primary modification\n", "scope: \(scope)")
+            // A merge can only save text, and an empty file is not "deleted": not offered.
+            #expect(file.comparison?.base == .indexStage(1), "scope: \(scope)")
+            #expect(fixture.repository.conflictMerge(for: file) == nil, "scope: \(scope)")
         }
     }
 

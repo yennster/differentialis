@@ -61,18 +61,31 @@ extension GitRepository {
 
     /// A 3-way merge of an unresolved conflict's index stages: Base is stage 1, Left (Ours) stage 2,
     /// Right (Theirs) stage 3, each an absent (empty) source when git has no such stage, as in an
-    /// add/add or modify/delete conflict. Save writes the working-copy file. Nil for a row that is
-    /// not a conflict, or whose sides are images or binary files, which the merge view can't show.
-    /// Like `makeComparison`, called from view bodies, so it must not run git.
+    /// add/add conflict (no common ancestor). Save writes the working-copy file.
+    ///
+    /// Nil for a row that is not a conflict; for a conflict where Ours or Theirs deleted the file
+    /// (modify/delete, delete/delete), since a merge can only save text, never "deleted", and an
+    /// empty file is the wrong resolution; and for images or binary files, which the merge view
+    /// can't show and a UTF-8 save would corrupt. Like `makeComparison`, called from view bodies,
+    /// so it must not run git: kinds come from the name, or a 4 KB sniff of the working file.
     func conflictMerge(for file: GitChangedFile) -> Comparison? {
-        guard file.status == .conflicted, let stages = file.comparison else { return nil }
+        guard file.status == .conflicted, let stages = file.comparison,
+              stages.a != nil, stages.b != nil else { return nil }
         let base = source(stages.base, path: file.path, label: "Base")
         let left = source(stages.a, path: stages.aPath, label: stages.aLabel)
         let right = source(stages.b, path: stages.bPath, label: stages.bLabel)
-        guard [base, left, right].allSatisfy({ $0.kind == .text }) else { return nil }
+        let workingFile = ComparisonSource.workingCopy(repo: rootURL, path: file.path)
+        guard [base, left, right, workingFile].allSatisfy({ $0.kind == .text }) else { return nil }
         return Comparison.merge(base: base, left: left, right: right,
                                 output: rootURL.appendingPathComponent(file.path),
                                 title: "Merge: \(file.path)")
+    }
+
+    /// Added/deleted line counts for the files of `changeset(forCommit:)`, by path. A separate call
+    /// because `--numstat` reads every blob: the file list shows first and the counts follow.
+    func lineStats(forCommit commit: GitCommit) throws -> [String: GitLineStat] {
+        if let parent = commit.firstParent { return try lineStats(from: parent, to: commit.id) }
+        return try lineStats(inCommit: commit.id)
     }
 
     /// Resolve a custom comparison (the "Custom Comparison" popover) into a file list + sides.
@@ -108,20 +121,12 @@ extension GitRepository {
         let parent = commit.firstParent
         // For a merge commit, `diff-tree <sha>` emits nothing — diff against the first parent so
         // the changeset isn't empty. `diff-tree --root` still handles the parentless root commit.
-        var files: [GitChangedFile]
+        let files: [GitChangedFile]
         if let parent {
             files = try changedFiles(from: parent, to: commit.id)
         } else {
             files = try changedFiles(inCommit: commit.id)
         }
-        // Line counts are decoration: a failure leaves the rows without them, not the commit empty.
-        let stats: [String: GitLineStat]?
-        if let parent {
-            stats = try? lineStats(from: parent, to: commit.id)
-        } else {
-            stats = try? lineStats(inCommit: commit.id)
-        }
-        if let stats { files = attachingLineStats(stats, to: files) }
         let a: GitSide = .ref(parent ?? "\(commit.id)^")
         let aLabel = parent.map { String($0.prefix(7)) } ?? "—"
         return (files, a, .ref(commit.id), aLabel, commit.shortSHA)

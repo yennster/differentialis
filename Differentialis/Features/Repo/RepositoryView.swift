@@ -21,6 +21,9 @@ struct RepositoryView: View {
 
     @State private var workingFiles: [GitChangedFile] = []
     @State private var workingScope: WorkingScope = .all
+    /// The scope `workingFiles` was loaded for. Until a switch's reload lands, rows keep the
+    /// endpoints of the scope they came from.
+    @State private var loadedWorkingScope: WorkingScope = .all
     @State private var selectedFile: GitChangedFile.ID?
     @State private var workingFilter = GitFileFilter()
     @State private var changesetFilter = GitFileFilter()
@@ -213,7 +216,7 @@ struct RepositoryView: View {
             ContentUnavailableView("Couldn’t load working changes", systemImage: "exclamationmark.triangle",
                                    description: Text(workingError))
         } else if workingFiles.isEmpty {
-            switch workingScope {
+            switch loadedWorkingScope {
             case .all:
                 ContentUnavailableView("No working changes", systemImage: "checkmark.circle",
                                        description: Text("Your working tree matches HEAD."))
@@ -235,7 +238,7 @@ struct RepositoryView: View {
                             Section(group.dir.isEmpty ? "/" : group.dir) {
                                 ForEach(group.files) { file in
                                     GitFileRow(file: file, showsDirectory: false,
-                                               showsLayer: workingScope == .all)
+                                               showsLayer: loadedWorkingScope == .all)
                                         .tag(file.id)
                                         .contextMenu {
                                             GitFileMenu(repo: repo, file: file) { workingComparison(for: file) }
@@ -415,7 +418,7 @@ struct RepositoryView: View {
     /// The endpoints a working row compares when it doesn't carry its own: the scope's layer.
     /// (All Changes rows and conflicts always carry theirs.)
     private func workingComparison(for file: GitChangedFile) -> Comparison {
-        switch workingScope {
+        switch loadedWorkingScope {
         case .all:
             return repo.makeComparison(file: file, a: .ref("HEAD"), aLabel: "HEAD",
                                        b: .workingCopy, bLabel: "Working Copy")
@@ -434,7 +437,7 @@ struct RepositoryView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.conflict)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Unresolved conflict").font(.system(size: 12.5, weight: .semibold))
-                Text("Showing Ours ↔ Theirs. Merge with Base to resolve it; Save writes \((file.path as NSString).lastPathComponent).")
+                Text("Showing Ours ↔ Theirs. Merge them with Base, then Save writes \((file.path as NSString).lastPathComponent); stage it in git to mark it resolved.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
@@ -611,11 +614,24 @@ struct RepositoryView: View {
                 selectedChangesetFile = result.files.first?.id
             }
             keepChangesetSelectionVisible()
+            Task { await loadLineStats(for: commit, token: token) }
         } else {
             changeset = nil
             selectedChangesetFile = nil
             changesetError = outcome.1
         }
+    }
+
+    /// Line counts arrive after the file list: `--numstat` reads every blob. Decoration only, so a
+    /// failure leaves the rows without counts, and a newer load drops this result.
+    private func loadLineStats(for commit: GitCommit, token: UUID) async {
+        let repo = repo
+        let stats = await offMain { try? repo.lineStats(forCommit: commit) }
+        guard !Task.isCancelled, token == changesetLoadToken, commit.id == selectedCommit,
+              let stats, let current = changeset else { return }
+        changeset = ResolvedChangeset(files: repo.attachingLineStats(stats, to: current.files),
+                                      a: current.a, aLabel: current.aLabel,
+                                      b: current.b, bLabel: current.bLabel)
     }
 
     private func refresh() async {
@@ -651,6 +667,7 @@ struct RepositoryView: View {
         let previousPath = workingFiles.first { $0.id == selectedFile }?.path
         workingError = nil
         workingFiles = files
+        loadedWorkingScope = scope
         selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: files)
         keepWorkingSelectionVisible()
         workingLoading = false

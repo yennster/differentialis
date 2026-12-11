@@ -53,7 +53,7 @@ enum ComparisonSource: Hashable {
             return "Pasted text · \(lines) line\(lines == 1 ? "" : "s")"
         case .gitBlob(_, let ref, let path, let label):
             if Self.isIndexReference(ref) { return "Index · \(path)" }
-            if ref == ":2" || ref == ":3" { return "\(label) · \(path)" }
+            if ref == ":1" || ref == ":2" || ref == ":3" { return "\(label) · \(path)" }
             return "\(ref):\(path)"
         case .workingCopy(_, let path): return path
         case .empty: return ""

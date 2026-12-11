@@ -13,9 +13,10 @@ When cutting a release, add a section here and use it as the release notes:
 ### Added
 - **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
   Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
-  git's Base, Ours, and Theirs stages, with an absent side for add/add and modify/delete
-  conflicts. **Save** writes the working-copy file; staging it is still up to you. Opening the
-  same conflict again returns to its merge
+  git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**
+  writes the working-copy file, asking first if the file changed after the merge opened; staging
+  it is still up to you. Opening the same conflict again returns to its merge. Conflicts where one
+  side deleted the file, and image or binary conflicts, aren't offered
   ([#99](https://github.com/yennster/differentialis/issues/99)).
 - **All / Staged / Unstaged in Changed Files.** A switch above the list shows every working
   change, only the index (HEAD → Index), or only the working tree (Index → Working Copy). In All,

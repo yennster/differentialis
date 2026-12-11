@@ -390,15 +390,20 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   compare stage 2 (Ours) with stage 3 (Theirs), and represent missing stages as
   absent sources. Do not try to read stage 0 for an unresolved conflict.
   `GitFileComparison.base` records stage 1 when present; `conflictMerge(for:)` turns a
-  text conflict into a `.merge` comparison (Base `:1`, Left `:2`, Right `:3`, `.empty` for
-  a missing stage) whose `output` is the working-copy file. `AppModel.openMerge` reuses an
-  open merge for the same output. Only a merge with a `waitToken` closes itself after a
-  clean save; one opened from the Repository view stays open.
+  text conflict into a `.merge` comparison (Base `:1`, `.empty` for add/add; Left `:2`,
+  Right `:3`) whose `output` is the working-copy file. It returns nil when Ours or Theirs is
+  missing (a merge can't save "deleted", and an empty file is not that) and for image/binary
+  sides (the working file's 4 KB sniff included). `AppModel.openMerge` reuses an open merge
+  for the same output, reloading it if it has no unsaved work. `MergeSession` fingerprints
+  `output` at load and save, and a save to it asks first if the file changed meanwhile. Only a
+  merge with a `waitToken` closes itself after a clean save; one from the Repository view
+  stays open. The Unstaged scope lists untracked files too.
 - Working rows carry `layer` (`GitWorkingLayer`: staged, unstaged, both, conflict) so the
   Repository view's All / Staged / Unstaged switch can label rows; Staged and Unstaged rows
   carry no per-file endpoints, so the view supplies the scope's (HEAD → Index, Index →
-  Working Copy). Commit changesets attach `lineStat` from a `--numstat -z` run of the
-  same diff (best-effort: a failure leaves rows without counts).
+  Working Copy). The Repository view attaches `lineStat` to a commit's rows from
+  `lineStats(forCommit:)`, a `--numstat -z` run of the same diff loaded after the file list
+  (best-effort: a failure leaves rows without counts).
 - `CustomSide` is the persisted UI definition; `ResolvedChangeset` has concrete
   `GitSide`s and files. The custom comparison's A side is reference/commit, while B
   may be working copy. Commit changesets compare the first parent (including merge

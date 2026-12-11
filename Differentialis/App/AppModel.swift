@@ -193,6 +193,11 @@ final class AppModel {
                $0.mode == .merge && $0.mergeSession?.output?.standardizedFileURL == output
            }) {
             route = .comparison(existing.id)
+            // Untouched, it may predate a change to the conflict (a new merge, a checkout of one
+            // side), so it reloads from git's current stages; work in progress is kept.
+            if let session = existing.mergeSession, session.loaded, !session.hasUnsavedChanges {
+                Task { await session.load() }
+            }
             return
         }
         open(merge)

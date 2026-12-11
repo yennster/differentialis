@@ -487,7 +487,18 @@ extension MergeSession {
 
         let url: URL
         if savesToOutput, let output {
-            // git mergetool named the file to write; asking again would just invite a wrong answer.
+            // git mergetool (or a conflict opened from the Repository view) named the file to
+            // write; asking again would just invite a wrong answer. But never write over changes
+            // made to it since this merge was loaded without asking.
+            if outputChangedOnDisk {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "“\(output.lastPathComponent)” changed on disk"
+                alert.informativeText = "It was modified, resolved, or removed after this merge was opened. Saving replaces it with the merge result. Refresh the merge to start again from git's current stages."
+                alert.addButton(withTitle: "Replace")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return false }
+            }
             url = output
         } else {
             let panel = NSSavePanel()
