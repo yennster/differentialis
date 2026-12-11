@@ -374,6 +374,78 @@ struct FolderScannerTests {
         #expect(result.entries.first { $0.relativePath == "nested/keep.txt" }?.status == .identical)
     }
 
+    @Test("a changed symlink compares its link destinations, never what it points to")
+    func symlinksCompareDestinations() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+
+        try write("same", to: "v1/file.txt", in: a)
+        try write("same", to: "v2/file.txt", in: b)
+        try write("same\n", to: "one.txt", in: a)
+        try write("same\n", to: "two.txt", in: b)
+        // A link to a folder, a link to identical file contents, and a broken link.
+        try fm.createSymbolicLink(atPath: a.appendingPathComponent("current").path, withDestinationPath: "v1")
+        try fm.createSymbolicLink(atPath: b.appendingPathComponent("current").path, withDestinationPath: "v2")
+        try fm.createSymbolicLink(atPath: a.appendingPathComponent("link.txt").path, withDestinationPath: "one.txt")
+        try fm.createSymbolicLink(atPath: b.appendingPathComponent("link.txt").path, withDestinationPath: "two.txt")
+        try fm.createSymbolicLink(atPath: a.appendingPathComponent("broken.png").path, withDestinationPath: "gone-1.png")
+        try fm.createSymbolicLink(atPath: b.appendingPathComponent("broken.png").path, withDestinationPath: "gone-2.png")
+
+        let result = FolderScanner.scanDetailed(a: a, b: b, options: .unfiltered)
+        let expected = ["current": ("v1", "v2"), "link.txt": ("one.txt", "two.txt"),
+                        "broken.png": ("gone-1.png", "gone-2.png")]
+        for (path, destinations) in expected {
+            let entry = try #require(result.entries.first { $0.relativePath == path },
+                                     "\(path) not listed: \(result.entries.map(\.relativePath)) \(result.issues)")
+            #expect(entry.status == .modified)
+            #expect(entry.aIsSymlink && entry.bIsSymlink && entry.opensLinkPath)
+            let comparison = entry.comparison(aRoot: a, bRoot: b)
+            #expect(comparison.mode == .text)
+            #expect(!comparison.a.isDirectory && !comparison.b.isDirectory)
+            #expect(try comparison.a.loadText() == destinations.0)
+            #expect(try comparison.b.loadText() == destinations.1)
+        }
+
+        let link = try #require(result.entries.first { $0.relativePath == "link.txt" })
+        let properties = FilePropertiesBuilder.properties(for: link.comparison(aRoot: a, bRoot: b).b)
+        #expect(properties["Type"] == "Symbolic link")
+        #expect(properties["Points To"] == "two.txt")
+        #expect(properties["Dimensions"] == nil)
+    }
+
+    @Test("a link to a file facing a regular file compares contents, as git difftool --dir-diff needs")
+    func symlinkToFileFacingRegularFileIsFollowed() throws {
+        let root = makeRoot()
+        let a = root.appendingPathComponent("A")
+        let b = root.appendingPathComponent("B")
+        let worktree = root.appendingPathComponent("worktree")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+
+        try write("old\n", to: "file.txt", in: a)
+        try write("new\n", to: "file.txt", in: worktree)
+        try write("added\n", to: "added.txt", in: worktree)
+        try fm.createDirectory(at: b, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: b.appendingPathComponent("file.txt"),
+                                  withDestinationURL: worktree.appendingPathComponent("file.txt"))
+        try fm.createSymbolicLink(at: b.appendingPathComponent("added.txt"),
+                                  withDestinationURL: worktree.appendingPathComponent("added.txt"))
+
+        let result = FolderScanner.scanDetailed(a: a, b: b, options: .unfiltered)
+        let changed = try #require(result.entries.first { $0.relativePath == "file.txt" })
+        #expect(!changed.aIsSymlink && changed.bIsSymlink && !changed.opensLinkPath)
+        let comparison = changed.comparison(aRoot: a, bRoot: b)
+        #expect(try comparison.a.loadText() == "old\n")
+        #expect(try comparison.b.loadText() == "new\n")
+
+        let added = try #require(result.entries.first { $0.relativePath == "added.txt" })
+        #expect(added.status == .added)
+        #expect(try added.comparison(aRoot: a, bRoot: b).b.loadText() == "added\n")
+    }
+
     @Test("NFC and NFD spellings of the same filename pair deterministically")
     func unicodeNormalizationMatchesAcrossSides() throws {
         let root = makeRoot()

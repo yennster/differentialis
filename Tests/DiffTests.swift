@@ -504,6 +504,21 @@ struct GitParsingTests {
         #expect(files[2].status == .deleted && files[2].path == "sub/keep.txt")
     }
 
+    @Test("raw -z records parse like name-status and flag links and submodules")
+    func rawZ() {
+        // What `git diff --raw -M -z` emits: a mode/object header token, then the path(s).
+        let out = ":100644 100644 aaaaaaa bbbbbbb M\u{0}café.txt\u{0}"
+            + ":120000 120000 ccccccc 0000000 M\u{0}logo.png\u{0}"
+            + ":160000 160000 ddddddd eeeeeee M\u{0}vendor/lib\u{0}"
+            + ":100644 120000 fffffff 1111111 T\u{0}was-file\u{0}"
+            + ":100644 100644 2222222 3333333 R100\u{0}old.txt\u{0}new name.txt\u{0}"
+        let files = repo.parseNameStatus(out)
+        #expect(files.map(\.path) == ["café.txt", "logo.png", "vendor/lib", "was-file", "new name.txt"])
+        #expect(files.map(\.isLinkOrSubmodule) == [false, true, true, true, false])
+        #expect(files[3].status == .typeChanged)
+        #expect(files[4].status == .renamed && files[4].oldPath == "old.txt")
+    }
+
     @Test("porcelain -z handles renames (new→old order) without phantom entries")
     func porcelainZ() {
         // Exactly what `git status --porcelain -uall -z` emits.

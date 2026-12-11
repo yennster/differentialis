@@ -51,6 +51,15 @@ When cutting a release, add a section here and use it as the release notes:
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 
 ### Fixed
+- **Symbolic links compare their link paths, and submodules open.** In a folder comparison, a
+  changed link to a folder used to open a nested folder comparison, links to files with the same
+  contents said "Files are identical", and a broken link was left out of the list. Links now compare the
+  path they point to, as the folder list's status already did, and show a link icon; a link to a
+  file facing a regular file (as `git difftool --dir-diff` creates) still compares the file. In
+  repositories, the working copy reads a link's path instead of its target, and a submodule
+  update shows `Subproject commit <sha>` (with `-dirty` for uncommitted work inside it) instead of
+  failing. File Properties shows a link's own details and what it points to
+  ([#89](https://github.com/yennster/differentialis/issues/89)).
 - **Custom Comparison with Working Copy · Unstaged** now shows Side A as "Index (staged)" and
   titles the comparison `Index ↔ Working Copy · Unstaged`, since that is what it compares. Swap is
   disabled while the right side is the working copy, and an empty commit field can no longer be

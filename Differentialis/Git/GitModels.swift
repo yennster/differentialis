@@ -52,6 +52,10 @@ struct GitChangedFile: Identifiable, Hashable {
     /// index layer, and lets unresolved conflicts point at index stages 2/3 without running git
     /// from a SwiftUI view body. A nil side represents an absent file at that snapshot.
     var comparison: GitFileComparison? = nil
+    /// Either side is a symbolic link (mode 120000) or a submodule (gitlink, mode 160000). Their
+    /// contents are the text git stores for them (a link's destination, `Subproject commit <sha>`),
+    /// so the row always opens as a text comparison, whatever its file name's extension suggests.
+    var isLinkOrSubmodule = false
 
     // Content-derived identity so the same file keeps its ID across reloads/refreshes — otherwise a
     // fresh UUID per parse reset the list selection and scroll position on every refresh.
@@ -66,6 +70,30 @@ extension GitChangedFile {
         if let selection, files.contains(where: { $0.id == selection }) { return selection }
         if let path, let samePath = files.first(where: { $0.path == path }) { return samePath.id }
         return files.first?.id
+    }
+}
+
+/// One tree or index entry, as `git ls-tree` / `git ls-files --stage` list it.
+struct GitEntry: Equatable {
+    static let symlinkMode = "120000"
+    static let submoduleMode = "160000"
+
+    /// The octal mode git prints, such as `100644`, `120000` or `160000`.
+    let mode: String
+    /// The blob, or for a submodule the commit it records.
+    let object: String
+
+    var isSymlink: Bool { mode == Self.symlinkMode }
+    var isSubmodule: Bool { mode == Self.submoduleMode }
+
+    static func isLinkOrSubmoduleMode<S: StringProtocol>(_ mode: S) -> Bool {
+        mode == symlinkMode || mode == submoduleMode
+    }
+
+    /// What `git diff` shows for a submodule: the commit it records, with `-dirty` when its working
+    /// tree has changes of its own.
+    static func submoduleText(commit: String, dirty: Bool = false) -> String {
+        "Subproject commit \(commit)\(dirty ? "-dirty" : "")\n"
     }
 }
 

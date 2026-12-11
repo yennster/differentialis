@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 /// Where one side of a comparison gets its bytes from.
 enum ComparisonSource: Hashable {
     case file(URL)
+    /// A symbolic link inside a folder comparison, compared by the destination path it stores
+    /// rather than by what it points to (see `FolderEntry.comparison`). `.file` follows links, so a
+    /// link the person picked to open still compares its target.
+    case symlink(URL)
     case text(content: String, name: String)
     case gitBlob(repo: URL, ref: String, path: String, label: String)
     case workingCopy(repo: URL, path: String)
@@ -33,7 +37,7 @@ enum ComparisonSource: Hashable {
 
     var displayName: String {
         switch self {
-        case .file(let url): return url.lastPathComponent
+        case .file(let url), .symlink(let url): return url.lastPathComponent
         case .text(_, let name): return name
         case .gitBlob(_, let ref, let path, let label):
             let sourceLabel = Self.isIndexReference(ref) ? "Index" : label
@@ -47,6 +51,7 @@ enum ComparisonSource: Hashable {
     var subtitle: String {
         switch self {
         case .file(let url): return url.deletingLastPathComponent().path
+        case .symlink(let url): return "Symbolic link · \(url.deletingLastPathComponent().path)"
         case .text(let content, _):
             guard !content.isEmpty else { return "Pasted text · empty" }
             let lines = ComparisonSource.lineCount(of: content)
@@ -82,7 +87,7 @@ enum ComparisonSource: Hashable {
         case .file(let url): return url.pathExtension.lowercased()
         case .gitBlob(_, _, let path, _), .workingCopy(_, let path):
             return (path as NSString).pathExtension.lowercased()
-        case .text, .empty: return nil
+        case .symlink, .text, .empty: return nil
         }
     }
 
@@ -91,7 +96,7 @@ enum ComparisonSource: Hashable {
         switch self {
         case .file(let url): return SyntaxLanguage(fileName: url.lastPathComponent)
         case .gitBlob(_, _, let path, _), .workingCopy(_, let path): return SyntaxLanguage(fileName: path)
-        case .text, .empty: return nil
+        case .symlink, .text, .empty: return nil
         }
     }
 
@@ -103,12 +108,36 @@ enum ComparisonSource: Hashable {
         return false
     }
 
+    /// The on-disk path of a working-copy entry. Joined as a string: `URL.appendingPathComponent`
+    /// may add a trailing slash for a link to a folder, and a trailing slash makes `lstat` follow it.
+    static func workingCopyPath(repo: URL, path: String) -> String {
+        (repo.path as NSString).appendingPathComponent(path)
+    }
+
+    /// The type of the item at `path` itself, without following a symbolic link (`lstat`).
+    static func itemType(atPath path: String) -> FileAttributeType? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+    }
+
+    /// A source whose bytes are text describing an entry rather than the entry's own bytes: a
+    /// symbolic link (its destination), or in a working copy a submodule's folder (its commit).
+    /// One `lstat`, so it stays cheap enough for `kind`.
+    var isLinkOrSubmoduleOnDisk: Bool {
+        switch self {
+        case .symlink: return true
+        case .workingCopy(let repo, let path):
+            let type = Self.itemType(atPath: Self.workingCopyPath(repo: repo, path: path))
+            return type == .typeSymbolicLink || type == .typeDirectory
+        case .file, .text, .gitBlob, .empty: return false
+        }
+    }
+
     private var sourceFileName: String? {
         switch self {
         case .file(let url): return url.lastPathComponent.lowercased()
         case .gitBlob(_, _, let path, _), .workingCopy(_, let path):
             return (path as NSString).lastPathComponent.lowercased()
-        case .text, .empty: return nil
+        case .symlink, .text, .empty: return nil
         }
     }
 
@@ -162,6 +191,7 @@ enum ComparisonSource: Hashable {
     /// decode, never a git subprocess.
     var kind: ContentKind {
         if isDirectory { return .folder }
+        if isLinkOrSubmoduleOnDisk { return .text }
         if let name = sourceFileName, Self.knownTextFileNames.contains(name) { return .text }
         if let ext = fileExtension, !ext.isEmpty {
             if let fallback = Self.ambiguousExtensions[ext] {
@@ -260,7 +290,7 @@ enum ComparisonSource: Hashable {
     private var onDiskURL: URL? {
         switch self {
         case .file(let url): return url
-        case .workingCopy(let repo, let path): return repo.appendingPathComponent(path)
+        case .workingCopy(let repo, let path): return URL(fileURLWithPath: Self.workingCopyPath(repo: repo, path: path))
         default: return nil
         }
     }
@@ -275,6 +305,7 @@ enum ComparisonSource: Hashable {
     func loadData() throws -> Data {
         switch self {
         case .file(let url): return try Data(contentsOf: url)
+        case .symlink(let url): return try Self.entryData(atPath: url.path)
         case .text(let content, _): return Data(content.utf8)
         case .gitBlob(let repo, let ref, let path, _):
             if Self.isIndexReference(ref) {
@@ -282,9 +313,23 @@ enum ComparisonSource: Hashable {
             }
             return try GitRepository(url: repo).blobData(ref: ref, path: path)
         case .workingCopy(let repo, let path):
-            return try Data(contentsOf: repo.appendingPathComponent(path))
+            let fullPath = Self.workingCopyPath(repo: repo, path: path)
+            if Self.itemType(atPath: fullPath) == .typeDirectory {
+                return try GitRepository.submoduleWorkingData(at: URL(fileURLWithPath: fullPath, isDirectory: true))
+            }
+            return try Self.entryData(atPath: fullPath)
         case .empty: return Data()
         }
+    }
+
+    /// A symbolic link's destination path, as git stores a link (no trailing newline), or for any
+    /// other file its contents. The link is never followed, so a link to a folder or a broken link
+    /// still compares.
+    static func entryData(atPath path: String) throws -> Data {
+        if itemType(atPath: path) == .typeSymbolicLink {
+            return Data(try FileManager.default.destinationOfSymbolicLink(atPath: path).utf8)
+        }
+        return try Data(contentsOf: URL(fileURLWithPath: path))
     }
 
     func loadText() throws -> String {
