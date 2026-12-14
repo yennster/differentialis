@@ -246,7 +246,7 @@ enum ThreeWayMerge {
     /// Labels for the `<<<<<<<` and `>>>>>>>` markers, from the two sides' names. Each is one line
     /// (any run of whitespace, line breaks included, becomes a single space, so a label can't end
     /// the marker line early or start a new one), falls back to `left`/`right` when nothing is left,
-    /// and when both come out the same, each gets its side added so the markers still tell them
+    /// and when both read the same, each gets its side added so the markers still tell them
     /// apart.
     static func conflictMarkerLabels(left: String, right: String) -> (left: String, right: String) {
         func clean(_ name: String, fallback: String) -> String {
@@ -254,7 +254,9 @@ enum ThreeWayMerge {
             return words.isEmpty ? fallback : words.joined(separator: " ")
         }
         let left = clean(left, fallback: "left"), right = clean(right, fallback: "right")
-        guard left.hasSameBytes(as: right) else { return (left, right) }
+        // Canonical equality on purpose: these are for people to read, and NFC and NFD spellings of
+        // one name look the same.
+        guard left == right else { return (left, right) }
         return ("\(left) (left)", "\(right) (right)")
     }
 

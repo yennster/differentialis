@@ -198,7 +198,7 @@ final class MergeSession {
         let targets = hunks.indices.filter { hunks[$0].isConflict && !hunks[$0].resolved }
         let style = lineStyleConflict ? lineStyle(for: source) : nil
         guard !targets.isEmpty || style != nil else { return }
-        registerUndo(of: reviewState, named: "Take \(source.label) for All Remaining")
+        registerUndo(of: reviewState, named: "Take \(source.choiceTitle) for All Remaining")
         for index in targets { hunks[index].choose(source) }
         if let style {
             lineEnding = style.ending

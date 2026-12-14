@@ -42,19 +42,20 @@ When cutting a release, add a section here and use it as the release notes:
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Resolve merge conflicts from the keyboard.** View ▸ Resolve Conflict takes Left (`⌃⌘1`), Right
   (`⌃⌘2`), Both (`⌃⌘3`), Both with Right first (`⌃⌘4`), or Base (`⌃⌘5`) for the conflict or change
-  `⌘]` / `⌘[` moved to, so a whole merge can be stepped through and saved without the mouse. Turn on
+  `⌘]` / `⌘[` moved to (or the first open conflict, before you've moved), so a whole merge can be stepped through and saved without the mouse. Turn on
   **Advance to Next Conflict After Choosing** in the same menu to move on automatically
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Both, Right first.** A conflict can now take both sides with Right's lines before Left's, from
   its card (**Use Both, Right First**), a resolved hunk's menu, or `⌃⌘4`
   ([#101](https://github.com/yennster/differentialis/issues/101)).
-- **Resolve All.** The merge header's **Resolve All** menu takes Left, Right, either Both, or Base
+- **Resolve All.** In Review, the merge header's **Resolve All** menu takes Left, Right, either Both, or Base
   for every conflict still open, in one step that `⌘Z` undoes. Conflicts you already chose keep
   their choice; Left, Right, and Base also settle a line-ending conflict
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Line-ending menu in the merge header.** It shows the output's line ending and final newline
   (`LF · final newline`) and changes them at any time, not only while they conflict: pick LF, CRLF,
-  or CR, toggle the final newline, or use Base's, Left's, or Right's style
+  or CR, toggle the final newline, or use Base's, Left's, or Right's style (while Left and Right
+  disagree, it offers just those three)
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Since common ancestor (A…B).** Custom Comparison has a checkbox that compares from the point
   where the right side branched off, like a pull request or `git diff A...B`, so commits added to

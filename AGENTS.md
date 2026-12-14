@@ -349,13 +349,16 @@ Important feature invariants:
   drops the history before reading, so a failed reload can't be changed behind its error. Undoing
   restores only Review state, never a hand-edited Result; Reset from Review is not on this stack.
   A choice that changes nothing registers no step, and context (`.unchanged`) takes no choice.
-  `resolveAllRemaining(as:)` (the header's Resolve All) is one step for every open conflict; Left,
-  Right, and Base also settle the line-ending conflict (`lineStyle(for:)`), either Both doesn't.
-  View ▸ Resolve Conflict (`⌃⌘1`…`⌃⌘5`, `DiffCommandActions.chooseMergeSource`) acts on the stop
-  `⌘]`/`⌘[` last moved to, in Review only; with Advance to Next Conflict After Choosing
-  (`MergeNavigation.autoAdvanceKey`), resolving a conflict moves on (`nextConflict(afterChoiceAt:)`).
-  The header's line-ending menu changes the output style at any time via `resolveLineStyle`. Each state carries an id, so undoing to the
-  loaded or saved state clears `hasUnsavedChanges` (unless the Result has hand edits).
+  Each state carries an id, so undoing to the loaded or saved state clears `hasUnsavedChanges`
+  (unless the Result has hand edits).
+  `resolveAllRemaining(as:)` (the header's Resolve All, shown in Review only) is one step for every
+  open conflict; Left, Right, and Base also settle the line-ending conflict (`lineStyle(for:)`),
+  either Both doesn't. View ▸ Resolve Conflict (`⌃⌘1`…`⌃⌘5`, `DiffCommandActions.chooseMergeSource`)
+  acts in Review on the stop `⌘]`/`⌘[` last moved to (before any, the first unresolved conflict)
+  and scrolls to it; with Advance to Next Conflict After Choosing (`MergeNavigation.autoAdvanceKey`),
+  resolving a conflict moves on (`nextConflict(afterChoiceAt:)`). The header's line-ending menu
+  changes the output style at any time via `resolveLineStyle`; while it conflicts, it offers only
+  whole source styles.
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
   `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use

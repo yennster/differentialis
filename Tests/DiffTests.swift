@@ -716,10 +716,10 @@ struct ThreeWayMergeTests {
         let same = ThreeWayMerge.conflictMarkerLabels(left: "notes.txt", right: "notes.txt")
         #expect(same.left == "notes.txt (left)")
         #expect(same.right == "notes.txt (right)")
-        // Canonically equivalent names are still different bytes, so they stay as they are.
+        // Names that only differ in Unicode normalization look the same, so they're told apart too.
         let nfd = ThreeWayMerge.conflictMarkerLabels(left: "caf\u{00E9}", right: "cafe\u{0301}")
-        #expect(nfd.left == "caf\u{00E9}")
-        #expect(nfd.right == "cafe\u{0301}")
+        #expect(nfd.left.hasSameBytes(as: "caf\u{00E9} (left)"))
+        #expect(nfd.right.hasSameBytes(as: "cafe\u{0301} (right)"))
     }
 
     @Test("identical edits on both sides are not a conflict")

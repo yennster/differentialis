@@ -113,8 +113,8 @@ struct MergeView: View {
                 ? { resultEditorHandle.jumpToSelection() } : nil,
             save: session.loaded ? { save() } : nil,
             chooseMergeSource: choicesAtCurrentStop.isEmpty ? nil : { source in
-                guard let currentStopID, choicesAtCurrentStop.contains(source) else { return }
-                choose(source, at: currentStopID)
+                guard let stop = keyboardStopID, choicesAtCurrentStop.contains(source) else { return }
+                choose(source, at: stop, reveal: true)
             },
             mergeSourceChoices: choicesAtCurrentStop))
     }
@@ -341,17 +341,24 @@ struct MergeView: View {
     /// conflict. None outside Review, where that stop isn't shown.
     private var choicesAtCurrentStop: Set<MergeResolution> {
         guard session.loaded, session.loadError == nil, session.presentation == .review,
-              let currentStopID else { return [] }
-        if currentStopID == lineStyleStopID {
+              let stop = keyboardStopID else { return [] }
+        if stop == lineStyleStopID {
             return session.lineStyleConflict ? [.takeLeft, .takeRight, .takeBase] : []
         }
-        guard session.hunks.contains(where: { $0.id == currentStopID && $0.isChange }) else { return [] }
-        return [.takeLeft, .takeRight, .takeBoth, .takeBothRightFirst, .takeBase]
+        guard session.hunks.contains(where: { $0.id == stop && $0.isChange }) else { return [] }
+        return Set(MergeResolution.choices)
+    }
+
+    /// Where a choice key acts: the stop ⌘] / ⌘[ moved to, or before any navigation (a fresh
+    /// load or Refresh) the first unresolved conflict, which the choice then scrolls to.
+    private var keyboardStopID: UUID? {
+        currentStopID ?? MergeNavigation.firstUnresolvedConflict(in: navigationStops)
     }
 
     /// A choice on a hunk or the line-ending conflict, from its card or the keyboard. Navigation
     /// carries on from there; with auto-advance on, resolving a conflict moves to the next one.
-    private func choose(_ source: MergeResolution, at stopID: UUID) {
+    /// `reveal` scrolls to the stop when it stays current (a keyboard choice may be off screen).
+    private func choose(_ source: MergeResolution, at stopID: UUID, reveal: Bool = false) {
         let wasConflict = navigationStops.contains { $0.id == stopID && $0.unresolvedConflict }
         if stopID == lineStyleStopID {
             guard let style = session.lineStyle(for: source) else { return }
@@ -360,10 +367,12 @@ struct MergeView: View {
             session.resolve(hunk: stopID, as: source)
         }
         currentStopID = stopID
-        guard autoAdvance, wasConflict,
-              let next = MergeNavigation.nextConflict(afterChoiceAt: stopID, in: navigationStops)
-        else { return }
-        move(to: next)
+        if autoAdvance, wasConflict,
+           let next = MergeNavigation.nextConflict(afterChoiceAt: stopID, in: navigationStops) {
+            move(to: next)
+        } else if reveal {
+            move(to: stopID)
+        }
     }
 
     private func jumpToFirstConflict() {
@@ -416,7 +425,9 @@ struct MergeView: View {
                 StatChip(text: "Edited", color: Theme.brandAlt, systemImage: "pencil")
             }
             if session.loaded && session.loadError == nil {
-                if session.unresolvedConflicts > 0 { resolveAllMenu }
+                // Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text
+                // wouldn't change to match.
+                if session.unresolvedConflicts > 0 && session.presentation == .review { resolveAllMenu }
                 lineEndingMenu
             }
             Button { save() } label: {
@@ -454,31 +465,22 @@ struct MergeView: View {
         let open = session.lineStyleConflict
         let current = TextLineStyle(ending: session.lineEnding, finalNewline: session.finalNewline)
         return Menu {
-            Section("Line Ending") {
-                ForEach(TextLineStyle.endings, id: \.ending) { option in
-                    Button {
-                        session.resolveLineStyle(TextLineStyle(ending: option.ending,
-                                                               finalNewline: session.finalNewline))
-                    } label: {
-                        if !open && session.lineEnding == option.ending {
-                            Label(option.name, systemImage: "checkmark")
-                        } else {
-                            Text(option.name)
-                        }
+            // While Left and Right disagree, only a whole source style is offered: an ending alone
+            // would silently keep a final-newline value nobody chose, and vice versa.
+            if !open {
+                Picker("Line Ending", selection: Binding(
+                    get: { session.lineEnding },
+                    set: { session.resolveLineStyle(TextLineStyle(ending: $0, finalNewline: session.finalNewline)) })) {
+                    ForEach(TextLineStyle.endings, id: \.ending) { option in
+                        Text(option.name).tag(option.ending)
                     }
                 }
+                .pickerStyle(.inline)
+                Toggle("Final Newline", isOn: Binding(
+                    get: { session.finalNewline },
+                    set: { session.resolveLineStyle(TextLineStyle(ending: session.lineEnding, finalNewline: $0)) }))
             }
-            Button {
-                session.resolveLineStyle(TextLineStyle(ending: session.lineEnding,
-                                                       finalNewline: open || !session.finalNewline))
-            } label: {
-                if !open && session.finalNewline {
-                    Label("Final Newline", systemImage: "checkmark")
-                } else {
-                    Text("Final Newline")
-                }
-            }
-            Section("Use a Source’s Style") {
+            Section(open ? "Choose a Source’s Style" : "Use a Source’s Style") {
                 Button("Base: \(session.baseLineStyle.label)") { session.resolveLineStyle(session.baseLineStyle) }
                 Button("Left: \(session.leftLineStyle.label)") { session.resolveLineStyle(session.leftLineStyle) }
                 Button("Right: \(session.rightLineStyle.label)") { session.resolveLineStyle(session.rightLineStyle) }
