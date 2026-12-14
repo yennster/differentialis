@@ -55,7 +55,9 @@ struct TextFileEncodingTests {
             return TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding, text: decoded.text)
         }
         #expect(!uncertain(Array("plain\n".utf8)))
-        #expect(!uncertain([0x63, 0x61, 0x66, 0xE9, 0x0A]))            // real Latin-1 "café"
+        #expect(!uncertain(Array("café\n".utf8)))
+        // Latin-1 is the fallback for any bytes, so even real Latin-1 is only a guess.
+        #expect(uncertain([0x63, 0x61, 0x66, 0xE9, 0x0A]))
         #expect(uncertain([0x93, 0x68, 0x69, 0x94, 0x0A]))             // Windows-1252 smart quotes
         #expect(uncertain([0xFF, 0xFE, 0x41]))                         // UTF-16 BOM, odd length
         let utf32 = "AB\n".unicodeScalars.flatMap { scalar -> [UInt8] in
@@ -63,6 +65,13 @@ struct TextFileEncodingTests {
             return [UInt8(value & 0xFF), UInt8(value >> 8 & 0xFF), 0, 0]
         }
         #expect(uncertain(utf32))                                      // BOM-less UTF-32 LE
+    }
+
+    @Test("a UTF-16 text that starts with U+FEFF keeps it")
+    func leadingFEFF() throws {
+        let encoding = TextFileEncoding(kind: .utf16LittleEndian, hasBOM: true)
+        let data = try #require(encoding.encode("\u{FEFF}x"))
+        #expect([UInt8](data) == [0xFF, 0xFE, 0xFF, 0xFE, 0x78, 0x00])
     }
 
     @Test("NFC and NFD spellings keep their own bytes")
@@ -278,9 +287,15 @@ struct FileEditStoreTests {
     func cannotEncode() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let url = try write(Data([0x63, 0x61, 0x66, 0xE9, 0x0A]), "latin.txt", in: directory)
+        let bytes = Data([0x63, 0x61, 0x66, 0xE9, 0x0A])
+        let url = try write(bytes, "latin.txt", in: directory)
+        // A Latin-1 decode is only a guess, so the app leaves such files read-only.
+        #expect(try FileEditStore.load(.file(url)).editing?.readOnlyReason != nil)
+        // The store still refuses what an encoding can't hold.
         let store = FileEditStore()
-        let file = try editableFile(.file(url))
+        let file = EditableFile(url: url.resolvingSymlinksInPath().standardizedFileURL,
+                                encoding: TextFileEncoding(kind: .latin1, hasBOM: false),
+                                data: bytes, text: "café\n", fingerprint: FileFingerprint(of: url))
         #expect(throws: FileEditStore.CannotEncode.self) {
             try store.edit(file, to: "café 👋\n", undoManager: nil, actionName: "Edit")
         }

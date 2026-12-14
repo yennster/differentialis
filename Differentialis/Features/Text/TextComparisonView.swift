@@ -975,7 +975,7 @@ struct TextComparisonView: View {
             // Still viewing an unchanged file after a refresh: its gaps are new, so unfold them.
             if (viewingUnchangedFile && doc.isIdentical) || reExpandGaps { expandAllGaps() }
             // A copy makes the change that took its place current; any other in-place reload
-            // (undo, redo, save) keeps the position.
+            // (undo, redo, a save outside a changeset) keeps the position.
             if let pending = pendingChangeIndex ?? (inPlace && currentChange >= 0 ? currentChange : nil),
                !changeIDs.isEmpty {
                 currentChange = min(pending, changeIDs.count - 1)

@@ -118,20 +118,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default:
             alert.informativeText = "If you quit now, your conflict choices, Result edits, and copied changes will be lost."
         }
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Quit Anyway")
         // Edited files may not be on screen anywhere (another repository, a file gone from a
         // changeset's list), so offer to save them here. Merges have their own save flow.
-        if merges.isEmpty { alert.addButton(withTitle: files.count == 1 ? "Save and Quit" : "Save All and Quit") }
-        switch alert.runModal() {
-        case .alertSecondButtonReturn:
-            return .terminateNow
-        case .alertThirdButtonReturn:
+        let offersSave = merges.isEmpty
+        if offersSave { alert.addButton(withTitle: files.count == 1 ? "Save and Quit" : "Save All and Quit") }
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit Anyway")
+        let response = alert.runModal()
+        let save = NSApplication.ModalResponse.alertFirstButtonReturn
+        let quit: NSApplication.ModalResponse = offersSave ? .alertThirdButtonReturn : .alertSecondButtonReturn
+        if offersSave && response == save {
             return model.fileEdits.saveInteractively(files) ? .terminateNow : .terminateCancel
-        default:
+        }
+        guard response == quit else {
             if let first = merges.first { model.route = .comparison(first.id) }
             return .terminateCancel
         }
+        return .terminateNow
     }
 
     /// Closing the single main window leaves the app running (menu bar, Dock reopen, and pending

@@ -47,6 +47,9 @@ final class FileEditBuffer {
     /// The file as last read or saved.
     private(set) var file: EditableFile
     private(set) var text: String
+    /// The text differs from the file's, by bytes (an NFC-to-NFD change is still a change).
+    /// Kept up to date by edits and saves, so views can read it without comparing whole files.
+    private(set) var isDirty = false
 
     init(file: EditableFile) {
         self.file = file
@@ -55,19 +58,20 @@ final class FileEditBuffer {
 
     var url: URL { file.url }
 
-    /// The text differs from the file's, by bytes (an NFC-to-NFD change is still a change).
-    var isDirty: Bool { !text.hasSameBytes(as: file.text) }
-
     /// The bytes a save would write. Edits are checked as they're made, so this only fails for a
     /// buffer whose encoding stopped round-tripping, which can't happen through `FileEditStore`.
     var encodedText: Data? { file.encoding.encode(text) }
 
-    fileprivate func setText(_ text: String) { self.text = text }
+    fileprivate func setText(_ text: String) {
+        self.text = text
+        isDirty = !text.hasSameBytes(as: file.text)
+    }
 
     fileprivate func markSaved(data: Data, fingerprint: FileFingerprint) {
         file.data = data
         file.text = text
         file.fingerprint = fingerprint
+        isDirty = false
     }
 }
 
@@ -160,7 +164,7 @@ final class FileEditStore {
                 return .readOnly("This file’s text encoding can’t be written back without changing bytes nobody edited.")
             }
             guard !TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding, text: decoded.text) else {
-                return .readOnly("This file’s text encoding couldn’t be told for sure, so copying into it could mix encodings.")
+                return .readOnly("This file’s text encoding is a guess (not UTF-8, UTF-16, or UTF-32), so copying into it could mix encodings.")
             }
             return .editable(EditableFile(url: target, encoding: decoded.encoding, data: data,
                                           text: decoded.text, fingerprint: fingerprint))
@@ -184,6 +188,7 @@ final class FileEditStore {
 
     /// Unsaved files inside any of `folders` (a folder comparison's sides, a repository).
     func dirtyBuffers(under folders: [URL]) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
         let roots = folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
         return dirtyBuffers.filter { buffer in
             roots.contains { root in buffer.url.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
@@ -223,7 +228,8 @@ final class FileEditStore {
             buffer = existing
         } else {
             // Nothing unsaved: start from the file as just read, which may be newer than a clean
-            // buffer left from earlier.
+            // buffer left from earlier. That buffer's undo steps no longer apply, so drop them.
+            if buffers[file.url] != nil { undoManager?.removeAllActions(withTarget: self) }
             buffer = FileEditBuffer(file: file)
             buffers[file.url] = buffer
         }

@@ -61,8 +61,10 @@ struct TextFileEncoding: Hashable, Sendable {
         guard let body = text.data(using: stringEncoding, allowLossyConversion: false) else { return nil }
         // Foundation's fixed-endian UTF-16/32 encoders add no BOM of their own, but strip one if a
         // future version does, so the file never gains a second mark.
+        // A text that itself starts with U+FEFF keeps it.
         let ownMark: [UInt8] = TextFileEncoding(kind: kind, hasBOM: true).bom
-        if !ownMark.isEmpty, kind != .latin1, body.starts(with: ownMark) {
+        if !ownMark.isEmpty, kind != .latin1, text.unicodeScalars.first != "\u{FEFF}",
+           body.starts(with: ownMark) {
             data.append(body.dropFirst(ownMark.count))
         } else {
             data.append(body)
@@ -122,20 +124,17 @@ struct TextFileEncoding: Hashable, Sendable {
         return (String(decoding: data, as: UTF8.self), nil)
     }
 
-    /// The decode may have guessed wrong, so the text can't be trusted to move between files: it
-    /// doesn't re-encode to the same bytes, or Latin-1 is the fallback that takes any bytes, so Latin-1 holding C1 controls (Windows-1252
-    /// smart quotes) or after a UTF-16/32 BOM that failed to decode is likely another encoding, and
-    /// NULs in the text mean BOM-less UTF-32 read as UTF-16, or not text at all.
+    /// The decode may have guessed wrong, so the text can't be trusted to move between files:
+    /// - it doesn't re-encode to the same bytes (an odd byte after a UTF-16 BOM, invalid UTF-8
+    ///   after a UTF-8 BOM);
+    /// - the text holds NULs (BOM-less UTF-32 read as UTF-16, or not text at all);
+    /// - it fell back to Latin-1, which takes any bytes: Windows-1252, Windows-1251, GBK, and other
+    ///   legacy encodings land there too, and their text would be mojibake in another file.
     static func isUncertain(_ data: Data, decodedAs encoding: TextFileEncoding?, text: String) -> Bool {
         guard let encoding else { return true }
-        // A decode that dropped or replaced bytes (an odd byte after a UTF-16 BOM, invalid UTF-8
-        // after a UTF-8 BOM) doesn't show the file's real text.
+        if encoding.kind == .latin1 { return true }
         if encoding.encode(text) != data { return true }
-        if text.unicodeScalars.contains("\u{0}") { return true }
-        guard encoding.kind == .latin1 else { return false }
-        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-            || data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) { return true }
-        return data.contains { $0 >= 0x80 && $0 <= 0x9F }
+        return text.unicodeScalars.contains("\u{0}")
     }
 
     /// The encoding to write `data`'s text back with, only if writing the unchanged text gives

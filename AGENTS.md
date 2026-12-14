@@ -88,7 +88,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, row-to-hunk lookup |
+| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, row-to-hunk lookup and hunk alignment under every line-matching option |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
@@ -371,9 +371,9 @@ Important feature invariants:
   `LoadKey.edits` reloads the diff in place. Save (`FileEditStore.save`) re-encodes in the file's
   `TextFileEncoding` and swaps the file in with `replaceItemAt` (permissions kept; it's a new
   inode, so hard links aren't), and asks first if its fingerprint changed (`saveInteractively` in
-  `FileEditPrompts.swift`). A side whose decode was a guess (`TextFileEncoding.isUncertain`:
-  Latin-1 holding C1 bytes or after a failed BOM, NULs in the text) is neither copied into nor
-  from. Undo steps belong to the buffer they were made on and do nothing once it's discarded or
+  `FileEditPrompts.swift`). A side whose decode was a guess (`TextFileEncoding.isUncertain`: the
+  Latin-1 fallback, a decode that doesn't re-encode to its bytes, NULs in the text) is neither
+  copied into nor from. Undo steps belong to the buffer they were made on and do nothing once it's discarded or
   replaced. Closing a comparison or a working-copy changeset asks about (and Don't Save drops)
   only unsaved files no other open tab or the open repository still shows (`unsavedFilesOnlyIn`);
   the diff's Refresh asks too, and Quit offers Save and Quit.

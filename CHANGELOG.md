@@ -18,7 +18,7 @@ When cutting a release, add a section here and use it as the release notes:
   Copies are undoable and stay unsaved, surviving a switch to another file, until **Save** (`⌘S`,
   or the toolbar button) writes them in the file's own encoding, byte-order mark, and line
   endings, keeping its permissions. Git snapshots (commits and the index), absent sides, links in
-  folder comparisons and working copies, and files whose encoding is only a guess stay read-only;
+  folder comparisons and working copies, and files whose encoding is only a guess (such as Latin-1) stay read-only;
   a lock in the toolbar says why. Closing the comparison or changeset, the diff's Refresh, and Quit
   (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
   a file that changed on disk
