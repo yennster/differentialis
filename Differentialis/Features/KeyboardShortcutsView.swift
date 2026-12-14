@@ -33,6 +33,11 @@ struct KeyboardShortcutsView: View {
             Shortcut(label: "Reset font size", keys: ["⌘", "0"]),
         ]),
         Group(title: "3-Way Merge", items: [
+            Shortcut(label: "Take Left (selected conflict)", keys: ["⌃", "⌘", "1"]),
+            Shortcut(label: "Take Right (selected conflict)", keys: ["⌃", "⌘", "2"]),
+            Shortcut(label: "Take Both, Left then Right", keys: ["⌃", "⌘", "3"]),
+            Shortcut(label: "Take Both, Right then Left", keys: ["⌃", "⌘", "4"]),
+            Shortcut(label: "Take Base (selected conflict)", keys: ["⌃", "⌘", "5"]),
             Shortcut(label: "Save merged result", keys: ["⌘", "S"]),
             Shortcut(label: "Find and replace (Result)", keys: ["⌥", "⌘", "F"]),
             Shortcut(label: "Use selection for Find (Result)", keys: ["⌘", "E"]),

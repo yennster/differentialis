@@ -107,7 +107,7 @@ extension MergeResolution {
         case .unchanged: return .secondary
         case .takeLeft: return Theme.removed
         case .takeRight: return Theme.modified
-        case .takeBoth: return Theme.added
+        case .takeBoth, .takeBothRightFirst: return Theme.added
         case .takeBase: return .secondary
         case .conflict: return Theme.conflict
         }
@@ -119,8 +119,20 @@ extension MergeResolution {
         case .takeLeft: return "Left"
         case .takeRight: return "Right"
         case .takeBoth: return "Both"
+        case .takeBothRightFirst: return "Both (Right then Left)"
         case .takeBase: return "Base"
         case .conflict: return "Conflict"
+        }
+    }
+
+    /// The choices a conflict or change offers, in the order of their ⌃⌘1…⌃⌘5 shortcuts.
+    static let choices: [MergeResolution] = [.takeLeft, .takeRight, .takeBoth, .takeBothRightFirst, .takeBase]
+
+    /// A choice as menus name it, with the order Both puts the sides in.
+    var choiceTitle: String {
+        switch self {
+        case .takeBoth: return "Both (Left then Right)"
+        default: return label
         }
     }
 }

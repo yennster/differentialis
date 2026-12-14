@@ -83,10 +83,10 @@ includes `Tests/` automatically through XcodeGen.
 
 | Test file | Coverage |
 | --- | --- |
-| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, merge Review Result line numbers and conflict-card highlights |
-| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, noticing an output file changed on disk |
+| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
+| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, Resolve All Remaining, line styles per choice and changing them later, conflict-marker labels, noticing an output file changed on disk |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
-| `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
+| `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
@@ -277,7 +277,11 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   silently save just the chosen/left side of an unresolved conflict. User source
   choices go through `MergeSession.resolve(hunk:as:)`, which calls `MergeHunk.choose`;
   choosing Base records `.takeBase`, never `.unchanged`, which `MergeView` renders
-  as plain context with no source menu.
+  as plain context with no source menu. Both comes in two orders: `.takeBoth` (Left then Right, also
+  what a shared edit records) and `.takeBothRightFirst`; either takes identical sides once.
+  `mergedText`'s conflict markers carry `MergeSession.markerLabels`, made from
+  `ComparisonSource.conflictMarkerName` (git stages: Ours/Theirs) by
+  `ThreeWayMerge.conflictMarkerLabels`, which keeps each one line and tells equal names apart.
   `ThreeWayMerge.resultLines` numbers Review lines as `mergedText` (markers included) lays them
   out, so they match Result and Go to Line; Review hides them while `resultDirty`.
   `ThreeWayMerge.conflictHighlights` aligns a conflict's Left and Right with `LineDiff.rows` and is
@@ -344,8 +348,17 @@ Important feature invariants:
   because that manager is shared by every sidebar item and holds the session unowned. `load()`
   drops the history before reading, so a failed reload can't be changed behind its error. Undoing
   restores only Review state, never a hand-edited Result; Reset from Review is not on this stack.
-  A choice that changes nothing registers no step. Each state carries an id, so undoing to the
-  loaded or saved state clears `hasUnsavedChanges` (unless the Result has hand edits).
+  A choice that changes nothing registers no step, and context (`.unchanged`) takes no choice.
+  Each state carries an id, so undoing to the loaded or saved state clears `hasUnsavedChanges`
+  (unless the Result has hand edits).
+  `resolveAllRemaining(as:)` (the header's Resolve All, shown in Review only) is one step for every
+  open conflict; Left, Right, and Base also settle the line-ending conflict (`lineStyle(for:)`),
+  either Both doesn't. View ▸ Resolve Conflict (`⌃⌘1`…`⌃⌘5`, `DiffCommandActions.chooseMergeSource`)
+  acts in Review on the stop `⌘]`/`⌘[` last moved to (before any, the first unresolved conflict)
+  and scrolls to it; with Advance to Next Conflict After Choosing (`MergeNavigation.autoAdvanceKey`),
+  resolving a conflict moves on (`nextConflict(afterChoiceAt:)`). The header's line-ending menu
+  changes the output style at any time via `resolveLineStyle`; while it conflicts, it offers only
+  whole source styles.
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
   `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use

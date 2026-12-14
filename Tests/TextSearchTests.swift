@@ -219,6 +219,9 @@ struct TextSearchTests {
         // A match in the resolved conflict stays current when its side is kept…
         #expect(current(after: .takeRight, anchoredAt: fooB) == "foo b")
         #expect(current(after: .takeBoth, anchoredAt: fooB) == "foo b")
+        let fooA = try! #require(before.firstIndex { $0.part == .left })
+        #expect(current(after: .takeBothRightFirst, anchoredAt: fooB) == "foo b")
+        #expect(current(after: .takeBothRightFirst, anchoredAt: fooA) == "foo a")
         // …and a match below the conflict stays current although the conflict now draws fewer lines.
         #expect(current(after: .takeRight, anchoredAt: fooZ) == "foo z")
         #expect(current(after: .takeLeft, anchoredAt: fooZ) == "foo z")

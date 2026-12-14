@@ -5,6 +5,7 @@ enum MergeResolution: String, Hashable {
     case takeLeft
     case takeRight
     case takeBoth      // both sides' lines: their shared edit, or left then right when the user picks Both
+    case takeBothRightFirst // the user picked Both with Right's lines before Left's
     case takeBase      // the user kept the ancestor's lines for a changed or conflicting hunk
     case conflict
 }
@@ -33,6 +34,8 @@ struct MergeHunk: Identifiable, Hashable {
         case .takeRight: chosen = rightLines
         // Identical edits on both sides are one change, so taking Both must not duplicate it.
         case .takeBoth: chosen = ExactText.equal(leftLines, rightLines) ? leftLines : leftLines + rightLines
+        case .takeBothRightFirst:
+            chosen = ExactText.equal(leftLines, rightLines) ? rightLines : rightLines + leftLines
         case .takeBase: chosen = baseLines
         case .unchanged, .conflict: return
         }
@@ -54,6 +57,11 @@ struct TextLineStyle: Hashable {
         }
         return "\(name) · \(finalNewline ? "final newline" : "no final newline")"
     }
+}
+
+extension TextLineStyle {
+    /// The line endings a merge can write, as the line-ending menu lists them.
+    static let endings: [(name: String, ending: String)] = [("LF", "\n"), ("CRLF", "\r\n"), ("CR", "\r")]
 }
 
 struct MergeLineStyleDecision: Hashable {
@@ -174,18 +182,21 @@ enum ThreeWayMerge {
     /// rewrites every line of a CRLF file and drops the final newline). Unresolved conflicts are
     /// written as standard git-style `<<<<<<< / ======= / >>>>>>>` markers so nothing is silently
     /// dropped; pass `markConflicts: false` only when conflicts are known to be resolved.
+    /// `labels` name the two sides after the markers, as git names its branches
+    /// (`<<<<<<< Ours`, `>>>>>>> Theirs`); see `conflictMarkerLabels`.
     static func mergedText(_ hunks: [MergeHunk],
                            lineEnding: String = "\n",
                            finalNewline: Bool = false,
-                           markConflicts: Bool = true) -> String {
+                           markConflicts: Bool = true,
+                           labels: (left: String, right: String) = ("left", "right")) -> String {
         var lines: [String] = []
         for hunk in hunks {
             if markConflicts, hunk.isConflict, !hunk.resolved {
-                lines.append("<<<<<<< left")
+                lines.append("<<<<<<< \(labels.left)")
                 lines.append(contentsOf: hunk.leftLines)
                 lines.append("=======")
                 lines.append(contentsOf: hunk.rightLines)
-                lines.append(">>>>>>> right")
+                lines.append(">>>>>>> \(labels.right)")
             } else {
                 lines.append(contentsOf: hunk.chosen)
             }
@@ -230,6 +241,23 @@ enum ThreeWayMerge {
             output.append(contentsOf: terminator)
         }
         return String(output)
+    }
+
+    /// Labels for the `<<<<<<<` and `>>>>>>>` markers, from the two sides' names. Each is one line
+    /// (any run of whitespace, line breaks included, becomes a single space, so a label can't end
+    /// the marker line early or start a new one), falls back to `left`/`right` when nothing is left,
+    /// and when both read the same, each gets its side added so the markers still tell them
+    /// apart.
+    static func conflictMarkerLabels(left: String, right: String) -> (left: String, right: String) {
+        func clean(_ name: String, fallback: String) -> String {
+            let words = name.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            return words.isEmpty ? fallback : words.joined(separator: " ")
+        }
+        let left = clean(left, fallback: "left"), right = clean(right, fallback: "right")
+        // Canonical equality on purpose: these are for people to read, and NFC and NFD spellings of
+        // one name look the same.
+        guard left == right else { return (left, right) }
+        return ("\(left) (left)", "\(right) (right)")
     }
 
     static func conflictCount(_ hunks: [MergeHunk]) -> Int {
