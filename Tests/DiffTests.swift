@@ -681,6 +681,48 @@ struct ThreeWayMergeTests {
         #expect(ThreeWayMerge.mergedText(hunks) == "a\ny")
     }
 
+    @Test("Both can put Right's lines before Left's, and still takes an identical edit once")
+    func chooseBothRightFirst() throws {
+        var hunks = ThreeWayMerge.merge(base: "a\nx\nz", left: "a\nleft\nz", right: "a\nright\nz")
+        let found = hunks.firstIndex(where: \.isConflict)
+        let index = try #require(found)
+        hunks[index].choose(.takeBoth)
+        #expect(ThreeWayMerge.mergedText(hunks) == "a\nleft\nright\nz")
+        hunks[index].choose(.takeBothRightFirst)
+        #expect(hunks[index].resolution == .takeBothRightFirst)
+        #expect(hunks[index].resolved)
+        #expect(ThreeWayMerge.mergedText(hunks) == "a\nright\nleft\nz")
+
+        var same = ThreeWayMerge.merge(base: "a\nx", left: "a\ny", right: "a\ny")
+        let sameFound = same.firstIndex(where: \.isChange)
+        let sameIndex = try #require(sameFound)
+        same[sameIndex].choose(.takeBothRightFirst)
+        #expect(same[sameIndex].chosen == ["y"])
+    }
+
+    @Test("conflict markers carry the sides' labels on one line each")
+    func conflictMarkerLabels() {
+        let hunks = ThreeWayMerge.merge(base: "value = 1", left: "value = 2", right: "value = 3")
+        let output = ThreeWayMerge.mergedText(hunks, labels: ("Ours", "Theirs"))
+        #expect(output == "<<<<<<< Ours\nvalue = 2\n=======\nvalue = 3\n>>>>>>> Theirs")
+        #expect(containsConflictMarkers(output))
+
+        let cleaned = ThreeWayMerge.conflictMarkerLabels(left: "  my\nfile.txt\r\n", right: "\t")
+        #expect(cleaned.left == "my file.txt")
+        #expect(cleaned.right == "right")
+        let empty = ThreeWayMerge.conflictMarkerLabels(left: "", right: " ")
+        #expect(empty.left == "left")
+        #expect(empty.right == "right")
+
+        let same = ThreeWayMerge.conflictMarkerLabels(left: "notes.txt", right: "notes.txt")
+        #expect(same.left == "notes.txt (left)")
+        #expect(same.right == "notes.txt (right)")
+        // Names that only differ in Unicode normalization look the same, so they're told apart too.
+        let nfd = ThreeWayMerge.conflictMarkerLabels(left: "caf\u{00E9}", right: "cafe\u{0301}")
+        #expect(nfd.left.hasSameBytes(as: "caf\u{00E9} (left)"))
+        #expect(nfd.right.hasSameBytes(as: "cafe\u{0301} (right)"))
+    }
+
     @Test("identical edits on both sides are not a conflict")
     func sameEdit() {
         let base = "x"

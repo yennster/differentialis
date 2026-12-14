@@ -47,6 +47,18 @@ enum ComparisonSource: Hashable {
         }
     }
 
+    /// What a conflict marker calls this side (`<<<<<<< Ours`), the way git names a branch: a git
+    /// side by its label (Ours, Theirs, a ref), anything else by its file or pasted-text name.
+    /// `ThreeWayMerge.conflictMarkerLabels` makes it a single line.
+    var conflictMarkerName: String {
+        switch self {
+        case .file(let url), .symlink(let url): return url.lastPathComponent
+        case .text(_, let name), .empty(let name): return name
+        case .gitBlob(_, let ref, _, let label): return Self.isIndexReference(ref) ? "Index" : label
+        case .workingCopy: return "Working Copy"
+        }
+    }
+
     /// A short subtitle for path bars / shelves.
     var subtitle: String {
         switch self {

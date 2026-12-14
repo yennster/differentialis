@@ -22,6 +22,8 @@ struct MergeView: View {
     @State private var scrollRequest = 0
     /// Scroll identity for the line-ending choice, which is not a hunk.
     @State private var lineStyleStopID = UUID()
+    /// View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
+    @AppStorage(MergeNavigation.autoAdvanceKey) private var autoAdvance = false
 
     // Find (⌘F) in Review, and Go to Line (⌘L) in Result. In Result, Find is the editor's own.
     @State private var findVisible = false
@@ -109,7 +111,12 @@ struct MergeView: View {
             textFinder: canFind && session.presentation == .result ? { resultEditorHandle.perform($0) } : nil,
             jumpToSelection: canFind && session.presentation == .result
                 ? { resultEditorHandle.jumpToSelection() } : nil,
-            save: session.loaded ? { save() } : nil))
+            save: session.loaded ? { save() } : nil,
+            chooseMergeSource: choicesAtCurrentStop.isEmpty ? nil : { source in
+                guard let stop = keyboardStopID, choicesAtCurrentStop.contains(source) else { return }
+                choose(source, at: stop, reveal: true)
+            },
+            mergeSourceChoices: choicesAtCurrentStop))
     }
 
     private var review: some View {
@@ -126,8 +133,9 @@ struct MergeView: View {
                         LineStyleConflictBlock(base: session.baseLineStyle,
                                                left: session.leftLineStyle,
                                                right: session.rightLineStyle,
-                                               isCurrent: currentStopID == lineStyleStopID,
-                                               choose: session.resolveLineStyle)
+                                               isCurrent: currentStopID == lineStyleStopID) { source in
+                            choose(source, at: lineStyleStopID)
+                        }
                             .id(lineStyleStopID)
                     }
                     ForEach(Array(session.hunks.enumerated()), id: \.element.id) { index, hunk in
@@ -135,9 +143,7 @@ struct MergeView: View {
                                   find: findHighlights(for: hunk.id),
                                   numbers: resultLines?[index], gutterWidth: gutterWidth ?? 0,
                                   differences: session.conflictHighlights[hunk.id]) { source in
-                            session.resolve(hunk: hunk.id, as: source)
-                            // Navigation carries on from the hunk the user just worked on.
-                            currentStopID = hunk.id
+                            choose(source, at: hunk.id)
                         }
                         .id(hunk.id)
                     }
@@ -328,6 +334,47 @@ struct MergeView: View {
         move(to: target)
     }
 
+    // MARK: - Choices
+
+    /// The choices View ▸ Resolve Conflict (⌃⌘1…⌃⌘5) can make on the stop ⌘] / ⌘[ last moved
+    /// to: every source for a change or conflict, and Left, Right, or Base for the line-ending
+    /// conflict. None outside Review, where that stop isn't shown.
+    private var choicesAtCurrentStop: Set<MergeResolution> {
+        guard session.loaded, session.loadError == nil, session.presentation == .review,
+              let stop = keyboardStopID else { return [] }
+        if stop == lineStyleStopID {
+            return session.lineStyleConflict ? [.takeLeft, .takeRight, .takeBase] : []
+        }
+        guard session.hunks.contains(where: { $0.id == stop && $0.isChange }) else { return [] }
+        return Set(MergeResolution.choices)
+    }
+
+    /// Where a choice key acts: the stop ⌘] / ⌘[ moved to, or before any navigation (a fresh
+    /// load or Refresh) the first unresolved conflict, which the choice then scrolls to.
+    private var keyboardStopID: UUID? {
+        currentStopID ?? MergeNavigation.firstUnresolvedConflict(in: navigationStops)
+    }
+
+    /// A choice on a hunk or the line-ending conflict, from its card or the keyboard. Navigation
+    /// carries on from there; with auto-advance on, resolving a conflict moves to the next one.
+    /// `reveal` scrolls to the stop when it stays current (a keyboard choice may be off screen).
+    private func choose(_ source: MergeResolution, at stopID: UUID, reveal: Bool = false) {
+        let wasConflict = navigationStops.contains { $0.id == stopID && $0.unresolvedConflict }
+        if stopID == lineStyleStopID {
+            guard let style = session.lineStyle(for: source) else { return }
+            session.resolveLineStyle(style)
+        } else {
+            session.resolve(hunk: stopID, as: source)
+        }
+        currentStopID = stopID
+        if autoAdvance, wasConflict,
+           let next = MergeNavigation.nextConflict(afterChoiceAt: stopID, in: navigationStops) {
+            move(to: next)
+        } else if reveal {
+            move(to: stopID)
+        }
+    }
+
     private func jumpToFirstConflict() {
         guard let target = MergeNavigation.firstUnresolvedConflict(in: navigationStops) else { return }
         session.presentation = .review
@@ -377,6 +424,12 @@ struct MergeView: View {
             if session.resultDirty {
                 StatChip(text: "Edited", color: Theme.brandAlt, systemImage: "pencil")
             }
+            if session.loaded && session.loadError == nil {
+                // Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text
+                // wouldn't change to match.
+                if session.unresolvedConflicts > 0 && session.presentation == .review { resolveAllMenu }
+                lineEndingMenu
+            }
             Button { save() } label: {
                 Label(session.savesToOutput ? "Save" : "Save Merged…", systemImage: "square.and.arrow.down")
             }
@@ -385,6 +438,63 @@ struct MergeView: View {
             .disabled(!session.loaded)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// Resolves every conflict still open the same way, as one undo step.
+    private var resolveAllMenu: some View {
+        let contentConflicts = session.hunks.contains { $0.isConflict && !$0.resolved }
+        return Menu {
+            Section("Resolve All Remaining Conflicts") {
+                ForEach(MergeResolution.choices, id: \.self) { source in
+                    Button("Take \(source.choiceTitle)") { session.resolveAllRemaining(as: source) }
+                        // Both names no line ending, so it can't settle that conflict alone.
+                        .disabled(!contentConflicts && session.lineStyle(for: source) == nil)
+                }
+            }
+        } label: {
+            Label("Resolve All", systemImage: "checklist")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Resolve every remaining conflict with the same choice. Edit ▸ Undo reverts it.")
+    }
+
+    /// The output line ending and final newline, which can be inspected or changed at any time.
+    /// Picking one here also settles a line-ending conflict.
+    private var lineEndingMenu: some View {
+        let open = session.lineStyleConflict
+        let current = TextLineStyle(ending: session.lineEnding, finalNewline: session.finalNewline)
+        return Menu {
+            // While Left and Right disagree, only a whole source style is offered: an ending alone
+            // would silently keep a final-newline value nobody chose, and vice versa.
+            if !open {
+                Picker("Line Ending", selection: Binding(
+                    get: { session.lineEnding },
+                    set: { session.resolveLineStyle(TextLineStyle(ending: $0, finalNewline: session.finalNewline)) })) {
+                    ForEach(TextLineStyle.endings, id: \.ending) { option in
+                        Text(option.name).tag(option.ending)
+                    }
+                }
+                .pickerStyle(.inline)
+                Toggle("Final Newline", isOn: Binding(
+                    get: { session.finalNewline },
+                    set: { session.resolveLineStyle(TextLineStyle(ending: session.lineEnding, finalNewline: $0)) }))
+            }
+            Section(open ? "Choose a Source’s Style" : "Use a Source’s Style") {
+                Button("Base: \(session.baseLineStyle.label)") { session.resolveLineStyle(session.baseLineStyle) }
+                Button("Left: \(session.leftLineStyle.label)") { session.resolveLineStyle(session.leftLineStyle) }
+                Button("Right: \(session.rightLineStyle.label)") { session.resolveLineStyle(session.rightLineStyle) }
+            }
+        } label: {
+            Label(open ? "Line ending: choose" : current.label,
+                  systemImage: open ? "exclamationmark.triangle.fill" : "return")
+                .foregroundStyle(open ? Theme.conflict : .secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(open ? "Left and Right use different line endings: choose the output’s"
+                   : "The saved file’s line ending and final newline. Click to change them.")
+        .accessibilityLabel(open ? "Line ending conflict" : "Line ending: \(current.label)")
     }
 
     /// The Save button and File ▸ Save (⌘S).
@@ -551,7 +661,7 @@ private struct LineStyleConflictBlock: View {
     let left: TextLineStyle
     let right: TextLineStyle
     var isCurrent = false
-    let choose: (TextLineStyle) -> Void
+    let choose: (MergeResolution) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -560,9 +670,9 @@ private struct LineStyleConflictBlock: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(Theme.conflict)
             HStack(spacing: 8) {
-                choice("Base", style: base)
-                choice("Left", style: left)
-                choice("Right", style: right)
+                choice("Left", style: left, source: .takeLeft, key: 1)
+                choice("Right", style: right, source: .takeRight, key: 2)
+                choice("Base", style: base, source: .takeBase, key: 5)
             }
         }
         .padding(12)
@@ -572,9 +682,10 @@ private struct LineStyleConflictBlock: View {
         .padding(.horizontal, 12).padding(.vertical, 4)
     }
 
-    private func choice(_ title: String, style: TextLineStyle) -> some View {
+    private func choice(_ title: String, style: TextLineStyle, source: MergeResolution,
+                        key: Int) -> some View {
         Button {
-            choose(style)
+            choose(source)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 10.5, weight: .bold))
@@ -584,6 +695,7 @@ private struct LineStyleConflictBlock: View {
             .padding(7)
         }
         .buttonStyle(.bordered)
+        .help("Use \(title)’s line ending (⌃⌘\(key) when selected)")
     }
 }
 
@@ -674,8 +786,13 @@ private struct HunkBlock: View {
             HStack(spacing: 8) {
                 Button("Use Both") { choose(.takeBoth) }
                     .buttonStyle(.bordered)
+                    .help("Left’s lines, then Right’s (⌃⌘3 when selected)")
+                Button("Use Both, Right First") { choose(.takeBothRightFirst) }
+                    .buttonStyle(.bordered)
+                    .help("Right’s lines, then Left’s (⌃⌘4 when selected)")
                 Button("Use Base") { choose(.takeBase) }
                     .buttonStyle(.bordered)
+                    .help("The common ancestor’s lines (⌃⌘5 when selected)")
             }
             .controlSize(.small)
         }
@@ -695,6 +812,7 @@ private struct HunkBlock: View {
                 Text(title).font(.system(size: 10.5, weight: .bold)).foregroundStyle(color)
                 Spacer()
                 Button("Use") { choose() }.buttonStyle(.borderless).controlSize(.small).foregroundStyle(color)
+                    .help("Use \(title)’s lines (⌃⌘\(part == .left ? 1 : 2) when selected)")
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
@@ -712,10 +830,9 @@ private struct HunkBlock: View {
 
     private var sourceMenu: some View {
         Menu {
-            Button("Left") { choose(.takeLeft) }
-            Button("Right") { choose(.takeRight) }
-            Button("Both") { choose(.takeBoth) }
-            Button("Base") { choose(.takeBase) }
+            ForEach(MergeResolution.choices, id: \.self) { source in
+                Button(source.choiceTitle) { choose(source) }
+            }
         } label: {
             Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10))
         }

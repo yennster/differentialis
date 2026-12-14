@@ -42,6 +42,10 @@ struct DiffCommandActions {
     var jumpToSelection: (() -> Void)? = nil
     /// File ▸ Save (⌘S): the merge's own Save, or a text diff's edited files.
     var save: (() -> Void)? = nil
+    /// View ▸ Resolve Conflict (⌃⌘1…⌃⌘5): a choice on the merge stop ⌘] / ⌘[ last moved to.
+    var chooseMergeSource: ((MergeResolution) -> Void)? = nil
+    /// The choices that stop offers; the others are disabled.
+    var mergeSourceChoices: Set<MergeResolution> = []
     /// View ▸ Zoom In / Out / Actual Size for a view with its own zoom (images). Nil keeps ⌘+, ⌘−
     /// and ⌘0 on the code font size.
     var zoomIn: (() -> Void)? = nil
@@ -152,6 +156,7 @@ extension FocusedValues {
 struct AppMenuCommands: Commands {
     let model: AppModel
     @FocusedValue(\.diffCommands) private var diff
+    @AppStorage(MergeNavigation.autoAdvanceKey) private var mergeAutoAdvance = false
 
     private var textFinderItemsEnabled: Bool { DiffCommandActions.textFinderItemsEnabled(diff) }
     private var findEnabled: Bool { DiffCommandActions.findEnabled(diff) }
@@ -201,6 +206,18 @@ struct AppMenuCommands: Commands {
             Button("Go to Line…") { diff?.goToLine?() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(diff?.goToLine == nil)
+            // ⌃⌘, not bare digits: menu key equivalents would take the keys from text fields.
+            Menu("Resolve Conflict") {
+                ForEach(Array(MergeResolution.choices.enumerated()), id: \.element) { index, source in
+                    Button("Take \(source.choiceTitle)") { diff?.chooseMergeSource?(source) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))),
+                                          modifiers: [.control, .command])
+                        .disabled(diff?.chooseMergeSource == nil
+                                  || diff?.mergeSourceChoices.contains(source) != true)
+                }
+                Divider()
+                Toggle("Advance to Next Conflict After Choosing", isOn: $mergeAutoAdvance)
+            }
             Button("Copy Change to B") { diff?.copyChangeToB?() }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                 .disabled(diff?.copyChangeToB == nil)
