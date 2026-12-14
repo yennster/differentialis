@@ -694,7 +694,8 @@ struct ThreeWayMergeTests {
         #expect(ThreeWayMerge.mergedText(hunks) == "a\nright\nleft\nz")
 
         var same = ThreeWayMerge.merge(base: "a\nx", left: "a\ny", right: "a\ny")
-        let sameIndex = try #require(same.firstIndex(where: \.isChange))
+        let sameFound = same.firstIndex(where: \.isChange)
+        let sameIndex = try #require(sameFound)
         same[sameIndex].choose(.takeBothRightFirst)
         #expect(same[sameIndex].chosen == ["y"])
     }
