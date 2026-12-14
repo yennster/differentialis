@@ -163,10 +163,13 @@ struct MergeView: View {
             }
             .background(Theme.well)
             .onChange(of: scrollRequest) { _, _ in
+                // A late line scroll from an earlier ruler click mustn't pull the view back.
+                overviewViewport.cancelPendingScroll()
                 guard let id = currentStopID else { return }
                 withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: findScrollRequest) { _, request in
+                overviewViewport.cancelPendingScroll()
                 guard let findIndex, findIndex < findMatches.count else { return }
                 let match = findMatches[findIndex]
                 // Bring the hunk into the lazy stack, then centre the matching line: an unchanged

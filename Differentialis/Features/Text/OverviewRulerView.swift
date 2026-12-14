@@ -40,14 +40,25 @@ final class OverviewViewport {
     }
 
     /// Whether the lazy list has laid the item out, so ids inside it can be scrolled to directly.
-    func isLaidOut(_ id: UUID) -> Bool { frames[id] != nil }
+    /// The ruler's last target counts too: its frame report may not have arrived by the next
+    /// pointer step, and scrolling back to the card's top first would make the list jitter.
+    func isLaidOut(_ id: UUID) -> Bool { frames[id] != nil || id == lastScrollTarget }
 
-    /// Counts the ruler's scrolls, so a delayed second step of an older one can tell it's stale.
+    /// Counts scrolls, so a delayed second step of an older ruler scroll can tell it's stale.
     @ObservationIgnored private(set) var scrollGeneration = 0
+    @ObservationIgnored private var lastScrollTarget: UUID?
 
-    func beginScroll() -> Int {
+    /// Starts a ruler scroll to `id`; returns its generation.
+    func beginScroll(to id: UUID) -> Int {
         scrollGeneration &+= 1
+        lastScrollTarget = id
         return scrollGeneration
+    }
+
+    /// Something else scrolled the list (keyboard navigation, Find): a pending ruler step is stale.
+    func cancelPendingScroll() {
+        scrollGeneration &+= 1
+        lastScrollTarget = nil
     }
 
     private func scheduleUpdate() {
@@ -96,7 +107,7 @@ extension ScrollViewProxy {
     /// Scrolls merge Review to the card, and into it to the line `fraction` of the way down, so a
     /// drag through a long unchanged stretch moves line by line instead of a card at a time.
     @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk], viewport: OverviewViewport) {
-        let generation = viewport.beginScroll()
+        let generation = viewport.beginScroll(to: request.id)
         guard let hunk = hunks.first(where: { $0.id == request.id }),
               let target = OverviewRuler.mergeLine(in: hunk, fraction: request.fraction) else {
             overviewScroll(request)

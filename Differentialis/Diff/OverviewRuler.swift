@@ -297,7 +297,7 @@ extension OverviewRuler {
     static let mergeChangeHeaderLines = 1
     /// Lines a conflict card draws above its Left and Right lines (title, column headings).
     static let mergeConflictHeaderLines = 2
-    /// Lines a conflict card draws below them (the Use Both / Use Base row).
+    /// Lines a conflict card draws below them (the Use Both / Use Both, Right First / Use Base row).
     static let mergeConflictFooterLines = 1
 
     /// A merge Review's items: the line-style choice (when there is one) above the hunks, each

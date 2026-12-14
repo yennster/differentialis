@@ -133,6 +133,8 @@ struct TextComparisonView: View {
     @FocusState private var diffFocused: Bool
     /// The change overview ruler's items, rebuilt when the diff, its open gaps, or the layout change.
     @State private var overview = OverviewRuler(items: [])
+    /// The diff `overview` was built for.
+    @State private var overviewDocument: UUID?
     /// Which part of the list is on screen, for the ruler's viewport box.
     @State private var overviewViewport = OverviewViewport()
 
@@ -431,12 +433,16 @@ struct TextComparisonView: View {
         .background(Theme.well)
         // Off the main actor: a long file has a row each, and every gap toggle rebuilds it.
         .task(id: overviewKey) {
+            // A new diff: don't draw (or jump to) the old one's ticks while this one builds.
+            let key = overviewKey
+            if key.document != overviewDocument { overview = OverviewRuler(items: []) }
             let sections = document.sections, expandedGaps = expandedGaps, unified = unified
             let ruler = await offMain {
                 OverviewRuler.diff(sections: sections, expandedGaps: expandedGaps, unified: unified)
             }
             guard !Task.isCancelled else { return }
             overview = ruler
+            overviewDocument = key.document
         }
     }
 
