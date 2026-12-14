@@ -256,6 +256,110 @@ struct MergeSessionTests {
         #expect(session.hasUnsavedChanges)
     }
 
+    @Test("Resolve All Remaining takes one source for every open conflict, as one undo step")
+    func resolveAllRemaining() async throws {
+        let session = await loadedSession(base: "a = 1\nshared\nb = 1\nmore\nc = 1",
+                                          left: "a = 2\nshared\nb = 2\nmore\nc = 2",
+                                          right: "a = 3\nshared\nb = 3\nmore\nc = 3")
+        let undoManager = undoable(session)
+        let conflicts = session.hunks.filter(\.isConflict).map(\.id)
+        #expect(conflicts.count == 3)
+        session.resolve(hunk: conflicts[1], as: .takeLeft)
+
+        session.resolveAllRemaining(as: .takeRight)
+        #expect(session.unresolvedConflicts == 0)
+        // The conflict already chosen keeps its choice.
+        #expect(session.resultText == "a = 3\nshared\nb = 2\nmore\nc = 3")
+        #expect(undoManager.undoActionName == "Take Right for All Remaining")
+
+        undoManager.undo()
+        #expect(session.unresolvedConflicts == 2)
+        #expect(session.hunks.first { $0.id == conflicts[1] }?.resolution == .takeLeft)
+        undoManager.undo()
+        #expect(session.unresolvedConflicts == 3)
+        #expect(!session.hasUnsavedChanges)
+
+        undoManager.redo()
+        undoManager.redo()
+        #expect(session.resultText == "a = 3\nshared\nb = 2\nmore\nc = 3")
+
+        // Nothing left to resolve: no empty undo step.
+        session.resolveAllRemaining(as: .takeBase)
+        #expect(undoManager.undoActionName == "Take Right for All Remaining")
+    }
+
+    @Test("Resolve All Remaining with one source settles the line ending too; Both leaves it")
+    func resolveAllRemainingLineStyle() async throws {
+        let base = "value = 1\nshared\n", left = "value = 2\r\nshared\r\n", right = "value = 3\nshared"
+        let both = await loadedSession(base: base, left: left, right: right)
+        #expect(both.unresolvedConflicts == 2)
+        both.resolveAllRemaining(as: .takeBothRightFirst)
+        #expect(both.lineStyleConflict)
+        #expect(both.unresolvedConflicts == 1)
+        #expect(both.hunks.first { $0.resolution == .takeBothRightFirst }?.chosen
+                == ["value = 3", "value = 2"])
+        both.resolveAllRemaining(as: .takeBoth)  // only the line ending is left, and Both can't settle it
+        #expect(both.lineStyleConflict)
+
+        let session = await loadedSession(base: base, left: left, right: right)
+        session.resolveAllRemaining(as: .takeLeft)
+        #expect(session.unresolvedConflicts == 0)
+        #expect(session.resultText == "value = 2\r\nshared\r\n")
+    }
+
+    @Test("Left, Right, and Base name the sources' line styles; either Both names none")
+    func lineStyleForChoice() async {
+        let session = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")
+        #expect(session.lineStyle(for: .takeLeft) == session.leftLineStyle)
+        #expect(session.lineStyle(for: .takeRight) == session.rightLineStyle)
+        #expect(session.lineStyle(for: .takeBase) == session.baseLineStyle)
+        #expect(session.lineStyle(for: .takeBoth) == nil)
+        #expect(session.lineStyle(for: .takeBothRightFirst) == nil)
+        #expect(session.leftLineStyle.label == "CRLF · final newline")
+    }
+
+    @Test("the line ending can be changed after it was chosen, or when there was no conflict")
+    func changeLineStyleLater() async {
+        let session = await loadedSession(base: "a\nb\n", left: "a\nc\n", right: "a\nb\n")
+        #expect(!session.lineStyleConflict)
+        #expect(session.resultText == "a\nc\n")
+        let undoManager = undoable(session)
+        session.resolveLineStyle(TextLineStyle(ending: "\r\n", finalNewline: false))
+        #expect(session.resultText == "a\r\nc")
+        #expect(session.hasUnsavedChanges)
+        undoManager.undo()
+        #expect(session.resultText == "a\nc\n")
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test("a choice on unchanged context is ignored")
+    func contextIsNotAChoice() async throws {
+        let session = await loadedSession()
+        let context = try #require(session.hunks.first { !$0.isChange })
+        session.resolve(hunk: context.id, as: .takeLeft)
+        #expect(session.hunks.first { $0.id == context.id }?.resolution == .unchanged)
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test("conflict markers name the sides: git's Ours and Theirs, or the file names")
+    func markerLabels() async {
+        let session = await loadedSession()
+        #expect(session.resultText.hasPrefix("<<<<<<< left\n"))
+
+        let repo = URL(fileURLWithPath: "/tmp/repo")
+        let git = MergeSession(base: .gitBlob(repo: repo, ref: ":1", path: "a.txt", label: "Base"),
+                               left: .gitBlob(repo: repo, ref: ":2", path: "a.txt", label: "Ours"),
+                               right: .gitBlob(repo: repo, ref: ":3", path: "a.txt", label: "Theirs"))
+        #expect(git.markerLabels.left == "Ours")
+        #expect(git.markerLabels.right == "Theirs")
+
+        let files = MergeSession(base: .file(URL(fileURLWithPath: "/tmp/base.txt")),
+                                 left: .file(URL(fileURLWithPath: "/tmp/mine.txt")),
+                                 right: .text(content: "", name: "Pasted\nText"))
+        #expect(files.markerLabels.left == "mine.txt")
+        #expect(files.markerLabels.right == "Pasted Text")
+    }
+
     @Test("undoing a line-ending choice brings the format conflict back")
     func undoLineStyle() async {
         let session = await loadedSession(base: "a\nb\n", left: "a\r\nb\r\n", right: "a\nb")

@@ -14,6 +14,8 @@ final class MergeSession {
     let right: ComparisonSource
     /// Set when `git mergetool` opened the merge: Save writes here without asking where.
     let output: URL?
+    /// What the Result's conflict markers call Left and Right (`<<<<<<< Ours` … `>>>>>>> Theirs`).
+    let markerLabels: (left: String, right: String)
     /// The `--wait` launcher this merge answers; once it has gone, Save stops writing to `output`.
     var waitToken: String?
 
@@ -58,6 +60,8 @@ final class MergeSession {
         self.left = left
         self.right = right
         self.output = output
+        markerLabels = ThreeWayMerge.conflictMarkerLabels(left: left.conflictMarkerName,
+                                                          right: right.conflictMarkerName)
     }
 
     var unresolvedConflicts: Int {
@@ -151,7 +155,8 @@ final class MergeSession {
 
     @MainActor
     func resolve(hunk id: MergeHunk.ID, as source: MergeResolution) {
-        guard let index = hunks.firstIndex(where: { $0.id == id }),
+        // Context has no sources to choose between.
+        guard let index = hunks.firstIndex(where: { $0.id == id }), hunks[index].isChange,
               source != .unchanged, source != .conflict else { return }
         // Choosing what's already chosen changes nothing, so it leaves no empty undo step.
         guard hunks[index].resolution != source || !hunks[index].resolved else { return }
@@ -169,6 +174,37 @@ final class MergeSession {
         lineEnding = style.ending
         finalNewline = style.finalNewline
         lineStyleConflict = false
+        changed()
+        if !resultDirty { synchronizeResult() }
+    }
+
+    /// The source line style a Left, Right, or Base choice stands for, for the line-ending
+    /// conflict; nil for choices that aren't one source (either Both).
+    func lineStyle(for source: MergeResolution) -> TextLineStyle? {
+        switch source {
+        case .takeLeft: return leftLineStyle
+        case .takeRight: return rightLineStyle
+        case .takeBase: return baseLineStyle
+        case .takeBoth, .takeBothRightFirst, .unchanged, .conflict: return nil
+        }
+    }
+
+    /// Resolves every conflict still waiting for a choice as `source`, in one undo step. Left,
+    /// Right, and Base also settle an open line-ending conflict with that source's style; either
+    /// Both leaves it, since it names no single style. Conflicts already resolved keep their choice.
+    @MainActor
+    func resolveAllRemaining(as source: MergeResolution) {
+        guard source != .unchanged, source != .conflict else { return }
+        let targets = hunks.indices.filter { hunks[$0].isConflict && !hunks[$0].resolved }
+        let style = lineStyleConflict ? lineStyle(for: source) : nil
+        guard !targets.isEmpty || style != nil else { return }
+        registerUndo(of: reviewState, named: "Take \(source.label) for All Remaining")
+        for index in targets { hunks[index].choose(source) }
+        if let style {
+            lineEnding = style.ending
+            finalNewline = style.finalNewline
+            lineStyleConflict = false
+        }
         changed()
         if !resultDirty { synchronizeResult() }
     }
@@ -281,7 +317,7 @@ final class MergeSession {
 
     private func synchronizeResult() {
         resultText = ThreeWayMerge.mergedText(hunks, lineEnding: lineEnding,
-                                               finalNewline: finalNewline)
+                                               finalNewline: finalNewline, labels: markerLabels)
     }
 }
 
