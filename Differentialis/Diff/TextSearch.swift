@@ -146,7 +146,7 @@ enum TextSearch {
 
     /// Where an anchor now falls among Review's lines; nil when its hunk is gone. A line from a
     /// conflict column follows its text into the resolved hunk when the choice kept it (Take Left,
-    /// Take Right, Take Both), and otherwise falls back to the hunk's first line.
+    /// Take Right, either Take Both), and otherwise falls back to the hunk's first line.
     static func reviewPosition(of anchor: ReviewAnchor, in hunks: [MergeHunk]) -> Int? {
         var position = 0
         for hunk in hunks {
@@ -161,11 +161,13 @@ enum TextSearch {
                 offset = parts[..<index].reduce(0) { $0 + $1.lines.count } + anchor.line
             } else if parts.first?.part == .chosen {
                 switch (hunk.resolution, anchor.part) {
-                case (.takeLeft, .left), (.takeRight, .right), (.takeBoth, .left):
+                case (.takeLeft, .left), (.takeRight, .right), (.takeBoth, .left), (.takeBothRightFirst, .right):
                     offset = anchor.line
                 case (.takeBoth, .right):
                     // Identical sides are taken once.
                     offset = ExactText.equal(hunk.leftLines, hunk.rightLines) ? anchor.line : hunk.leftLines.count + anchor.line
+                case (.takeBothRightFirst, .left):
+                    offset = ExactText.equal(hunk.leftLines, hunk.rightLines) ? anchor.line : hunk.rightLines.count + anchor.line
                 default:
                     offset = 0
                 }

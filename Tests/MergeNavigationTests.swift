@@ -78,6 +78,23 @@ struct MergeNavigationTests {
         #expect(MergeNavigation.target(from: UUID(), delta: -1, in: stops) == stops[2].id)
     }
 
+    @Test("auto-advance moves to the next unresolved conflict, and stays once none remain")
+    func advanceAfterChoice() {
+        let chosen = change()  // the conflict just resolved, now a plain change
+        let stops = [conflict(), chosen, change(), conflict()]
+        #expect(MergeNavigation.nextConflict(afterChoiceAt: chosen.id, in: stops) == stops[3].id)
+
+        let wrapped = [conflict(), change(), chosen]
+        #expect(MergeNavigation.nextConflict(afterChoiceAt: chosen.id, in: wrapped) == wrapped[0].id)
+
+        // The line-ending choice leaves the stops once made: carry on from the first conflict.
+        let afterLineStyle = [change(), conflict()]
+        #expect(MergeNavigation.nextConflict(afterChoiceAt: UUID(), in: afterLineStyle)
+                == afterLineStyle[1].id)
+
+        #expect(MergeNavigation.nextConflict(afterChoiceAt: chosen.id, in: [change(), chosen]) == nil)
+    }
+
     @Test("the first unresolved conflict is the earliest in display order")
     func firstConflict() {
         let stops = [change(), conflict(), conflict()]

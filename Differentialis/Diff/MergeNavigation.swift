@@ -6,6 +6,9 @@ import Foundation
 /// Unresolved conflicts are the stops while any remain. Once every conflict is resolved, the stops
 /// fall back to every changed region, so the shortcuts still step through what the merge did.
 enum MergeNavigation {
+    /// The defaults key of View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
+    static let autoAdvanceKey = "mergeAutoAdvance"
+
     /// One navigable region of the Review list, in display order.
     struct Stop: Equatable {
         let id: UUID
@@ -62,6 +65,14 @@ enum MergeNavigation {
             index = before - (steps - 1)
         }
         return stops[candidates[wrap(index, candidates.count)]].id
+    }
+
+    /// Where auto-advance goes after a choice on `current`: the next unresolved conflict after it
+    /// (wrapping), given the stops as they are once the choice is made. Nil when no conflict is
+    /// left, so the last choice stays where the user made it instead of moving to a change.
+    static func nextConflict(afterChoiceAt current: UUID?, in stops: [Stop]) -> UUID? {
+        guard stops.contains(where: { $0.unresolvedConflict }) else { return nil }
+        return target(from: current, delta: 1, in: stops)
     }
 
     /// The first unresolved conflict, for the header's conflict count. Nil when none remain.
