@@ -88,6 +88,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
+| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, row-to-hunk lookup |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
@@ -170,7 +171,7 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   `findInTextView` instead (pasted-text editors, merge Result, Settings' ignore patterns), and the
   items go to the first responder's `NSTextFinder` (`TextFinderCommand`), or to the editor named by
   `textFinder`/`jumpToSelection` (merge Result). With neither, the whole Find menu is disabled.
-  File ▸ Save (`⌘S`) runs `save` (merge). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
+  File ▸ Save (`⌘S`) runs `save` (merge, or a text diff's edited files). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
   (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
   alias. Refresh inside a changeset or repository goes through the `changesetRefresh` environment
   (`ChangesetRefreshAction`), so it re-reads the file list, not just the open file.
@@ -203,8 +204,9 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
   4 KB on-disk prefix. Never load a whole file, decode an image, or run git there.
   Unknown git blob types default to text rather than spawning a classification read.
 - `loadData` resolves the actual source. `loadText` handles UTF-8 BOM, UTF-16 and
-  then Latin-1 fallback. Detection is best-effort, not a guarantee of original
-  encoding round-tripping; merged output is saved as UTF-8.
+  then Latin-1 fallback (`TextFileEncoding.decode`, which also reports the encoding). Detection
+  is best-effort; merged output is saved as UTF-8. A text-diff file is editable only when
+  `TextFileEncoding.roundTripping` re-encodes its unchanged text to exactly the bytes read.
 - Adding a source or mode requires checking exhaustive presentation switches,
   properties/path labels, mode dispatch, opening flows, and tests.
 
@@ -346,6 +348,17 @@ Important feature invariants:
   restores only Review state, never a hand-edited Result; Reset from Review is not on this stack.
   A choice that changes nothing registers no step. Each state carries an id, so undoing to the
   loaded or saved state clears `hasUnsavedChanges` (unless the Result has hand edits).
+- File text diffs edit files through `Models/FileEditStore.swift`, owned by `AppModel` (`fileEdits`)
+  and keyed by the resolved file a save writes, so unsaved edits survive view teardown and show
+  wherever that file is compared. Only `.file` and regular-file `.workingCopy` sides are editable
+  (`FileEditStore.load` returns `SideEditing`); git blobs, the index, `.empty`, links, unwritable
+  files, and encodings that don't round-trip are read-only with a reason, and `.text` (Paste Text's
+  Diff) has no editing at all. `TextComparisonView` copies a hunk with `TwoWayMerge.apply` into the
+  store (undo on the window's undo manager, cleared on disappear or when the sources change), and
+  `LoadKey.edits` reloads the diff in place. Save (`FileEditStore.save`) re-encodes in the file's
+  `TextFileEncoding` and swaps the file in with `replaceItemAt`, keeping its metadata, and asks first
+  if its fingerprint changed (`saveInteractively` in `FileEditPrompts.swift`). Close (comparison or
+  changeset), Refresh, and Quit ask before discarding unsaved edits (`confirmDiscarding`).
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
   `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use

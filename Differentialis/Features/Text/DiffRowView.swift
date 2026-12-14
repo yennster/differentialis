@@ -132,6 +132,8 @@ struct DiffRowView: View {
     var gutter = GutterLayout()
     /// The row's lines for Copy Hunk as Patch; nil where there's no change to copy.
     var hunkLines: HunkLines? = nil
+    /// Copy Change to A / B for the row's change; nil where neither side can take it.
+    var changeCopy: ChangeCopy? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -145,7 +147,17 @@ struct DiffRowView: View {
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
-        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines) }
+        // The first row of each change carries its copy arrows on the column divider.
+        .overlay(alignment: .topLeading) {
+            if let changeCopy, changeCopy.showsArrows, let leftWidth {
+                ChangeCopyArrows(change: changeCopy)
+                    .offset(x: leftWidth + 0.5 - ChangeCopyArrows.width(changeCopy) / 2)
+            }
+        }
+        .contextMenu {
+            DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines,
+                            changeCopy: changeCopy)
+        }
     }
 
     private enum Side { case left, right }
@@ -212,9 +224,18 @@ struct DiffRowCopyMenu: View {
     let left: String?
     let right: String?
     var hunkLines: HunkLines? = nil
+    var changeCopy: ChangeCopy? = nil
     @Environment(\.copyDiffHunk) private var copyHunk
+    @Environment(\.copyDiffChange) private var copyChange
 
     var body: some View {
+        if let changeCopy, let copyChange {
+            Button("Copy Change to B") { copyChange(changeCopy.lines, .aToB) }
+                .disabled(!changeCopy.toB)
+            Button("Copy Change to A") { copyChange(changeCopy.lines, .bToA) }
+                .disabled(!changeCopy.toA)
+            Divider()
+        }
         if let left {
             Button("Copy Left") { copy(left) }
         }
@@ -243,9 +264,69 @@ struct HunkLines: Equatable {
     var new: Int?
 }
 
+/// Which way a diff row's change can be copied, for its context menu and divider arrows. A value
+/// rather than a closure per row (the action is `copyDiffChange`), so rows stay cheap to compare.
+struct ChangeCopy: Equatable {
+    var lines: HunkLines
+    /// A can take B's lines (A is an editable file).
+    var toA: Bool
+    /// B can take A's lines.
+    var toB: Bool
+    /// The row starts its change, so it carries the arrows.
+    var showsArrows: Bool
+}
+
+/// The → and ← buttons on the column divider at the start of a change: copy it to B or to A.
+struct ChangeCopyArrows: View {
+    let change: ChangeCopy
+    @Environment(\.copyDiffChange) private var copyChange
+
+    static let buttonWidth: CGFloat = 17
+
+    static func width(_ change: ChangeCopy) -> CGFloat {
+        CGFloat((change.toB ? 1 : 0) + (change.toA ? 1 : 0)) * buttonWidth
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if change.toB {
+                arrow("arrow.right", direction: .aToB,
+                      help: "Copy this change to B: replace B’s lines with A’s (⌥⌘→ for the current change)",
+                      label: "Copy change to B")
+            }
+            if change.toA {
+                arrow("arrow.left", direction: .bToA,
+                      help: "Copy this change to A: replace A’s lines with B’s (⌥⌘← for the current change)",
+                      label: "Copy change to A")
+            }
+        }
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.brand.opacity(0.35), lineWidth: 0.5))
+    }
+
+    private func arrow(_ systemImage: String, direction: TwoWayMerge.Direction,
+                       help: String, label: String) -> some View {
+        Button {
+            copyChange?(change.lines, direction)
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.brand)
+                .frame(width: Self.buttonWidth, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(label)
+    }
+}
+
 extension EnvironmentValues {
     /// Copies the patch hunk covering a row's lines; set by the text diff that owns the rows.
     @Entry var copyDiffHunk: ((HunkLines) -> Void)? = nil
+    /// Copies the change holding a row's lines to the other side; set by the text diff when a
+    /// side is an editable file.
+    @Entry var copyDiffChange: ((HunkLines, TwoWayMerge.Direction) -> Void)? = nil
 }
 
 /// Line-number column widths for one diff, sized to its widest line number in the gutter font.

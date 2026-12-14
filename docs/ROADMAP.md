@@ -104,7 +104,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | --- | --- | --- |
 | R-100 | Epic | Syntax highlighting inside diffs. Text diff shipped (v0.5.0) with a no-dependency tokenizer (`Syntax/`); still open: the merge Result editor, Paste Text editors, more languages. |
 | R-101 | Epic | Directory/package (`.app`, `.xcassets`) aware folder diff. |
-| R-102 | Epic | Editable text diff (edit either side with live re-diff, save). |
+| R-102 | Epic | Editable text diff (edit either side with live re-diff, save). Copy Change between files and Save shipped (next version); free editing remains. |
 | R-103 | Epic | Shortcuts/App Intents actions ("Compare two files"). |
 | R-104 | Epic | Localization. |
 | R-105 | Epic | Audio/video and PDF-content comparison. |

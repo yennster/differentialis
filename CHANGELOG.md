@@ -11,6 +11,16 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Copy changes between files and save them.** In a text diff where a side is a file on disk
+  (including a repository's working copy), the first line of each change has **→** / **←** arrows
+  on the column divider that copy it to B or to A, also in the row's context menu and as
+  **Copy Change to B / A** (`⌥⌘→` / `⌥⌘←`) for the current change. Copies are undoable and stay
+  unsaved, surviving a switch to another file, until **Save** (`⌘S`, or the toolbar button) writes
+  them in the file's own encoding, byte-order mark, and line endings, keeping its permissions. Git
+  snapshots (commits and the index), absent sides, and links stay read-only; a lock in the toolbar
+  says why. Closing the comparison or changeset, Refresh, and Quit ask before discarding unsaved
+  edits, and Save asks before replacing a file that changed on disk
+  ([#52](https://github.com/yennster/differentialis/issues/52)).
 - **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
   Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
   git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**

@@ -63,6 +63,8 @@ final class AppModel {
     let store = ComparisonStore()
     let projects = RecentProjectsStore()
     let openStore = OpenChangesetStore()
+    /// Unsaved edits to files in text comparisons (Copy Change to A / B), by file.
+    let fileEdits = FileEditStore()
     let updater = SparkleUpdater()
     var openRepoPath: String?
     private var didProcessLaunchArguments = false
@@ -317,6 +319,10 @@ final class AppModel {
             // leaves the current route (and any repository open in flight) alone.
             guard session.confirmDiscardingChanges(before: .close(title: closing.title)) else { return }
         }
+        if let closing {
+            guard fileEdits.confirmDiscarding(fileEdits.dirtyBuffers(for: closing),
+                                              before: .close(title: closing.title)) else { return }
+        }
         comparisons.removeAll { $0.id == id }
         if route == .comparison(id) { route = .welcome }
         if let closing { finishWaiting(for: closing) }
@@ -334,6 +340,10 @@ final class AppModel {
     }
 
     func closeChangeset(_ id: UUID) {
+        if let closing = changeset(id) {
+            guard fileEdits.confirmDiscarding(fileEdits.dirtyBuffers(under: [closing.repo.url]),
+                                              before: .close(title: closing.title)) else { return }
+        }
         changesets.removeAll { $0.id == id }
         changesetRefreshes.cancel(id)
         if route == .changeset(id) { route = .welcome }
