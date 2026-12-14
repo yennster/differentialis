@@ -75,36 +75,73 @@ struct OverviewRulerTests {
         #expect(segments[0].span.y == 0)
         #expect(abs(segments[0].span.maxY - 100) < 1.5)
 
-        // A different mark in between is never swallowed.
+        // Far apart on a tall strip, a different mark in between is never swallowed.
         let mixed = OverviewRuler(items: items([.added, .removed, .added]))
         #expect(mixed.segments(height: 300).map(\.mark) == [.added, .removed, .added])
     }
 
-    // MARK: Viewport
-
-    @Test("the viewport runs from the first visible item's start to the last one's end")
-    func viewportFromVisibleItems() {
-        let list = [Item(id: UUID(), weight: 2, mark: nil), Item(id: UUID(), weight: 3, mark: .added),
-                    Item(id: UUID(), weight: 1, mark: nil), Item(id: UUID(), weight: 4, mark: nil)]
+    @Test("interleaved marks in a huge file still draw a bounded number of rectangles")
+    func interleavedSegmentsAreBounded() {
+        let cycle: [OverviewRuler.Mark?] = [.added, .removed, nil, .modified]
+        let list = items((0..<100_000).map { cycle[$0 % cycle.count] })
         let ruler = OverviewRuler(items: list)
-        // Order doesn't matter; unknown ids (a stale row, the line-style card of another list) are skipped.
-        let units = ruler.visibleUnits(visibleIDs: [list[2].id, UUID(), list[1].id])
-        #expect(units == 2..<6)
-        #expect(ruler.viewport(2..<6, height: 100) == Span(y: 20, height: 40))
-        #expect(ruler.visibleUnits(visibleIDs: [UUID()]) == nil)
-        #expect(ruler.visibleUnits(visibleIDs: [UUID]()) == nil)
+        #expect(ruler.runs.count == 75_000)
+        let segments = ruler.segments(height: 800)
+        // At most one rectangle per minimum mark height of strip for each of the three marks.
+        #expect(segments.count <= 3 * Int(800 / OverviewRuler.minimumMarkHeight))
+        #expect(Set(segments.map(\.mark)) == [.added, .removed, .modified])
     }
 
-    @Test("a tiny viewport is grown so it can be grabbed, and stays on the strip")
-    func viewportMinimumHeight() {
-        let ruler = OverviewRuler(items: items(Array(repeating: nil, count: 1_000)))
-        let top = ruler.viewport(0..<1, height: 200)
-        #expect(top == Span(y: 0, height: OverviewRuler.minimumViewportHeight))
-        let bottom = ruler.viewport(999..<1_000, height: 200)
-        #expect(bottom.maxY == 200)
-        #expect(bottom.height == OverviewRuler.minimumViewportHeight)
+    // MARK: Viewport
+
+    private func frame(_ item: Item, _ minY: Double, _ maxY: Double) -> OverviewRuler.ItemFrame {
+        OverviewRuler.ItemFrame(id: item.id, minY: minY, maxY: maxY)
+    }
+
+    @Test("the viewport covers the on-screen part of each laid-out item, partly visible ones in part")
+    func viewportFromFrames() throws {
+        let list = [Item(id: UUID(), weight: 2, mark: nil), Item(id: UUID(), weight: 4, mark: .added),
+                    Item(id: UUID(), weight: 1, mark: nil), Item(id: UUID(), weight: 3, mark: nil)]
+        let ruler = OverviewRuler(items: list)
+        // A 100-point scroll view showing the bottom half of item 1 and the top third of item 3;
+        // item 0 is laid out above the top and an unknown id is skipped.
+        let frames = [frame(list[0], -140, -100), frame(list[1], -40, 40), frame(list[2], 40, 70),
+                      frame(list[3], 70, 160), OverviewRuler.ItemFrame(id: UUID(), minY: 0, maxY: 100)]
+        let units = try #require(ruler.visibleUnits(frames: frames, viewportHeight: 100))
+        #expect(abs(units.lowerBound - 4) < 1e-9)   // item 1 starts at 2, half of its 4 hidden
+        #expect(abs(units.upperBound - 8) < 1e-9)   // item 3 starts at 7, a third of its 3 shown
+        #expect(ruler.visibleUnits(frames: [frame(list[0], -50, -10)], viewportHeight: 100) == nil)
+        #expect(ruler.visibleUnits(frames: [], viewportHeight: 100) == nil)
+        #expect(ruler.visibleUnits(frames: frames, viewportHeight: 0) == nil)
+    }
+
+    @Test("one long merge card partly on screen gives a viewport of just that part")
+    func viewportInsideOneTallItem() throws {
+        let card = Item(id: UUID(), weight: 2_000, mark: nil)
+        let ruler = OverviewRuler(items: [card])
+        // 50 of its 2,000 lines on screen, 500 lines down (10 points a line).
+        let units = try #require(ruler.visibleUnits(frames: [frame(card, -5_000, 15_000)], viewportHeight: 500))
+        #expect(abs(units.lowerBound - 500) < 1e-9)
+        #expect(abs(units.upperBound - 550) < 1e-9)
+    }
+
+    @Test("the viewport is to scale when it is tall enough")
+    func viewportToScale() {
+        let ruler = OverviewRuler(items: items(Array(repeating: nil, count: 10)))
+        #expect(ruler.viewport(2..<6, height: 100) == Span(y: 20, height: 40))
         // A whole short list on screen fills the strip.
-        #expect(ruler.viewport(0..<1_000, height: 200) == Span(y: 0, height: 200))
+        #expect(ruler.viewport(0..<10, height: 100) == Span(y: 0, height: 100))
+    }
+
+    @Test("a tiny viewport is grown so it can be grabbed, and reaches both ends of the strip")
+    func viewportMinimumHeight() {
+        let ruler = OverviewRuler(items: items(Array(repeating: nil, count: 100_000)))
+        #expect(ruler.viewport(0..<50, height: 800) == Span(y: 0, height: OverviewRuler.minimumViewportHeight))
+        let bottom = ruler.viewport(99_950..<100_000, height: 800)
+        #expect(bottom.height == OverviewRuler.minimumViewportHeight)
+        #expect(abs(bottom.maxY - 800) < 1e-9)
+        let middle = ruler.viewport(50_000..<50_050, height: 800)
+        #expect(middle.y > 390 && middle.maxY < 410)
     }
 
     // MARK: Strip → items
@@ -124,6 +161,7 @@ struct OverviewRulerTests {
         #expect(ruler.item(atY: 400, height: 100) == 2)
         #expect(OverviewRuler(items: []).item(atY: 10, height: 100) == nil)
         #expect(ruler.item(atY: 10, height: 0) == nil)
+        #expect(ruler.item(atY: .nan, height: 100) == nil)
     }
 
     @Test("every unit maps to the item containing it, and every mark's middle maps back to that item")
@@ -133,9 +171,9 @@ struct OverviewRulerTests {
         let ruler = OverviewRuler(items: list)
         for (index, start) in ruler.starts.enumerated() {
             for unit in start..<(start + ruler.weights[index]) {
-                #expect(ruler.item(containingUnit: unit) == index)
+                #expect(ruler.target(atUnit: Double(unit))?.index == index)
             }
-            let span = ruler.span(units: start, start + ruler.weights[index], height: 640)
+            let span = ruler.span(units: Double(start), Double(start + ruler.weights[index]), height: 640)
             #expect(ruler.item(atY: span.y + span.height / 2, height: 640) == index)
             #expect(ruler.id(at: index) == list[index].id)
             #expect(ruler.index(of: list[index].id) == index)
@@ -154,17 +192,44 @@ struct OverviewRulerTests {
         #expect(OverviewRuler.grabOffset(pressAt: 90, viewport: nil) == 0)
     }
 
-    @Test("dragging picks the item for the viewport's new top, keeping the viewport on the strip")
-    func topItemWhileDragging() {
-        let ruler = OverviewRuler(items: items(Array(repeating: nil, count: 100)))   // 1 point per unit
-        // Pointer at 50 holding the viewport 10 points below its top: the top is at 40.
-        #expect(ruler.topItem(pointerY: 50, grabOffset: 10, viewportHeight: 20, height: 100) == 40)
-        // Dragged above the strip: the first item.
-        #expect(ruler.topItem(pointerY: -30, grabOffset: 10, viewportHeight: 20, height: 100) == 0)
-        // Dragged past the end: the top stops where the viewport's bottom meets the strip's.
-        #expect(ruler.topItem(pointerY: 500, grabOffset: 10, viewportHeight: 20, height: 100) == 80)
-        // A viewport taller than the strip pins the top to the first item.
-        #expect(ruler.topItem(pointerY: 50, grabOffset: 0, viewportHeight: 150, height: 100) == 0)
+    @Test("dragging maps the box's top back to the list's top, the exact inverse of drawing it")
+    func dragTargetInvertsViewport() throws {
+        // To scale: 100 units on a 100-point strip.
+        let small = OverviewRuler(items: items(Array(repeating: nil, count: 100)))
+        let box = small.viewport(40..<60, height: 100)
+        #expect(small.dragTarget(pointerY: 50, grabOffset: 10, viewport: box, visible: 40..<60, height: 100)
+                == .init(index: 40, fraction: 0))
+        #expect(small.dragTarget(pointerY: -30, grabOffset: 10, viewport: box, visible: 40..<60, height: 100)?.index == 0)
+        // Past the end the top stops where the list's end is on screen.
+        #expect(small.dragTarget(pointerY: 500, grabOffset: 10, viewport: box, visible: 40..<60, height: 100)?.index == 80)
+
+        // Grown: 100k rows, 50 on screen, an 800-point strip.
+        let big = OverviewRuler(items: items(Array(repeating: nil, count: 100_000)))
+        for start in [0.0, 12_345, 50_000, 99_950] {
+            let visible = start..<(start + 50)
+            let grown = big.viewport(visible, height: 800)
+            // Pressing the middle of the box and not moving stays where the list is.
+            let grab = OverviewRuler.grabOffset(pressAt: grown.y + grown.height / 2, viewport: grown)
+            let stay = try #require(big.dragTarget(pointerY: grown.y + grab, grabOffset: grab, viewport: grown,
+                                                    visible: visible, height: 800))
+            #expect(abs(Double(stay.index) - start) <= 1)
+        }
+        let box50 = big.viewport(50_000..<50_050, height: 800)
+        let end = try #require(big.dragTarget(pointerY: 10_000, grabOffset: 6, viewport: box50,
+                                               visible: 50_000..<50_050, height: 800))
+        #expect(end.index == 99_950)   // the last 50 rows fill the screen
+        #expect(big.dragTarget(pointerY: .nan, grabOffset: 0, viewport: box50, visible: 0..<50, height: 800) == nil)
+    }
+
+    @Test("a fraction into a tall item survives the round trip from unit to target")
+    func targetFraction() {
+        let list = [Item(id: UUID(), weight: 3, mark: nil), Item(id: UUID(), weight: 10, mark: nil)]
+        let ruler = OverviewRuler(items: list)
+        #expect(ruler.target(atUnit: 8) == .init(index: 1, fraction: 0.5))
+        #expect(ruler.target(atUnit: 13) == .init(index: 1, fraction: 1))
+        #expect(ruler.target(atUnit: -4) == .init(index: 0, fraction: 0))
+        #expect(ruler.target(atUnit: .infinity) == nil)
+        #expect(OverviewRuler(items: []).target(atUnit: 0) == nil)
     }
 
     // MARK: Building from a diff or merge
@@ -176,6 +241,7 @@ struct OverviewRulerTests {
         let document = LineDiff.document(a, b, options: LineMatchOptions())
         let ruler = OverviewRuler.diff(sections: document.sections, expandedGaps: [], unified: false)
         let rows = document.allRows
+        // Five lines: too short to fold a gap, so every row is one unit, in order.
         #expect(ruler.totalUnits == rows.count)
         for (index, row) in rows.enumerated() {
             let marked = ruler.runs.contains { $0.start <= index && index < $0.end }
@@ -225,12 +291,12 @@ struct OverviewRulerTests {
     }
 
     @Test("merge Review marks unresolved conflicts, then marks them merged once resolved")
-    func mergeMarks() {
+    func mergeMarks() throws {
         let base = "a\nb\nc\nd\ne\n"
         let left = "a\nB-left\nc\nd\ne!\n"
         let right = "a\nB-right\nc\nd\ne\n"
         var hunks = ThreeWayMerge.merge(base: base, left: left, right: right)
-        let conflictIndex = try! #require(hunks.firstIndex { $0.isConflict })
+        let conflictIndex = try #require(hunks.firstIndex { $0.isConflict })
         let lineStyleID = UUID()
 
         let ruler = OverviewRuler.merge(hunks: hunks, lineStyleConflict: false, lineStyleID: lineStyleID)
@@ -247,5 +313,29 @@ struct OverviewRulerTests {
         #expect(withStyle.index(of: lineStyleID) == 0)
         #expect(withStyle.runs.first?.mark == .conflict)
         #expect(withStyle.runs.first?.start == 0)
+    }
+}
+
+extension OverviewRulerTests {
+    @Test("a merge card's fraction maps to the line drawn there, below its header")
+    func mergeLines() {
+        var unchanged = MergeHunk(resolution: .unchanged, baseLines: [], leftLines: [], rightLines: [],
+                                  chosen: (0..<100).map { "line \($0)" }, resolved: false)
+        #expect(OverviewRuler.mergeLine(in: unchanged, fraction: 0) == nil)   // the card's top
+        #expect(OverviewRuler.mergeLine(in: unchanged, fraction: 0.5)?.line == 50)
+        #expect(OverviewRuler.mergeLine(in: unchanged, fraction: 1)?.line == 99)
+        #expect(OverviewRuler.mergeLine(in: unchanged, fraction: 0.5)?.part == .chosen)
+
+        let conflict = MergeHunk(resolution: .conflict, baseLines: ["b"], leftLines: ["l1", "l2"],
+                                 rightLines: (0..<7).map { "r\($0)" }, chosen: [], resolved: false)
+        // Weight 2 (header) + 7 (taller column) + 1 (buttons) = 10; the right column is taller.
+        #expect(OverviewRuler.mergeLine(in: conflict, fraction: 0.15) == nil)
+        let mid = OverviewRuler.mergeLine(in: conflict, fraction: 0.5)
+        #expect(mid?.part == .right)
+        #expect(mid?.line == 3)
+        #expect(OverviewRuler.mergeLine(in: conflict, fraction: 1)?.line == 6)
+
+        unchanged.chosen = []
+        #expect(OverviewRuler.mergeLine(in: unchanged, fraction: 0.5) == nil)
     }
 }

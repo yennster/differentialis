@@ -1,35 +1,123 @@
 import SwiftUI
 
-/// Which items of a diff or merge list are on screen. The list's visibility callback writes it and
-/// only the ruler's viewport layer reads it, so scrolling redraws that layer, not the whole list.
+/// What part of a diff or merge list is on screen, for the overview ruler's viewport box.
+///
+/// Each laid-out item reports its frame in the scroll view (`overviewItem`), so a tall item that is
+/// only partly on screen counts only that part. Those reports arrive many times a frame while
+/// scrolling, so they're kept out of observation and folded into `visible` once per turn of the
+/// main loop. Only the ruler reads `visible`, so scrolling doesn't re-render the list itself.
 @MainActor @Observable
 final class OverviewViewport {
-    private(set) var visibleIDs: [UUID] = []
+    /// The units on screen, or nil before anything known is laid out.
+    private(set) var visible: Range<Double>?
 
-    func update(_ ids: [UUID]) {
-        // Assigning the same value would still notify the reader.
-        if ids != visibleIDs { visibleIDs = ids }
+    @ObservationIgnored private var ruler = OverviewRuler(items: [])
+    @ObservationIgnored private var frames: [UUID: (minY: Double, maxY: Double)] = [:]
+    @ObservationIgnored private var viewportHeight = 0.0
+    @ObservationIgnored private var updateScheduled = false
+
+    /// The list's items, whenever they change (a new diff, a gap opened, a hunk resolved).
+    func setRuler(_ ruler: OverviewRuler) {
+        guard ruler != self.ruler else { return }
+        self.ruler = ruler
+        scheduleUpdate()
+    }
+
+    func setViewportHeight(_ height: Double) {
+        guard height != viewportHeight else { return }
+        viewportHeight = height
+        scheduleUpdate()
+    }
+
+    func setFrame(_ frame: CGRect, for id: UUID) {
+        frames[id] = (Double(frame.minY), Double(frame.maxY))
+        scheduleUpdate()
+    }
+
+    func removeFrame(for id: UUID) {
+        guard frames.removeValue(forKey: id) != nil else { return }
+        scheduleUpdate()
+    }
+
+    /// Whether the lazy list has laid the item out, so ids inside it can be scrolled to directly.
+    func isLaidOut(_ id: UUID) -> Bool { frames[id] != nil }
+
+    private func scheduleUpdate() {
+        guard !updateScheduled else { return }
+        updateScheduled = true
+        Task { @MainActor [weak self] in self?.update() }
+    }
+
+    private func update() {
+        updateScheduled = false
+        let items = frames.map { OverviewRuler.ItemFrame(id: $0.key, minY: $0.value.minY, maxY: $0.value.maxY) }
+        let units = ruler.visibleUnits(frames: items, viewportHeight: viewportHeight)
+        // Assigning the same value would still invalidate the ruler.
+        if units != visible { visible = units }
     }
 }
 
 extension View {
-    /// Reports which list items are on screen to the overview ruler. Put `.scrollTargetLayout()`
-    /// on the list's lazy stack so its rows are the targets. A low threshold, so a tall item (a
-    /// long merge hunk) that is only partly on screen still counts.
-    func reportsOverviewViewport(_ viewport: OverviewViewport) -> some View {
-        onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.05) { ids in
-            viewport.update(ids)
+    /// Reports this list item's on-screen frame to the overview ruler's viewport.
+    func overviewItem(_ id: UUID, in viewport: OverviewViewport) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
+            viewport.setFrame(frame, for: id)
+        }
+        .onDisappear { viewport.removeFrame(for: id) }
+    }
+
+    /// Reports the scroll view's visible height to the overview ruler's viewport.
+    func overviewScrollView(_ viewport: OverviewViewport) -> some View {
+        onScrollGeometryChange(for: Double.self) { Double($0.containerSize.height) } action: { _, height in
+            viewport.setViewportHeight(height)
         }
     }
 }
 
+/// A scroll the ruler asks for.
+struct OverviewScrollRequest {
+    let id: UUID
+    /// How far into the item the viewport's top should land (0 = its top).
+    let fraction: Double
+    let anchor: UnitPoint
+    /// A click glides there; a drag follows the pointer.
+    let animated: Bool
+    /// The item is laid out, so lines inside it already have ids to scroll to.
+    let isLaidOut: Bool
+}
+
 extension ScrollViewProxy {
-    /// The overview ruler's scroll: a click glides to the item, a drag follows the pointer.
-    @MainActor func overviewScroll(to id: UUID, anchor: UnitPoint, animated: Bool) {
-        if animated {
-            withAnimation(.easeInOut(duration: 0.2)) { scrollTo(id, anchor: anchor) }
+    /// Scrolls a diff to the item. Diff rows are at most two lines, so the fraction is ignored.
+    @MainActor func overviewScroll(_ request: OverviewScrollRequest) {
+        scroll(request.animated) { scrollTo(request.id, anchor: request.anchor) }
+    }
+
+    /// Scrolls merge Review to the card, and into it to the line `fraction` of the way down, so a
+    /// drag through a long unchanged stretch moves line by line instead of a card at a time.
+    @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk]) {
+        guard let hunk = hunks.first(where: { $0.id == request.id }),
+              let target = OverviewRuler.mergeLine(in: hunk, fraction: request.fraction) else {
+            overviewScroll(request)
+            return
+        }
+        let lineID = MergeLineID(hunk: hunk.id, part: target.part, line: target.line)
+        if request.isLaidOut {
+            scroll(request.animated) { scrollTo(lineID, anchor: request.anchor) }
         } else {
-            scrollTo(id, anchor: anchor)
+            // Bring the card into the lazy stack first, so its lines have ids (as Find does).
+            scrollTo(hunk.id, anchor: request.anchor)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(30))
+                scrollTo(lineID, anchor: request.anchor)
+            }
+        }
+    }
+
+    @MainActor private func scroll(_ animated: Bool, _ body: () -> Void) {
+        if animated {
+            withAnimation(.easeInOut(duration: 0.2)) { body() }
+        } else {
+            body()
         }
     }
 }
@@ -40,15 +128,20 @@ extension ScrollViewProxy {
 struct OverviewRulerView: View {
     let ruler: OverviewRuler
     let viewport: OverviewViewport
-    /// Scrolls the list to put the item at the anchor; `animated` is false while dragging.
-    let scrollTo: @MainActor (_ id: UUID, _ anchor: UnitPoint, _ animated: Bool) -> Void
+    let scrollTo: (OverviewScrollRequest) -> Void
 
     static let width: CGFloat = 12
 
-    /// Where the pointer holds the viewport box during a drag, from the box's top.
-    @State private var grabOffset: Double?
-    /// The item the drag last scrolled to, so a drag within one item doesn't scroll again.
-    @State private var lastTarget: UUID?
+    private struct DragState {
+        /// Where the pointer holds the viewport box, from the box's top.
+        var grabOffset: Double
+        /// The press landed on the box: it only moves the list once the pointer moves.
+        var pressedOnBox: Bool
+        /// The unit last scrolled to, so moving within one unit doesn't scroll again.
+        var lastUnit: Int?
+    }
+
+    @State private var drag: DragState?
 
     var body: some View {
         GeometryReader { geo in
@@ -59,52 +152,55 @@ struct OverviewRulerView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
-            .gesture(drag(height: height))
+            .gesture(dragGesture(height: height))
         }
         .frame(width: Self.width)
-        .background(Theme.well)
+        .background(.primary.opacity(0.025))
         .overlay(alignment: .leading) {
             Rectangle().fill(.primary.opacity(0.06)).frame(width: 1)
         }
+        .onChange(of: ruler, initial: true) { _, ruler in viewport.setRuler(ruler) }
         .help("Change overview: click or drag to scroll")
         // ⌘] / ⌘[ and Go to Line reach the same places from the keyboard.
         .accessibilityHidden(true)
     }
 
-    /// The viewport box now, read when a drag starts or moves (not in `body`, so scrolling doesn't
-    /// redraw the marks).
-    private func currentViewport(height: Double) -> OverviewRuler.Span? {
-        ruler.visibleUnits(visibleIDs: viewport.visibleIDs).map { ruler.viewport($0, height: height) }
-    }
-
-    private func drag(height: Double) -> some Gesture {
+    private func dragGesture(height: Double) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
-                let box = currentViewport(height: height)
-                let isPress = grabOffset == nil
-                if isPress {
-                    grabOffset = OverviewRuler.grabOffset(pressAt: Double(value.startLocation.y), viewport: box)
-                }
-                let index: Int?
+                // Read when the pointer moves, not in `body`, so scrolling doesn't redraw the marks.
+                let visible = viewport.visible
+                let box = visible.map { ruler.viewport($0, height: height) }
+                let pressY = Double(value.startLocation.y)
+                var state = drag ?? DragState(
+                    grabOffset: OverviewRuler.grabOffset(pressAt: pressY, viewport: box),
+                    pressedOnBox: box.map { pressY >= $0.y && pressY <= $0.maxY } ?? false)
+                let isFirstScroll = state.lastUnit == nil
+                defer { drag = state }
+                if state.pressedOnBox && value.translation == .zero { return }
+
+                let y = Double(value.location.y)
+                let target: OverviewRuler.Target?
                 let anchor: UnitPoint
-                if let box, let grabOffset {
-                    index = ruler.topItem(pointerY: Double(value.location.y), grabOffset: grabOffset,
-                                          viewportHeight: box.height, height: height)
+                if let box, let visible {
+                    target = ruler.dragTarget(pointerY: y, grabOffset: state.grabOffset, viewport: box,
+                                              visible: visible, height: height)
                     anchor = .top
                 } else {
                     // Nothing known on screen yet: centre the item under the pointer.
-                    index = ruler.item(atY: Double(value.location.y), height: height)
+                    target = ruler.item(atY: y, height: height).map { OverviewRuler.Target(index: $0, fraction: 0) }
                     anchor = .center
                 }
-                guard let index, let id = ruler.id(at: index), id != lastTarget else { return }
-                lastTarget = id
-                // A click glides there; a drag follows the pointer.
-                scrollTo(id, anchor, isPress)
+                guard let target, let id = ruler.id(at: target.index) else { return }
+                let unit = ruler.starts[target.index]
+                    + Int((target.fraction * Double(ruler.weights[target.index])).rounded(.down))
+                guard unit != state.lastUnit else { return }
+                state.lastUnit = unit
+                scrollTo(OverviewScrollRequest(id: id, fraction: target.fraction, anchor: anchor,
+                                               animated: isFirstScroll && !state.pressedOnBox,
+                                               isLaidOut: viewport.isLaidOut(id)))
             }
-            .onEnded { _ in
-                grabOffset = nil
-                lastTarget = nil
-            }
+            .onEnded { _ in drag = nil }
     }
 }
 
@@ -129,8 +225,8 @@ private struct OverviewMarksLayer: View {
         case .added: return Theme.added
         case .removed: return Theme.removed
         case .modified: return Theme.modified
-        case .conflict: return Theme.conflict
         case .merged: return Theme.modified.opacity(0.45)
+        case .conflict: return Theme.conflict
         }
     }
 }
@@ -143,7 +239,7 @@ private struct OverviewViewportLayer: View {
     let height: Double
 
     var body: some View {
-        if let units = ruler.visibleUnits(visibleIDs: viewport.visibleIDs) {
+        if let units = viewport.visible {
             let box = ruler.viewport(units, height: height)
             RoundedRectangle(cornerRadius: 2)
                 .fill(.primary.opacity(0.10))

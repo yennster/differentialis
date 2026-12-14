@@ -131,6 +131,7 @@ struct MergeView: View {
                                                isCurrent: currentStopID == lineStyleStopID,
                                                choose: session.resolveLineStyle)
                             .id(lineStyleStopID)
+                            .overviewItem(lineStyleStopID, in: overviewViewport)
                     }
                     ForEach(Array(session.hunks.enumerated()), id: \.element.id) { index, hunk in
                         HunkBlock(hunk: hunk, isCurrent: hunk.id == currentStopID,
@@ -142,16 +143,16 @@ struct MergeView: View {
                             currentStopID = hunk.id
                         }
                         .id(hunk.id)
+                        .overviewItem(hunk.id, in: overviewViewport)
                     }
                 }
-                .scrollTargetLayout()
                 .padding(.vertical, 6)
             }
-            .reportsOverviewViewport(overviewViewport)
+            .overviewScrollView(overviewViewport)
             .safeAreaInset(edge: .trailing, spacing: 0) {
                 OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
                                                 lineStyleID: lineStyleStopID),
-                                  viewport: overviewViewport, scrollTo: proxy.overviewScroll)
+                                  viewport: overviewViewport) { proxy.overviewScroll($0, hunks: session.hunks) }
             }
             .background(Theme.well)
             .onChange(of: scrollRequest) { _, _ in

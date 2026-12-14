@@ -133,7 +133,7 @@ struct TextComparisonView: View {
     @FocusState private var diffFocused: Bool
     /// The change overview ruler's items, rebuilt when the diff, its open gaps, or the layout change.
     @State private var overview = OverviewRuler(items: [])
-    /// Which rows are on screen, for the ruler's viewport box.
+    /// Which part of the list is on screen, for the ruler's viewport box.
     @State private var overviewViewport = OverviewViewport()
 
     private struct ScrollTarget: Equatable {
@@ -399,21 +399,19 @@ struct TextComparisonView: View {
         let gutter = GutterLayout.current(maxLine: maxLineNumber)
         return GeometryReader { geo in
             ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(document.sections) { section in
+                            sectionView(section, leftWidth: unified ? nil : leftColumnWidth(in: geo.size.width),
+                                        gutter: gutter)
+                        }
+                    }
+                }
+                .overviewScrollView(overviewViewport)
                 // The ruler takes its width from the right column, so the split still lines up
                 // with the PathBar headings and the column handle, which use the full width.
-                HStack(spacing: 0) {
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(document.sections) { section in
-                                sectionView(section, leftWidth: unified ? nil : leftColumnWidth(in: geo.size.width),
-                                            gutter: gutter)
-                            }
-                        }
-                        .scrollTargetLayout()
-                    }
-                    .reportsOverviewViewport(overviewViewport)
-                    OverviewRulerView(ruler: overview, viewport: overviewViewport,
-                                      scrollTo: proxy.overviewScroll)
+                .safeAreaInset(edge: .trailing, spacing: 0) {
+                    OverviewRulerView(ruler: overview, viewport: overviewViewport) { proxy.overviewScroll($0) }
                 }
                 .environment(\.copyDiffHunk, { lines in copyPatch(covering: (lines.old, lines.new)) })
                 .onChange(of: currentChangeID) { _, id in
@@ -432,8 +430,14 @@ struct TextComparisonView: View {
             }
         }
         .background(Theme.well)
-        .onChange(of: overviewKey, initial: true) { _, _ in
-            overview = OverviewRuler.diff(sections: document.sections, expandedGaps: expandedGaps, unified: unified)
+        // Off the main actor: a long file has a row each, and every gap toggle rebuilds it.
+        .task(id: overviewKey) {
+            let sections = document.sections, expandedGaps = expandedGaps, unified = unified
+            let ruler = await offMain {
+                OverviewRuler.diff(sections: sections, expandedGaps: expandedGaps, unified: unified)
+            }
+            guard !Task.isCancelled else { return }
+            overview = ruler
         }
     }
 
@@ -467,6 +471,7 @@ struct TextComparisonView: View {
                 }
                 // The gap's own id, so the overview ruler can see and scroll to the folded bar.
                 .id(gapID)
+                .overviewItem(gapID, in: overviewViewport)
             }
         }
     }
@@ -498,6 +503,7 @@ struct TextComparisonView: View {
             }
         }
         .id(row.id)
+        .overviewItem(row.id, in: overviewViewport)
     }
 
     /// A 1-based line's ending, if that line has one.

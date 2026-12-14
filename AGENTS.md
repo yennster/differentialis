@@ -86,7 +86,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, merge Review Result line numbers and conflict-card highlights |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, noticing an output file changed on disk |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
-| `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, merging overlapping ticks, viewport from visible items, strip point → item, drag grab offset and clamped top item, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts) items |
+| `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks, viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
@@ -287,11 +287,14 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 
 - `OverviewRuler.swift` is the change overview ruler's position math, in *units* (about one per
   drawn line: a collapsed gap is one, a unified modified row two, a merge card its lines plus
-  header), not pixels, because wrapped rows in a lazy list have no known height. The viewport box
-  comes from which list items are on screen (`onScrollTargetVisibilityChange` over the lazy
-  stack's `scrollTargetLayout`, so every item needs a UUID `.id`, the gap bar included), and a
-  click or drag scrolls to an item with `ScrollViewProxy`. `OverviewViewport` holds the visible
-  ids and is read only by the ruler's viewport layer, so scrolling doesn't re-render the list.
+  header and buttons), not pixels, because wrapped rows in a lazy list have no known height. Every
+  list item carries a UUID `.id` (the folded gap bar included) and reports its frame in the scroll
+  view through `overviewItem`, so the viewport box covers just the on-screen part of a tall item.
+  A grown (minimum-height) box is placed by scroll progress, and `dragTarget` is its exact inverse,
+  so a drag reaches both ends of the list. Clicks and drags scroll with `ScrollViewProxy`; in merge
+  Review they scroll to a `MergeLineID` inside a long card. `OverviewViewport` folds the frame
+  reports into `visible` once per main-loop turn, and only the ruler reads it, so scrolling doesn't
+  re-render the list. The diff's ruler is rebuilt off-main on each load, gap toggle, and layout switch.
 
 - `DisplayLine.swift` is how a diff line is **drawn**, never what it is: tabs expand to the Tab
   Width setting's column stops and, with Show Invisibles, spaces/tabs become `·`/`→` marks. It maps

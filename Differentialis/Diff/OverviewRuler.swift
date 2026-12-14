@@ -6,18 +6,19 @@ import Foundation
 /// Pure so the position math (list items → strip offsets → items again) can be tested without a
 /// view. Positions are measured in *units*: roughly one per drawn line of the list (a collapsed gap
 /// is one bar, a unified modified row is two lines, a merge card counts its header and buttons).
-/// Wrapped lines still count once, so the strip is a map of the list's items, not its exact pixels,
-/// and the viewport indicator is measured the same way, from which items are on screen.
+/// Wrapped lines still count once, so the strip is a map of the list's items, not its exact pixels.
+/// The viewport is measured in the same units, from the on-screen frames of the items the lazy
+/// list has laid out, so a tall item that is only partly on screen counts only that part.
 struct OverviewRuler: Equatable {
     /// What a stretch of the strip marks.
-    enum Mark: Hashable {
+    enum Mark: Hashable, CaseIterable {
         case added
         case removed
         case modified
-        /// A merge conflict (content or line style) that still needs a choice.
-        case conflict
         /// A merge change that needs nothing: merged cleanly, or a conflict already resolved.
         case merged
+        /// A merge conflict (content or line style) that still needs a choice.
+        case conflict
     }
 
     /// One item of the list in display order: a row, a collapsed gap, or a merge card.
@@ -54,6 +55,20 @@ struct OverviewRuler: Equatable {
         let span: Span
     }
 
+    /// An item the list has laid out, with its frame in the scroll view's visible coordinates.
+    struct ItemFrame: Equatable {
+        let id: UUID
+        let minY: Double
+        let maxY: Double
+    }
+
+    /// Where a click or drag should scroll: an item, and how far into it (0 = its top, in units of
+    /// its own weight) the viewport's top should land.
+    struct Target: Equatable {
+        let index: Int
+        let fraction: Double
+    }
+
     private(set) var ids: [UUID] = []
     /// Each item's first unit; `starts[i] + weights[i]` is where it ends.
     private(set) var starts: [Int] = []
@@ -63,7 +78,7 @@ struct OverviewRuler: Equatable {
     private var indexByID: [UUID: Int] = [:]
 
     /// Marks shorter than this many points are drawn this tall, so a one-line change in a long
-    /// file is still visible and clickable.
+    /// file is still visible.
     static let minimumMarkHeight = 2.0
     /// The viewport indicator is never shorter than this, so it can be grabbed.
     static let minimumViewportHeight = 12.0
@@ -99,16 +114,20 @@ struct OverviewRuler: Equatable {
 
     func index(of id: UUID) -> Int? { indexByID[id] }
 
+    func id(at index: Int) -> UUID? {
+        ids.indices.contains(index) ? ids[index] : nil
+    }
+
     // MARK: - Units → strip
 
-    /// Where units `start..<end` fall on a strip `height` points tall.
-    func span(units start: Int, _ end: Int, height: Double, minimumHeight: Double = 0) -> Span {
-        guard totalUnits > 0, height > 0 else { return Span(y: 0, height: 0) }
+    /// Where units `start..<end` fall on a strip `height` points tall. A span shorter than
+    /// `minimumHeight` grows around its middle and is kept on the strip.
+    func span(units start: Double, _ end: Double, height: Double, minimumHeight: Double = 0) -> Span {
+        guard totalUnits > 0, height > 0, height.isFinite else { return Span(y: 0, height: 0) }
         let scale = height / Double(totalUnits)
-        var y = Double(start) * scale
-        var h = Double(max(0, end - start)) * scale
+        var y = start * scale
+        var h = max(0, end - start) * scale
         if h < minimumHeight {
-            // Grow around the middle, then keep it on the strip.
             let grow = min(minimumHeight, height) - h
             y -= grow / 2
             h += grow
@@ -117,63 +136,87 @@ struct OverviewRuler: Equatable {
         return Span(y: y, height: h)
     }
 
-    /// The marks to draw on a strip `height` points tall. Runs whose drawn rectangles touch or
-    /// overlap (common in a long file) are merged, so the strip draws at most about one rectangle
-    /// per point of height per mark however many changes the file has.
+    /// The marks to draw on a strip `height` points tall. A run whose rectangle touches or
+    /// overlaps the previous rectangle of the same mark is merged into it, even with other marks
+    /// in between, so a long file draws at most about one rectangle per `minimumHeight` points of
+    /// strip for each mark however many changes it has. Later rectangles draw over earlier ones.
     func segments(height: Double, minimumHeight: Double = OverviewRuler.minimumMarkHeight) -> [Segment] {
         var result: [Segment] = []
+        var lastByMark: [Mark: Int] = [:]
         for run in runs {
-            let span = span(units: run.start, run.end, height: height, minimumHeight: minimumHeight)
-            if let lastIndex = result.indices.last, result[lastIndex].mark == run.mark,
-               span.y <= result[lastIndex].span.maxY {
+            let span = span(units: Double(run.start), Double(run.end), height: height, minimumHeight: minimumHeight)
+            if let lastIndex = lastByMark[run.mark], span.y <= result[lastIndex].span.maxY {
                 let last = result[lastIndex].span
                 result[lastIndex] = Segment(mark: run.mark,
                                             span: Span(y: last.y, height: max(last.maxY, span.maxY) - last.y))
             } else {
+                lastByMark[run.mark] = result.count
                 result.append(Segment(mark: run.mark, span: span))
             }
         }
         return result
     }
 
-    /// The units covered by the visible items, from the first visible one's start to the last
-    /// one's end. Unknown ids are skipped; nil when none are known.
-    func visibleUnits<IDs: Sequence>(visibleIDs: IDs) -> Range<Int>? where IDs.Element == UUID {
-        var first = Int.max, last = Int.min
-        for id in visibleIDs {
-            guard let index = indexByID[id] else { continue }
-            first = min(first, index)
-            last = max(last, index)
+    /// The units on screen in a scroll view `viewportHeight` points tall, from the frames of the
+    /// items the list has laid out (in the scroll view's visible coordinates, so 0 is its top).
+    /// An item partly on screen counts only the part that is. Unknown ids are skipped; nil when
+    /// nothing known is on screen.
+    func visibleUnits(frames: [ItemFrame], viewportHeight: Double) -> Range<Double>? {
+        guard viewportHeight > 0 else { return nil }
+        var lower = Double.infinity, upper = -Double.infinity
+        for frame in frames {
+            let height = frame.maxY - frame.minY
+            guard height > 0, frame.maxY > 0, frame.minY < viewportHeight,
+                  let index = indexByID[frame.id] else { continue }
+            let weight = Double(weights[index])
+            let top = min(max(-frame.minY / height, 0), 1)
+            let bottom = min(max((viewportHeight - frame.minY) / height, 0), 1)
+            lower = min(lower, Double(starts[index]) + weight * top)
+            upper = max(upper, Double(starts[index]) + weight * bottom)
         }
-        guard first <= last else { return nil }
-        return starts[first]..<(starts[last] + weights[last])
+        guard lower < upper else { return nil }
+        return lower..<upper
     }
 
-    /// The viewport indicator for the visible items on a strip `height` points tall.
-    func viewport(_ units: Range<Int>, height: Double,
+    /// The viewport indicator for the units on screen, on a strip `height` points tall.
+    ///
+    /// Drawn to scale, unless that would be shorter than `minimumHeight`. A grown indicator is
+    /// placed by how far the list is scrolled (its top travels over `height − indicator height`
+    /// while the list's top travels over `total − visible` units), not around its middle, so it
+    /// reaches both ends of the strip and `dragTarget` is its exact inverse.
+    func viewport(_ units: Range<Double>, height: Double,
                   minimumHeight: Double = OverviewRuler.minimumViewportHeight) -> Span {
-        span(units: units.lowerBound, units.upperBound, height: height, minimumHeight: minimumHeight)
+        guard totalUnits > 0, height > 0, height.isFinite else { return Span(y: 0, height: 0) }
+        let scale = height / Double(totalUnits)
+        let visible = max(0, units.upperBound - units.lowerBound)
+        let boxHeight = min(height, max(visible * scale, minimumHeight))
+        let scrollable = Double(totalUnits) - visible
+        let travel = height - boxHeight
+        let progress = scrollable > 0 ? min(max(units.lowerBound / scrollable, 0), 1) : 0
+        return Span(y: progress * travel, height: boxHeight)
     }
 
     // MARK: - Strip → items
 
     /// The item drawn at `y` points down a strip `height` points tall (clamped to the strip).
     func item(atY y: Double, height: Double) -> Int? {
-        guard !ids.isEmpty, totalUnits > 0, height > 0 else { return nil }
+        guard !ids.isEmpty, totalUnits > 0, height > 0, y.isFinite, height.isFinite else { return nil }
         let fraction = min(max(y / height, 0), 1)
-        let unit = min(Int((fraction * Double(totalUnits)).rounded(.down)), totalUnits - 1)
-        return item(containingUnit: unit)
+        return target(atUnit: fraction * Double(totalUnits))?.index
     }
 
-    /// The item that contains `unit` (binary search over the item starts).
-    func item(containingUnit unit: Int) -> Int? {
-        guard !ids.isEmpty else { return nil }
+    /// The item containing `unit` and how far into it the unit is, clamped to the list.
+    func target(atUnit unit: Double) -> Target? {
+        guard !ids.isEmpty, totalUnits > 0, unit.isFinite else { return nil }
+        let clamped = min(max(unit, 0), Double(totalUnits))
+        let whole = min(Int(clamped.rounded(.down)), totalUnits - 1)
         var low = 0, high = starts.count - 1
         while low < high {
             let mid = (low + high + 1) / 2
-            if starts[mid] <= unit { low = mid } else { high = mid - 1 }
+            if starts[mid] <= whole { low = mid } else { high = mid - 1 }
         }
-        return low
+        let fraction = (clamped - Double(starts[low])) / Double(weights[low])
+        return Target(index: low, fraction: min(max(fraction, 0), 1))
     }
 
     /// Where the pointer holds the viewport indicator during a drag, in points from the
@@ -185,17 +228,16 @@ struct OverviewRuler: Equatable {
         return viewport.height / 2
     }
 
-    /// The item to scroll to the top of the list so the viewport indicator's top sits at
-    /// `pointerY − grabOffset`. When the viewport would run past the end of the strip, the item
-    /// that keeps it on the strip, so a drag to the bottom shows the end of the list.
-    func topItem(pointerY: Double, grabOffset: Double, viewportHeight: Double, height: Double) -> Int? {
-        guard height > 0 else { return nil }
-        let top = min(max(pointerY - grabOffset, 0), max(0, height - viewportHeight))
-        return item(atY: top, height: height)
-    }
-
-    func id(at index: Int) -> UUID? {
-        ids.indices.contains(index) ? ids[index] : nil
+    /// Where to scroll so the indicator's top sits at `pointerY − grabOffset`: the inverse of
+    /// `viewport`, so a drag that hasn't moved leaves the list where it is, the top of the strip
+    /// is the start of the list, and the bottom shows its end.
+    func dragTarget(pointerY: Double, grabOffset: Double, viewport: Span, visible: Range<Double>,
+                    height: Double) -> Target? {
+        guard height > 0, pointerY.isFinite, grabOffset.isFinite else { return nil }
+        let travel = height - viewport.height
+        let scrollable = max(0, Double(totalUnits) - (visible.upperBound - visible.lowerBound))
+        let progress = travel > 0 ? min(max((pointerY - grabOffset) / travel, 0), 1) : 0
+        return target(atUnit: progress * scrollable)
     }
 }
 
@@ -233,14 +275,22 @@ extension OverviewRuler {
         if unified {
             if row.kind == .modified {
                 lines = 2
-            } else if row.kind == .equal, let left = row.leftText, let right = row.rightText,
+            } else if row.isIgnored, let left = row.leftText, let right = row.rightText,
                       !left.hasSameBytes(as: right) {
-                // A match only under the line-matching options shows both spellings.
+                // A match only under the line-matching options shows both spellings. Only ignored
+                // rows can differ, so the byte comparison runs for those alone.
                 lines = 2
             }
         }
         return Item(id: row.id, weight: lines, mark: mark)
     }
+
+    /// Lines a resolved or one-sided merge card draws above its chosen lines ("Took …").
+    static let mergeChangeHeaderLines = 1
+    /// Lines a conflict card draws above its Left and Right lines (title, column headings).
+    static let mergeConflictHeaderLines = 2
+    /// Lines a conflict card draws below them (the Use Both / Use Base row).
+    static let mergeConflictFooterLines = 1
 
     /// A merge Review's items: the line-style choice (when there is one) above the hunks, each
     /// hunk weighted by the lines its card draws. Unresolved conflicts are marked `.conflict`;
@@ -255,14 +305,38 @@ extension OverviewRuler {
             if hunk.resolution == .unchanged {
                 items.append(Item(id: hunk.id, weight: hunk.chosen.count, mark: nil))
             } else if hunk.isConflict && !hunk.resolved {
-                // Title, column headers, the taller side's lines, and the button row.
-                items.append(Item(id: hunk.id, weight: max(hunk.leftLines.count, hunk.rightLines.count) + 3,
+                items.append(Item(id: hunk.id,
+                                  weight: mergeConflictHeaderLines + max(hunk.leftLines.count, hunk.rightLines.count)
+                                      + mergeConflictFooterLines,
                                   mark: .conflict))
             } else {
-                // The "Took …" header, then the chosen lines.
-                items.append(Item(id: hunk.id, weight: hunk.chosen.count + 1, mark: .merged))
+                items.append(Item(id: hunk.id, weight: mergeChangeHeaderLines + hunk.chosen.count, mark: .merged))
             }
         }
         return OverviewRuler(items: items)
+    }
+
+    /// The line of a merge card to scroll to for `fraction` of the way into it, so a drag through
+    /// a long unchanged stretch moves line by line instead of jumping a whole card. Nil means the
+    /// card's top (its header, or a card with no lines).
+    static func mergeLine(in hunk: MergeHunk, fraction: Double) -> (part: MergeSearchPart, line: Int)? {
+        let lines: [String], part: MergeSearchPart, header: Int, weight: Int
+        if hunk.resolution == .unchanged {
+            (lines, part, header) = (hunk.chosen, .chosen, 0)
+            weight = max(1, hunk.chosen.count)
+        } else if hunk.isConflict && !hunk.resolved {
+            // The taller column, so every line of the card has a target.
+            let left = hunk.leftLines.count >= hunk.rightLines.count
+            (lines, part, header) = (left ? hunk.leftLines : hunk.rightLines, left ? .left : .right,
+                                     mergeConflictHeaderLines)
+            weight = header + lines.count + mergeConflictFooterLines
+        } else {
+            (lines, part, header) = (hunk.chosen, .chosen, mergeChangeHeaderLines)
+            weight = header + lines.count
+        }
+        guard !lines.isEmpty, fraction.isFinite else { return nil }
+        let line = Int((min(max(fraction, 0), 1) * Double(weight)).rounded(.down)) - header
+        guard line > 0 else { return nil }   // the card's top already shows its first line
+        return (part, min(line, lines.count - 1))
     }
 }
