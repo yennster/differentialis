@@ -11,6 +11,11 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Change overview ruler.** A thin strip beside a text diff marks where every added, removed,
+  and changed line is in the whole file, with a box showing the part on screen. Click it to jump
+  there, or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved
+  conflicts in the conflict color and the merge's other changes more faintly
+  ([#59](https://github.com/yennster/differentialis/issues/59)).
 - **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
   Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
   git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**

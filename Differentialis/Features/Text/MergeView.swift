@@ -22,6 +22,8 @@ struct MergeView: View {
     @State private var scrollRequest = 0
     /// Scroll identity for the line-ending choice, which is not a hunk.
     @State private var lineStyleStopID = UUID()
+    /// Which Review cards are on screen, for the change overview ruler.
+    @State private var overviewViewport = OverviewViewport()
 
     // Find (⌘F) in Review, and Go to Line (⌘L) in Result. In Result, Find is the editor's own.
     @State private var findVisible = false
@@ -142,7 +144,14 @@ struct MergeView: View {
                         .id(hunk.id)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.vertical, 6)
+            }
+            .reportsOverviewViewport(overviewViewport)
+            .safeAreaInset(edge: .trailing, spacing: 0) {
+                OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
+                                                lineStyleID: lineStyleStopID),
+                                  viewport: overviewViewport, scrollTo: proxy.overviewScroll)
             }
             .background(Theme.well)
             .onChange(of: scrollRequest) { _, _ in

@@ -86,6 +86,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, merge Review Result line numbers and conflict-card highlights |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, noticing an output file changed on disk |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
+| `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, merging overlapping ticks, viewport from visible items, strip point → item, drag grab offset and clamped top item, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts) items |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
@@ -284,6 +285,14 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   computed once per load (off-main, by hunk id), since a resolved hunk no longer says it was a
   conflict but undo can bring the card back.
 
+- `OverviewRuler.swift` is the change overview ruler's position math, in *units* (about one per
+  drawn line: a collapsed gap is one, a unified modified row two, a merge card its lines plus
+  header), not pixels, because wrapped rows in a lazy list have no known height. The viewport box
+  comes from which list items are on screen (`onScrollTargetVisibilityChange` over the lazy
+  stack's `scrollTargetLayout`, so every item needs a UUID `.id`, the gap bar included), and a
+  click or drag scrolls to an item with `ScrollViewProxy`. `OverviewViewport` holds the visible
+  ids and is read only by the ruler's viewport layer, so scrolling doesn't re-render the list.
+
 - `DisplayLine.swift` is how a diff line is **drawn**, never what it is: tabs expand to the Tab
   Width setting's column stops and, with Show Invisibles, spaces/tabs become `·`/`→` marks. It maps
   source Character offsets (highlights, tokens, Find) to display offsets; `highlightedLine` applies
@@ -310,7 +319,7 @@ highlighted yet.
 
 | Feature | Owning code and responsibilities |
 | --- | --- |
-| Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds) |
+| Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
