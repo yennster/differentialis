@@ -122,12 +122,15 @@ struct TextFileEncoding: Hashable, Sendable {
         return (String(decoding: data, as: UTF8.self), nil)
     }
 
-    /// The decode may have guessed wrong, so the text can't be trusted to move between files:
-    /// Latin-1 is the fallback that takes any bytes, so Latin-1 holding C1 controls (Windows-1252
+    /// The decode may have guessed wrong, so the text can't be trusted to move between files: it
+    /// doesn't re-encode to the same bytes, or Latin-1 is the fallback that takes any bytes, so Latin-1 holding C1 controls (Windows-1252
     /// smart quotes) or after a UTF-16/32 BOM that failed to decode is likely another encoding, and
     /// NULs in the text mean BOM-less UTF-32 read as UTF-16, or not text at all.
     static func isUncertain(_ data: Data, decodedAs encoding: TextFileEncoding?, text: String) -> Bool {
         guard let encoding else { return true }
+        // A decode that dropped or replaced bytes (an odd byte after a UTF-16 BOM, invalid UTF-8
+        // after a UTF-8 BOM) doesn't show the file's real text.
+        if encoding.encode(text) != data { return true }
         if text.unicodeScalars.contains("\u{0}") { return true }
         guard encoding.kind == .latin1 else { return false }
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
