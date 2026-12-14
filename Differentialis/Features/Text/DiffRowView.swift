@@ -147,11 +147,12 @@ struct DiffRowView: View {
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
-        // The first row of each change carries its copy arrows on the column divider.
+        // The first row of each change carries its copy arrows just right of the column divider,
+        // clear of the column-resize strip that sits on the divider itself.
         .overlay(alignment: .topLeading) {
             if let changeCopy, changeCopy.showsArrows, let leftWidth {
                 ChangeCopyArrows(change: changeCopy)
-                    .offset(x: leftWidth + 0.5 - ChangeCopyArrows.width(changeCopy) / 2)
+                    .offset(x: leftWidth + 6)
             }
         }
         .contextMenu {
@@ -282,10 +283,6 @@ struct ChangeCopyArrows: View {
     @Environment(\.copyDiffChange) private var copyChange
 
     static let buttonWidth: CGFloat = 17
-
-    static func width(_ change: ChangeCopy) -> CGFloat {
-        CGFloat((change.toB ? 1 : 0) + (change.toA ? 1 : 0)) * buttonWidth
-    }
 
     var body: some View {
         HStack(spacing: 0) {

@@ -320,7 +320,8 @@ final class AppModel {
             guard session.confirmDiscardingChanges(before: .close(title: closing.title)) else { return }
         }
         if let closing {
-            guard fileEdits.confirmDiscarding(fileEdits.dirtyBuffers(for: closing),
+            guard fileEdits.confirmDiscarding(unsavedFilesOnlyIn(fileEdits.dirtyBuffers(for: closing),
+                                                                 closingComparison: closing.id),
                                               before: .close(title: closing.title)) else { return }
         }
         comparisons.removeAll { $0.id == id }
@@ -334,14 +335,33 @@ final class AppModel {
         closeComparison(comparison.id)
     }
 
+    /// The unsaved files among `buffers` that no other open tab still shows (an open comparison
+    /// of the file, a folder comparison or changeset holding it, or the open repository), so
+    /// closing one tab never asks about, or drops, edits another one is showing.
+    private func unsavedFilesOnlyIn(_ buffers: [FileEditBuffer], closingComparison: UUID? = nil,
+                                    closingChangeset: UUID? = nil) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
+        var shown = Set<URL>()
+        for comparison in comparisons where comparison.id != closingComparison {
+            shown.formUnion(fileEdits.dirtyBuffers(for: comparison).map { $0.url })
+        }
+        var folders = changesets.filter { $0.id != closingChangeset && ($0.a.isWorkingCopy || $0.b.isWorkingCopy) }
+            .map { $0.repo.url }
+        if let repo { folders.append(repo.url) }
+        shown.formUnion(fileEdits.dirtyBuffers(under: folders).map { $0.url })
+        return buffers.filter { !shown.contains($0.url) }
+    }
+
     /// Open merges whose choices or Result edits have not been saved.
     var mergesWithUnsavedChanges: [Comparison] {
         comparisons.filter { $0.mergeSession?.hasUnsavedChanges == true }
     }
 
     func closeChangeset(_ id: UUID) {
-        if let closing = changeset(id) {
-            guard fileEdits.confirmDiscarding(fileEdits.dirtyBuffers(under: [closing.repo.url]),
+        // Only a changeset with a working-copy side can have edited anything.
+        if let closing = changeset(id), closing.a.isWorkingCopy || closing.b.isWorkingCopy {
+            guard fileEdits.confirmDiscarding(unsavedFilesOnlyIn(fileEdits.dirtyBuffers(under: [closing.repo.url]),
+                                                                 closingChangeset: id),
                                               before: .close(title: closing.title)) else { return }
         }
         changesets.removeAll { $0.id == id }

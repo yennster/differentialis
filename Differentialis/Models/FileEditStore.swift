@@ -35,6 +35,9 @@ struct LoadedTextSide: Sendable {
     var text: String
     /// Nil for in-memory text (Paste Text's Diff), which never offers file editing.
     var editing: SideEditing?
+    /// The encoding was a guess that may be wrong (`TextFileEncoding.isUncertain`), so its text
+    /// isn't copied into another file either.
+    var textIsUncertain = false
 }
 
 /// A file's unsaved text, kept while the comparison showing it is torn down and rebuilt.
@@ -121,9 +124,11 @@ final class FileEditStore {
         let target = editTarget(for: source)
         let fingerprint = target.map(FileFingerprint.init(of:))
         let data = try source.loadData()
-        let text = ComparisonSource.decodeText(data)
-        return LoadedTextSide(data: data, text: text,
-                              editing: editing(for: source, data: data, target: target, fingerprint: fingerprint))
+        let decoded = TextFileEncoding.decode(data)
+        return LoadedTextSide(data: data, text: decoded.text,
+                              editing: editing(for: source, data: data, target: target, fingerprint: fingerprint),
+                              textIsUncertain: TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding,
+                                                                           text: decoded.text))
     }
 
     nonisolated static func editing(for source: ComparisonSource, data: Data, target: URL?,
@@ -154,6 +159,9 @@ final class FileEditStore {
             guard let decoded = TextFileEncoding.roundTripping(data) else {
                 return .readOnly("This file’s text encoding can’t be written back without changing bytes nobody edited.")
             }
+            guard !TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding, text: decoded.text) else {
+                return .readOnly("This file’s text encoding couldn’t be told for sure, so copying into it could mix encodings.")
+            }
             return .editable(EditableFile(url: target, encoding: decoded.encoding, data: data,
                                           text: decoded.text, fingerprint: fingerprint))
         }
@@ -165,6 +173,7 @@ final class FileEditStore {
 
     /// The unsaved edits for `source`'s file, if it has any.
     func dirtyBuffer(for source: ComparisonSource) -> FileEditBuffer? {
+        guard !buffers.isEmpty else { return nil }
         guard let url = Self.editTarget(for: source), let buffer = buffers[url], buffer.isDirty else { return nil }
         return buffer
     }
@@ -230,7 +239,10 @@ final class FileEditStore {
                 && !undoManager.isUndoing && !undoManager.isRedoing
             if ownGroup { undoManager.beginUndoGrouping() }
             // The store lives as long as the app; the comparison clears these steps when it goes.
-            undoManager.registerUndo(withTarget: self) { [weak undoManager] store in
+            // A step belongs to the buffer it was made on: once that buffer is discarded or
+            // replaced by a fresh read of the file, its text no longer applies and it does nothing.
+            undoManager.registerUndo(withTarget: self) { [weak undoManager, weak buffer] store in
+                guard let buffer, store.buffers[url] === buffer else { return }
                 store.setText(previous, of: url, undoManager: undoManager, actionName: actionName)
             }
             undoManager.setActionName(actionName)

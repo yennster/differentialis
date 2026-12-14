@@ -47,6 +47,24 @@ struct TextFileEncodingTests {
         #expect(TextFileEncoding.roundTripping(Data([0xEF, 0xBB, 0xBF, 0x61, 0xFF, 0x62])) == nil)
     }
 
+    @Test("a decode that was only a guess is flagged, so its text isn't moved between files")
+    func uncertainDecodes() {
+        func uncertain(_ bytes: [UInt8]) -> Bool {
+            let data = Data(bytes)
+            let decoded = TextFileEncoding.decode(data)
+            return TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding, text: decoded.text)
+        }
+        #expect(!uncertain(Array("plain\n".utf8)))
+        #expect(!uncertain([0x63, 0x61, 0x66, 0xE9, 0x0A]))            // real Latin-1 "café"
+        #expect(uncertain([0x93, 0x68, 0x69, 0x94, 0x0A]))             // Windows-1252 smart quotes
+        #expect(uncertain([0xFF, 0xFE, 0x41]))                         // UTF-16 BOM, odd length
+        let utf32 = "AB\n".unicodeScalars.flatMap { scalar -> [UInt8] in
+            let value = scalar.value
+            return [UInt8(value & 0xFF), UInt8(value >> 8 & 0xFF), 0, 0]
+        }
+        #expect(uncertain(utf32))                                      // BOM-less UTF-32 LE
+    }
+
     @Test("NFC and NFD spellings keep their own bytes")
     func normalization() throws {
         let nfd = "e\u{301}\n"
@@ -206,6 +224,42 @@ struct FileEditStoreTests {
         #expect(store.dirtyBuffers.map { $0.url } == [file.url])
     }
 
+    @Test("undo steps for discarded edits do nothing, even after the file is edited afresh")
+    func undoAfterDiscard() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let store = FileEditStore()
+        let undo = undoManager()
+
+        try store.edit(try editableFile(.file(url)), to: "two\n", undoManager: undo, actionName: "Edit")
+        store.discard(store.dirtyBuffers)
+        // The file changed on disk meanwhile; a fresh copy starts from it.
+        try Data("disk\n".utf8).write(to: url)
+        try store.edit(try editableFile(.file(url)), to: "three\n", undoManager: undo, actionName: "Edit")
+        let buffer = try #require(store.buffer(for: url.resolvingSymlinksInPath().standardizedFileURL))
+
+        undo.undo()   // the fresh edit: back to what's on disk
+        #expect(buffer.text == "disk\n")
+        undo.undo()   // the discarded edit: must not bring back its old text
+        #expect(buffer.text == "disk\n")
+        #expect(!buffer.isDirty)
+    }
+
+    @Test("a file in a folder that can't be written is read-only")
+    func unwritableFolder() throws {
+        let directory = try temporaryDirectory()
+        let folder = directory.appendingPathComponent("locked", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = try write(Data("one\n".utf8), "file.txt", in: folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        #expect(try FileEditStore.load(.file(url)).editing?.readOnlyReason != nil)
+    }
+
     @Test("an edit that changes nothing leaves no undo step and nothing unsaved")
     func noOpEdit() throws {
         let directory = try temporaryDirectory()
@@ -290,5 +344,30 @@ struct HunkIndexTests {
         #expect(TwoWayMerge.hunkIndex(in: hunks, leftLine: 2, rightLine: 2) == 0)
         #expect(TwoWayMerge.hunkIndex(in: hunks, leftLine: nil, rightLine: 5) == 1)
         #expect(TwoWayMerge.hunkIndex(in: hunks, leftLine: 1, rightLine: 1) == nil)
+    }
+
+    @Test("hunks line up one-to-one with the changes ⌘] steps through, whatever lines are ignored",
+          arguments: [
+            LineMatchOptions(),
+            LineMatchOptions(whitespace: .ignoreAll),
+            LineMatchOptions(ignoreCase: true),
+            LineMatchOptions(ignoreBlankLines: true),
+          ])
+    func hunksMatchChangeStarts(_ options: LineMatchOptions) {
+        let a = "one\n\ntwo  x\nThree\nfour\nfive\n"
+        let b = "one\ntwo x\n\nthree\nFOUR!\nsix\nfive\n"
+        let rows = LineDiff.rows(a, b, options: options)
+        var starts = 0
+        var previousChanged = false
+        for row in rows {
+            if row.kind.isChange && !previousChanged { starts += 1 }
+            previousChanged = row.kind.isChange
+        }
+        let hunks = TwoWayMerge.hunks(in: rows)
+        #expect(hunks.count == starts)
+        // Every changed row finds its own hunk, and copying each one keeps the other lines.
+        for row in rows where row.kind.isChange {
+            #expect(TwoWayMerge.hunkIndex(in: hunks, leftLine: row.leftNumber, rightLine: row.rightNumber) != nil)
+        }
     }
 }

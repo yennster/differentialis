@@ -28,14 +28,14 @@ extension FileEditStore {
         }
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
-        let discard = alert.addButton(withTitle: "Don’t Save")
-        discard.keyEquivalent = "d"
-        discard.keyEquivalentModifierMask = .command
+        let dontSave = alert.addButton(withTitle: "Don’t Save")
+        dontSave.keyEquivalent = "d"
+        dontSave.keyEquivalentModifierMask = .command
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             return saveInteractively(unsaved)
         case .alertThirdButtonReturn:
-            discard(unsaved)
+            self.discard(unsaved)
             return true
         default:
             return false

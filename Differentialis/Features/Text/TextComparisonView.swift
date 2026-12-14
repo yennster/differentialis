@@ -299,7 +299,10 @@ struct TextComparisonView: View {
     /// Inside an open changeset, refreshing the changeset also reloads this file (its revision is
     /// part of `taskKey`); elsewhere this just reloads the file.
     private func refresh() {
-        guard model.fileEdits.confirmDiscarding(editedBuffers, before: .reload) else { return }
+        let edited = editedBuffers
+        guard model.fileEdits.confirmDiscarding(edited, before: .reload) else { return }
+        // Saved or discarded: either way the copies are no longer this diff's to undo.
+        if !edited.isEmpty { undoManager?.removeAllActions(withTarget: model.fileEdits) }
         if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
     }
 
@@ -569,7 +572,9 @@ struct TextComparisonView: View {
     /// The file a change copied in `direction` would go to, when the loaded diff is current (not
     /// waiting on a reload after an edit) and both sides exist.
     private func copyTarget(_ direction: TwoWayMerge.Direction) -> EditableFile? {
-        guard let sides, document != nil, loadedKey == taskKey, !a.isAbsent, !b.isAbsent else { return nil }
+        guard let sides, document != nil, loadedKey == taskKey, !a.isAbsent, !b.isAbsent,
+              // Text decoded by a guess could carry mojibake into the other file.
+              !sides.a.textIsUncertain, !sides.b.textIsUncertain else { return nil }
         return (direction == .aToB ? sides.b : sides.a).editing?.file
     }
 
@@ -655,6 +660,9 @@ struct TextComparisonView: View {
         var notes: [String] = []
         if let reason = sides.a.editing?.readOnlyReason { notes.append("A is read-only. \(reason)") }
         if let reason = sides.b.editing?.readOnlyReason { notes.append("B is read-only. \(reason)") }
+        for (name, side) in [("A", sides.a), ("B", sides.b)] where side.textIsUncertain && side.editing?.file == nil {
+            notes.append("\(name)’s text encoding is a guess, so its changes can’t be copied.")
+        }
         return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
@@ -966,7 +974,10 @@ struct TextComparisonView: View {
             }
             // Still viewing an unchanged file after a refresh: its gaps are new, so unfold them.
             if (viewingUnchangedFile && doc.isIdentical) || reExpandGaps { expandAllGaps() }
-            if let pending = pendingChangeIndex, !changeIDs.isEmpty {
+            // A copy makes the change that took its place current; any other in-place reload
+            // (undo, redo, save) keeps the position.
+            if let pending = pendingChangeIndex ?? (inPlace && currentChange >= 0 ? currentChange : nil),
+               !changeIDs.isEmpty {
                 currentChange = min(pending, changeIDs.count - 1)
                 currentChangeID = changeIDs[currentChange]
             } else {

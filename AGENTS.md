@@ -356,9 +356,14 @@ Important feature invariants:
   Diff) has no editing at all. `TextComparisonView` copies a hunk with `TwoWayMerge.apply` into the
   store (undo on the window's undo manager, cleared on disappear or when the sources change), and
   `LoadKey.edits` reloads the diff in place. Save (`FileEditStore.save`) re-encodes in the file's
-  `TextFileEncoding` and swaps the file in with `replaceItemAt`, keeping its metadata, and asks first
-  if its fingerprint changed (`saveInteractively` in `FileEditPrompts.swift`). Close (comparison or
-  changeset), Refresh, and Quit ask before discarding unsaved edits (`confirmDiscarding`).
+  `TextFileEncoding` and swaps the file in with `replaceItemAt` (permissions kept; it's a new
+  inode, so hard links aren't), and asks first if its fingerprint changed (`saveInteractively` in
+  `FileEditPrompts.swift`). A side whose decode was a guess (`TextFileEncoding.isUncertain`:
+  Latin-1 holding C1 bytes or after a failed BOM, NULs in the text) is neither copied into nor
+  from. Undo steps belong to the buffer they were made on and do nothing once it's discarded or
+  replaced. Closing a comparison or a working-copy changeset asks about (and Don't Save drops)
+  only unsaved files no other open tab or the open repository still shows (`unsavedFilesOnlyIn`);
+  the diff's Refresh asks too, and Quit offers Save and Quit.
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
   `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use

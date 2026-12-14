@@ -122,6 +122,19 @@ struct TextFileEncoding: Hashable, Sendable {
         return (String(decoding: data, as: UTF8.self), nil)
     }
 
+    /// The decode may have guessed wrong, so the text can't be trusted to move between files:
+    /// Latin-1 is the fallback that takes any bytes, so Latin-1 holding C1 controls (Windows-1252
+    /// smart quotes) or after a UTF-16/32 BOM that failed to decode is likely another encoding, and
+    /// NULs in the text mean BOM-less UTF-32 read as UTF-16, or not text at all.
+    static func isUncertain(_ data: Data, decodedAs encoding: TextFileEncoding?, text: String) -> Bool {
+        guard let encoding else { return true }
+        if text.unicodeScalars.contains("\u{0}") { return true }
+        guard encoding.kind == .latin1 else { return false }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+            || data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) { return true }
+        return data.contains { $0 >= 0x80 && $0 <= 0x9F }
+    }
+
     /// The encoding to write `data`'s text back with, only if writing the unchanged text gives
     /// back exactly `data`. Anything else (bytes a decoder replaced, an odd trailing byte in
     /// UTF-16) would change parts of the file nobody edited, so such a file stays read-only.
