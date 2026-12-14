@@ -42,6 +42,14 @@ final class OverviewViewport {
     /// Whether the lazy list has laid the item out, so ids inside it can be scrolled to directly.
     func isLaidOut(_ id: UUID) -> Bool { frames[id] != nil }
 
+    /// Counts the ruler's scrolls, so a delayed second step of an older one can tell it's stale.
+    @ObservationIgnored private(set) var scrollGeneration = 0
+
+    func beginScroll() -> Int {
+        scrollGeneration &+= 1
+        return scrollGeneration
+    }
+
     private func scheduleUpdate() {
         guard !updateScheduled else { return }
         updateScheduled = true
@@ -65,13 +73,6 @@ extension View {
         }
         .onDisappear { viewport.removeFrame(for: id) }
     }
-
-    /// Reports the scroll view's visible height to the overview ruler's viewport.
-    func overviewScrollView(_ viewport: OverviewViewport) -> some View {
-        onScrollGeometryChange(for: Double.self) { Double($0.containerSize.height) } action: { _, height in
-            viewport.setViewportHeight(height)
-        }
-    }
 }
 
 /// A scroll the ruler asks for.
@@ -94,7 +95,8 @@ extension ScrollViewProxy {
 
     /// Scrolls merge Review to the card, and into it to the line `fraction` of the way down, so a
     /// drag through a long unchanged stretch moves line by line instead of a card at a time.
-    @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk]) {
+    @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk], viewport: OverviewViewport) {
+        let generation = viewport.beginScroll()
         guard let hunk = hunks.first(where: { $0.id == request.id }),
               let target = OverviewRuler.mergeLine(in: hunk, fraction: request.fraction) else {
             overviewScroll(request)
@@ -108,7 +110,9 @@ extension ScrollViewProxy {
             scrollTo(hunk.id, anchor: request.anchor)
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(30))
-                scrollTo(lineID, anchor: request.anchor)
+                // A newer click or drag step owns the scroll now.
+                guard generation == viewport.scrollGeneration else { return }
+                scroll(request.animated) { scrollTo(lineID, anchor: request.anchor) }
             }
         }
     }
@@ -133,15 +137,25 @@ struct OverviewRulerView: View {
     static let width: CGFloat = 12
 
     private struct DragState {
+        /// Where this press started, to tell a new press from a drag whose end was never reported.
+        var start: CGPoint
         /// Where the pointer holds the viewport box, from the box's top.
         var grabOffset: Double
         /// The press landed on the box: it only moves the list once the pointer moves.
         var pressedOnBox: Bool
-        /// The unit last scrolled to, so moving within one unit doesn't scroll again.
+        /// The unit last scrolled to (or on screen at the press), so moving within one unit
+        /// doesn't scroll again.
         var lastUnit: Int?
+        var hasScrolled = false
     }
 
-    @State private var drag: DragState?
+    /// Kept in a reference the view doesn't observe: a drag changes it on every pointer event, and
+    /// that mustn't re-render the ruler.
+    private final class DragBox {
+        var state: DragState?
+    }
+
+    @State private var drag = DragBox()
 
     var body: some View {
         GeometryReader { geo in
@@ -153,6 +167,8 @@ struct OverviewRulerView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .gesture(dragGesture(height: height))
+            // The ruler runs the scroll view's full height, so its height is the viewport's.
+            .onChange(of: height, initial: true) { _, height in viewport.setViewportHeight(height) }
         }
         .frame(width: Self.width)
         .background(.primary.opacity(0.025))
@@ -172,11 +188,19 @@ struct OverviewRulerView: View {
                 let visible = viewport.visible
                 let box = visible.map { ruler.viewport($0, height: height) }
                 let pressY = Double(value.startLocation.y)
-                var state = drag ?? DragState(
-                    grabOffset: OverviewRuler.grabOffset(pressAt: pressY, viewport: box),
-                    pressedOnBox: box.map { pressY >= $0.y && pressY <= $0.maxY } ?? false)
-                let isFirstScroll = state.lastUnit == nil
-                defer { drag = state }
+                var state: DragState
+                if let current = drag.state, current.start == value.startLocation {
+                    state = current
+                } else {
+                    let onBox = box.map { pressY >= $0.y && pressY <= $0.maxY } ?? false
+                    state = DragState(start: value.startLocation,
+                                      grabOffset: OverviewRuler.grabOffset(pressAt: pressY, viewport: box),
+                                      pressedOnBox: onBox,
+                                      // Grabbing the box starts from the row already at the top.
+                                      lastUnit: onBox ? visible.map { Int($0.lowerBound.rounded(.down)) } : nil)
+                }
+                let isFirstScroll = !state.hasScrolled
+                defer { drag.state = state }
                 if state.pressedOnBox && value.translation == .zero { return }
 
                 let y = Double(value.location.y)
@@ -196,11 +220,12 @@ struct OverviewRulerView: View {
                     + Int((target.fraction * Double(ruler.weights[target.index])).rounded(.down))
                 guard unit != state.lastUnit else { return }
                 state.lastUnit = unit
+                state.hasScrolled = true
                 scrollTo(OverviewScrollRequest(id: id, fraction: target.fraction, anchor: anchor,
                                                animated: isFirstScroll && !state.pressedOnBox,
                                                isLaidOut: viewport.isLaidOut(id)))
             }
-            .onEnded { _ in drag = nil }
+            .onEnded { _ in drag.state = nil }
     }
 }
 
@@ -210,7 +235,8 @@ private struct OverviewMarksLayer: View {
     let height: Double
 
     var body: some View {
-        // Colors are read here, in `body`, so a theme change redraws the ticks.
+        // Colors are read here, in `body`, so a theme change redraws the ticks. Segments come in
+        // drawing order, so conflicts draw over everything else.
         let ticks = ruler.segments(height: height).map { (span: $0.span, color: Self.color(for: $0.mark)) }
         Canvas { context, size in
             for tick in ticks {

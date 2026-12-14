@@ -77,7 +77,9 @@ struct OverviewRulerTests {
 
         // Far apart on a tall strip, a different mark in between is never swallowed.
         let mixed = OverviewRuler(items: items([.added, .removed, .added]))
-        #expect(mixed.segments(height: 300).map(\.mark) == [.added, .removed, .added])
+        let spans = mixed.segments(height: 300)
+        #expect(spans.map(\.mark) == [.added, .added, .removed])   // drawing order: by mark
+        #expect(spans.map(\.span.y) == [0, 200, 100])
     }
 
     @Test("interleaved marks in a huge file still draw a bounded number of rectangles")
@@ -337,5 +339,29 @@ extension OverviewRulerTests {
 
         unchanged.chosen = []
         #expect(OverviewRuler.mergeLine(in: unchanged, fraction: 0.5) == nil)
+    }
+}
+
+extension OverviewRulerTests {
+    @Test("overlapping ticks draw conflicts last, so a faint merged change never covers one")
+    func drawingOrder() {
+        let cycle: [OverviewRuler.Mark?] = [.conflict, .merged, nil]
+        let ruler = OverviewRuler(items: items((0..<3_000).map { cycle[$0 % cycle.count] }))
+        let marks = ruler.segments(height: 400).map(\.mark)
+        #expect(marks == [.merged, .conflict])
+
+        // Far apart on a tall strip: by mark, then top to bottom.
+        let sparse = OverviewRuler(items: items([.conflict, nil, .added, nil, .conflict, nil, .merged]))
+        let segments = sparse.segments(height: 700)
+        #expect(segments.map(\.mark) == [.merged, .added, .conflict, .conflict])
+        #expect(segments[2].span.y < segments[3].span.y)
+    }
+
+    @Test("an unresolved conflict with both sides empty still counts its (empty) line")
+    func emptyConflictWeight() {
+        let hunk = MergeHunk(resolution: .conflict, baseLines: ["x"], leftLines: [], rightLines: [],
+                             chosen: [], resolved: false)
+        let ruler = OverviewRuler.merge(hunks: [hunk], lineStyleConflict: false, lineStyleID: UUID())
+        #expect(ruler.totalUnits == OverviewRuler.mergeConflictHeaderLines + 1 + OverviewRuler.mergeConflictFooterLines)
     }
 }

@@ -11,14 +11,18 @@ import Foundation
 /// list has laid out, so a tall item that is only partly on screen counts only that part.
 struct OverviewRuler: Equatable {
     /// What a stretch of the strip marks.
-    enum Mark: Hashable, CaseIterable {
+    /// Cases are in drawing order: where ticks overlap, a later case draws over an earlier one,
+    /// so an unresolved conflict is never covered by a faint merged change.
+    enum Mark: Int, Hashable, CaseIterable, Comparable {
+        /// A merge change that needs nothing: merged cleanly, or a conflict already resolved.
+        case merged
         case added
         case removed
         case modified
-        /// A merge change that needs nothing: merged cleanly, or a conflict already resolved.
-        case merged
         /// A merge conflict (content or line style) that still needs a choice.
         case conflict
+
+        static func < (lhs: Mark, rhs: Mark) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
     /// One item of the list in display order: a row, a collapsed gap, or a merge card.
@@ -139,7 +143,8 @@ struct OverviewRuler: Equatable {
     /// The marks to draw on a strip `height` points tall. A run whose rectangle touches or
     /// overlaps the previous rectangle of the same mark is merged into it, even with other marks
     /// in between, so a long file draws at most about one rectangle per `minimumHeight` points of
-    /// strip for each mark however many changes it has. Later rectangles draw over earlier ones.
+    /// strip for each mark however many changes it has. They come in drawing order: by mark (see
+    /// `Mark`), then top to bottom.
     func segments(height: Double, minimumHeight: Double = OverviewRuler.minimumMarkHeight) -> [Segment] {
         var result: [Segment] = []
         var lastByMark: [Mark: Int] = [:]
@@ -154,7 +159,10 @@ struct OverviewRuler: Equatable {
                 result.append(Segment(mark: run.mark, span: span))
             }
         }
-        return result
+        // Stable: by mark, then by position.
+        return result.enumerated()
+            .sorted { ($0.element.mark, $0.offset) < ($1.element.mark, $1.offset) }
+            .map(\.element)
     }
 
     /// The units on screen in a scroll view `viewportHeight` points tall, from the frames of the
@@ -306,7 +314,8 @@ extension OverviewRuler {
                 items.append(Item(id: hunk.id, weight: hunk.chosen.count, mark: nil))
             } else if hunk.isConflict && !hunk.resolved {
                 items.append(Item(id: hunk.id,
-                                  weight: mergeConflictHeaderLines + max(hunk.leftLines.count, hunk.rightLines.count)
+                                  // An empty side still draws an "(empty)" line.
+                                  weight: mergeConflictHeaderLines + max(1, hunk.leftLines.count, hunk.rightLines.count)
                                       + mergeConflictFooterLines,
                                   mark: .conflict))
             } else {

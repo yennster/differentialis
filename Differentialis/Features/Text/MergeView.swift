@@ -148,11 +148,12 @@ struct MergeView: View {
                 }
                 .padding(.vertical, 6)
             }
-            .overviewScrollView(overviewViewport)
             .safeAreaInset(edge: .trailing, spacing: 0) {
                 OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
                                                 lineStyleID: lineStyleStopID),
-                                  viewport: overviewViewport) { proxy.overviewScroll($0, hunks: session.hunks) }
+                                  viewport: overviewViewport) {
+                    proxy.overviewScroll($0, hunks: session.hunks, viewport: overviewViewport)
+                }
             }
             .background(Theme.well)
             .onChange(of: scrollRequest) { _, _ in

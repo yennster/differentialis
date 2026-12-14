@@ -407,7 +407,6 @@ struct TextComparisonView: View {
                         }
                     }
                 }
-                .overviewScrollView(overviewViewport)
                 // The ruler takes its width from the right column, so the split still lines up
                 // with the PathBar headings and the column handle, which use the full width.
                 .safeAreaInset(edge: .trailing, spacing: 0) {
