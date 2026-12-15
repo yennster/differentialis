@@ -44,6 +44,7 @@ new version in place.
   - **Split** (draggable slider reveal)
   - **Difference** (false-color — only the changed pixels glow)
   - …with synced zoom/pan, explicit Fit/zoom controls, an accessible split divider, and a pixel-dimension readout.
+- **View As** — a file comparison's header can override the detected mode: show the files as **Text** or **Binary** (size and SHA-256), or try **Image** on a file detected as an image or as binary.
 - **Folder diff** — recursive scan classifying every file as **Added / Removed / Modified / Identical** (or **Unknown** when the other side's subfolder can't be read), with changes-only, name, and status filters, sorting by name, status, size, or date, ignore patterns (and optionally `.gitignore`) for noise like `node_modules`, plus click-through to the right diff for each file.
 - **3-way merge** — base / left / right with an editable result, per-hunk **take left / right / both (either order) / base** from the card or the keyboard (`⌃⌘1`–`⌃⌘5`, with optional auto-advance), **Resolve All** for the remaining conflicts, content and line-ending conflict resolution with a line-ending menu that changes the output style at any time, changed characters highlighted inside each conflict, line numbers matching the result, `⌘Z` / `⇧⌘Z` to undo and redo choices, `⌘]` / `⌘[` to step between unresolved conflicts, an overview ruler marking where they are, and save-merged output.
 - **Git integration** — open any repository to browse its **commit history** or flip to a **changed-files** view with correct reference/index/working-tree snapshots — **All / Staged / Unstaged**, grouped by folder and filterable by name, extension, or status. Open an unresolved conflict in a **3-way merge** of git's base, ours, and theirs that saves to the file, and right-click files and commits to copy paths and SHAs or open them in their own tab. A persistent **Projects** sidebar keeps your opened repositories one click away. Uses the system `git`, no libgit2.
@@ -90,6 +91,7 @@ Every command is in the menu bar, and **Help ▸ Keyboard Shortcuts** (`⌘/`) s
 | New Text / Image / Folder comparison | `⌘N` / `⇧⌘N` / `⌥⌘N` |
 | New Pasted Text comparison | `⌘T` |
 | Open Repository | `⌘O` |
+| Close the selected comparison / close the window | `⌘W` / `⇧⌘W` |
 | Next / previous change | `⌘]` / `⌘[` |
 | Find in diff or merge / next / previous match | `⌘F` / `⌘G` / `⇧⌘G` |
 | Go to line | `⌘L` |
