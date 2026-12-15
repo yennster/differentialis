@@ -23,6 +23,13 @@ When cutting a release, add a section here and use it as the release notes:
   (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
   a file that changed on disk
   ([#52](https://github.com/yennster/differentialis/issues/52)).
+- **Close comparisons with ⌘W.** **File ▸ Close Comparison** (`⌘W`) closes the selected
+  comparison or changeset, like closing a tab, and selects the next one in the sidebar (or the one
+  above it, or Welcome when nothing is left). On Welcome or a repository, `⌘W` closes the window as
+  before; **Close Window** is now `⇧⌘W`. Open sidebar rows show a ✕ button on hover, and the Open
+  section's context menu has **Close All**. An unsaved 3-way merge still asks before it closes, and so
+  does a Pasted Text comparison with text in it
+  ([#27](https://github.com/yennster/differentialis/issues/27)).
 - **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
   Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
   git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**
@@ -107,6 +114,14 @@ When cutting a release, add a section here and use it as the release notes:
   at AppKit's 28-point intervals in the editors and at a different width in diff rows, so
   tab-indented code didn't line up between them
   ([#100](https://github.com/yennster/differentialis/issues/100)).
+
+- **View as Text, Image, or Binary.** A file comparison's header has a View As menu that
+  overrides the detected mode: open a file misdetected as binary as a text diff or try it as an
+  image, see a git blob with an unknown extension as a binary summary instead of mojibake, or read
+  an image's bytes as text or its size and SHA-256. The choice sticks to those two files for the
+  rest of the session, the detected mode is marked in the menu, and forcing text (or an image
+  view on a binary file) on a file over 8 MB asks first
+  ([#26](https://github.com/yennster/differentialis/issues/26)).
 
 ### Changed
 - **Conflict markers name their sources.** A merge saved with unresolved conflicts writes
