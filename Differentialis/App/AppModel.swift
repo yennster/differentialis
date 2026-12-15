@@ -351,8 +351,7 @@ final class AppModel {
         case .comparison(let id) where comparison(id) != nil:
             return closeComparison(id) ? .closed : .cancelled
         case .changeset(let id) where changeset(id) != nil:
-            closeChangeset(id)
-            return .closed
+            return closeChangeset(id) ? .closed : .cancelled
         default:
             return .nothingToClose
         }
@@ -391,11 +390,15 @@ final class AppModel {
         comparisons.filter { $0.mergeSession?.hasUnsavedChanges == true }
     }
 
-    func closeChangeset(_ id: UUID) {
+    /// Returns false when the user kept the changeset open (no prompt asks yet; kept symmetric with
+    /// `closeComparison` so ⌘W can tell a cancel from a close).
+    @discardableResult
+    func closeChangeset(_ id: UUID) -> Bool {
         if route == .changeset(id) { route = routeAfterClosing(route) }
         changesets.removeAll { $0.id == id }
         changesetRefreshes.cancel(id)
         persistOpenChangesets()
+        return true
     }
 
     // MARK: - Repository
