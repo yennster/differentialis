@@ -90,6 +90,7 @@ Every command is in the menu bar, and **Help ▸ Keyboard Shortcuts** (`⌘/`) s
 | New Text / Image / Folder comparison | `⌘N` / `⇧⌘N` / `⌥⌘N` |
 | New Pasted Text comparison | `⌘T` |
 | Open Repository | `⌘O` |
+| Close the selected comparison / close the window | `⌘W` / `⇧⌘W` |
 | Next / previous change | `⌘]` / `⌘[` |
 | Find in diff or merge / next / previous match | `⌘F` / `⌘G` / `⇧⌘G` |
 | Go to line | `⌘L` |

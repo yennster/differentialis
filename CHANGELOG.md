@@ -11,6 +11,12 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Close comparisons with ⌘W.** **File ▸ Close Comparison** (`⌘W`) closes the selected
+  comparison or changeset, like closing a tab, and selects the next one in the sidebar (or the one
+  above it, or Welcome when nothing is left). On Welcome or a repository, `⌘W` closes the window as
+  before; **Close Window** is now `⇧⌘W`. Open sidebar rows show a ✕ button on hover, and the Open
+  section's context menu has **Close All**. An unsaved 3-way merge still asks before it closes
+  ([#27](https://github.com/yennster/differentialis/issues/27)).
 - **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
   Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
   git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**

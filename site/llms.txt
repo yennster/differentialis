@@ -25,7 +25,7 @@ Key facts:
 ## Keyboard shortcuts
 
 - New text comparison: ⌘N · New pasted text comparison: ⌘T · New image comparison: ⇧⌘N · New folder comparison: ⌥⌘N
-- Open repository: ⌘O · Next/previous change: ⌘] / ⌘[ · Toggle split/unified: ⌘U
+- Open repository: ⌘O · Close comparison / window: ⌘W / ⇧⌘W · Next/previous change: ⌘] / ⌘[ · Toggle split/unified: ⌘U
 - Find in a diff or merge: ⌘F · Next/previous match: ⌘G / ⇧⌘G · Go to line: ⌘L
 - Save a 3-way merge: ⌘S · Refresh (a repository: history and working files): ⌘R
 - Pasted text: copy change to B / A: ⌥⌘→ / ⌥⌘← · Swap A and B: ⇧⌘S

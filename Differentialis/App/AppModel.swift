@@ -310,16 +310,74 @@ final class AppModel {
 
     // MARK: - Closing
 
-    func closeComparison(_ id: UUID) {
+    /// Open changesets whose repository isn't in the Projects list; the sidebar shows them under
+    /// Open rather than nested under a project.
+    var orphanChangesets: [OpenChangeset] {
+        let projectPaths = Set(projects.projects.map(\.path))
+        return changesets.filter { !projectPaths.contains($0.repoPath) }
+    }
+
+    /// Open comparisons and changesets, top to bottom as the sidebar lists them.
+    private var sidebarOrder: [Route] {
+        SidebarOrder.openItems(projectPaths: projects.projects.map(\.path),
+                               comparisons: comparisons.map(\.id),
+                               changesets: changesets.map { (id: $0.id, repoPath: $0.repoPath) })
+            .map { item -> Route in
+                switch item {
+                case .comparison(let id): return .comparison(id)
+                case .changeset(let id): return .changeset(id)
+                }
+            }
+    }
+
+    /// Where the sidebar selection goes when `closing` (the routed item) closes: the next open
+    /// item below it, else the one above, else Welcome. Read before `closing` is removed.
+    private func routeAfterClosing(_ closing: Route) -> Route {
+        SidebarOrder.neighbor(afterClosing: closing, in: sidebarOrder) ?? .welcome
+    }
+
+    /// What File ▸ Close Comparison (⌘W) did with the routed item.
+    enum CloseOutcome {
+        case closed
+        /// The user kept it open (Cancel on an unsaved-changes prompt).
+        case cancelled
+        /// The route is Welcome or a repository, which aren't closable: close the window instead.
+        case nothingToClose
+    }
+
+    /// Closes the routed comparison or changeset and selects its neighbor in the sidebar.
+    func closeCurrentItem() -> CloseOutcome {
+        switch route {
+        case .comparison(let id) where comparison(id) != nil:
+            return closeComparison(id) ? .closed : .cancelled
+        case .changeset(let id) where changeset(id) != nil:
+            closeChangeset(id)
+            return .closed
+        default:
+            return .nothingToClose
+        }
+    }
+
+    /// Closes every item in the sidebar's Open section: its comparisons and the changesets not
+    /// nested under a project. An unsaved merge still asks first, and Cancel keeps just that one.
+    func closeAllOpenItems() {
+        for comparison in comparisons { closeComparison(comparison.id) }
+        for changeset in orphanChangesets { closeChangeset(changeset.id) }
+    }
+
+    /// Returns false when the user cancelled closing an unsaved merge.
+    @discardableResult
+    func closeComparison(_ id: UUID) -> Bool {
         let closing = comparison(id)
         if let closing, let session = closing.mergeSession {
             // The prompt names the merge rather than switching to it, so closing from the sidebar
             // leaves the current route (and any repository open in flight) alone.
-            guard session.confirmDiscardingChanges(before: .close(title: closing.title)) else { return }
+            guard session.confirmDiscardingChanges(before: .close(title: closing.title)) else { return false }
         }
+        if route == .comparison(id) { route = routeAfterClosing(route) }
         comparisons.removeAll { $0.id == id }
-        if route == .comparison(id) { route = .welcome }
         if let closing { finishWaiting(for: closing) }
+        return true
     }
 
     /// Saving a merge that `git mergetool` opened finishes it, so git can move on.
@@ -334,9 +392,9 @@ final class AppModel {
     }
 
     func closeChangeset(_ id: UUID) {
+        if route == .changeset(id) { route = routeAfterClosing(route) }
         changesets.removeAll { $0.id == id }
         changesetRefreshes.cancel(id)
-        if route == .changeset(id) { route = .welcome }
         persistOpenChangesets()
     }
 

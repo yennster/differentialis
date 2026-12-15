@@ -40,6 +40,7 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ZoomInEqualsShortcut() }
+        .focusedSceneValue(\.mainWindowFocused, true)
         .onAppear {
             model.showMainWindow = { [openWindow] in
                 if NSApp.isHidden {
@@ -174,19 +175,24 @@ struct SidebarView: View {
                 Text("Projects")
             }
 
-            if !model.comparisons.isEmpty || !orphanChangesets.isEmpty {
-                Section("Open") {
+            if !model.comparisons.isEmpty || !model.orphanChangesets.isEmpty {
+                Section {
                     ForEach(model.comparisons) { comparison in
                         Label(comparison.title, systemImage: comparison.symbol)
                             .lineLimit(1)
+                            .closableSidebarRow { model.closeComparison(comparison.id) }
                             .tag(AppModel.Route.comparison(comparison.id))
                             .contextMenu {
                                 Button("Close", role: .destructive) { model.closeComparison(comparison.id) }
+                                closeAllButton
                             }
                     }
-                    ForEach(orphanChangesets) { changeset in
-                        changesetRow(changeset)
+                    ForEach(model.orphanChangesets) { changeset in
+                        changesetRow(changeset, inOpenSection: true)
                     }
+                } header: {
+                    Text("Open")
+                        .contextMenu { closeAllButton }
                 }
             }
 
@@ -204,27 +210,28 @@ struct SidebarView: View {
         .safeAreaInset(edge: .top) { sidebarHeader }
     }
 
-    private func changesetRow(_ changeset: OpenChangeset) -> some View {
+    private func changesetRow(_ changeset: OpenChangeset, inOpenSection: Bool = false) -> some View {
         Label {
             Text(changeset.title).lineLimit(1)
         } icon: {
             Image(systemName: "square.stack.3d.up").foregroundStyle(Theme.brandAlt)
         }
+        .closableSidebarRow { model.closeChangeset(changeset.id) }
         .tag(AppModel.Route.changeset(changeset.id))
         .contextMenu {
             Button("Close", role: .destructive) { model.closeChangeset(changeset.id) }
+            if inOpenSection { closeAllButton }
         }
+    }
+
+    /// Closes everything in the Open section. An unsaved merge still asks first.
+    private var closeAllButton: some View {
+        Button("Close All", role: .destructive) { model.closeAllOpenItems() }
     }
 
     /// Open changesets nested under the project they belong to.
     private func openChangesets(for project: RecentProject) -> [OpenChangeset] {
         model.changesets.filter { $0.repoPath == project.path }
-    }
-
-    /// Open changesets whose repository isn't in the Projects list; they stay in "Open".
-    private var orphanChangesets: [OpenChangeset] {
-        let projectPaths = Set(model.projects.projects.map(\.path))
-        return model.changesets.filter { !projectPaths.contains($0.repoPath) }
     }
 
     /// Saved comparisons that belong to a project in the Projects list, shown nested
@@ -318,6 +325,43 @@ struct SavedComparisonRow: View {
             Button("Save") { model.store.rename(saved, to: draftName) }
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+extension View {
+    /// Adds a ✕ button that appears while the pointer is over an open sidebar row, plus a
+    /// VoiceOver Close action (the button itself is hidden from it). ⌘W closes the selected row.
+    func closableSidebarRow(close: @escaping () -> Void) -> some View {
+        modifier(ClosableSidebarRow(close: close))
+    }
+}
+
+private struct ClosableSidebarRow: ViewModifier {
+    let close: () -> Void
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        HStack(spacing: 4) {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close")
+            .opacity(hovering ? 1 : 0)
+            .allowsHitTesting(hovering)
+            // Never a Tab stop while invisible; keyboard users have ⌘W and the context menu.
+            .focusable(false)
+            .accessibilityHidden(true)
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Close", close)
     }
 }
 

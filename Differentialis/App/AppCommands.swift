@@ -79,6 +79,40 @@ enum ZoomCommand {
     }
 }
 
+/// File ▸ Close Comparison (⌘W) and Close Window (⇧⌘W). The app is one window whose sidebar rows
+/// act as tabs, so ⌘W closes the selected comparison or changeset, as it would a tab, and only
+/// closes the window where there is nothing to close (Welcome, a repository) or when another
+/// window (Settings) is in front.
+@MainActor
+enum CloseCommand {
+    static func closeItem(_ model: AppModel) {
+        guard let window = NSApp.keyWindow else { return }
+        // A sheet (Keyboard Shortcuts, a rename) isn't closed with ⌘W, and nothing behind it should be.
+        guard window.sheetParent == nil else {
+            NSSound.beep()
+            return
+        }
+        if isMainWindow(window) {
+            switch model.closeCurrentItem() {
+            case .closed, .cancelled: return
+            case .nothingToClose: break
+            }
+        }
+        window.performClose(nil)
+    }
+
+    static func closeWindow() {
+        guard let window = NSApp.keyWindow, window.sheetParent == nil else { return }
+        window.performClose(nil)
+    }
+
+    /// The app's one main window, as opposed to Settings (SwiftUI's
+    /// "com_apple_SwiftUI_Settings_window") or a panel. Matches `RootView.showMainWindow`.
+    private static func isMainWindow(_ window: NSWindow) -> Bool {
+        window.canBecomeMain && window.identifier?.rawValue.contains("Settings") != true
+    }
+}
+
 /// Refreshes the open changeset or repository a diff sits in, so ⌘R there re-reads the file
 /// list (and, for a repository, its history) rather than only the open file. Equatable by target,
 /// so passing it down the environment doesn't invalidate the open diff on every body pass.
@@ -142,10 +176,20 @@ struct DiffCommandsKey: FocusedValueKey {
     typealias Value = DiffCommandActions
 }
 
+/// True while the main window's scene is focused (set by `RootView`); nil while Settings is.
+struct MainWindowFocusedKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
 extension FocusedValues {
     var diffCommands: DiffCommandActions? {
         get { self[DiffCommandsKey.self] }
         set { self[DiffCommandsKey.self] = newValue }
+    }
+
+    var mainWindowFocused: Bool? {
+        get { self[MainWindowFocusedKey.self] }
+        set { self[MainWindowFocusedKey.self] = newValue }
     }
 }
 
@@ -154,6 +198,7 @@ extension FocusedValues {
 struct AppMenuCommands: Commands {
     let model: AppModel
     @FocusedValue(\.diffCommands) private var diff
+    @FocusedValue(\.mainWindowFocused) private var mainWindowFocused
     @AppStorage(MergeNavigation.autoAdvanceKey) private var mergeAutoAdvance = false
 
     private var textFinderItemsEnabled: Bool { DiffCommandActions.textFinderItemsEnabled(diff) }
@@ -163,9 +208,28 @@ struct AppMenuCommands: Commands {
         if let textFinder = diff?.textFinder { textFinder(action) } else { TextFinderCommand.send(action) }
     }
 
+    /// Whether ⌘W closes a sidebar item (the routed comparison or changeset) rather than a window.
+    private var closesItem: Bool {
+        guard mainWindowFocused == true else { return false }
+        switch model.route {
+        case .comparison(let id): model.comparison(id) != nil
+        case .changeset(let id): model.changeset(id) != nil
+        case .welcome, .repository: false
+        }
+    }
+
     var body: some Commands {
-        // A non-document app has no Save of its own; this one saves the focused merge. After, not
-        // replacing: the .saveItem group holds File ▸ Close (⌘W), which comes first on macOS.
+        // Replaces the standard File ▸ Close (⌘W), which would close the whole window: ⌘W closes the
+        // selected comparison instead, like a tab, and Close Window moves to ⇧⌘W.
+        CommandGroup(replacing: .saveItem) {
+            Button(closesItem ? "Close Comparison" : "Close") { CloseCommand.closeItem(model) }
+                .keyboardShortcut("w", modifiers: .command)
+            Button("Close Window") { CloseCommand.closeWindow() }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+        }
+
+        // A non-document app has no Save of its own; this one saves the focused merge. After the
+        // Close items above, which come first on macOS.
         CommandGroup(after: .saveItem) {
             Button("Save") { diff?.save?() }
                 .keyboardShortcut("s", modifiers: .command)
