@@ -73,6 +73,8 @@ final class AppModel {
     /// Brings back a window when none is open, so a `--wait` request never lands out of sight.
     /// Set by `RootView`, which has the `openWindow` action.
     @ObservationIgnored var showMainWindow: (@MainActor () -> Void)?
+    /// The window `RootView` is hosted in, so ⌘W can tell it from Settings or Sparkle's windows.
+    @ObservationIgnored weak var mainWindow: NSWindow?
 
     // MARK: - Opening from paths (command line or `open` Apple Event)
 
@@ -312,16 +314,111 @@ final class AppModel {
 
     // MARK: - Closing
 
-    func closeComparison(_ id: UUID) {
-        let closing = comparison(id)
-        if let closing, let session = closing.mergeSession {
-            // The prompt names the merge rather than switching to it, so closing from the sidebar
-            // leaves the current route (and any repository open in flight) alone.
-            guard session.confirmDiscardingChanges(before: .close(title: closing.title)) else { return }
+    /// Open changesets whose repository isn't in the Projects list; the sidebar shows them under
+    /// Open rather than nested under a project.
+    var orphanChangesets: [OpenChangeset] {
+        let projectPaths = Set(projects.projects.map(\.path))
+        return changesets.filter { !projectPaths.contains($0.repoPath) }
+    }
+
+    /// Open comparisons and changesets, top to bottom as the sidebar lists them.
+    private var sidebarOrder: [Route] {
+        SidebarOrder.openItems(projectPaths: projects.projects.map(\.path),
+                               comparisons: comparisons.map(\.id),
+                               changesets: changesets.map { (id: $0.id, repoPath: $0.repoPath) })
+            .map { item -> Route in
+                switch item {
+                case .comparison(let id): return .comparison(id)
+                case .changeset(let id): return .changeset(id)
+                }
+            }
+    }
+
+    /// Where the sidebar selection goes when the routed item is among `closing`: the nearest open
+    /// item below it that stays open, else the nearest above, else Welcome. Read before removal.
+    private func routeAfterClosing(_ closing: Set<Route>) -> Route {
+        SidebarOrder.neighbor(of: route, afterClosing: closing, in: sidebarOrder) ?? .welcome
+    }
+
+    /// What File ▸ Close Comparison (⌘W) did with the routed item.
+    enum CloseOutcome {
+        case closed
+        /// The user kept it open (Cancel on an unsaved-changes prompt).
+        case cancelled
+        /// The route is Welcome or a repository, which aren't closable: close the window instead.
+        case nothingToClose
+    }
+
+    /// Closes the routed comparison or changeset and selects its neighbor in the sidebar.
+    func closeCurrentItem() -> CloseOutcome {
+        switch route {
+        case .comparison(let id) where comparison(id) != nil:
+            return closeComparison(id) ? .closed : .cancelled
+        case .changeset(let id) where changeset(id) != nil:
+            return closeChangeset(id) ? .closed : .cancelled
+        default:
+            return .nothingToClose
         }
+    }
+
+    /// Closes every item in the sidebar's Open section: its comparisons and the changesets not
+    /// nested under a project. Each unsaved merge or non-empty pasted text asks first, top to
+    /// bottom; Cancel stops there and keeps that item and everything after it open. The selection
+    /// moves once, at the end, so the items being closed aren't loaded one by one on the way.
+    func closeAllOpenItems() {
+        var closing = Set<Route>()
+        var confirmedComparisons: [Comparison] = []
+        var cancelled = false
+        for comparison in comparisons {
+            guard confirmClosing(comparison) else { cancelled = true; break }
+            confirmedComparisons.append(comparison)
+            closing.insert(.comparison(comparison.id))
+        }
+        let closingChangesets = cancelled ? [] : orphanChangesets.map(\.id)
+        closing.formUnion(closingChangesets.map { .changeset($0) })
+        guard !closing.isEmpty else { return }
+
+        // Every prompt has been answered: from here on nothing is kept open.
+        if closing.contains(route) { route = routeAfterClosing(closing) }
+        comparisons.removeAll { closing.contains(.comparison($0.id)) }
+        for comparison in confirmedComparisons { finishWaiting(for: comparison) }
+        if !closingChangesets.isEmpty {
+            changesets.removeAll { closing.contains(.changeset($0.id)) }
+            for id in closingChangesets { changesetRefreshes.cancel(id) }
+            persistOpenChangesets()
+        }
+    }
+
+    /// Asks before closing work that exists only in memory: an unsaved merge (Save / Don't Save /
+    /// Cancel) or pasted text. The prompt names the item rather than switching to it, so closing
+    /// from the sidebar leaves the current route (and any repository open in flight) alone.
+    private func confirmClosing(_ comparison: Comparison) -> Bool {
+        if let session = comparison.mergeSession {
+            return session.confirmDiscardingChanges(before: .close(title: comparison.title))
+        }
+        if let pasted = comparison.pasted,
+           !(pasted.a.allSatisfy(\.isWhitespace) && pasted.b.allSatisfy(\.isWhitespace)) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Close “\(comparison.title)”?"
+            alert.informativeText = "The text you typed or pasted into it will be lost."
+            alert.addButton(withTitle: "Close")
+            alert.addButton(withTitle: "Cancel")
+            return alert.runModal() == .alertFirstButtonReturn
+        }
+        return true
+    }
+
+    /// Returns false when the user kept the comparison open (Cancel on an unsaved-work prompt).
+    /// The route moves only after every prompt has been answered.
+    @discardableResult
+    func closeComparison(_ id: UUID) -> Bool {
+        let closing = comparison(id)
+        if let closing { guard confirmClosing(closing) else { return false } }
+        if route == .comparison(id) { route = routeAfterClosing([route]) }
         comparisons.removeAll { $0.id == id }
-        if route == .comparison(id) { route = .welcome }
         if let closing { finishWaiting(for: closing) }
+        return true
     }
 
     /// Saving a merge that `git mergetool` opened finishes it, so git can move on.
@@ -335,11 +432,15 @@ final class AppModel {
         comparisons.filter { $0.mergeSession?.hasUnsavedChanges == true }
     }
 
-    func closeChangeset(_ id: UUID) {
+    /// Returns whether the changeset closed, like `closeComparison`, so ⌘W can tell a cancel from a
+    /// close. Any prompt added here goes before the route moves.
+    @discardableResult
+    func closeChangeset(_ id: UUID) -> Bool {
+        if route == .changeset(id) { route = routeAfterClosing([route]) }
         changesets.removeAll { $0.id == id }
         changesetRefreshes.cancel(id)
-        if route == .changeset(id) { route = .welcome }
         persistOpenChangesets()
+        return true
     }
 
     // MARK: - Repository
