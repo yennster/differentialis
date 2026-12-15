@@ -107,6 +107,8 @@ struct PathBar<Trailing: View>: View {
     /// tracks it so a dragged split keeps the headings over their columns.
     var splitFraction: CGFloat = 0.5
     @ViewBuilder var trailing: Trailing
+    /// A comparison's "View as" menu, drawn after the view's own controls (set by `ComparisonDetailView`).
+    @Environment(\.comparisonViewAs) private var viewAs
 
     var body: some View {
         PathBarLayout(fraction: splitFraction) {
@@ -131,7 +133,10 @@ struct PathBar<Trailing: View>: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 12) { trailing }
+        HStack(spacing: 12) {
+            trailing
+            if let viewAs { ComparisonViewAsMenu(viewAs: viewAs) }
+        }
             .fixedSize(horizontal: true, vertical: false)
     }
 
