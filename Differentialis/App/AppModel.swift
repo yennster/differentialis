@@ -53,6 +53,8 @@ final class AppModel {
     }
     var comparisons: [Comparison] = []
     var changesets: [OpenChangeset] = []
+    /// "View as" choices for this session (see `ComparisonModeOverrides`).
+    var modeOverrides = ComparisonModeOverrides()
 
     var repo: GitRepository?
     var repoName: String = ""

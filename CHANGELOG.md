@@ -96,6 +96,14 @@ When cutting a release, add a section here and use it as the release notes:
   tab-indented code didn't line up between them
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 
+- **View as Text, Image, or Binary.** A file comparison's header has a View As menu that
+  overrides the detected mode: open a file misdetected as binary as a text diff or try it as an
+  image, see a git blob with an unknown extension as a binary summary instead of mojibake, or read
+  an image's bytes as text or its size and SHA-256. The choice sticks to those two files for the
+  rest of the session, the detected mode is marked in the menu, and forcing text (or an image
+  view on a binary file) on a file over 8 MB asks first
+  ([#26](https://github.com/yennster/differentialis/issues/26)).
+
 ### Changed
 - **Conflict markers name their sources.** A merge saved with unresolved conflicts writes
   `<<<<<<< Ours` / `>>>>>>> Theirs` for a git conflict, and the file or pasted-text names

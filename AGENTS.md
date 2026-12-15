@@ -91,6 +91,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
+| `Tests/ComparisonModeTests.swift` | View As: modes each detected mode offers, override resolution, session overrides keyed by sources (SVG to binary and back, binary to text or image, image alternatives), the large-file check and its confirmation |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
@@ -198,7 +199,20 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
 
 - `.empty` means an **absent side**, not a zero-byte file. Keep that distinction in
   comparisons, image presentation, and `FilePropertiesView`.
-- `Comparison.mode(for:_:)` checks folder, then image, then binary, otherwise text.
+- `Comparison.mode(for:_:)` checks folder, then image, then binary, otherwise text. That is the
+  **detected** mode; the header's View As menu can override it. `Comparison.viewAsModes(detected:)`
+  lists what each mode offers (text offers binary; binary and image offer text/image/binary;
+  folder, merge, and pasted offer nothing) and `resolvedMode(detected:override:)` applies a choice.
+  Choices live in `AppModel.modeOverrides` (`Models/ComparisonModeOverrides.swift`) for the whole
+  session, keyed by the two sources rather than the `Comparison`, because repository, changeset,
+  and folder views build a new `Comparison` on every selection; closing a tab doesn't clear them.
+  `ComparisonDetailView` dispatches on the resolved mode and publishes the menu through the
+  `comparisonViewAs` environment value (nil for folder/merge/pasted, so it can't leak into nested
+  views), which `PathBar` draws after a view's own controls, so the feature views need no wiring.
+  Forcing text on a non-text comparison, or the image view on a binary one, with a file over
+  `Comparison.largeForcedViewBytes` (8 MB, from a file-system lookup run only for such a forced view;
+  git blobs aren't checked) asks before mounting the view; the answer is kept per source pair in
+  `ComparisonModeOverrides` so revisiting doesn't ask again.
   Classification can run in a SwiftUI body: `kind` uses extensions and at most a
   4 KB on-disk prefix. Never load a whole file, decode an image, or run git there.
   Unknown git blob types default to text rather than spawning a classification read.
@@ -322,6 +336,7 @@ highlighted yet.
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering, issues, selection, embedded file comparison |
 | Git | `Features/Repo/RepositoryView.swift`: history/working changes, scope switch, conflict banner, commit context menu; `GitFileRow.swift`: shared file row and file context menu; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering |
 | Metadata/binary | `Features/FilePropertiesView.swift`: async metadata comparison for sources; `BinaryComparisonView.swift`: non-text fallback |
+| View As | `Features/ComparisonViewAsMenu.swift`: header menu and its `comparisonViewAs` environment value; `Models/ComparisonModeOverrides.swift`: session choices by source pair; `ComparisonDetailView.swift`: dispatch on the resolved mode, large-file prompt |
 
 Important feature invariants:
 
