@@ -178,7 +178,7 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   File ▸ Close (`CommandGroup(replacing: .saveItem)`) is replaced: `⌘W` (`CloseCommand`) closes
   the routed comparison or changeset through `AppModel.closeCurrentItem()` and selects its sidebar
   neighbor (`SidebarOrder`), closing the window only on Welcome/Repository or when another window
-  (Settings) is key; Close Window is `⇧⌘W`. Keep `SidebarOrder.openItems` in step with the order
+  (Settings, Sparkle) is key, telling them apart by `AppModel.mainWindow`; Close Window is `⇧⌘W`. Keep `SidebarOrder.openItems` in step with the order
   `SidebarView` lists rows in.
 
 Typical flow:

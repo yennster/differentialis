@@ -71,6 +71,8 @@ final class AppModel {
     /// Brings back a window when none is open, so a `--wait` request never lands out of sight.
     /// Set by `RootView`, which has the `openWindow` action.
     @ObservationIgnored var showMainWindow: (@MainActor () -> Void)?
+    /// The window `RootView` is hosted in, so ⌘W can tell it from Settings or Sparkle's windows.
+    @ObservationIgnored weak var mainWindow: NSWindow?
 
     // MARK: - Opening from paths (command line or `open` Apple Event)
 
@@ -392,7 +394,8 @@ final class AppModel {
         if let session = comparison.mergeSession {
             return session.confirmDiscardingChanges(before: .close(title: comparison.title))
         }
-        if let pasted = comparison.pasted, !(pasted.a.isEmpty && pasted.b.isEmpty) {
+        if let pasted = comparison.pasted,
+           !(pasted.a.allSatisfy(\.isWhitespace) && pasted.b.allSatisfy(\.isWhitespace)) {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Close “\(comparison.title)”?"

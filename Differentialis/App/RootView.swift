@@ -41,6 +41,7 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ZoomInEqualsShortcut() }
         .focusedSceneValue(\.mainWindowFocused, true)
+        .background { HostingWindowReader { model.mainWindow = $0 } }
         .onAppear {
             model.showMainWindow = { [openWindow] in
                 if NSApp.isHidden {
@@ -364,6 +365,30 @@ private struct ClosableSidebarRow: ViewModifier {
             .onHover { hovering = $0 }
             .accessibilityElement(children: .combine)
             .accessibilityAction(named: "Close", close)
+    }
+}
+
+/// Reports the NSWindow this view is hosted in once it is attached to one.
+private struct HostingWindowReader: NSViewRepresentable {
+    let onWindow: @MainActor (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView { WindowReportingView(onWindow: onWindow) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class WindowReportingView: NSView {
+        let onWindow: @MainActor (NSWindow) -> Void
+
+        init(onWindow: @escaping @MainActor (NSWindow) -> Void) {
+            self.onWindow = onWindow
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { onWindow(window) }
+        }
     }
 }
 

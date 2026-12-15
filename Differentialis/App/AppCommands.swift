@@ -82,7 +82,7 @@ enum ZoomCommand {
 /// File ▸ Close Comparison (⌘W) and Close Window (⇧⌘W). The app is one window whose sidebar rows
 /// act as tabs, so ⌘W closes the selected comparison or changeset, as it would a tab, and only
 /// closes the window where there is nothing to close (Welcome, a repository) or when another
-/// window (Settings) is in front.
+/// window (Settings, a Sparkle update window) is in front.
 @MainActor
 enum CloseCommand {
     static func closeItem(_ model: AppModel) {
@@ -93,7 +93,7 @@ enum CloseCommand {
             NSSound.beep()
             return
         }
-        if isMainWindow(window) {
+        if window === model.mainWindow {
             switch model.closeCurrentItem() {
             case .closed, .cancelled: return
             case .nothingToClose: break
@@ -109,12 +109,6 @@ enum CloseCommand {
             return
         }
         window.performClose(nil)
-    }
-
-    /// The app's one main window, as opposed to Settings (SwiftUI's
-    /// "com_apple_SwiftUI_Settings_window") or a panel. Matches `RootView.showMainWindow`.
-    private static func isMainWindow(_ window: NSWindow) -> Bool {
-        window.canBecomeMain && window.identifier?.rawValue.contains("Settings") != true
     }
 }
 
@@ -213,6 +207,12 @@ struct AppMenuCommands: Commands {
         if let textFinder = diff?.textFinder { textFinder(action) } else { TextFinderCommand.send(action) }
     }
 
+    private var closeTitle: String {
+        guard closesItem else { return "Close" }
+        if case .changeset = model.route { return "Close Changeset" }
+        return "Close Comparison"
+    }
+
     /// Whether ⌘W closes a sidebar item (the routed comparison or changeset) rather than a window.
     private var closesItem: Bool {
         guard mainWindowFocused == true else { return false }
@@ -227,7 +227,7 @@ struct AppMenuCommands: Commands {
         // Replaces the standard File ▸ Close (⌘W), which would close the whole window: ⌘W closes the
         // selected comparison instead, like a tab, and Close Window moves to ⇧⌘W.
         CommandGroup(replacing: .saveItem) {
-            Button(closesItem ? "Close Comparison" : "Close") { CloseCommand.closeItem(model) }
+            Button(closeTitle) { CloseCommand.closeItem(model) }
                 .keyboardShortcut("w", modifiers: .command)
             Button("Close Window") { CloseCommand.closeWindow() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
