@@ -321,10 +321,7 @@ final class AppModel {
         }
         comparisons.removeAll { $0.id == id }
         if route == .comparison(id) { route = .welcome }
-        if let closing {
-            modeOverrides.closed(closing, stillOpen: comparisons)
-            finishWaiting(for: closing)
-        }
+        if let closing { finishWaiting(for: closing) }
     }
 
     /// Saving a merge that `git mergetool` opened finishes it, so git can move on.

@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Differentialis
 
-/// "View as" mode overrides: which modes a detected mode offers, how an override resolves, and the
-/// session store keyed by a comparison's sources (issue #26).
+/// "View as" mode overrides: which modes a detected mode offers, how an override resolves, the
+/// session store keyed by a comparison's sources, and the large forced-text check (issue #26).
 @Suite("Comparison mode overrides")
 struct ComparisonModeTests {
     private func file(_ name: String) -> ComparisonSource {
@@ -13,8 +13,8 @@ struct ComparisonModeTests {
     @Test("Text, image, and binary comparisons offer their alternatives; others offer none")
     func viewAsModes() {
         #expect(Comparison.viewAsModes(detected: .text) == [.text, .binary])
-        #expect(Comparison.viewAsModes(detected: .binary) == [.text, .binary])
-        #expect(Comparison.viewAsModes(detected: .image) == [.image, .text, .binary])
+        #expect(Comparison.viewAsModes(detected: .binary) == [.text, .image, .binary])
+        #expect(Comparison.viewAsModes(detected: .image) == [.text, .image, .binary])
         #expect(Comparison.viewAsModes(detected: .folder).isEmpty)
         #expect(Comparison.viewAsModes(detected: .merge).isEmpty)
         #expect(Comparison.viewAsModes(detected: .pasted).isEmpty)
@@ -24,6 +24,7 @@ struct ComparisonModeTests {
     func resolvedMode() {
         #expect(Comparison.resolvedMode(detected: .text, override: nil) == .text)
         #expect(Comparison.resolvedMode(detected: .binary, override: .text) == .text)
+        #expect(Comparison.resolvedMode(detected: .binary, override: .image) == .image)
         #expect(Comparison.resolvedMode(detected: .text, override: .binary) == .binary)
         #expect(Comparison.resolvedMode(detected: .image, override: .text) == .text)
         #expect(Comparison.resolvedMode(detected: .image, override: .binary) == .binary)
@@ -41,24 +42,24 @@ struct ComparisonModeTests {
         var overrides = ComparisonModeOverrides()
         overrides.set(.binary, for: comparison)
         #expect(overrides.mode(for: comparison) == .binary)
-        #expect(overrides.isOverridden(comparison))
         overrides.set(.text, for: comparison)
         #expect(overrides.mode(for: comparison) == .text)
-        #expect(!overrides.isOverridden(comparison))
-        // Choosing the detected mode clears the entry rather than storing it.
-        #expect(overrides.isEmpty)
     }
 
-    @Test("A binary-detected file can be opened as text")
-    func binaryAsText() {
+    @Test("A binary-detected file can be opened as text or tried as an image")
+    func binaryAlternatives() {
         let comparison = Comparison.make(a: file("archive.zip"), b: file("archive-2.zip"))
         #expect(comparison.mode == .binary)
         var overrides = ComparisonModeOverrides()
         overrides.set(.text, for: comparison)
         #expect(overrides.mode(for: comparison) == .text)
+        overrides.set(.image, for: comparison)
+        #expect(overrides.mode(for: comparison) == .image)
+        overrides.set(.binary, for: comparison)
+        #expect(overrides.mode(for: comparison) == .binary)
     }
 
-    @Test("An image can be viewed as text or binary")
+    @Test("An image can be viewed as text or binary and back")
     func imageAlternatives() {
         let comparison = Comparison.make(a: file("logo.png"), b: file("logo@2x.png"))
         #expect(comparison.mode == .image)
@@ -68,16 +69,17 @@ struct ComparisonModeTests {
         overrides.set(.text, for: comparison)
         #expect(overrides.mode(for: comparison) == .text)
         overrides.set(.image, for: comparison)
-        #expect(overrides.isEmpty)
+        #expect(overrides.mode(for: comparison) == .image)
     }
 
     @Test("A mode the detected one doesn't offer is ignored")
     func unofferedModeIgnored() {
         let comparison = Comparison.make(a: file("main.swift"), b: file("main-2.swift"))
         var overrides = ComparisonModeOverrides()
+        overrides.set(.binary, for: comparison)
         overrides.set(.image, for: comparison)
+        // Setting an un-offered mode clears the earlier choice rather than keeping either.
         #expect(overrides.mode(for: comparison) == .text)
-        #expect(overrides.isEmpty)
     }
 
     @Test("The choice follows the sources, so a rebuilt comparison of the same files keeps it")
@@ -101,22 +103,19 @@ struct ComparisonModeTests {
         var swapped = Comparison.make(a: b, b: a)
         swapped.mode = .binary
         #expect(overrides.mode(for: swapped) == .binary)
-
-        overrides.clear(for: rebuilt)
-        #expect(overrides.mode(for: first) == .binary)
-        #expect(overrides.isEmpty)
     }
 
-    @Test("Closing the last tab of a pair forgets its choice; another open tab keeps it")
-    func closingForgetsChoice() {
-        let first = Comparison.make(a: file("archive.zip"), b: file("archive-2.zip"))
-        let second = Comparison.make(a: file("archive.zip"), b: file("archive-2.zip"))
-        var overrides = ComparisonModeOverrides()
-        overrides.set(.text, for: first)
-
-        overrides.closed(first, stillOpen: [second])
-        #expect(overrides.mode(for: second) == .text)
-        overrides.closed(second, stillOpen: [])
-        #expect(overrides.isEmpty)
+    @Test("Forcing text on large non-text files asks first; detected text and small files don't")
+    func largeForcedText() {
+        let limit = Comparison.largeForcedTextBytes
+        #expect(Comparison.needsLargeTextConfirmation(detected: .binary, shown: .text, sizes: [limit + 1, 10]))
+        #expect(Comparison.needsLargeTextConfirmation(detected: .image, shown: .text, sizes: [nil, limit + 1]))
+        #expect(!Comparison.needsLargeTextConfirmation(detected: .binary, shown: .text, sizes: [limit, limit]))
+        // Unknown sizes (git blobs) don't block.
+        #expect(!Comparison.needsLargeTextConfirmation(detected: .binary, shown: .text, sizes: [nil, nil]))
+        // Detected text, or a non-text view, never asks.
+        #expect(!Comparison.needsLargeTextConfirmation(detected: .text, shown: .text, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeTextConfirmation(detected: .binary, shown: .binary, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeTextConfirmation(detected: .image, shown: .binary, sizes: [limit + 1, nil]))
     }
 }

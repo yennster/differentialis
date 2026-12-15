@@ -5,13 +5,24 @@ import SwiftUI
 struct ComparisonDetailView: View {
     let comparison: Comparison
     @Environment(AppModel.self) private var model
+    /// The sources whose large forced-text load was confirmed (see `largeTextPrompt`).
+    @State private var confirmedLargeText: ComparisonModeOverrides.Key?
 
     var body: some View {
         let mode = model.modeOverrides.mode(for: comparison)
-        content(mode)
-            // Set for every mode (nil where nothing can be overridden), so a folder comparison
-            // doesn't leak an outer comparison's menu into its own header.
-            .environment(\.comparisonViewAs, viewAs(showing: mode))
+        Group {
+            if confirmedLargeText != ComparisonModeOverrides.Key(comparison),
+               Comparison.needsLargeTextConfirmation(detected: comparison.mode, shown: mode,
+                                                     sizes: [Self.byteSize(comparison.a),
+                                                             Self.byteSize(comparison.b)]) {
+                largeTextPrompt
+            } else {
+                content(mode)
+            }
+        }
+        // Set for every mode (nil where nothing can be overridden), so a folder comparison
+        // doesn't leak an outer comparison's menu into its own header.
+        .environment(\.comparisonViewAs, viewAs(showing: mode))
     }
 
     @ViewBuilder
@@ -34,6 +45,36 @@ struct ComparisonDetailView: View {
                 PastedTextComparisonView(document: document)
             }
         }
+    }
+
+    /// Shown instead of loading a large file that isn't detected as text as a text diff.
+    private var largeTextPrompt: some View {
+        VStack(spacing: 0) {
+            PathBar(a: comparison.a, b: comparison.b)
+            Divider().opacity(0.4)
+            ContentUnavailableView {
+                Label("Large File", systemImage: "doc.text.magnifyingglass")
+            } description: {
+                Text("This file wasn’t detected as text and is over \(ByteCountFormatter.string(fromByteCount: Comparison.largeForcedTextBytes, countStyle: .file)). Showing it as text reads and compares both sides in full, which can be slow.")
+            } actions: {
+                Button("View as Text Anyway") { confirmedLargeText = ComparisonModeOverrides.Key(comparison) }
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// A source's size when a cheap file-system lookup knows it (no reads, no git), else nil.
+    private static func byteSize(_ source: ComparisonSource) -> Int64? {
+        let url: URL
+        switch source {
+        case .file(let fileURL): url = fileURL.resolvingSymlinksInPath()
+        case .workingCopy(let repo, let path) where !source.isLinkOrSubmoduleOnDisk:
+            url = repo.appendingPathComponent(path)
+        case .text(let content, _): return Int64(content.utf8.count)
+        default: return nil
+        }
+        return (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
     }
 
     private func viewAs(showing mode: Comparison.Mode) -> ComparisonViewAs? {

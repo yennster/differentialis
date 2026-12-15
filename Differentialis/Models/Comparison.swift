@@ -31,12 +31,13 @@ struct Comparison: Identifiable, Hashable {
     /// The modes the "View as" menu offers for a comparison detected as `detected`, in menu order;
     /// empty when the mode can't be overridden (folders, merges, pasted text). Any bytes can be read
     /// as text (`decodeText` falls back to Latin-1) or summarized as binary, so text and binary are
-    /// always alternatives; only a comparison already detected as an image offers the image view,
-    /// since nothing cheap says an unrecognized file would decode as one.
+    /// always alternatives. Image is offered for images and for binary detections (an image under
+    /// an unknown extension sniffs as binary; `ImageComparisonView` shows a decode failure if it
+    /// isn't one), not for text, which is almost never an image.
     static func viewAsModes(detected: Mode) -> [Mode] {
         switch detected {
-        case .text, .binary: return [.text, .binary]
-        case .image: return [.image, .text, .binary]
+        case .text: return [.text, .binary]
+        case .image, .binary: return [.text, .image, .binary]
         case .folder, .merge, .pasted: return []
         }
     }
@@ -46,6 +47,17 @@ struct Comparison: Identifiable, Hashable {
     static func resolvedMode(detected: Mode, override: Mode?) -> Mode {
         guard let override, viewAsModes(detected: detected).contains(override) else { return detected }
         return override
+    }
+
+    /// Text larger than this, forced on a comparison not detected as text, asks before loading:
+    /// `TextComparisonView` reads and line-diffs both sides whole.
+    static let largeForcedTextBytes: Int64 = 8 * 1024 * 1024
+
+    /// Whether showing `shown` should first ask, because text was forced on files of `sizes`
+    /// (nil where unknown) that weren't detected as text and one of which is over the limit.
+    static func needsLargeTextConfirmation(detected: Mode, shown: Mode, sizes: [Int64?]) -> Bool {
+        guard shown == .text, detected != .text else { return false }
+        return sizes.contains { ($0 ?? 0) > largeForcedTextBytes }
     }
 
     /// Auto-detect the best comparison mode from two sources.
