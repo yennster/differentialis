@@ -22,11 +22,12 @@ enum SidebarOrder {
         return items
     }
 
-    /// The item to select after `closing` closes: the one below it, else the one above, else nil
-    /// (nothing left open, or `closing` isn't in `order`).
-    static func neighbor<T: Equatable>(afterClosing closing: T, in order: [T]) -> T? {
-        guard let index = order.firstIndex(of: closing) else { return nil }
-        if index + 1 < order.count { return order[index + 1] }
-        return index > 0 ? order[index - 1] : nil
+    /// The item to select when `current` is among the `closing` items: the nearest item below it
+    /// that stays open, else the nearest above, else nil (nothing stays open, or `current` isn't in
+    /// `order`).
+    static func neighbor<T: Hashable>(of current: T, afterClosing closing: Set<T>, in order: [T]) -> T? {
+        guard let index = order.firstIndex(of: current) else { return nil }
+        if let below = order[(index + 1)...].first(where: { !closing.contains($0) }) { return below }
+        return order[..<index].last(where: { !closing.contains($0) })
     }
 }

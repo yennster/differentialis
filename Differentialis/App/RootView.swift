@@ -341,27 +341,29 @@ private struct ClosableSidebarRow: ViewModifier {
     @State private var hovering = false
 
     func body(content: Content) -> some View {
-        HStack(spacing: 4) {
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // An overlay, laid out only while hovering, so titles use the full row width otherwise.
+            .overlay(alignment: .trailing) {
+                if hovering {
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16, height: 16)
+                            .background(.regularMaterial, in: .circle)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close")
+                    // Keyboard users have ⌘W and the context menu; VoiceOver the Close action.
+                    .focusable(false)
+                    .accessibilityHidden(true)
+                }
             }
-            .buttonStyle(.plain)
-            .help("Close")
-            .opacity(hovering ? 1 : 0)
-            .allowsHitTesting(hovering)
-            // Never a Tab stop while invisible; keyboard users have ⌘W and the context menu.
-            .focusable(false)
-            .accessibilityHidden(true)
-        }
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Close", close)
+            .onHover { hovering = $0 }
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: "Close", close)
     }
 }
 

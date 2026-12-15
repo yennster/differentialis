@@ -86,7 +86,8 @@ enum ZoomCommand {
 @MainActor
 enum CloseCommand {
     static func closeItem(_ model: AppModel) {
-        guard let window = NSApp.keyWindow else { return }
+        // A popover's window (a picker with a text field) is key but isn't the one to close.
+        guard let window = NSApp.keyWindow.map({ $0.parent ?? $0 }) else { return }
         // A sheet (Keyboard Shortcuts, a rename) isn't closed with ⌘W, and nothing behind it should be.
         guard window.sheetParent == nil else {
             NSSound.beep()
@@ -102,7 +103,11 @@ enum CloseCommand {
     }
 
     static func closeWindow() {
-        guard let window = NSApp.keyWindow, window.sheetParent == nil else { return }
+        guard let window = NSApp.keyWindow.map({ $0.parent ?? $0 }) else { return }
+        guard window.sheetParent == nil else {
+            NSSound.beep()
+            return
+        }
         window.performClose(nil)
     }
 
@@ -211,7 +216,7 @@ struct AppMenuCommands: Commands {
     /// Whether ⌘W closes a sidebar item (the routed comparison or changeset) rather than a window.
     private var closesItem: Bool {
         guard mainWindowFocused == true else { return false }
-        switch model.route {
+        return switch model.route {
         case .comparison(let id): model.comparison(id) != nil
         case .changeset(let id): model.changeset(id) != nil
         case .welcome, .repository: false
