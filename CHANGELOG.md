@@ -100,8 +100,8 @@ When cutting a release, add a section here and use it as the release notes:
   overrides the detected mode: open a file misdetected as binary as a text diff or try it as an
   image, see a git blob with an unknown extension as a binary summary instead of mojibake, or read
   an image's bytes as text or its size and SHA-256. The choice sticks to those two files for the
-  rest of the session, the detected mode is marked in the menu, and forcing text on a large
-  non-text file asks first
+  rest of the session, the detected mode is marked in the menu, and forcing text (or an image
+  view on a binary file) on a file over 8 MB asks first
   ([#26](https://github.com/yennster/differentialis/issues/26)).
 
 ### Changed

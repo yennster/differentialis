@@ -5,17 +5,17 @@ import SwiftUI
 struct ComparisonDetailView: View {
     let comparison: Comparison
     @Environment(AppModel.self) private var model
-    /// The sources whose large forced-text load was confirmed (see `largeTextPrompt`).
-    @State private var confirmedLargeText: ComparisonModeOverrides.Key?
 
     var body: some View {
         let mode = model.modeOverrides.mode(for: comparison)
         Group {
-            if confirmedLargeText != ComparisonModeOverrides.Key(comparison),
-               Comparison.needsLargeTextConfirmation(detected: comparison.mode, shown: mode,
+            // Mode checks first, so the size lookups only run for a forced view.
+            if Comparison.isForcedWholeFileView(detected: comparison.mode, shown: mode),
+               !model.modeOverrides.isLargeFileConfirmed(comparison),
+               Comparison.needsLargeFileConfirmation(detected: comparison.mode, shown: mode,
                                                      sizes: [Self.byteSize(comparison.a),
                                                              Self.byteSize(comparison.b)]) {
-                largeTextPrompt
+                largeFilePrompt(mode)
             } else {
                 content(mode)
             }
@@ -47,17 +47,19 @@ struct ComparisonDetailView: View {
         }
     }
 
-    /// Shown instead of loading a large file that isn't detected as text as a text diff.
-    private var largeTextPrompt: some View {
-        VStack(spacing: 0) {
+    /// Shown instead of loading a large file into a view it wasn't detected for.
+    private func largeFilePrompt(_ mode: Comparison.Mode) -> some View {
+        let limit = ByteCountFormatter.string(fromByteCount: Comparison.largeForcedViewBytes, countStyle: .file)
+        let view = ComparisonViewAs.label(for: mode)
+        return VStack(spacing: 0) {
             PathBar(a: comparison.a, b: comparison.b)
             Divider().opacity(0.4)
             ContentUnavailableView {
                 Label("Large File", systemImage: "doc.text.magnifyingglass")
             } description: {
-                Text("This file wasn’t detected as text and is over \(ByteCountFormatter.string(fromByteCount: Comparison.largeForcedTextBytes, countStyle: .file)). Showing it as text reads and compares both sides in full, which can be slow.")
+                Text("This file is over \(limit) and wasn’t detected as \(view.lowercased()). Viewing it as \(view.lowercased()) reads both sides in full, which can be slow.")
             } actions: {
-                Button("View as Text Anyway") { confirmedLargeText = ComparisonModeOverrides.Key(comparison) }
+                Button("View as \(view) Anyway") { model.modeOverrides.confirmLargeFile(for: comparison) }
                     .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

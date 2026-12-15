@@ -105,17 +105,30 @@ struct ComparisonModeTests {
         #expect(overrides.mode(for: swapped) == .binary)
     }
 
-    @Test("Forcing text on large non-text files asks first; detected text and small files don't")
-    func largeForcedText() {
-        let limit = Comparison.largeForcedTextBytes
-        #expect(Comparison.needsLargeTextConfirmation(detected: .binary, shown: .text, sizes: [limit + 1, 10]))
-        #expect(Comparison.needsLargeTextConfirmation(detected: .image, shown: .text, sizes: [nil, limit + 1]))
-        #expect(!Comparison.needsLargeTextConfirmation(detected: .binary, shown: .text, sizes: [limit, limit]))
+    @Test("Forcing text, or an image view on binary, asks first for large files")
+    func largeForcedViews() {
+        let limit = Comparison.largeForcedViewBytes
+        #expect(Comparison.needsLargeFileConfirmation(detected: .binary, shown: .text, sizes: [limit + 1, 10]))
+        #expect(Comparison.needsLargeFileConfirmation(detected: .image, shown: .text, sizes: [nil, limit + 1]))
+        #expect(Comparison.needsLargeFileConfirmation(detected: .binary, shown: .image, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeFileConfirmation(detected: .binary, shown: .text, sizes: [limit, limit]))
         // Unknown sizes (git blobs) don't block.
-        #expect(!Comparison.needsLargeTextConfirmation(detected: .binary, shown: .text, sizes: [nil, nil]))
-        // Detected text, or a non-text view, never asks.
-        #expect(!Comparison.needsLargeTextConfirmation(detected: .text, shown: .text, sizes: [limit + 1, nil]))
-        #expect(!Comparison.needsLargeTextConfirmation(detected: .binary, shown: .binary, sizes: [limit + 1, nil]))
-        #expect(!Comparison.needsLargeTextConfirmation(detected: .image, shown: .binary, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeFileConfirmation(detected: .binary, shown: .text, sizes: [nil, nil]))
+        // The detected view, the binary summary, or an image's own view never asks.
+        #expect(!Comparison.needsLargeFileConfirmation(detected: .text, shown: .text, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeFileConfirmation(detected: .binary, shown: .binary, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeFileConfirmation(detected: .image, shown: .binary, sizes: [limit + 1, nil]))
+        #expect(!Comparison.needsLargeFileConfirmation(detected: .image, shown: .image, sizes: [limit + 1, nil]))
+    }
+
+    @Test("A confirmed large-file prompt stays confirmed for those sources")
+    func largeFileConfirmation() {
+        let comparison = Comparison.make(a: file("disk.dmg"), b: file("disk-2.dmg"))
+        var overrides = ComparisonModeOverrides()
+        #expect(!overrides.isLargeFileConfirmed(comparison))
+        overrides.confirmLargeFile(for: comparison)
+        // A rebuilt comparison of the same files (new id) is still confirmed; other files aren't.
+        #expect(overrides.isLargeFileConfirmed(Comparison.make(a: file("disk.dmg"), b: file("disk-2.dmg"))))
+        #expect(!overrides.isLargeFileConfirmed(Comparison.make(a: file("disk.dmg"), b: file("other.dmg"))))
     }
 }

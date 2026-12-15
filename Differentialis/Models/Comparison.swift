@@ -49,15 +49,21 @@ struct Comparison: Identifiable, Hashable {
         return override
     }
 
-    /// Text larger than this, forced on a comparison not detected as text, asks before loading:
-    /// `TextComparisonView` reads and line-diffs both sides whole.
-    static let largeForcedTextBytes: Int64 = 8 * 1024 * 1024
+    /// A file larger than this, forced into the text view (or a binary one into the image view),
+    /// asks before loading: those views read both sides whole.
+    static let largeForcedViewBytes: Int64 = 8_000_000
 
-    /// Whether showing `shown` should first ask, because text was forced on files of `sizes`
-    /// (nil where unknown) that weren't detected as text and one of which is over the limit.
-    static func needsLargeTextConfirmation(detected: Mode, shown: Mode, sizes: [Int64?]) -> Bool {
-        guard shown == .text, detected != .text else { return false }
-        return sizes.contains { ($0 ?? 0) > largeForcedTextBytes }
+    /// Whether `shown` was forced on files the detected mode wouldn't load whole: text on a
+    /// non-text comparison, or an image view on a binary one.
+    static func isForcedWholeFileView(detected: Mode, shown: Mode) -> Bool {
+        (shown == .text && detected != .text) || (shown == .image && detected == .binary)
+    }
+
+    /// Whether showing `shown` should first ask: it was forced (`isForcedWholeFileView`) on files of
+    /// `sizes` (nil where unknown), one of which is over `largeForcedViewBytes`.
+    static func needsLargeFileConfirmation(detected: Mode, shown: Mode, sizes: [Int64?]) -> Bool {
+        guard isForcedWholeFileView(detected: detected, shown: shown) else { return false }
+        return sizes.contains { ($0 ?? 0) > largeForcedViewBytes }
     }
 
     /// Auto-detect the best comparison mode from two sources.

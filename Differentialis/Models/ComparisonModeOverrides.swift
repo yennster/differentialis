@@ -18,6 +18,17 @@ struct ComparisonModeOverrides {
     }
 
     private var overrides: [Key: Comparison.Mode] = [:]
+    /// Source pairs whose large-file prompt was answered "View Anyway" (see `ComparisonDetailView`).
+    private var confirmedLargeFiles: Set<Key> = []
+
+    /// Whether loading `comparison`'s large files in a forced view was already confirmed.
+    func isLargeFileConfirmed(_ comparison: Comparison) -> Bool {
+        confirmedLargeFiles.contains(Key(comparison))
+    }
+
+    mutating func confirmLargeFile(for comparison: Comparison) {
+        confirmedLargeFiles.insert(Key(comparison))
+    }
 
     /// The mode `comparison` is shown in: its override if one applies, else its detected mode.
     func mode(for comparison: Comparison) -> Comparison.Mode {
