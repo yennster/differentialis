@@ -11,6 +11,13 @@ struct GitCommit: Identifiable, Hashable {
     var firstParent: String? { parents.first }
 }
 
+/// A slice of `git log`, as the Repository view's history pages through it.
+struct GitHistoryPage: Hashable {
+    var commits: [GitCommit]
+    /// Older commits remain past this page.
+    var hasMore: Bool
+}
+
 enum GitFileStatus: String, Hashable {
     case added, modified, deleted, renamed, copied, untracked, conflicted, typeChanged
 

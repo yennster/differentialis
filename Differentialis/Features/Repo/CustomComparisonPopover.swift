@@ -3,6 +3,8 @@ import SwiftUI
 struct CustomComparisonPopover: View {
     let repo: GitRepository
     let commits: [GitCommit]
+    /// The branch or tag History lists when it isn't HEAD; `commits` then come from it.
+    let historyName: String?
     let onClose: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -23,9 +25,11 @@ struct CustomComparisonPopover: View {
     @State private var saving = false
     @State private var saveName = ""
 
-    init(repo: GitRepository, commits: [GitCommit], onClose: @escaping () -> Void) {
+    init(repo: GitRepository, commits: [GitCommit], historyName: String? = nil,
+         onClose: @escaping () -> Void) {
         self.repo = repo
         self.commits = commits
+        self.historyName = historyName
         self.onClose = onClose
         let draftKey = "customComparison.\(repo.url.standardizedFileURL.path)"
         _aCommit = AppStorage(wrappedValue: "", "\(draftKey).aCommit")
@@ -52,8 +56,10 @@ struct CustomComparisonPopover: View {
         .onAppear {
             // Preserve anything the user pasted here across presentations and app launches. Only
             // seed a side from history when that repository has never had a saved draft value.
-            if trimmed(aCommit).isEmpty { aCommit = commits.first?.id ?? "HEAD" }
-            if trimmed(bCommit).isEmpty { bCommit = commits.first?.id ?? "HEAD" }
+            // Seed with HEAD's tip, not another branch History happens to be listing.
+            let seed = historyName == nil ? commits.first?.id ?? "HEAD" : "HEAD"
+            if trimmed(aCommit).isEmpty { aCommit = seed }
+            if trimmed(bCommit).isEmpty { bCommit = seed }
         }
         .task {
             // Select the branch by its full name; a detached or unborn HEAD has no branch to select.
@@ -188,7 +194,7 @@ struct CustomComparisonPopover: View {
                     Image(systemName: "clock.arrow.circlepath").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton).fixedSize()
-                .help("Pick from history")
+                .help(historyName.map { "Pick from the history of \($0)" } ?? "Pick from history")
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: .infinity)

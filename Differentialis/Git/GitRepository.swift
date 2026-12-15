@@ -28,15 +28,55 @@ struct GitRepository {
 
     // MARK: - Commits
 
-    func commits(limit: Int = 200) throws -> [GitCommit] {
+    /// The commit a history listing starts from: `ref` resolved to a full SHA, so later pages can
+    /// keep paging from the same commit even after new commits land on the branch. Nil for an
+    /// unborn HEAD (an empty history, not an error); any other ref that doesn't name a commit
+    /// throws `unknownRevision`.
+    func historyStart(_ ref: String = "HEAD") throws -> String? {
+        if ref == "HEAD", (try? run(["rev-parse", "--verify", "--quiet", "HEAD"])) == nil { return nil }
+        guard !ref.isEmpty else { throw GitError.missingRevision }
+        guard !CustomSide.isOptionLike(ref) else { throw GitError.unknownRevision(ref) }
+        let out: String
+        do {
+            out = try run(["rev-parse", "--verify", "--quiet", "--end-of-options", "\(ref)^{commit}"])
+        } catch GitError.commandFailed(let message) where message.isEmpty {
+            // `--verify --quiet` exits non-zero without a word only when the ref doesn't name a
+            // commit. Failures that carry a message (git couldn't launch, a broken repository)
+            // are rethrown as they are, so callers don't mistake them for a deleted ref.
+            throw GitError.unknownRevision(ref)
+        }
+        let sha = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sha.isEmpty else { throw GitError.unknownRevision(ref) }
+        return sha
+    }
+
+    /// Up to `limit` commits of `git log <ref>`, after skipping the newest `skip`. With a fixed
+    /// start (see `historyStart`) consecutive pages neither repeat nor miss a commit.
+    func commits(from ref: String = "HEAD", skip: Int = 0, limit: Int = 200) throws -> [GitCommit] {
+        guard limit > 0 else { return [] }
         // `git log` exits non-zero in a valid repository whose HEAD is still unborn. Treat that as
         // an empty history; working/index comparisons remain fully usable before the first commit.
-        guard (try? run(["rev-parse", "--verify", "--quiet", "HEAD"])) != nil else { return [] }
+        guard let start = try historyStart(ref) else { return [] }
+        return try log(from: start, skip: skip, limit: limit)
+    }
+
+    /// One page of history for the Repository view: `limit` commits from `start` (a SHA from
+    /// `historyStart`) after `skip`, and whether any older commit remains (one extra is read).
+    func historyPage(from start: String, skip: Int = 0, limit: Int) throws -> GitHistoryPage {
+        guard limit > 0 else { return GitHistoryPage(commits: [], hasMore: false) }
+        guard !CustomSide.isOptionLike(start) else { throw GitError.unknownRevision(start) }
+        let read = try log(from: start, skip: skip, limit: limit + 1)
+        return GitHistoryPage(commits: Array(read.prefix(limit)), hasMore: read.count > limit)
+    }
+
+    /// `git log` from an already resolved, non-option `start`.
+    private func log(from start: String, skip: Int, limit: Int) throws -> [GitCommit] {
         // Fields separated by US (0x1f), records terminated by RS (0x1e).
         let format = "%H\u{1f}%h\u{1f}%an\u{1f}%aI\u{1f}%P\u{1f}%s\u{1e}"
         // Suppress signature verification output when the user has log.showSignature = true,
         // otherwise git prepends gpg lines before %H and corrupts commit.id.
-        let out = try run(["log", "--no-show-signature", "--pretty=tformat:\(format)", "-n", "\(limit)"])
+        let out = try run(["log", "--no-show-signature", "--pretty=tformat:\(format)",
+                           "--skip=\(max(skip, 0))", "-n", "\(limit)", "--end-of-options", start, "--"])
         let iso = ISO8601DateFormatter()
         return out.components(separatedBy: "\u{1e}").compactMap { record in
             let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)
