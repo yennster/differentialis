@@ -27,6 +27,8 @@ struct RepositoryView: View {
     @State private var loadingMoreCommits = false
     @State private var moreCommitsError: String?
     @State private var moreCommitsToken: UUID?
+    /// Says why History went back to HEAD after the picked branch or tag disappeared.
+    @State private var historyNotice: String?
 
     @State private var workingFiles: [GitChangedFile] = []
     @State private var workingScope: WorkingScope = .all
@@ -184,6 +186,12 @@ struct RepositoryView: View {
         VStack(spacing: 0) {
             historyRefMenu
                 .padding(.horizontal, 12).padding(.vertical, 8)
+            if let historyNotice {
+                Text(historyNotice)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.bottom, 6)
+            }
             commitList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -227,7 +235,10 @@ struct RepositoryView: View {
     }
 
     private func historyRefButton(_ ref: GitRef) -> some View {
-        Button { historyRef = ref.fullName } label: {
+        Button {
+            historyNotice = nil
+            historyRef = ref.fullName
+        } label: {
             if ref.fullName == historyRef {
                 Label(ref.name, systemImage: "checkmark")
             } else {
@@ -237,7 +248,12 @@ struct RepositoryView: View {
     }
 
     private var historyRefName: String {
-        model.repoRefs.first { $0.fullName == historyRef }?.name ?? historyRef
+        if let ref = model.repoRefs.first(where: { $0.fullName == historyRef }) { return ref.name }
+        // A ref that dropped out of `repoRefs` (deleted on refresh) still reads as its short name.
+        for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] where historyRef.hasPrefix(prefix) {
+            return String(historyRef.dropFirst(prefix.count))
+        }
+        return historyRef
     }
 
     private var historyRefSymbol: String {
@@ -629,7 +645,10 @@ struct RepositoryView: View {
             .help("Custom Comparison")
             .background {
                 SemitransientPopoverPresenter(isPresented: $showCustom) {
-                    CustomComparisonPopover(repo: repo, commits: commits) { showCustom = false }
+                    CustomComparisonPopover(repo: repo, commits: commits,
+                                            historyName: historyRef == "HEAD" ? nil : historyRefName) {
+                        showCustom = false
+                    }
                         .environment(model)
                 }
             }
@@ -692,6 +711,7 @@ struct RepositoryView: View {
             if ref != "HEAD", let gitError = error as? GitError, case .unknownRevision = gitError {
                 // The branch or tag was deleted (or renamed) since it was picked: go back to HEAD,
                 // whose reload the change starts.
+                historyNotice = "“\(historyRefName)” no longer exists, so History shows HEAD."
                 historyRef = "HEAD"
                 return
             }
@@ -733,10 +753,14 @@ struct RepositoryView: View {
             do { return .success(try repo.historyPage(from: start, skip: skip, limit: pageSize)) }
             catch { return .failure(error) }
         }.value
-        // A reload or refresh since then replaced the list this page continues.
-        guard !Task.isCancelled, token == moreCommitsToken, generation == historyLoadToken,
-              commits.count == skip else { return }
+        // A newer Load More, or a reload that began after this one, owns the row's state now.
+        guard token == moreCommitsToken else { return }
+        moreCommitsToken = nil
         loadingMoreCommits = false
+        // A reload or refresh since then replaced the list this page continues. One that started
+        // before this load and landed during it keeps the generation, but resolves a new start.
+        guard !Task.isCancelled, generation == historyLoadToken, start == historyStart,
+              commits.count == skip else { return }
         switch outcome {
         case .success(let page):
             let known = Set(commits.map(\.id))
