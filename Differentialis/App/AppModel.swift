@@ -53,6 +53,8 @@ final class AppModel {
     }
     var comparisons: [Comparison] = []
     var changesets: [OpenChangeset] = []
+    /// "View as" choices for this session (see `ComparisonModeOverrides`).
+    var modeOverrides = ComparisonModeOverrides()
 
     var repo: GitRepository?
     var repoName: String = ""
@@ -319,7 +321,10 @@ final class AppModel {
         }
         comparisons.removeAll { $0.id == id }
         if route == .comparison(id) { route = .welcome }
-        if let closing { finishWaiting(for: closing) }
+        if let closing {
+            modeOverrides.closed(closing, stillOpen: comparisons)
+            finishWaiting(for: closing)
+        }
     }
 
     /// Saving a merge that `git mergetool` opened finishes it, so git can move on.

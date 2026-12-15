@@ -15,7 +15,9 @@ struct Comparison: Identifiable, Hashable {
     /// Set when `differentialis --wait` opened it: the launcher blocks until it is closed.
     var waitToken: String?
 
-    var symbol: String {
+    var symbol: String { Self.symbol(for: mode) }
+
+    static func symbol(for mode: Mode) -> String {
         switch mode {
         case .text: return "text.alignleft"
         case .image: return "photo"
@@ -24,6 +26,26 @@ struct Comparison: Identifiable, Hashable {
         case .binary: return "doc"
         case .pasted: return "doc.on.clipboard"
         }
+    }
+
+    /// The modes the "View as" menu offers for a comparison detected as `detected`, in menu order;
+    /// empty when the mode can't be overridden (folders, merges, pasted text). Any bytes can be read
+    /// as text (`decodeText` falls back to Latin-1) or summarized as binary, so text and binary are
+    /// always alternatives; only a comparison already detected as an image offers the image view,
+    /// since nothing cheap says an unrecognized file would decode as one.
+    static func viewAsModes(detected: Mode) -> [Mode] {
+        switch detected {
+        case .text, .binary: return [.text, .binary]
+        case .image: return [.image, .text, .binary]
+        case .folder, .merge, .pasted: return []
+        }
+    }
+
+    /// The mode a comparison is shown in: the chosen `override` when the detected mode offers it
+    /// (see `viewAsModes(detected:)`), otherwise the detected mode.
+    static func resolvedMode(detected: Mode, override: Mode?) -> Mode {
+        guard let override, viewAsModes(detected: detected).contains(override) else { return detected }
+        return override
     }
 
     /// Auto-detect the best comparison mode from two sources.
