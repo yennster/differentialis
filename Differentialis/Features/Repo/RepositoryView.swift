@@ -18,6 +18,15 @@ struct RepositoryView: View {
     @State private var changesetError: String?
     @State private var historyLoadToken: UUID?
     @State private var changesetLoadToken: UUID?
+    /// The ref whose history is listed: `HEAD`, or a full ref name from `model.repoRefs`.
+    @State private var historyRef = "HEAD"
+    /// The commit the loaded pages start from (`historyRef` resolved when the list loaded), so
+    /// Load More keeps paging the same history even after new commits land on the branch.
+    @State private var historyStart: String?
+    @State private var hasMoreCommits = false
+    @State private var loadingMoreCommits = false
+    @State private var moreCommitsError: String?
+    @State private var moreCommitsToken: UUID?
 
     @State private var workingFiles: [GitChangedFile] = []
     @State private var workingScope: WorkingScope = .all
@@ -62,6 +71,7 @@ struct RepositoryView: View {
             await loadWorkingFiles()
         }
         .onChange(of: selectedCommit) { _, _ in Task { await loadChangeset() } }
+        .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
         .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
         .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
         .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
@@ -136,7 +146,7 @@ struct RepositoryView: View {
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(.primary.opacity(0.7))
             Spacer()
-            Text(mode == .commits ? "\(commits.count) commits" : "\(filteredWorkingFiles.count) files")
+            Text(mode == .commits ? commitCountLabel : "\(filteredWorkingFiles.count) files")
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             Button { withAnimation(.panel) { leftCollapsed = true } } label: {
                 Image(systemName: "sidebar.left")
@@ -148,6 +158,11 @@ struct RepositoryView: View {
         .padding(.horizontal, 12)
         // Fixed height shared with the Files pane header so the two rows align across panes.
         .frame(height: 42)
+    }
+
+    /// "300+ commits" while older history is still unloaded.
+    private var commitCountLabel: String {
+        hasMoreCommits ? "\(commits.count)+ commits" : "\(commits.count) commits"
     }
 
     private func modeButton(_ m: Mode, icon: String, help: String) -> some View {
@@ -165,8 +180,72 @@ struct RepositoryView: View {
         .help(help)
     }
 
-    @ViewBuilder
     private var commitListContent: some View {
+        VStack(spacing: 0) {
+            historyRefMenu
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            commitList
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Which ref's history the list shows. HEAD follows checkouts; any other ref is listed with
+    /// `git log <ref>` without checking it out. Grouped like the Custom Comparison ref picker.
+    private var historyRefMenu: some View {
+        let refs = model.repoRefs
+        return Menu {
+            historyRefButton(GitRef(name: "HEAD", fullName: "HEAD", kind: .head))
+            historyRefSection("Local Branches", refs.filter { $0.kind == .branch })
+            historyRefSection("Remote Branches", refs.filter { $0.kind == .remoteBranch })
+            historyRefSection("Tags", refs.filter { $0.kind == .tag })
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: historyRefSymbol).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(historyRefName).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .background(Theme.wellDeep, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help("Show the history of HEAD or another branch or tag")
+        .accessibilityLabel("History of \(historyRefName)")
+    }
+
+    @ViewBuilder
+    private func historyRefSection(_ title: String, _ refs: [GitRef]) -> some View {
+        if !refs.isEmpty {
+            Section(title) {
+                ForEach(refs) { ref in historyRefButton(ref) }
+            }
+        }
+    }
+
+    private func historyRefButton(_ ref: GitRef) -> some View {
+        Button { historyRef = ref.fullName } label: {
+            if ref.fullName == historyRef {
+                Label(ref.name, systemImage: "checkmark")
+            } else {
+                Label(ref.name, systemImage: ref.symbol)
+            }
+        }
+    }
+
+    private var historyRefName: String {
+        model.repoRefs.first { $0.fullName == historyRef }?.name ?? historyRef
+    }
+
+    private var historyRefSymbol: String {
+        model.repoRefs.first { $0.fullName == historyRef }?.symbol ?? "smallcircle.filled.circle"
+    }
+
+    @ViewBuilder
+    private var commitList: some View {
         if loading {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let historyError {
@@ -176,13 +255,43 @@ struct RepositoryView: View {
             ContentUnavailableView("No commits yet", systemImage: "clock.badge.questionmark",
                                    description: Text("This repository does not have a first commit yet."))
         } else {
-            List(commits, selection: $selectedCommit) { commit in
-                CommitRow(commit: commit)
-                    .tag(commit.id)
-                    .contextMenu { commitMenu(commit) }
+            List(selection: $selectedCommit) {
+                ForEach(commits) { commit in
+                    CommitRow(commit: commit)
+                        .tag(commit.id)
+                        .contextMenu { commitMenu(commit) }
+                }
+                if hasMoreCommits { loadMoreRow }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+        }
+    }
+
+    /// The last row while older history remains. Scrolling it into view loads the next page; after
+    /// a failure it waits for Try Again instead, so a broken repository doesn't retry in a loop.
+    private var loadMoreRow: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if loadingMoreCommits {
+                ProgressView().controlSize(.small)
+                Text("Loading older commits…").font(.system(size: 11)).foregroundStyle(.secondary)
+            } else if let moreCommitsError {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
+                Text(moreCommitsError).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                Button("Try Again") { Task { await loadMoreCommits() } }
+                    .controlSize(.small)
+            } else {
+                Button("Load More Commits") { Task { await loadMoreCommits() } }
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .selectionDisabled()
+        .onAppear {
+            guard moreCommitsError == nil else { return }
+            Task { await loadMoreCommits() }
         }
     }
 
@@ -543,32 +652,62 @@ struct RepositoryView: View {
     // re-enters the update driver and crashes (EXC_BAD_ACCESS), so every git call below
     // is hopped off the main thread via Task.detached and only the results land back on it.
 
+    /// Commits per history page.
+    private static let historyPageSize = 300
+
     /// `inPlace` (a refresh) keeps the lists, any error, and the open diff's pane on screen while git
-    /// runs, instead of swapping them for spinners; the open file then reloads in that pane.
+    /// runs, instead of swapping them for spinners; the open file then reloads in that pane. A refresh
+    /// reloads as many commits as were already loaded, so older pages and their selection survive.
     private func loadCommits(inPlace: Bool = false) async {
         let token = UUID()
         historyLoadToken = token
+        // Any page still loading belongs to the history being replaced.
+        moreCommitsToken = nil
+        loadingMoreCommits = false
+        moreCommitsError = nil
         if !inPlace {
             loading = true
             historyError = nil
         }
         let previousSelection = selectedCommit
         let repo = repo
-        let outcome = await Task.detached { () -> ([GitCommit]?, String?) in
-            do { return (try repo.commits(limit: 300), nil) }
-            catch { return (nil, error.localizedDescription) }
+        let ref = historyRef
+        let count = inPlace ? max(Self.historyPageSize, commits.count) : Self.historyPageSize
+        let outcome = await Task.detached { () -> Result<(start: String?, page: GitHistoryPage), Error> in
+            do {
+                guard let start = try repo.historyStart(ref) else {
+                    return .success((start: nil, page: GitHistoryPage(commits: [], hasMore: false)))
+                }
+                return .success((start: start, page: try repo.historyPage(from: start, limit: count)))
+            } catch {
+                return .failure(error)
+            }
         }.value
-        guard !Task.isCancelled, token == historyLoadToken else { return }
-        guard let loadedCommits = outcome.0 else {
+        guard !Task.isCancelled, token == historyLoadToken, ref == historyRef else { return }
+        let loaded: (start: String?, page: GitHistoryPage)
+        switch outcome {
+        case .success(let value):
+            loaded = value
+        case .failure(let error):
+            if ref != "HEAD", let gitError = error as? GitError, case .unknownRevision = gitError {
+                // The branch or tag was deleted (or renamed) since it was picked: go back to HEAD,
+                // whose reload the change starts.
+                historyRef = "HEAD"
+                return
+            }
             commits = []
+            historyStart = nil
+            hasMoreCommits = false
             selectedCommit = nil
             changeset = nil
-            historyError = outcome.1
+            historyError = error.localizedDescription
             loading = false
             return
         }
         historyError = nil
-        commits = loadedCommits
+        historyStart = loaded.start
+        commits = loaded.page.commits
+        hasMoreCommits = loaded.page.hasMore
         // Keep the selected commit across a refresh when it's still present.
         if selectedCommit == nil || !commits.contains(where: { $0.id == selectedCommit }) {
             selectedCommit = commits.first?.id
@@ -577,6 +716,35 @@ struct RepositoryView: View {
         // A changed selection triggers loadChangeset through onChange. Refreshing an already
         // selected commit does not, so reload it explicitly without doubling the initial work.
         if selectedCommit == previousSelection { await loadChangeset(inPlace: inPlace) }
+    }
+
+    /// Appends the next page of the listed history, paging from the commit the list started at.
+    private func loadMoreCommits() async {
+        guard hasMoreCommits, !loadingMoreCommits, let start = historyStart,
+              let generation = historyLoadToken else { return }
+        let token = UUID()
+        moreCommitsToken = token
+        loadingMoreCommits = true
+        moreCommitsError = nil
+        let repo = repo
+        let skip = commits.count
+        let pageSize = Self.historyPageSize
+        let outcome = await Task.detached { () -> Result<GitHistoryPage, Error> in
+            do { return .success(try repo.historyPage(from: start, skip: skip, limit: pageSize)) }
+            catch { return .failure(error) }
+        }.value
+        // A reload or refresh since then replaced the list this page continues.
+        guard !Task.isCancelled, token == moreCommitsToken, generation == historyLoadToken,
+              commits.count == skip else { return }
+        loadingMoreCommits = false
+        switch outcome {
+        case .success(let page):
+            let known = Set(commits.map(\.id))
+            commits.append(contentsOf: page.commits.filter { !known.contains($0.id) })
+            hasMoreCommits = page.hasMore
+        case .failure(let error):
+            moreCommitsError = error.localizedDescription
+        }
     }
 
     private func loadChangeset(inPlace: Bool = false) async {

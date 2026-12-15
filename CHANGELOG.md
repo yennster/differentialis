@@ -11,6 +11,11 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Older history and other branches in the Repository view.** History no longer stops at 300
+  commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
+  reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD
+  or any local branch, remote branch, or tag without checking it out. Refresh keeps the pages
+  already loaded ([#24](https://github.com/yennster/differentialis/issues/24)).
 - **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
   Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
   git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**

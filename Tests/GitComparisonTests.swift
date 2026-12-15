@@ -1174,6 +1174,60 @@ extension GitComparisonTests {
         #expect(try committed.a.loadText() == "Subproject commit \(first)\n")
         #expect(try committed.b.loadText() == "Subproject commit \(second)\n")
     }
+
+    @Test("history pages from a fixed start without repeating or skipping commits")
+    func historyPaging() throws {
+        let fixture = try TemporaryGitRepository()
+        for index in 1...7 {
+            try fixture.git(["commit", "--quiet", "--allow-empty", "--message", "commit \(index)"])
+        }
+        let all = try fixture.repository.commits(limit: 100)
+        #expect(all.map(\.summary) == (1...7).reversed().map { "commit \($0)" })
+
+        let start = try #require(try fixture.repository.historyStart())
+        #expect(start == all.first?.id)
+        let first = try fixture.repository.historyPage(from: start, limit: 3)
+        let second = try fixture.repository.historyPage(from: start, skip: 3, limit: 3)
+        let third = try fixture.repository.historyPage(from: start, skip: 6, limit: 3)
+        #expect(first.hasMore && second.hasMore && !third.hasMore)
+        #expect(first.commits + second.commits + third.commits == all)
+        // A page that ends exactly at the root has nothing more, and paging past it is empty.
+        #expect(try fixture.repository.historyPage(from: start, skip: 4, limit: 3).hasMore == false)
+        #expect(try fixture.repository.historyPage(from: start, skip: 7, limit: 3).commits.isEmpty)
+
+        // A commit landing on the branch doesn't shift pages read from the start already resolved.
+        try fixture.git(["commit", "--quiet", "--allow-empty", "--message", "commit 8"])
+        #expect(try fixture.repository.historyPage(from: start, skip: 3, limit: 3) == second)
+        #expect(try fixture.repository.commits(limit: 1).first?.summary == "commit 8")
+    }
+
+    @Test("history lists another branch or tag without checking it out")
+    func historyOfOtherRefs() throws {
+        let fixture = try TemporaryGitRepository()
+        #expect(try fixture.repository.historyStart() == nil)
+        #expect(try fixture.repository.commits(from: "HEAD").isEmpty)
+        try fixture.git(["commit", "--quiet", "--allow-empty", "--message", "base"])
+        try fixture.git(["tag", "--no-sign", "v1"])
+        try fixture.git(["checkout", "--quiet", "-b", "feature"])
+        try fixture.git(["commit", "--quiet", "--allow-empty", "--message", "feature work"])
+        try fixture.git(["checkout", "--quiet", "-"])
+        try fixture.git(["commit", "--quiet", "--allow-empty", "--message", "main work"])
+
+        #expect(try fixture.repository.commits().map(\.summary) == ["main work", "base"])
+        #expect(try fixture.repository.commits(from: "refs/heads/feature").map(\.summary) == ["feature work", "base"])
+        #expect(try fixture.repository.commits(from: "refs/tags/v1").map(\.summary) == ["base"])
+        let featureStart = try #require(try fixture.repository.historyStart("refs/heads/feature"))
+        #expect(try fixture.repository.historyPage(from: featureStart, limit: 1).commits.map(\.summary) == ["feature work"])
+
+        for ref in ["refs/heads/missing", "--all", "-n1"] {
+            let error = #expect(throws: GitError.self) { try fixture.repository.historyStart(ref) }
+            guard case .unknownRevision(let named)? = error else {
+                Issue.record("expected unknownRevision for \(ref), got \(String(describing: error))")
+                continue
+            }
+            #expect(named == ref)
+        }
+    }
 }
 
 private final class TemporaryGitRepository {
