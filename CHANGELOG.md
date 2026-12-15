@@ -23,6 +23,11 @@ When cutting a release, add a section here and use it as the release notes:
   (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
   a file that changed on disk
   ([#52](https://github.com/yennster/differentialis/issues/52)).
+- **Older history and other branches in the Repository view.** History no longer stops at 300
+  commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
+  reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD
+  or any local branch, remote branch, or tag without checking it out. Refresh keeps the pages
+  already loaded ([#24](https://github.com/yennster/differentialis/issues/24)).
 - **Close comparisons with ⌘W.** **File ▸ Close Comparison** (`⌘W`) closes the selected
   comparison or changeset, like closing a tab, and selects the next one in the sidebar (or the one
   above it, or Welcome when nothing is left). On Welcome or a repository, `⌘W` closes the window as
