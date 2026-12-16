@@ -98,7 +98,9 @@ struct GitRepository {
     /// the commits they brought in are. (`--diff-merges=first-parent` would list them, but a rename
     /// made on a merged branch then shows at the merge, and `--follow` switches to the old name
     /// there and loses the branch's commits.) `--root` lists the commit that created the file
-    /// whatever `log.showRoot` says.
+    /// whatever `log.showRoot` says. `--topo-order`: in date order, `--follow` can switch names at a
+    /// branch's rename before reaching an older-named commit with the same timestamp on the other
+    /// side, and drop it.
     ///
     /// `--skip` is unreliable with `--follow` (git counts commits it later filters out), so each
     /// page reads the first `skip + limit + 1` revisions and keeps the last `limit`; with a fixed
@@ -112,7 +114,7 @@ struct GitRepository {
         // A header record (RS, then fields separated by US) before each commit's raw diff entries.
         let format = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s"
         let out = try run(["--literal-pathspecs", "log", "--follow", "--no-show-signature", "--no-color",
-                           "--root", "--raw", "--no-abbrev", "-z",
+                           "--root", "--topo-order", "--raw", "-z",
                            "--pretty=tformat:\(format)", "-n", "\(skip + limit + 1)",
                            "--end-of-options", start, "--", path])
         let read = parseFileHistory(out, path: path)
@@ -121,8 +123,9 @@ struct GitRepository {
     }
 
     /// The name `path` (a name in the index) has at HEAD: itself when HEAD has it, else the name a
-    /// staged rename moved it from, else nil (a new file, or an unborn HEAD). Show File History for
-    /// a working row starts at HEAD, where a staged rename's new name doesn't exist yet.
+    /// staged rename moved it from, else nil (a new file, an unborn HEAD, or a name HEAD
+    /// doesn't have for another reason, such as a file deleted there). Show File History from HEAD
+    /// for a working row looks this up, since a staged rename's new name isn't at HEAD yet.
     func headPath(forIndexPath path: String) throws -> String? {
         guard !path.isEmpty, (try? run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) != nil else {
             return nil

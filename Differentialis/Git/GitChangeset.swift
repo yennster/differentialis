@@ -109,9 +109,9 @@ extension GitRepository {
     /// newer side is a commit starts there, under the file's name there (a deletion too: its
     /// history from that commit begins with the deleting commit), and so does one whose older side
     /// is a commit and newer side absent. A working row (newer side the index or the working copy,
-    /// or an index → working copy or conflict row) starts at HEAD under its newest name, with
-    /// `workingPath` set when the working copy has the file (the view then looks up HEAD's name). Nil for a new or untracked file, which
-    /// has no committed history. Runs no git.
+    /// or an index → working copy or conflict row) starts at HEAD under its newest name, which the
+    /// view maps to HEAD's name for a staged rename, with `workingPath` set when the working copy
+    /// has the file. Nil for a file new since HEAD, which has no committed history. Runs no git.
     func fileHistoryTarget(for file: GitChangedFile,
                            a: GitSide, aLabel: String,
                            b: GitSide, bLabel: String) -> FileHistoryTarget? {
@@ -137,11 +137,22 @@ extension GitRepository {
             // name when the history loads; the deleted side keeps the name it had.
             let path = endpoints.b == nil ? endpoints.aPath : endpoints.bPath
             guard !path.isEmpty else { return nil }
-            // A staged-only row's working copy matches the index, so it has the file too.
-            let workingPath = (endpoints.b == .workingCopy || endpoints.b == .index) ? endpoints.bPath : nil
+            // An All Changes staged-only row (it carries its endpoints) has the index's bytes in the
+            // working copy too; a Staged scope row may not.
+            let indexMatchesWorkingCopy = endpoints.b == .index && file.comparison != nil
+            let workingPath = (endpoints.b == .workingCopy || indexMatchesWorkingCopy) ? endpoints.bPath : nil
             return FileHistoryTarget(path: path, start: "HEAD", startLabel: "HEAD", workingPath: workingPath)
         case .workingCopy?, nil:
-            return nil
+            // Absent before: new since `a`. When `a` is HEAD (the Repository view's working changes)
+            // that means no committed history; an older `a` (`v1.0` → Working Copy), or a staged
+            // deletion re-created in the working copy, can still have history at HEAD.
+            let path = endpoints.bPath
+            guard endpoints.b != nil, !path.isEmpty else { return nil }
+            let untracked = file.status == .untracked && file.layer != .stagedAndUnstaged
+            let newSinceHead = untracked || (a == .ref("HEAD") && file.layer != .stagedAndUnstaged)
+            guard !newSinceHead else { return nil }
+            let workingPath = endpoints.b == .workingCopy ? path : nil
+            return FileHistoryTarget(path: path, start: "HEAD", startLabel: "HEAD", workingPath: workingPath)
         }
     }
 

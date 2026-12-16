@@ -257,9 +257,6 @@ struct FileHistoryView: View {
         case .renamed where revision.oldPath != nil:
             return "Renamed from \(revision.parentPath), compared with \(parent ?? "its parent")."
         default:
-            if revision.commit.parents.count > 1 {
-                return "Merge: \(revision.path) compared with the first parent, \(parent ?? "—")."
-            }
             return "\(revision.path) compared with its previous version, \(parent ?? "—")."
         }
     }
@@ -310,7 +307,7 @@ struct FileHistoryView: View {
             do {
                 // A working row may carry a staged rename's new name, which HEAD doesn't have yet.
                 var path = target.path
-                if target.workingPath != nil, let headPath = try repo.headPath(forIndexPath: path) { path = headPath }
+                if target.start == "HEAD", let headPath = try repo.headPath(forIndexPath: path) { path = headPath }
                 guard let start = try repo.historyStart(target.start) else {
                     return .success((start: nil, path: path, page: GitFileHistoryPage(revisions: [], hasMore: false)))
                 }

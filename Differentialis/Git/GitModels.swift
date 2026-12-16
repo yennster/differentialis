@@ -47,9 +47,9 @@ struct GitFileRevision: Identifiable, Hashable {
 
 /// What Show File History lists: `path`'s history from `start` (a ref or commit; `startLabel` is
 /// how the view names it, such as `HEAD` or a short SHA). `path` is the file's name at `start`,
-/// except for a working row (`workingPath` set), whose name may be a staged rename's new name:
-/// the view looks up its HEAD name first (`GitRepository.headPath(forIndexPath:)`) and keeps
-/// `path` when there is none.
+/// except that a working row's name may be a staged rename's new name: for a history from HEAD
+/// the view looks up the name HEAD has (`GitRepository.headPath(forIndexPath:)`) and keeps `path`
+/// when there is none.
 struct FileHistoryTarget: Hashable {
     var path: String
     var start: String

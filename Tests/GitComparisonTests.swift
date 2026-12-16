@@ -1257,6 +1257,7 @@ extension GitComparisonTests {
         #expect(all.revisions[1].oldPath == "old.txt")
         #expect(all.revisions[1].parentPath == "old.txt")
         #expect(all.revisions[3].parentSide == nil)
+        #expect(all.revisions.allSatisfy { $0.commit.id.hasPrefix($0.commit.shortSHA) && $0.commit.shortSHA.count < $0.commit.id.count })
 
         // `--skip` miscounts with `--follow`; pages must still tile the history exactly.
         var paged: [GitFileRevision] = []
@@ -1404,6 +1405,18 @@ extension GitComparisonTests {
         #expect(target.start == "HEAD")
         #expect(target.workingPath == "c.txt")
         #expect(try repo.headPath(forIndexPath: target.path) == "b.txt")
+
+        // A file added since an older ref still has history at HEAD once committed.
+        try fixture.git(["tag", "--no-sign", "v1", "HEAD~1"])
+        let sinceTag = try repo.customChangeset(a: .reference("refs/tags/v1"), b: .workingCopy(.all))
+        let addedSinceTag = try #require(sinceTag.files.first { $0.path == "c.txt" })
+        let tagTarget = try #require(repo.fileHistoryTarget(for: addedSinceTag, a: sinceTag.a, aLabel: sinceTag.aLabel,
+                                                            b: sinceTag.b, bLabel: sinceTag.bLabel))
+        #expect(tagTarget.start == "HEAD")
+        #expect(try repo.headPath(forIndexPath: tagTarget.path) == "b.txt")
+        let untrackedSinceTag = try #require(sinceTag.files.first { $0.path == "new.txt" })
+        #expect(repo.fileHistoryTarget(for: untrackedSinceTag, a: sinceTag.a, aLabel: sinceTag.aLabel,
+                                       b: sinceTag.b, bLabel: sinceTag.bLabel) == nil)
     }
 }
 

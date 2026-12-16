@@ -564,9 +564,12 @@ struct RepositoryView: View {
     /// Show File History for a working row, from the same endpoints `workingComparison` uses.
     private func workingHistoryTarget(for file: GitChangedFile) -> FileHistoryTarget? {
         switch loadedWorkingScope {
-        case .all, .staged:
+        case .all:
             return repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
                                           b: .workingCopy, bLabel: "Working Copy")
+        case .staged:
+            return repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
+                                          b: .index, bLabel: "Index")
         case .unstaged:
             return repo.fileHistoryTarget(for: file, a: .index, aLabel: "Index",
                                           b: .workingCopy, bLabel: "Working Copy")
