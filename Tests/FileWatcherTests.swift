@@ -137,27 +137,35 @@ struct FileWatcherTests {
         try Data("b".utf8).write(to: URL(fileURLWithPath: b))
 
         var files = WatchedFiles(paths: [a, b, a])
+        var changed: Bool
         #expect(files.paths == [a, b])
         #expect(files.directories == [real])
         #expect(files.pathKeys == [FilePaths.key(a), FilePaths.key(b)])
 
         // An event without a change (a touch of the folder, a repeat) isn't one.
-        #expect(!files.update(with: FileEventBatch(paths: [a])))
+        changed = files.update(with: FileEventBatch(paths: [a]))
+        #expect(!changed)
         // A neighbor's change isn't one either.
         try Data("other".utf8).write(to: URL(fileURLWithPath: other))
-        #expect(!files.update(with: FileEventBatch(paths: [other])))
+        changed = files.update(with: FileEventBatch(paths: [other]))
+        #expect(!changed)
 
         try Data("a, longer".utf8).write(to: URL(fileURLWithPath: a))
-        #expect(!files.update(with: FileEventBatch(paths: [other])))
-        #expect(files.update(with: FileEventBatch(paths: [a.uppercased()])))
-        #expect(!files.update(with: FileEventBatch(paths: [a])))
+        changed = files.update(with: FileEventBatch(paths: [other]))
+        #expect(!changed)
+        changed = files.update(with: FileEventBatch(paths: [a.uppercased()]))
+        #expect(changed)
+        changed = files.update(with: FileEventBatch(paths: [a]))
+        #expect(!changed)
 
         // An atomic save replaces the file: a new file number, even at the same size.
         try Data("b".utf8).write(to: URL(fileURLWithPath: b), options: .atomic)
-        #expect(files.update(with: FileEventBatch(mustRescan: true)))
+        changed = files.update(with: FileEventBatch(mustRescan: true))
+        #expect(changed)
 
         try FileManager.default.removeItem(atPath: b)
-        #expect(files.update(with: FileEventBatch(paths: [b])))
+        changed = files.update(with: FileEventBatch(paths: [b]))
+        #expect(changed)
     }
 
     // MARK: - Folder comparisons
