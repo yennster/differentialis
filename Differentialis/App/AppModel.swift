@@ -27,6 +27,20 @@ struct OpenChangeset: Identifiable {
     }
 }
 
+/// One file's history (Show File History), listed in the sidebar like a changeset. Session-only: it
+/// isn't saved or restored across launches.
+struct OpenFileHistory: Identifiable {
+    let id = UUID()
+    var repo: GitRepository
+    var target: FileHistoryTarget
+
+    var title: String { "History of \((target.path as NSString).lastPathComponent)" }
+    /// The repository's folder name (its `url` is the working-tree root).
+    var repoName: String { repo.url.lastPathComponent }
+    /// Matches RecentProject.path, like `OpenChangeset.repoPath`, for sidebar nesting.
+    var repoPath: String { repo.url.standardizedFileURL.path }
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -42,6 +56,7 @@ final class AppModel {
         case repository
         case comparison(UUID)
         case changeset(UUID)
+        case fileHistory(UUID)
     }
 
     var route: Route = .welcome {
@@ -53,6 +68,7 @@ final class AppModel {
     }
     var comparisons: [Comparison] = []
     var changesets: [OpenChangeset] = []
+    var fileHistories: [OpenFileHistory] = []
     /// "View as" choices for this session (see `ComparisonModeOverrides`).
     var modeOverrides = ComparisonModeOverrides()
 
@@ -309,6 +325,31 @@ final class AppModel {
         changesets[index].revision += 1
     }
 
+    // MARK: - File history
+
+    func fileHistory(_ id: UUID) -> OpenFileHistory? { fileHistories.first { $0.id == id } }
+
+    /// Opens `target`'s history in the sidebar, or selects it when the same file's history from the
+    /// same start is already open. `repo` must be rooted at its working tree, as every
+    /// `GitRepository` the app holds is.
+    func showFileHistory(repo: GitRepository, target: FileHistoryTarget) {
+        let repoPath = repo.url.standardizedFileURL.path
+        if let existing = fileHistories.first(where: { $0.repoPath == repoPath && $0.target == target }) {
+            route = .fileHistory(existing.id)
+            return
+        }
+        let history = OpenFileHistory(repo: repo, target: target)
+        fileHistories.append(history)
+        route = .fileHistory(history.id)
+    }
+
+    @discardableResult
+    func closeFileHistory(_ id: UUID) -> Bool {
+        if route == .fileHistory(id) { route = routeAfterClosing([route]) }
+        fileHistories.removeAll { $0.id == id }
+        return true
+    }
+
     var selectedComparison: Comparison? {
         if case .comparison(let id) = route { return comparison(id) }
         return nil
@@ -323,15 +364,23 @@ final class AppModel {
         return changesets.filter { !projectPaths.contains($0.repoPath) }
     }
 
+    /// Open file histories whose repository isn't in the Projects list (listed under Open).
+    var orphanFileHistories: [OpenFileHistory] {
+        let projectPaths = Set(projects.projects.map(\.path))
+        return fileHistories.filter { !projectPaths.contains($0.repoPath) }
+    }
+
     /// Open comparisons and changesets, top to bottom as the sidebar lists them.
     private var sidebarOrder: [Route] {
         SidebarOrder.openItems(projectPaths: projects.projects.map(\.path),
                                comparisons: comparisons.map(\.id),
-                               changesets: changesets.map { (id: $0.id, repoPath: $0.repoPath) })
+                               changesets: changesets.map { (id: $0.id, repoPath: $0.repoPath) },
+                               fileHistories: fileHistories.map { (id: $0.id, repoPath: $0.repoPath) })
             .map { item -> Route in
                 switch item {
                 case .comparison(let id): return .comparison(id)
                 case .changeset(let id): return .changeset(id)
+                case .fileHistory(let id): return .fileHistory(id)
                 }
             }
     }
@@ -358,13 +407,15 @@ final class AppModel {
             return closeComparison(id) ? .closed : .cancelled
         case .changeset(let id) where changeset(id) != nil:
             return closeChangeset(id) ? .closed : .cancelled
+        case .fileHistory(let id) where fileHistory(id) != nil:
+            return closeFileHistory(id) ? .closed : .cancelled
         default:
             return .nothingToClose
         }
     }
 
-    /// Closes every item in the sidebar's Open section: its comparisons and the changesets not
-    /// nested under a project. Each unsaved merge or non-empty pasted text asks first, top to
+    /// Closes every item in the sidebar's Open section: its comparisons and the changesets and file
+    /// histories not nested under a project. Each unsaved merge or non-empty pasted text asks first, top to
     /// bottom; Cancel stops there and keeps that item and everything after it open. The selection
     /// moves once, at the end, so the items being closed aren't loaded one by one on the way.
     func closeAllOpenItems() {
@@ -378,6 +429,8 @@ final class AppModel {
         }
         let closingChangesets = cancelled ? [] : orphanChangesets.map(\.id)
         closing.formUnion(closingChangesets.map { .changeset($0) })
+        let closingHistories = cancelled ? [] : orphanFileHistories.map(\.id)
+        closing.formUnion(closingHistories.map { .fileHistory($0) })
         guard !closing.isEmpty else { return }
 
         // Every prompt has been answered: from here on nothing is kept open.
@@ -389,6 +442,7 @@ final class AppModel {
             for id in closingChangesets { changesetRefreshes.cancel(id) }
             persistOpenChangesets()
         }
+        fileHistories.removeAll { closing.contains(.fileHistory($0.id)) }
     }
 
     /// Asks before closing work that exists only in memory: an unsaved merge (Save / Don't Save /
