@@ -88,8 +88,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags |
-| `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets and comparisons, and the neighbor selected when ⌘W closes the selected one |
+| `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
+| `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
 | `Tests/ComparisonModeTests.swift` | View As: modes each detected mode offers, override resolution, session overrides keyed by sources (SVG to binary and back, binary to text or image, image alternatives), the large-file check and its confirmation |
@@ -150,8 +150,8 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   open Apple Events to `AppModel.shared`; this is app-wide state, not a separate
   model per comparison window.
 - `App/AppModel.swift` is `@MainActor @Observable`. It owns the route (`welcome`,
-  `repository`, `comparison(UUID)`, `changeset(UUID)`), open comparisons and
-  changesets, the active repository/refs, stores, updater, and app-level errors.
+  `repository`, `comparison(UUID)`, `changeset(UUID)`, `fileHistory(UUID)`), open comparisons,
+  changesets, and file histories (`OpenFileHistory`, session-only, never persisted), the active repository/refs, stores, updater, and app-level errors.
   Repository probes resolve the working-tree root before installing repository
   state. Request UUIDs stop older opens from overriding newer navigation.
 - `App/RootView.swift` renders a fixed-width sidebar beside a `NavigationStack`.
@@ -340,7 +340,7 @@ highlighted yet.
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
 | Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up |
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering, issues, selection, embedded file comparison |
-| Git | `Features/Repo/RepositoryView.swift`: history/working changes, scope switch, conflict banner, commit context menu; `GitFileRow.swift`: shared file row and file context menu; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering |
+| Git | `Features/Repo/RepositoryView.swift`: history/working changes, scope switch, conflict banner, commit context menu; `GitFileRow.swift`: shared file row and file context menu; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering; `FileHistoryView.swift`: one file's revisions (Show File History), previous-version and two-revision diffs |
 | Metadata/binary | `Features/FilePropertiesView.swift`: async metadata comparison for sources; `BinaryComparisonView.swift`: non-text fallback |
 | View As | `Features/ComparisonViewAsMenu.swift`: header menu and its `comparisonViewAs` environment value; `Models/ComparisonModeOverrides.swift`: session choices by source pair; `ComparisonDetailView.swift`: dispatch on the resolved mode, large-file prompt |
 
@@ -459,6 +459,16 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   Working Copy). The Repository view attaches `lineStat` to a commit's rows from
   `lineStats(forCommit:)`, a `--numstat -z` run of the same diff loaded after the file list
   (best-effort: a failure leaves rows without counts).
+- **File history** (`fileHistoryPage(path:from:skip:limit:)`) is `git log --follow
+  --diff-merges=first-parent --raw -z` from a fixed start SHA (`historyStart`), so a merge is listed
+  when its first-parent diff changed the file. `--skip` miscounts with `--follow`, so a page reads
+  the first `skip + limit + 1` revisions and drops `skip`. Each `GitFileRevision` carries the file's
+  name in that commit and, for a rename, in the first parent; `makeComparison(previousVersionOf:)`
+  compares those (absent side for an add or delete), `makeComparison(from:to:)` two revisions.
+  `fileHistoryTarget(for:a:aLabel:b:bLabel:)` (no git; view bodies) picks the start: the newer
+  side's commit, else the older side's (a deletion), else HEAD for index/conflict sides; nil for
+  a file absent from every commit side. Histories are listed in the sidebar like changesets and
+  ordered by `SidebarOrder` after each project's changesets.
 - `CustomSide` is the persisted UI definition; `ResolvedChangeset` has concrete
   `GitSide`s and files. The custom comparison's A side is reference/commit, while B
   may be working copy. Commit changesets compare the first parent (including merge

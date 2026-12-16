@@ -101,6 +101,8 @@ struct RootView: View {
             return model.comparison(id)?.title ?? "Differentialis"
         case .changeset(let id):
             return model.changeset(id)?.title ?? "Differentialis"
+        case .fileHistory(let id):
+            return model.fileHistory(id)?.title ?? "Differentialis"
         }
     }
 
@@ -139,6 +141,13 @@ struct RootView: View {
             } else {
                 WelcomeView()
             }
+        case .fileHistory(let id):
+            if let history = model.fileHistory(id) {
+                FileHistoryView(history: history)
+                    .id(history.id)
+            } else {
+                WelcomeView()
+            }
         }
     }
 }
@@ -159,6 +168,10 @@ struct SidebarView: View {
                         changesetRow(changeset)
                             .padding(.leading, 14)
                     }
+                    ForEach(openFileHistories(for: project)) { history in
+                        fileHistoryRow(history)
+                            .padding(.leading, 14)
+                    }
                     ForEach(savedComparisons(for: project)) { saved in
                         SavedComparisonRow(saved: saved)
                             .padding(.leading, 14)
@@ -176,7 +189,7 @@ struct SidebarView: View {
                 Text("Projects")
             }
 
-            if !model.comparisons.isEmpty || !model.orphanChangesets.isEmpty {
+            if !model.comparisons.isEmpty || !model.orphanChangesets.isEmpty || !model.orphanFileHistories.isEmpty {
                 Section {
                     ForEach(model.comparisons) { comparison in
                         Label(comparison.title, systemImage: comparison.symbol)
@@ -190,6 +203,9 @@ struct SidebarView: View {
                     }
                     ForEach(model.orphanChangesets) { changeset in
                         changesetRow(changeset, inOpenSection: true)
+                    }
+                    ForEach(model.orphanFileHistories) { history in
+                        fileHistoryRow(history, inOpenSection: true)
                     }
                 } header: {
                     Text("Open")
@@ -225,6 +241,21 @@ struct SidebarView: View {
         }
     }
 
+    private func fileHistoryRow(_ history: OpenFileHistory, inOpenSection: Bool = false) -> some View {
+        Label {
+            Text(history.title).lineLimit(1)
+        } icon: {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.brandAlt)
+        }
+        .help(history.target.path)
+        .closableSidebarRow { model.closeFileHistory(history.id) }
+        .tag(AppModel.Route.fileHistory(history.id))
+        .contextMenu {
+            Button("Close", role: .destructive) { model.closeFileHistory(history.id) }
+            if inOpenSection { closeAllButton }
+        }
+    }
+
     /// Closes everything in the Open section. An unsaved merge still asks first.
     private var closeAllButton: some View {
         Button("Close All", role: .destructive) { model.closeAllOpenItems() }
@@ -233,6 +264,11 @@ struct SidebarView: View {
     /// Open changesets nested under the project they belong to.
     private func openChangesets(for project: RecentProject) -> [OpenChangeset] {
         model.changesets.filter { $0.repoPath == project.path }
+    }
+
+    /// Open file histories nested under the project they belong to, after its changesets.
+    private func openFileHistories(for project: RecentProject) -> [OpenFileHistory] {
+        model.fileHistories.filter { $0.repoPath == project.path }
     }
 
     /// Saved comparisons that belong to a project in the Projects list, shown nested

@@ -210,6 +210,7 @@ struct AppMenuCommands: Commands {
     private var closeTitle: String {
         guard closesItem else { return "Close" }
         if case .changeset = model.route { return "Close Changeset" }
+        if case .fileHistory = model.route { return "Close File History" }
         return "Close Comparison"
     }
 
@@ -219,6 +220,7 @@ struct AppMenuCommands: Commands {
         return switch model.route {
         case .comparison(let id): model.comparison(id) != nil
         case .changeset(let id): model.changeset(id) != nil
+        case .fileHistory(let id): model.fileHistory(id) != nil
         case .welcome, .repository: false
         }
     }

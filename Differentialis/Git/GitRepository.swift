@@ -90,6 +90,79 @@ struct GitRepository {
         }
     }
 
+    // MARK: - File history
+
+    /// One page of `path`'s history from `start` (a SHA from `historyStart`): the commits that
+    /// changed it, newest first, following it back through renames (`git log --follow`), each with
+    /// what the commit did to the file. A merge is listed when it changed the file relative to its
+    /// first parent. `path` is the file's name at `start`.
+    ///
+    /// `--skip` is unreliable with `--follow` (git counts commits it later filters out), so each
+    /// page reads the first `skip + limit + 1` revisions and keeps the last `limit`; with a fixed
+    /// start that prefix never changes between pages.
+    func fileHistoryPage(path: String, from start: String, skip: Int = 0, limit: Int) throws -> GitFileHistoryPage {
+        guard limit > 0 else { return GitFileHistoryPage(revisions: [], hasMore: false) }
+        guard !CustomSide.isOptionLike(start) else { throw GitError.unknownRevision(start) }
+        guard !path.isEmpty else { return GitFileHistoryPage(revisions: [], hasMore: false) }
+        let skip = max(skip, 0)
+        // A header record (RS, then fields separated by US) before each commit's raw diff entries.
+        let format = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s"
+        let out = try run(["--literal-pathspecs", "log", "--follow", "--no-show-signature", "--no-color",
+                           "--diff-merges=first-parent", "--raw", "--no-abbrev", "-z",
+                           "--pretty=tformat:\(format)", "-n", "\(skip + limit + 1)",
+                           "--end-of-options", start, "--", path])
+        let read = parseFileHistory(out, path: path)
+        let page = Array(read.dropFirst(skip))
+        return GitFileHistoryPage(revisions: Array(page.prefix(limit)), hasMore: page.count > limit)
+    }
+
+    /// Parses `fileHistoryPage`'s NUL-delimited log: a header token starting with RS, then the
+    /// commit's `--raw` entry for the followed file (status token, then one path, or old and new
+    /// for a rename). A commit listed without an entry keeps the name the file had in the newer
+    /// revision before it (`path` for the first).
+    func parseFileHistory(_ out: String, path: String) -> [GitFileRevision] {
+        let iso = ISO8601DateFormatter()
+        var revisions: [GitFileRevision] = []
+        var expectedPath = path
+        let tokens = out.split(separator: "\u{0}", omittingEmptySubsequences: false)
+        var i = 0
+        while i < tokens.count {
+            let token = tokens[i]
+            i += 1
+            guard token.first == "\u{1e}" else { continue }
+            let fields = token.dropFirst().split(separator: "\u{1f}", maxSplits: 5, omittingEmptySubsequences: false)
+            guard fields.count == 6 else { continue }
+            let commit = GitCommit(id: String(fields[0]), shortSHA: String(fields[1]), summary: String(fields[5]),
+                                   author: String(fields[2]), date: iso.date(from: String(fields[3])) ?? .distantPast,
+                                   parents: fields[4].split(separator: " ").map(String.init))
+            var revision = GitFileRevision(commit: commit, status: .modified, path: expectedPath)
+            // The raw entry, when there is one: its status token starts on a new line.
+            if i < tokens.count {
+                let code = tokens[i].drop(while: { $0 == "\n" })
+                if code.first == ":" {
+                    var entry = [String(code)]
+                    i += 1
+                    let fields = code.dropFirst().split(separator: " ")
+                    let status = fields.last.flatMap(\.first).map(GitFileStatus.init(letter:)) ?? .modified
+                    let pathCount = (status == .renamed || status == .copied) ? 2 : 1
+                    while entry.count <= pathCount, i < tokens.count {
+                        entry.append(String(tokens[i]))
+                        i += 1
+                    }
+                    if let file = parseNameStatus(entry.joined(separator: "\u{0}")).first {
+                        revision.status = file.status
+                        revision.path = file.path
+                        revision.oldPath = file.oldPath
+                        revision.isLinkOrSubmodule = file.isLinkOrSubmodule
+                    }
+                }
+            }
+            expectedPath = revision.parentPath
+            revisions.append(revision)
+        }
+        return revisions
+    }
+
     /// A commit's whole message (subject and body), as written.
     func fullMessage(of sha: String) throws -> String {
         try run(["log", "-1", "--no-show-signature", "--format=%B", "--end-of-options", sha, "--"])

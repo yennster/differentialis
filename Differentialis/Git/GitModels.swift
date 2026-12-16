@@ -18,6 +18,48 @@ struct GitHistoryPage: Hashable {
     var hasMore: Bool
 }
 
+/// One commit in a single file's history (`git log --follow`), with what that commit did to the
+/// file. Paths are repository-relative and follow renames: `path` is the file's name in this
+/// commit, `oldPath` its name in the first parent when this commit renamed it.
+struct GitFileRevision: Identifiable, Hashable {
+    var commit: GitCommit
+    /// Added, modified, deleted, renamed, or type changed (a file turned into a link, say).
+    var status: GitFileStatus
+    var path: String
+    var oldPath: String?
+    /// Either side is a symbolic link or a submodule, which compare as text (see `GitChangedFile`).
+    var isLinkOrSubmodule = false
+
+    var id: String { commit.id }
+
+    /// The file's name in the first parent, where the "previous version" is read from.
+    var parentPath: String { oldPath ?? path }
+
+    /// The file as this commit left it; nil when the commit deleted it.
+    var side: GitSide? { status == .deleted ? nil : .ref(commit.id) }
+
+    /// The file as it was before this commit; nil when the commit added it (or is a root commit).
+    var parentSide: GitSide? {
+        guard status != .added, let parent = commit.firstParent else { return nil }
+        return .ref(parent)
+    }
+}
+
+/// What Show File History lists: `path`'s history from `start` (a ref or commit; `startLabel` is
+/// how the view names it, such as `HEAD` or a short SHA). `path` is the file's name at `start`.
+struct FileHistoryTarget: Hashable {
+    var path: String
+    var start: String
+    var startLabel: String
+}
+
+/// A slice of one file's history, as the File History view pages through it.
+struct GitFileHistoryPage: Hashable {
+    var revisions: [GitFileRevision]
+    /// Older revisions remain past this page.
+    var hasMore: Bool
+}
+
 enum GitFileStatus: String, Hashable {
     case added, modified, deleted, renamed, copied, untracked, conflicted, typeChanged
 

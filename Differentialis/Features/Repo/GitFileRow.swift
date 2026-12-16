@@ -89,6 +89,8 @@ struct GitFileRow: View {
 struct GitFileMenu: View {
     let repo: GitRepository
     let file: GitChangedFile
+    /// Where Show File History starts (see `GitRepository.fileHistoryTarget`); nil hides it.
+    var history: FileHistoryTarget? = nil
     /// The file's diff, as shown beside the list, for Open in New Tab.
     let comparison: () -> Comparison
     @Environment(AppModel.self) private var model
@@ -99,6 +101,9 @@ struct GitFileMenu: View {
             Divider()
         }
         Button("Open in New Tab") { model.open(comparison()) }
+        if let history {
+            Button("Show File History") { model.showFileHistory(repo: repo, target: history) }
+        }
         Divider()
         Button("Copy Name") { Pasteboard.copy((file.path as NSString).lastPathComponent) }
         Button("Copy Relative Path") { Pasteboard.copy(file.path) }

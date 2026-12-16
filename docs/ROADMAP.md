@@ -77,7 +77,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | R-020 | S | Open | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
 | R-021 | M | Open | **Git difftool/mergetool setup**: a Settings button (and documented snippet) that writes `difftool.differentialis` / `mergetool.differentialis` into global git config; show current status. | `Git/`, `Features/Settings/`; test config-argument builder with a temp `GIT_CONFIG_GLOBAL`. |
 | R-022 | M | Open | **`differentialis://` URL scheme** to open a path or comparison. Update README and site copy. | `App/`, `project.yml` (then `xcodegen generate`); test URL parsing. |
-| R-023 | S | Open | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |
+| R-023 | S | Shipped (next version) | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |
 | R-024 | M | Open | **Read-only blame** view for a file at a ref (`git blame --porcelain` parser). | `Git/`, `Features/Repo/`; parser unit tests with fixture output. |
 | R-025 | S | Open | **Stash browser**: list stashes and open one as a changeset. | `Git/`; temp-repo tests. |
 | R-026 | S | Open | **Commit search** in history by message/author. | `Features/Repo/RepositoryView.swift`, `Git/`; test the filter/args. |

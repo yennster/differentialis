@@ -11,6 +11,12 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **File history.** Right-click a file in a commit, the working changes, or an open changeset and
+  choose **Show File History** to list the commits that changed it, newest first, followed back
+  through renames. Select a revision to compare it with its previous version, or ⌘-click two to
+  compare them with each other; right-click a revision to open it in its own tab or compare it
+  with the working copy. Histories open in the sidebar under their project, page in 300 at a time,
+  and refresh with `⌘R` ([#64](https://github.com/yennster/differentialis/issues/64)).
 - **Older history and other branches in the Repository view.** History no longer stops at 300
   commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
   reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD

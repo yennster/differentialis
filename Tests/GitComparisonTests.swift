@@ -1228,6 +1228,142 @@ extension GitComparisonTests {
             #expect(named == ref)
         }
     }
+
+    // MARK: - File history
+
+    @Test("file history follows renames, pages without repeats, and compares each revision with its previous version")
+    func fileHistoryFollowsRenames() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "old.txt")
+        try fixture.commitAll("add")
+        try fixture.write("one\ntwo\n", to: "old.txt")
+        try fixture.commitAll("edit")
+        try fixture.write("unrelated\n", to: "other.txt")
+        try fixture.commitAll("unrelated")
+        try FileManager.default.createDirectory(at: fixture.directory.appendingPathComponent("docs"),
+                                                withIntermediateDirectories: true)
+        try fixture.git(["mv", "old.txt", "docs/new name.txt"])
+        try fixture.commitAll("rename")
+        try fixture.write("one\ntwo\nthree\n", to: "docs/new name.txt")
+        try fixture.commitAll("edit again")
+        let repo = fixture.repository
+        let start = try #require(try repo.historyStart())
+
+        let all = try repo.fileHistoryPage(path: "docs/new name.txt", from: start, limit: 100)
+        #expect(!all.hasMore)
+        #expect(all.revisions.map(\.commit.summary) == ["edit again", "rename", "edit", "add"])
+        #expect(all.revisions.map(\.status) == [.modified, .renamed, .modified, .added])
+        #expect(all.revisions.map(\.path) == ["docs/new name.txt", "docs/new name.txt", "old.txt", "old.txt"])
+        #expect(all.revisions[1].oldPath == "old.txt")
+        #expect(all.revisions[1].parentPath == "old.txt")
+        #expect(all.revisions[3].parentSide == nil)
+
+        // `--skip` miscounts with `--follow`; pages must still tile the history exactly.
+        var paged: [GitFileRevision] = []
+        var more = true
+        while more {
+            let page = try repo.fileHistoryPage(path: "docs/new name.txt", from: start, skip: paged.count, limit: 1)
+            paged += page.revisions
+            more = page.hasMore
+        }
+        #expect(paged == all.revisions)
+
+        // A revision against its previous version, across the rename.
+        let edit = repo.makeComparison(previousVersionOf: all.revisions[0])
+        #expect(try edit.a.loadText() == "one\ntwo\n")
+        #expect(try edit.b.loadText() == "one\ntwo\nthree\n")
+        let rename = repo.makeComparison(previousVersionOf: all.revisions[1])
+        #expect(try rename.a.loadText() == "one\ntwo\n")
+        #expect(try rename.b.loadText() == "one\ntwo\n")
+        let added = repo.makeComparison(previousVersionOf: all.revisions[3])
+        guard case .empty = added.a else {
+            Issue.record("an added file's previous version should be absent")
+            return
+        }
+        #expect(try added.b.loadText() == "one\n")
+
+        // Two revisions against each other, each under its own name, older on the left.
+        let pair = repo.makeComparison(from: all.revisions[3], to: all.revisions[0])
+        #expect(try pair.a.loadText() == "one\n")
+        #expect(try pair.b.loadText() == "one\ntwo\nthree\n")
+
+        try fixture.write("working\n", to: "docs/new name.txt")
+        let working = repo.makeComparison(all.revisions[2], withWorkingCopyAt: "docs/new name.txt")
+        #expect(try working.a.loadText() == "one\ntwo\n")
+        #expect(try working.b.loadText() == "working\n")
+    }
+
+    @Test("file history lists deletions and merges that changed the file, and nothing for an unknown path")
+    func fileHistoryDeletionsAndMerges() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("base\n", to: "file.txt")
+        try fixture.commitAll("base")
+        try fixture.git(["checkout", "--quiet", "-b", "side"])
+        try fixture.write("base\nside\n", to: "file.txt")
+        try fixture.commitAll("side change")
+        try fixture.git(["checkout", "--quiet", "-"])
+        try fixture.write("main\n", to: "other.txt")
+        try fixture.commitAll("main change")
+        try fixture.git(["merge", "--quiet", "--no-edit", "--no-ff", "side"])
+        try fixture.git(["rm", "--quiet", "file.txt"])
+        try fixture.git(["commit", "--quiet", "--message", "delete"])
+        let repo = fixture.repository
+        let start = try #require(try repo.historyStart())
+
+        let history = try repo.fileHistoryPage(path: "file.txt", from: start, limit: 100).revisions
+        #expect(history.map(\.commit.summary).first == "delete")
+        #expect(history.first?.status == .deleted)
+        #expect(history.first?.side == nil)
+        #expect(history.contains { $0.commit.parents.count == 2 && $0.status == .modified })
+        #expect(history.map(\.commit.summary).contains("side change"))
+        #expect(!history.map(\.commit.summary).contains("main change"))
+        #expect(history.last?.status == .added)
+
+        let deleted = repo.makeComparison(previousVersionOf: history[0])
+        #expect(try deleted.a.loadText() == "base\nside\n")
+        guard case .empty = deleted.b else {
+            Issue.record("a deleted file's new version should be absent")
+            return
+        }
+
+        #expect(try repo.fileHistoryPage(path: "missing.txt", from: start, limit: 10).revisions.isEmpty)
+        #expect(throws: GitError.self) { try repo.fileHistoryPage(path: "file.txt", from: "--all", limit: 10) }
+    }
+
+    @Test("Show File History starts at a commit row's commit, a deletion's parent, or HEAD for working rows")
+    func fileHistoryTargets() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("a\n", to: "a.txt")
+        try fixture.write("gone\n", to: "gone.txt")
+        try fixture.commitAll("base")
+        try fixture.git(["mv", "a.txt", "b.txt"])
+        try fixture.git(["rm", "--quiet", "gone.txt"])
+        try fixture.commitAll("rename and delete")
+        let repo = fixture.repository
+        let commit = try #require(try repo.commits(limit: 1).first)
+        let changeset = try repo.changeset(forCommit: commit)
+        let renamed = try #require(changeset.files.first { $0.status == .renamed })
+        let deleted = try #require(changeset.files.first { $0.status == .deleted })
+
+        #expect(repo.fileHistoryTarget(for: renamed, a: changeset.a, aLabel: changeset.aLabel,
+                                       b: changeset.b, bLabel: changeset.bLabel)
+                == FileHistoryTarget(path: "b.txt", start: commit.id, startLabel: commit.shortSHA))
+        let parent = try #require(commit.firstParent)
+        #expect(repo.fileHistoryTarget(for: deleted, a: changeset.a, aLabel: changeset.aLabel,
+                                       b: changeset.b, bLabel: changeset.bLabel)
+                == FileHistoryTarget(path: "gone.txt", start: parent, startLabel: String(parent.prefix(7))))
+
+        try fixture.write("b\n", to: "b.txt")
+        try fixture.write("new\n", to: "new.txt")
+        let working = try repo.workingChanges(scope: .all)
+        let modified = try #require(working.first { $0.path == "b.txt" })
+        let untracked = try #require(working.first { $0.path == "new.txt" })
+        #expect(repo.fileHistoryTarget(for: modified, a: .ref("HEAD"), aLabel: "HEAD",
+                                       b: .workingCopy, bLabel: "Working Copy")
+                == FileHistoryTarget(path: "b.txt", start: "HEAD", startLabel: "HEAD"))
+        #expect(repo.fileHistoryTarget(for: untracked, a: .ref("HEAD"), aLabel: "HEAD",
+                                       b: .workingCopy, bLabel: "Working Copy") == nil)
+    }
 }
 
 private final class TemporaryGitRepository {
