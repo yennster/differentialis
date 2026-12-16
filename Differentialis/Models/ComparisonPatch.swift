@@ -69,8 +69,15 @@ enum ComparisonPatch {
     /// numbers lines. Throws `NotUTF8` for a side that isn't UTF-8.
     static func make(a: ComparisonSource, b: ComparisonSource,
                      onlyHunkCovering line: (old: Int?, new: Int?)? = nil) throws -> String {
-        guard let old = UnifiedPatch.text(from: try a.loadData()) else { throw NotUTF8(name: a.displayName) }
-        guard let new = UnifiedPatch.text(from: try b.loadData()) else { throw NotUTF8(name: b.displayName) }
+        try make(a: a, b: b, aData: try a.loadData(), bData: try b.loadData(), onlyHunkCovering: line)
+    }
+
+    /// The patch between `aData` and `bData`, headed as `a` and `b`: a side with unsaved edits
+    /// passes the edited bytes rather than the file's.
+    static func make(a: ComparisonSource, b: ComparisonSource, aData: Data, bData: Data,
+                     onlyHunkCovering line: (old: Int?, new: Int?)? = nil) throws -> String {
+        guard let old = UnifiedPatch.text(from: aData) else { throw NotUTF8(name: a.displayName) }
+        guard let new = UnifiedPatch.text(from: bData) else { throw NotUTF8(name: b.displayName) }
         let patchLine = line.map { line in
             (old: line.old.map { UnifiedPatch.patchLine(forViewLine: $0, in: old) },
              new: line.new.map { UnifiedPatch.patchLine(forViewLine: $0, in: new) })
