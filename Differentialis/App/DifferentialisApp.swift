@@ -90,21 +90,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// Unsaved 3-way merge work lives only in memory, so ask before quitting throws it away.
+    /// Unsaved 3-way merge work and file edits live only in memory, so ask before quitting
+    /// throws them away.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model = AppModel.shared else { return .terminateNow }
-        let unsaved = model.mergesWithUnsavedChanges
-        guard let first = unsaved.first else { return .terminateNow }
+        let merges = model.mergesWithUnsavedChanges
+        let files = model.fileEdits.dirtyBuffers
+        let count = merges.count + files.count
+        guard count > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = unsaved.count == 1
-            ? "“\(first.title)” has unsaved changes"
-            : "\(unsaved.count) merges have unsaved changes"
-        alert.informativeText = "If you quit now, your conflict choices and Result edits will be lost."
+        if count == 1 {
+            let name = merges.first?.title ?? files.first?.url.lastPathComponent ?? ""
+            alert.messageText = "“\(name)” has unsaved changes"
+        } else if files.isEmpty {
+            alert.messageText = "\(count) merges have unsaved changes"
+        } else if merges.isEmpty {
+            alert.messageText = "\(count) files have unsaved changes"
+        } else {
+            alert.messageText = "\(count) merges and files have unsaved changes"
+        }
+        switch (merges.isEmpty, files.isEmpty) {
+        case (false, true):
+            alert.informativeText = "If you quit now, your conflict choices and Result edits will be lost."
+        case (true, false):
+            alert.informativeText = "If you quit now, the changes you copied into these files will be lost."
+        default:
+            alert.informativeText = "If you quit now, your conflict choices, Result edits, and copied changes will be lost."
+        }
+        // Edited files may not be on screen anywhere (another repository, a file gone from a
+        // changeset's list), so offer to save them here. Merges have their own save flow.
+        let offersSave = merges.isEmpty
+        if offersSave { alert.addButton(withTitle: files.count == 1 ? "Save and Quit" : "Save All and Quit") }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit Anyway")
-        guard alert.runModal() == .alertSecondButtonReturn else {
-            model.route = .comparison(first.id)
+        let response = alert.runModal()
+        let save = NSApplication.ModalResponse.alertFirstButtonReturn
+        let quit: NSApplication.ModalResponse = offersSave ? .alertThirdButtonReturn : .alertSecondButtonReturn
+        if offersSave && response == save {
+            return model.fileEdits.saveInteractively(files) ? .terminateNow : .terminateCancel
+        }
+        guard response == quit else {
+            if let first = merges.first { model.route = .comparison(first.id) }
             return .terminateCancel
         }
         return .terminateNow

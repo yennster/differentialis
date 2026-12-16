@@ -1,0 +1,306 @@
+import Foundation
+import Observation
+
+/// A file as it was read from disk for a text comparison: where an edit to it is written, how its
+/// text was encoded, the exact bytes, and the fingerprint a save checks against.
+struct EditableFile: Sendable, Equatable {
+    /// The file a save writes: a picked symbolic link is resolved to its target.
+    var url: URL
+    var encoding: TextFileEncoding
+    var data: Data
+    var text: String
+    var fingerprint: FileFingerprint
+}
+
+/// Whether one side of a text comparison can take edits (Copy Change, then Save).
+enum SideEditing: Sendable, Equatable {
+    case editable(EditableFile)
+    /// Why not, as a sentence for help text: a git snapshot, an absent side, a link, permissions.
+    case readOnly(String)
+
+    var file: EditableFile? {
+        if case .editable(let file) = self { return file }
+        return nil
+    }
+
+    var readOnlyReason: String? {
+        if case .readOnly(let reason) = self { return reason }
+        return nil
+    }
+}
+
+/// One side of a text comparison as loaded: its bytes, its text, and whether it can be edited.
+struct LoadedTextSide: Sendable {
+    var data: Data
+    var text: String
+    /// Nil for in-memory text (Paste Text's Diff), which never offers file editing.
+    var editing: SideEditing?
+    /// The encoding was a guess that may be wrong (`TextFileEncoding.isUncertain`), so its text
+    /// isn't copied into another file either.
+    var textIsUncertain = false
+}
+
+/// A file's unsaved text, kept while the comparison showing it is torn down and rebuilt.
+@MainActor
+@Observable
+final class FileEditBuffer {
+    /// The file as last read or saved.
+    private(set) var file: EditableFile
+    private(set) var text: String
+    /// The text differs from the file's, by bytes (an NFC-to-NFD change is still a change).
+    /// Kept up to date by edits and saves, so views can read it without comparing whole files.
+    private(set) var isDirty = false
+
+    init(file: EditableFile) {
+        self.file = file
+        self.text = file.text
+    }
+
+    var url: URL { file.url }
+
+    /// The bytes a save would write. Edits are checked as they're made, so this only fails for a
+    /// buffer whose encoding stopped round-tripping, which can't happen through `FileEditStore`.
+    var encodedText: Data? { file.encoding.encode(text) }
+
+    fileprivate func setText(_ text: String) {
+        self.text = text
+        isDirty = !text.hasSameBytes(as: file.text)
+    }
+
+    fileprivate func markSaved(data: Data, fingerprint: FileFingerprint) {
+        file.data = data
+        file.text = text
+        file.fingerprint = fingerprint
+        isDirty = false
+    }
+}
+
+/// Unsaved edits to files shown in text comparisons, keyed by the file they'll be written to.
+/// Owned by `AppModel`, so an edit survives switching to another sidebar item or another file in a
+/// changeset, and the same file shows the same edits wherever it is compared. Not persisted:
+/// closing what shows it, refreshing it, and quitting ask before dropping unsaved edits.
+@MainActor
+@Observable
+final class FileEditStore {
+    private(set) var buffers: [URL: FileEditBuffer] = [:]
+    /// Bumped by every edit, undo, save, and discard, so open comparisons reload what they show.
+    private(set) var revision = 0
+
+    struct CannotEncode: LocalizedError {
+        let name: String
+        let encoding: TextFileEncoding
+        var errorDescription: String? {
+            "“\(name)” is saved as \(encoding.name), which can’t hold some of the copied characters. The file was left unchanged."
+        }
+    }
+
+    // MARK: - Which file a source edits
+
+    /// The file an edit to `source` would be written to, from its path alone (one `lstat` for a
+    /// working copy, plus resolving a picked link). Nil for anything that isn't a file on disk.
+    nonisolated static func editTarget(for source: ComparisonSource) -> URL? {
+        switch source {
+        case .file(let url):
+            return url.resolvingSymlinksInPath().standardizedFileURL
+        case .workingCopy(let repo, let path):
+            let fullPath = ComparisonSource.workingCopyPath(repo: repo, path: path)
+            // A working-copy link or submodule reads as text describing it, not as its bytes.
+            guard ComparisonSource.itemType(atPath: fullPath) == .typeRegular else { return nil }
+            return URL(fileURLWithPath: fullPath).resolvingSymlinksInPath().standardizedFileURL
+        case .symlink, .text, .gitBlob, .empty:
+            return nil
+        }
+    }
+
+    /// Reads one side of a comparison, or takes `unsaved` text in place of the file's. Blocking
+    /// file and git I/O: call it off the main actor.
+    nonisolated static func load(_ source: ComparisonSource,
+                                 unsaved: (file: EditableFile, text: String)? = nil) throws -> LoadedTextSide {
+        if let unsaved {
+            let data = unsaved.file.encoding.encode(unsaved.text) ?? Data(unsaved.text.utf8)
+            return LoadedTextSide(data: data, text: unsaved.text, editing: .editable(unsaved.file))
+        }
+        if source.isAbsent {
+            return LoadedTextSide(data: Data(), text: "",
+                                  editing: .readOnly("This side is absent: the file doesn’t exist there."))
+        }
+        // Before reading, so a write landing mid-read still counts as a change since the load.
+        let target = editTarget(for: source)
+        let fingerprint = target.map(FileFingerprint.init(of:))
+        let data = try source.loadData()
+        let decoded = TextFileEncoding.decode(data)
+        return LoadedTextSide(data: data, text: decoded.text,
+                              editing: editing(for: source, data: data, target: target, fingerprint: fingerprint),
+                              textIsUncertain: TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding,
+                                                                           text: decoded.text))
+    }
+
+    nonisolated static func editing(for source: ComparisonSource, data: Data, target: URL?,
+                                    fingerprint: FileFingerprint?) -> SideEditing? {
+        switch source {
+        case .text:
+            return nil
+        case .empty:
+            return .readOnly("This side is absent: the file doesn’t exist there.")
+        case .gitBlob(_, let ref, _, let label):
+            let name = ComparisonSource.isIndexReference(ref) ? "the index" : "“\(label)”"
+            return .readOnly("This side is a git snapshot from \(name) and can’t be edited.")
+        case .symlink:
+            return .readOnly("This side is a symbolic link, compared by the path it points to.")
+        case .file, .workingCopy:
+            guard let target, let fingerprint else {
+                return .readOnly("This side is a symbolic link or submodule, compared by what it points to.")
+            }
+            guard ComparisonSource.itemType(atPath: target.path) == .typeRegular else {
+                return .readOnly("This side isn’t a regular file.")
+            }
+            let manager = FileManager.default
+            // A save replaces the file, which takes write access to its folder as well.
+            guard manager.isWritableFile(atPath: target.path),
+                  manager.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
+                return .readOnly("You don’t have permission to change this file.")
+            }
+            guard let decoded = TextFileEncoding.roundTripping(data) else {
+                return .readOnly("This file’s text encoding can’t be written back without changing bytes nobody edited.")
+            }
+            guard !TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding, text: decoded.text) else {
+                return .readOnly("This file’s text encoding is a guess (not UTF-8, UTF-16, or UTF-32), so copying into it could mix encodings.")
+            }
+            return .editable(EditableFile(url: target, encoding: decoded.encoding, data: data,
+                                          text: decoded.text, fingerprint: fingerprint))
+        }
+    }
+
+    // MARK: - Reading
+
+    func buffer(for url: URL) -> FileEditBuffer? { buffers[url] }
+
+    /// The unsaved edits for `source`'s file, if it has any.
+    func dirtyBuffer(for source: ComparisonSource) -> FileEditBuffer? {
+        guard !buffers.isEmpty else { return nil }
+        guard let url = Self.editTarget(for: source), let buffer = buffers[url], buffer.isDirty else { return nil }
+        return buffer
+    }
+
+    var dirtyBuffers: [FileEditBuffer] {
+        buffers.values.filter { $0.isDirty }.sorted { $0.url.path < $1.url.path }
+    }
+
+    /// Unsaved files inside any of `folders` (a folder comparison's sides, a repository).
+    func dirtyBuffers(under folders: [URL]) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
+        let roots = folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+        return dirtyBuffers.filter { buffer in
+            roots.contains { root in buffer.url.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
+        }
+    }
+
+    /// Unsaved files a comparison shows: its two sides, or for a folder comparison anything under
+    /// either folder.
+    func dirtyBuffers(for comparison: Comparison) -> [FileEditBuffer] {
+        switch comparison.mode {
+        case .text:
+            var seen = Set<URL>()
+            return [comparison.a, comparison.b].compactMap { dirtyBuffer(for: $0) }
+                .filter { seen.insert($0.url).inserted }
+        case .folder:
+            let folders = [comparison.a, comparison.b].compactMap { source -> URL? in
+                if case .file(let url) = source { return url }
+                return nil
+            }
+            return dirtyBuffers(under: folders)
+        case .image, .merge, .binary, .pasted:
+            return []
+        }
+    }
+
+    // MARK: - Editing
+
+    /// Replaces `file`'s text with `text`, as one undoable step named `actionName`. `file` is the
+    /// side as the comparison loaded it; an unsaved buffer for it already holds that text. Throws
+    /// `CannotEncode` (changing nothing) when the file's encoding can't store the new text.
+    func edit(_ file: EditableFile, to text: String, undoManager: UndoManager?, actionName: String) throws {
+        guard file.encoding.encode(text) != nil else {
+            throw CannotEncode(name: file.url.lastPathComponent, encoding: file.encoding)
+        }
+        let buffer: FileEditBuffer
+        if let existing = buffers[file.url], existing.isDirty {
+            buffer = existing
+        } else {
+            // Nothing unsaved: start from the file as just read, which may be newer than a clean
+            // buffer left from earlier. That buffer's undo steps no longer apply, so drop them.
+            if buffers[file.url] != nil { undoManager?.removeAllActions(withTarget: self) }
+            buffer = FileEditBuffer(file: file)
+            buffers[file.url] = buffer
+        }
+        setText(text, of: file.url, undoManager: undoManager, actionName: actionName)
+    }
+
+    private func setText(_ text: String, of url: URL, undoManager: UndoManager?, actionName: String) {
+        guard let buffer = buffers[url], !text.hasSameBytes(as: buffer.text) else { return }
+        let previous = buffer.text
+        if let undoManager {
+            // A window's undo manager groups by event; one used directly (tests) needs a group.
+            let ownGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
+                && !undoManager.isUndoing && !undoManager.isRedoing
+            if ownGroup { undoManager.beginUndoGrouping() }
+            // The store lives as long as the app; the comparison clears these steps when it goes.
+            // A step belongs to the buffer it was made on: once that buffer is discarded or
+            // replaced by a fresh read of the file, its text no longer applies and it does nothing.
+            undoManager.registerUndo(withTarget: self) { [weak undoManager, weak buffer] store in
+                guard let buffer, store.buffers[url] === buffer else { return }
+                store.setText(previous, of: url, undoManager: undoManager, actionName: actionName)
+            }
+            undoManager.setActionName(actionName)
+            if ownGroup { undoManager.endUndoGrouping() }
+        }
+        buffer.setText(text)
+        revision &+= 1
+    }
+
+    // MARK: - Saving and discarding
+
+    /// The file was modified, replaced, or removed since it was read (or last saved here).
+    func changedOnDisk(_ buffer: FileEditBuffer) -> Bool {
+        FileFingerprint(of: buffer.url) != buffer.file.fingerprint
+    }
+
+    /// Writes the buffer's text in the file's own encoding, BOM, and line endings (the text keeps
+    /// every terminator it had; copied lines take the file's). Prompts live in the view layer.
+    func save(_ buffer: FileEditBuffer) throws {
+        guard let data = buffer.encodedText else {
+            throw CannotEncode(name: buffer.url.lastPathComponent, encoding: buffer.file.encoding)
+        }
+        try Self.replaceContents(of: buffer.url, with: data)
+        buffer.markSaved(data: data, fingerprint: FileFingerprint(of: buffer.url))
+        revision &+= 1
+    }
+
+    /// Drops unsaved edits; the comparisons showing them go back to the files on disk.
+    func discard(_ discarded: [FileEditBuffer]) {
+        guard !discarded.isEmpty else { return }
+        for buffer in discarded where buffers[buffer.url] === buffer {
+            buffers[buffer.url] = nil
+        }
+        revision &+= 1
+    }
+
+    /// Drops buffers with nothing unsaved (left by saving, or by undoing back to the file).
+    func discardClean(_ urls: [URL]) {
+        for url in urls where buffers[url]?.isDirty == false {
+            buffers[url] = nil
+        }
+    }
+
+    /// Replaces a file's bytes safely: the new bytes are written beside it and swapped in, so a
+    /// failure leaves the old file whole, and the file keeps its permissions and other metadata.
+    nonisolated static func replaceContents(of url: URL, with data: Data) throws {
+        let manager = FileManager.default
+        let folder = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                     appropriateFor: url, create: true)
+        defer { try? manager.removeItem(at: folder) }
+        let staged = folder.appendingPathComponent(url.lastPathComponent)
+        try data.write(to: staged)
+        _ = try manager.replaceItemAt(url, withItemAt: staged)
+    }
+}

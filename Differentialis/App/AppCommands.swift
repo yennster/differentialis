@@ -13,6 +13,8 @@ struct DiffCommandActions {
     var setImageMode: ((Int) -> Void)? = nil
     var swapAB: (() -> Void)? = nil
     var refresh: (() -> Void)? = nil
+    /// View ▸ Copy Change to A / B (⌥⌘← / ⌥⌘→): Paste Text's selected change, or a file
+    /// diff's current change into an editable file.
     var copyChangeToA: (() -> Void)? = nil
     var copyChangeToB: (() -> Void)? = nil
     /// Find in the focused diff or merge. When nil and `findInTextView` is set, the Find menu goes
@@ -38,7 +40,7 @@ struct DiffCommandActions {
     var textFinder: ((NSTextFinder.Action) -> Void)? = nil
     /// Jump to Selection in the view's own text view; nil sends it to the first responder.
     var jumpToSelection: (() -> Void)? = nil
-    /// File ▸ Save (⌘S): the merge's own Save.
+    /// File ▸ Save (⌘S): the merge's own Save, or a text diff's edited files.
     var save: (() -> Void)? = nil
     /// View ▸ Resolve Conflict (⌃⌘1…⌃⌘5): a choice on the merge stop ⌘] / ⌘[ last moved to.
     var chooseMergeSource: ((MergeResolution) -> Void)? = nil
@@ -233,8 +235,8 @@ struct AppMenuCommands: Commands {
                 .keyboardShortcut("w", modifiers: [.command, .shift])
         }
 
-        // A non-document app has no Save of its own; this one saves the focused merge. After the
-        // Close items above, which come first on macOS.
+        // A non-document app has no Save of its own; this one saves the focused merge, or the files
+        // a text diff has edited. After the Close items above, which come first on macOS.
         CommandGroup(after: .saveItem) {
             Button("Save") { diff?.save?() }
                 .keyboardShortcut("s", modifiers: .command)

@@ -89,6 +89,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
+| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, row-to-hunk lookup and hunk alignment under every line-matching option |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags |
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
@@ -174,7 +175,7 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   `findInTextView` instead (pasted-text editors, merge Result, Settings' ignore patterns), and the
   items go to the first responder's `NSTextFinder` (`TextFinderCommand`), or to the editor named by
   `textFinder`/`jumpToSelection` (merge Result). With neither, the whole Find menu is disabled.
-  File ▸ Save (`⌘S`) runs `save` (merge). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
+  File ▸ Save (`⌘S`) runs `save` (merge, or a text diff's edited files). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
   (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
   alias. Refresh inside a changeset or repository goes through the `changesetRefresh` environment
   (`ChangesetRefreshAction`), so it re-reads the file list, not just the open file.
@@ -225,8 +226,9 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
   4 KB on-disk prefix. Never load a whole file, decode an image, or run git there.
   Unknown git blob types default to text rather than spawning a classification read.
 - `loadData` resolves the actual source. `loadText` handles UTF-8 BOM, UTF-16 and
-  then Latin-1 fallback. Detection is best-effort, not a guarantee of original
-  encoding round-tripping; merged output is saved as UTF-8.
+  then Latin-1 fallback (`TextFileEncoding.decode`, which also reports the encoding). Detection
+  is best-effort; merged output is saved as UTF-8. A text-diff file is editable only when
+  `TextFileEncoding.roundTripping` re-encodes its unchanged text to exactly the bytes read.
 - Adding a source or mode requires checking exhaustive presentation switches,
   properties/path labels, mode dispatch, opening flows, and tests.
 
@@ -249,7 +251,10 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
   changeset. Reloading the same sources is in place in every file view: the text diff keeps the
   old diff up and keeps it outright when both sides' bytes hash the same (`loadedContent`), so a
   refresh that changed nothing doesn't flash or scroll; images keep zoom and pan; binary keeps its
-  verdict up.
+  verdict up. Unsaved Copy Change edits are never reloaded over: the load reads a dirty side's
+  `FileEditStore` buffer, not the file, and when that file changed on disk underneath
+  (`changedOnDisk`) the text diff shows a banner whose Reload from Disk… is ⌘R's save-or-discard
+  prompt.
 - A merge never discards work on its own: `MergeSession.sourcesChangedOnDisk` compares the sources
   with the fingerprints its last load took (a save over a source retakes that one). With unsaved
   work `MergeView` shows a Reload banner (through `confirmDiscardingChanges`); otherwise it reloads,
@@ -433,6 +438,22 @@ Important feature invariants:
   resolving a conflict moves on (`nextConflict(afterChoiceAt:)`). The header's line-ending menu
   changes the output style at any time via `resolveLineStyle`; while it conflicts, it offers only
   whole source styles.
+- File text diffs edit files through `Models/FileEditStore.swift`, owned by `AppModel` (`fileEdits`)
+  and keyed by the resolved file a save writes, so unsaved edits survive view teardown and show
+  wherever that file is compared. Only `.file` and regular-file `.workingCopy` sides are editable
+  (`FileEditStore.load` returns `SideEditing`); git blobs, the index, `.empty`, links, unwritable
+  files, and encodings that don't round-trip are read-only with a reason, and `.text` (Paste Text's
+  Diff) has no editing at all. `TextComparisonView` copies a hunk with `TwoWayMerge.apply` into the
+  store (undo on the window's undo manager, cleared on disappear or when the sources change), and
+  `LoadKey.edits` reloads the diff in place. Save (`FileEditStore.save`) re-encodes in the file's
+  `TextFileEncoding` and swaps the file in with `replaceItemAt` (permissions kept; it's a new
+  inode, so hard links aren't), and asks first if its fingerprint changed (`saveInteractively` in
+  `FileEditPrompts.swift`). A side whose decode was a guess (`TextFileEncoding.isUncertain`: the
+  Latin-1 fallback, a decode that doesn't re-encode to its bytes, NULs in the text) is neither
+  copied into nor from. Undo steps belong to the buffer they were made on and do nothing once it's discarded or
+  replaced. Closing a comparison or a working-copy changeset asks about (and Don't Save drops)
+  only unsaved files no other open tab or the open repository still shows (`unsavedFilesOnlyIn`);
+  the diff's Refresh asks too, and Quit offers Save and Quit.
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
   `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use

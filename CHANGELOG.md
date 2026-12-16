@@ -17,9 +17,23 @@ When cutting a release, add a section here and use it as the release notes:
   a saved file updates Changed Files, History, and the open diff without pressing ⌘R (git's own
   bookkeeping, such as object writes and `FETCH_HEAD`, is ignored). A 3-way merge with nothing to
   lose reloads too, but one with unsaved choices or edits shows a **Reload…** banner instead of
-  discarding them, and saving the merge over one of its own files doesn't count as a change. Turn
+  discarding them, and saving the merge over one of its own files doesn't count as a change. A text
+  diff with unsaved copied changes keeps showing them and says when that file changed on disk,
+  with **Reload from Disk…** to save or discard them first. Turn
   it off with **Settings ▸ Files ▸ Refresh automatically when files change**
   ([#25](https://github.com/yennster/differentialis/issues/25)).
+- **Copy changes between files and save them.** In a text diff where a side is a file on disk
+  (including a repository's working copy), the first line of each change in the split layout has
+  **→** / **←** arrows beside the column divider that copy it to B or to A; the row's context menu
+  (split or unified) has **Copy Change to B / A**, and `⌥⌘→` / `⌥⌘←` copy the current change.
+  Copies are undoable and stay unsaved, surviving a switch to another file, until **Save** (`⌘S`,
+  or the toolbar button) writes them in the file's own encoding, byte-order mark, and line
+  endings, keeping its permissions. Git snapshots (commits and the index), absent sides, links in
+  folder comparisons and working copies, and files whose encoding is only a guess (such as Latin-1) stay read-only;
+  a lock in the toolbar says why. Closing the comparison or changeset, the diff's Refresh, and Quit
+  (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
+  a file that changed on disk
+  ([#52](https://github.com/yennster/differentialis/issues/52)).
 - **Change overview ruler.** A thin strip beside a text diff marks where every added, removed,
   and changed line is in the whole file, with a box showing the part on screen. Click it to jump
   there, or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved
