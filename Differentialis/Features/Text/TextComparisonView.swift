@@ -71,6 +71,8 @@ struct TextComparisonView: View {
     var accessory: AnyView? = nil
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
+    @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
 
     @State private var document: DiffDocument?
     @AppStorage("diffLayoutUnified") private var unified = false
@@ -96,6 +98,16 @@ struct TextComparisonView: View {
     @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
     /// The widest line number on either side, for sizing the gutters.
     @State private var maxLineNumber = 0
+    /// Each side as loaded: its text (with any unsaved edits) and whether it can take edits.
+    @State private var sides: (a: LoadedTextSide, b: LoadedTextSide)?
+    /// The loaded diff's changes as line ranges, in the order of `changeIDs`, for Copy Change.
+    @State private var hunks: [TextHunk] = []
+    /// The first row of each change, which carries the copy arrows.
+    @State private var changeStartIDs: Set<UUID> = []
+    /// What the shown diff was loaded for, so an edit only reloads in place.
+    @State private var loadedKey: LoadKey?
+    /// After a copy, the change to make current once the re-diff lands (the one taking its place).
+    @State private var pendingChangeIndex: Int?
     /// The sources View File was pressed for, on the "No differences" / "formatting differs"
     /// summary. Kept through a refresh or an options change, dropped for other files.
     @State private var unchangedFileSources: [ComparisonSource]?
@@ -174,13 +186,22 @@ struct TextComparisonView: View {
             expandAllGaps: canFoldGaps && !allGapsExpanded ? { expandAllGaps() } : nil,
             collapseAllGaps: canFoldGaps && !expandedGaps.isEmpty ? { collapseAllGaps() } : nil,
             refresh: { refresh() },
+            copyChangeToA: canCopyCurrentChange(.bToA) ? { copyCurrentChange(.bToA) } : nil,
+            copyChangeToB: canCopyCurrentChange(.aToB) ? { copyCurrentChange(.aToB) } : nil,
             find: canSearch ? { showFind() } : nil,
             findNext: canSearch ? { stepFind(1) } : nil,
             findPrevious: canSearch ? { stepFind(-1) } : nil,
             goToLine: canSearch ? { showGoToLine() } : nil,
             copyPatch: canPatch ? { copyPatch(currentChangeOnly: false) } : nil,
             copyChangeAsPatch: canPatch && currentChangeID != nil ? { copyPatch(currentChangeOnly: true) } : nil,
-            exportPatch: canPatch ? { exportPatch() } : nil))
+            exportPatch: canPatch ? { exportPatch() } : nil,
+            save: editedBuffers.isEmpty ? nil : { save() }))
+        // Undo steps for copied changes act on this comparison's files; they mustn't stay on the
+        // window's undo manager, which every sidebar item shares, once it's gone.
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: model.fileEdits)
+            model.fileEdits.discardClean(editableURLs)
+        }
         .focusable()
         .focused($diffFocused)
         .focusEffectDisabled()
@@ -196,10 +217,18 @@ struct TextComparisonView: View {
         let b: ComparisonSource
         let options: LineMatchOptions
         let revision: Int
+        /// Unsaved file edits (`FileEditStore.revision`): a change here reloads in place.
+        let edits: Int
+
+        /// The same comparison, differing at most in its edits.
+        func sameComparison(as other: LoadKey) -> Bool {
+            a == other.a && b == other.b && options == other.options && revision == other.revision
+        }
     }
 
     private var taskKey: LoadKey {
-        LoadKey(a: a, b: b, options: matchOptions, revision: changesetRevision)
+        LoadKey(a: a, b: b, options: matchOptions, revision: changesetRevision,
+                edits: model.fileEdits.revision)
     }
 
     private var matchOptions: LineMatchOptions {
@@ -276,6 +305,10 @@ struct TextComparisonView: View {
     /// Inside an open changeset, refreshing the changeset also reloads this file (its revision is
     /// part of `taskKey`); elsewhere this just reloads the file.
     private func refresh() {
+        let edited = editedBuffers
+        guard model.fileEdits.confirmDiscarding(edited, before: .reload) else { return }
+        // Saved or discarded: either way the copies are no longer this diff's to undo.
+        if !edited.isEmpty { undoManager?.removeAllActions(withTarget: model.fileEdits) }
         if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
     }
 
@@ -357,6 +390,8 @@ struct TextComparisonView: View {
                          color: document.stats.isIdentical && formatDifferences.isEmpty ? Theme.added : .primary)
             }
         }
+        editingControls
+
         HStack(spacing: 6) {
             Button { navigate(-1) } label: { Image(systemName: "chevron.up") }
             Button { navigate(1) } label: { Image(systemName: "chevron.down") }
@@ -399,13 +434,14 @@ struct TextComparisonView: View {
         // The GeometryReader turns the shared split fraction into a concrete left-column
         // width for every row, so all rows (and the PathBar) divide at the same x.
         let gutter = GutterLayout.current(maxLine: maxLineNumber)
+        let copy = CopyDirections(toA: copyTarget(.bToA) != nil, toB: copyTarget(.aToB) != nil)
         return GeometryReader { geo in
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(document.sections) { section in
                             sectionView(section, leftWidth: unified ? nil : leftColumnWidth(in: geo.size.width),
-                                        gutter: gutter)
+                                        gutter: gutter, copy: copy)
                         }
                     }
                 }
@@ -415,6 +451,10 @@ struct TextComparisonView: View {
                     OverviewRulerView(ruler: overview, viewport: overviewViewport) { proxy.overviewScroll($0) }
                 }
                 .environment(\.copyDiffHunk, { lines in copyPatch(covering: (lines.old, lines.new)) })
+                .environment(\.copyDiffChange, copy.toA || copy.toB
+                             ? { (lines: HunkLines, direction: TwoWayMerge.Direction) in
+                                 copyChange(direction, covering: lines)
+                             } : nil)
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
@@ -463,13 +503,13 @@ struct TextComparisonView: View {
 
     @ViewBuilder
     private func sectionView(_ section: DiffDocument.Section, leftWidth: CGFloat?,
-                             gutter: GutterLayout) -> some View {
+                             gutter: GutterLayout, copy: CopyDirections) -> some View {
         switch section {
         case .rows(let rows):
-            ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter) }
+            ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter, copy: copy) }
         case .gap(let gapID, let hiddenCount, let rows):
             if expandedGaps.contains(section.id) {
-                ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter) }
+                ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter, copy: copy) }
             } else {
                 DiffGapView(count: hiddenCount) {
                     _ = expandedGaps.insert(section.id)
@@ -482,7 +522,8 @@ struct TextComparisonView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: DiffRow, leftWidth: CGFloat?, gutter: GutterLayout) -> some View {
+    private func rowView(_ row: DiffRow, leftWidth: CGFloat?, gutter: GutterLayout,
+                         copy: CopyDirections) -> some View {
         let lines = Theme.syntaxHighlighting ? syntax : nil
         let leftTokens = lines?.left(row.leftNumber) ?? []
         let rightTokens = lines?.right(row.rightNumber) ?? []
@@ -494,17 +535,21 @@ struct TextComparisonView: View {
         // Including rows the options call equal: the exact patch may still have a hunk there.
         let hunkLines = (row.kind.isChange || row.isIgnored) && canPatch
             ? HunkLines(old: row.leftNumber, new: row.rightNumber) : nil
+        let changeCopy = row.kind.isChange && (copy.toA || copy.toB)
+            ? ChangeCopy(lines: HunkLines(old: row.leftNumber, new: row.rightNumber),
+                         toA: copy.toA, toB: copy.toB, showsArrows: changeStartIDs.contains(row.id))
+            : nil
         Group {
             if unified {
                 UnifiedRowView(row: row, isCurrent: isCurrent,
                                leftTokens: leftTokens, rightTokens: rightTokens, find: find,
                                leftEnding: leftEnding, rightEnding: rightEnding,
-                               gutter: gutter, hunkLines: hunkLines)
+                               gutter: gutter, hunkLines: hunkLines, changeCopy: changeCopy)
             } else {
                 DiffRowView(row: row, isCurrent: isCurrent, leftWidth: leftWidth,
                             leftTokens: leftTokens, rightTokens: rightTokens, find: find,
                             leftEnding: leftEnding, rightEnding: rightEnding,
-                            gutter: gutter, hunkLines: hunkLines)
+                            gutter: gutter, hunkLines: hunkLines, changeCopy: changeCopy)
             }
         }
         .id(row.id)
@@ -541,6 +586,125 @@ struct TextComparisonView: View {
         currentChangeID = changeIDs[currentChange]
     }
 
+    // MARK: - Copy Change and Save
+
+    /// Which way a change can be copied in the loaded diff.
+    private struct CopyDirections: Equatable {
+        var toA: Bool
+        var toB: Bool
+    }
+
+    /// The files this comparison can edit (each side that's an editable file).
+    private var editableURLs: [URL] {
+        guard let sides else { return [] }
+        var seen = Set<URL>()
+        return [sides.a.editing?.file?.url, sides.b.editing?.file?.url]
+            .compactMap { $0 }
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// This comparison's files with unsaved edits.
+    private var editedBuffers: [FileEditBuffer] {
+        editableURLs.compactMap { model.fileEdits.buffer(for: $0) }.filter { $0.isDirty }
+    }
+
+    /// The file a change copied in `direction` would go to, when the loaded diff is current (not
+    /// waiting on a reload after an edit) and both sides exist.
+    private func copyTarget(_ direction: TwoWayMerge.Direction) -> EditableFile? {
+        guard let sides, document != nil, loadedKey == taskKey, !a.isAbsent, !b.isAbsent,
+              // Text decoded by a guess could carry mojibake into the other file.
+              !sides.a.textIsUncertain, !sides.b.textIsUncertain else { return nil }
+        return (direction == .aToB ? sides.b : sides.a).editing?.file
+    }
+
+    private func canCopyCurrentChange(_ direction: TwoWayMerge.Direction) -> Bool {
+        copyTarget(direction) != nil && currentChange >= 0 && currentChange < hunks.count
+    }
+
+    /// Copy Change to A / B (⌥⌘← / ⌥⌘→): the change ⌘] / ⌘[ landed on.
+    private func copyCurrentChange(_ direction: TwoWayMerge.Direction) {
+        copyChange(direction, hunk: currentChange)
+    }
+
+    /// The change holding a row (its divider arrows or context menu).
+    private func copyChange(_ direction: TwoWayMerge.Direction, covering lines: HunkLines) {
+        guard let index = TwoWayMerge.hunkIndex(in: hunks, leftLine: lines.old, rightLine: lines.new) else {
+            NSSound.beep()
+            return
+        }
+        copyChange(direction, hunk: index)
+    }
+
+    /// Replaces the target side's lines for one change with the other side's, as an unsaved,
+    /// undoable edit. The diff reloads in place, with the change that takes its place current.
+    private func copyChange(_ direction: TwoWayMerge.Direction, hunk index: Int) {
+        guard let file = copyTarget(direction), let sides, index >= 0, index < hunks.count else {
+            NSSound.beep()
+            return
+        }
+        let merged = TwoWayMerge.apply(hunks[index], direction, a: sides.a.text, b: sides.b.text)
+        let store = model.fileEdits
+        let revision = store.revision
+        do {
+            try store.edit(file, to: direction == .aToB ? merged.b : merged.a, undoManager: undoManager,
+                           actionName: direction == .aToB ? "Copy Change to B" : "Copy Change to A")
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Couldn’t copy the change"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        if store.revision != revision { pendingChangeIndex = index }
+    }
+
+    /// File ▸ Save (⌘S) and the toolbar's Save: writes each edited side in its own encoding and
+    /// line endings. In a changeset or repository, the file list refreshes too.
+    private func save() {
+        let buffers = editedBuffers
+        guard !buffers.isEmpty else { return }
+        if model.fileEdits.saveInteractively(buffers), let changesetRefresh {
+            changesetRefresh()
+        }
+    }
+
+    /// The toolbar's Edited badge, Save, and a lock naming a side that can't be edited, shown
+    /// when at least one side is an editable file.
+    @ViewBuilder
+    private var editingControls: some View {
+        if let sides, sides.a.editing?.file != nil || sides.b.editing?.file != nil {
+            let edited = editedBuffers
+            if !edited.isEmpty {
+                StatChip(text: "Edited", color: Theme.modified, systemImage: "pencil")
+                    .help("Unsaved: " + edited.map { $0.url.lastPathComponent }.joined(separator: ", "))
+            }
+            if let reason = readOnlySummary(sides) {
+                Image(systemName: "lock")
+                    .foregroundStyle(.secondary)
+                    .help(reason)
+                    .accessibilityLabel(reason)
+            }
+            Button { save() } label: { Image(systemName: "square.and.arrow.down") }
+                .buttonStyle(.borderless)
+                .disabled(edited.isEmpty)
+                .help(edited.isEmpty ? "No unsaved changes" : "Save changes (⌘S)")
+                .accessibilityLabel("Save changes")
+        }
+    }
+
+    /// "A is read-only: …" for a side that can't take copied changes.
+    private func readOnlySummary(_ sides: (a: LoadedTextSide, b: LoadedTextSide)) -> String? {
+        var notes: [String] = []
+        if let reason = sides.a.editing?.readOnlyReason { notes.append("A is read-only. \(reason)") }
+        if let reason = sides.b.editing?.readOnlyReason { notes.append("B is read-only. \(reason)") }
+        for (name, side) in [("A", sides.a), ("B", sides.b)] where side.textIsUncertain && side.editing?.file == nil {
+            notes.append("\(name)’s text encoding is a guess, so its changes can’t be copied.")
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+
     // MARK: - Patch export
 
     /// The current change's A and B line numbers, for keeping only its hunk.
@@ -554,8 +718,14 @@ struct TextComparisonView: View {
     /// export or a side can't be read.
     private func makePatch(onlyHunkCovering line: (old: Int?, new: Int?)?) async -> String? {
         let a = a, b = b
+        // Unsaved edits are what the diff shows, so they're what the patch describes.
+        let aEdited = model.fileEdits.dirtyBuffer(for: a)?.encodedText
+        let bEdited = model.fileEdits.dirtyBuffer(for: b)?.encodedText
         let result = await offMain { () -> Result<String, Error> in
-            Result { try ComparisonPatch.make(a: a, b: b, onlyHunkCovering: line) }
+            Result {
+                try ComparisonPatch.make(a: a, b: b, aData: try aEdited ?? a.loadData(),
+                                         bData: try bEdited ?? b.loadData(), onlyHunkCovering: line)
+            }
         }
         switch result {
         case .success(let patch):
@@ -734,37 +904,64 @@ struct TextComparisonView: View {
     private func load() async {
         let request = UUID()
         loadRequest = request
-        document = nil
-        loadError = nil
-        formatDifferences = []
-        textsIdentical = false
-        syntax = nil
-        lineEndings = ([], [])
-        maxLineNumber = 0
-        changeIDs = []
-        expandedGaps = []
-        gapByRow = [:]
-        currentChange = -1
-        currentChangeID = nil
-        lineTargetID = nil
+        let key = taskKey
+        // An edit (Copy Change, undo, save) reloads in place: the diff stays up while the new one
+        // is computed, and the change that took the copied one's place becomes current.
+        let inPlace = document != nil && loadedKey.map { key.sameComparison(as: $0) } == true
+        let reExpandGaps = inPlace && canFoldGaps && allGapsExpanded
+        if !inPlace {
+            // Another file's undo steps mustn't stay on the window's undo manager.
+            if let loadedKey, loadedKey.a != key.a || loadedKey.b != key.b {
+                undoManager?.removeAllActions(withTarget: model.fileEdits)
+            }
+            document = nil
+            loadError = nil
+            formatDifferences = []
+            textsIdentical = false
+            syntax = nil
+            lineEndings = ([], [])
+            maxLineNumber = 0
+            changeIDs = []
+            expandedGaps = []
+            gapByRow = [:]
+            currentChange = -1
+            currentChangeID = nil
+            lineTargetID = nil
+            sides = nil
+            hunks = []
+            changeStartIDs = []
+            loadedKey = nil
+            pendingChangeIndex = nil
+        }
         let a = a, b = b
         let options = matchOptions
-        let key = taskKey
         // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
         let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
         let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
         let aAbsent = a.isAbsent
         let bAbsent = b.isAbsent
+        // A file with unsaved edits shows them instead of what's on disk.
+        let aUnsaved = model.fileEdits.dirtyBuffer(for: a).map { (file: $0.file, text: $0.text) }
+        let bUnsaved = model.fileEdits.dirtyBuffer(for: b).map { (file: $0.file, text: $0.text) }
+
+        struct Loaded: Sendable {
+            var document: DiffDocument
+            var formatDifferences: [String]
+            var syntax: SyntaxLines?
+            var identical: Bool
+            var leftEndings: [LineEnding?]
+            var rightEndings: [LineEnding?]
+            var a: LoadedTextSide
+            var b: LoadedTextSide
+        }
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
-        let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?,
-                                             [LineEnding?], [LineEnding?]) in
-            do {
-                let aData = aAbsent ? Data() : try a.loadData()
-                let bData = bAbsent ? Data() : try b.loadData()
-                let aText = ComparisonSource.decodeText(aData)
-                let bText = ComparisonSource.decodeText(bData)
+        let outcome = await offMain { () -> Result<Loaded, Error> in
+            Result<Loaded, Error> {
+                let aSide = try FileEditStore.load(a, unsaved: aUnsaved)
+                let bSide = try FileEditStore.load(b, unsaved: bUnsaved)
+                let aText = aSide.text, bText = bSide.text
                 var syntax: SyntaxLines?
                 if let leftLanguage, let rightLanguage {
                     syntax = SyntaxLines(
@@ -773,31 +970,35 @@ struct TextComparisonView: View {
                 }
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.
-                let identical = ComparisonPatch.isEmpty(aData: aData, bData: bData, a: a, b: b)
-                return (LineDiff.document(aText, bText, options: options,
-                                          leftAbsent: aAbsent, rightAbsent: bAbsent),
-                        textFormatDifferences(aText, bText,
-                                              leftAbsent: aAbsent, rightAbsent: bAbsent),
-                        syntax, identical, nil,
-                        aAbsent ? [] : LineEnding.endings(in: aText),
-                        bAbsent ? [] : LineEnding.endings(in: bText))
-            } catch {
-                return (nil, [], nil, false, error.localizedDescription, [], [])
+                let identical = ComparisonPatch.isEmpty(aData: aSide.data, bData: bSide.data, a: a, b: b)
+                return Loaded(document: LineDiff.document(aText, bText, options: options,
+                                                          leftAbsent: aAbsent, rightAbsent: bAbsent),
+                              formatDifferences: textFormatDifferences(aText, bText,
+                                                                       leftAbsent: aAbsent, rightAbsent: bAbsent),
+                              syntax: syntax, identical: identical,
+                              leftEndings: aAbsent ? [] : LineEnding.endings(in: aText),
+                              rightEndings: bAbsent ? [] : LineEnding.endings(in: bText),
+                              a: aSide, b: bSide)
             }
         }
         // Discard a result the user has already navigated past — otherwise an older, slower diff
         // can land after a newer one and overwrite it.
         guard !Task.isCancelled, request == loadRequest, key == taskKey else { return }
-        if let doc = outcome.0 {
+        switch outcome {
+        case .success(let loaded):
+            let doc = loaded.document
             document = doc
-            formatDifferences = outcome.1
-            syntax = outcome.2
-            textsIdentical = outcome.3
-            lineEndings = (outcome.5, outcome.6)
+            loadError = nil
+            formatDifferences = loaded.formatDifferences
+            syntax = loaded.syntax
+            textsIdentical = loaded.identical
+            lineEndings = (loaded.leftEndings, loaded.rightEndings)
+            sides = (loaded.a, loaded.b)
+            loadedKey = key
             maxLineNumber = LineNumberGutter.maxLineNumber(in: doc.allRows)
-            // Still viewing an unchanged file after a refresh: its gaps are new, so unfold them.
-            if viewingUnchangedFile && doc.isIdentical { expandAllGaps() }
             changeIDs = hunkStartIDs(doc.allRows)
+            changeStartIDs = Set(changeIDs)
+            hunks = TwoWayMerge.hunks(in: doc.allRows)
             var gaps: [UUID: String] = [:]
             for section in doc.sections {
                 if case .gap(_, _, let rows) = section {
@@ -805,10 +1006,35 @@ struct TextComparisonView: View {
                 }
             }
             gapByRow = gaps
+            // The old diff's gap and row IDs mean nothing in the new one.
+            if inPlace {
+                expandedGaps = []
+                lineTargetID = nil
+            }
+            // Still viewing an unchanged file after a refresh: its gaps are new, so unfold them.
+            if (viewingUnchangedFile && doc.isIdentical) || reExpandGaps { expandAllGaps() }
+            // A copy makes the change that took its place current; any other in-place reload
+            // (undo, redo, a save outside a changeset) keeps the position.
+            if let pending = pendingChangeIndex ?? (inPlace && currentChange >= 0 ? currentChange : nil),
+               !changeIDs.isEmpty {
+                currentChange = min(pending, changeIDs.count - 1)
+                currentChangeID = changeIDs[currentChange]
+            } else {
+                currentChange = -1
+                currentChangeID = nil
+            }
+            pendingChangeIndex = nil
+        case .failure(let error):
+            document = nil
+            sides = nil
+            hunks = []
+            changeIDs = []
+            changeStartIDs = []
+            loadedKey = nil
+            pendingChangeIndex = nil
             currentChange = -1
             currentChangeID = nil
-        } else {
-            loadError = outcome.4
+            loadError = error.localizedDescription
         }
     }
 
@@ -922,6 +1148,8 @@ struct UnifiedRowView: View {
     var gutter = GutterLayout()
     /// The row's lines for Copy Hunk as Patch; nil where there's no change to copy.
     var hunkLines: HunkLines? = nil
+    /// Copy Change to A / B for the row's change (context menu only: no divider here).
+    var changeCopy: ChangeCopy? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -964,7 +1192,10 @@ struct UnifiedRowView: View {
         }
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
         // Selecting a line copies what's drawn (tabs expanded); these copy the source text.
-        .contextMenu { DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines) }
+        .contextMenu {
+            DiffRowCopyMenu(left: row.leftText, right: row.rightText, hunkLines: hunkLines,
+                            changeCopy: changeCopy)
+        }
     }
 
     @ViewBuilder
