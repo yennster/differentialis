@@ -19,6 +19,11 @@ enum PixelDifference {
         return Int((clamped * Double(UInt16.max)).rounded())
     }
 
+    /// Whether a pixel whose largest channel delta is `delta` counts as changed (and glows) under
+    /// `threshold`. The renderer and `stats` both decide with this.
+    @inline(__always)
+    static func isChanged(_ delta: Int, threshold: Int) -> Bool { delta > threshold }
+
     /// Per-channel deltas of pixel `pixel` (alpha folded into R, G, and B) and the largest of them.
     @inline(__always)
     static func deltas(_ a: UnsafeBufferPointer<UInt16>, _ b: UnsafeBufferPointer<UInt16>,
@@ -43,7 +48,7 @@ enum PixelDifference {
                 for pixel in 0..<pixelCount {
                     let delta = deltas(pa, pb, pixel: pixel).max
                     if delta > 0 { differing += 1 }
-                    if delta > threshold { changed += 1 }
+                    if isChanged(delta, threshold: threshold) { changed += 1 }
                 }
             }
         }
@@ -78,8 +83,9 @@ struct PixelDifferenceStats: Equatable, Sendable {
             return sizesDiffer ? "Overlap is identical within tolerance" : "Identical within tolerance"
         }
         let count = changedPixels.formatted(.number.locale(locale))
+        let verb = changedPixels == 1 ? "differs" : "differ"
         let where_ = sizesDiffer ? " in the overlap" : ""
-        return "\(count) px differ\(where_) (\(Self.percentText(changedFraction, locale: locale)))"
+        return "\(count) px \(verb)\(where_) (\(Self.percentText(changedFraction, locale: locale)))"
     }
 
     /// Two decimals, never rounding a real change down to "0%" or a partial one up to "100%".

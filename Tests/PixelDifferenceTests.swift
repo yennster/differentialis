@@ -69,7 +69,7 @@ struct PixelDifferenceTests {
         #expect(stats.summary(sizesDiffer: false, locale: locale) == "1,284 px differ (0.42%)")
         #expect(stats.summary(sizesDiffer: true, locale: locale) == "1,284 px differ in the overlap (0.42%)")
         let tiny = PixelDifferenceStats(changedPixels: 1, differingPixels: 1, comparedPixels: 4_000_000, threshold: 0)
-        #expect(tiny.summary(sizesDiffer: false, locale: locale) == "1 px differ (<0.01%)")
+        #expect(tiny.summary(sizesDiffer: false, locale: locale) == "1 px differs (<0.01%)")
         let almostAll = PixelDifferenceStats(changedPixels: 99_999, differingPixels: 99_999,
                                              comparedPixels: 100_000, threshold: 0)
         #expect(almostAll.summary(sizesDiffer: false, locale: locale) == "99,999 px differ (>99.99%)")

@@ -262,4 +262,19 @@ struct ImageDiffTests {
         #expect(result.stats.changedPixels == 0)
         #expect(result.stats.summary(sizesDiffer: true) == "Overlap is pixel-identical")
     }
+
+    @Test("A render told to stop gives up instead of returning a partial image")
+    func stoppedRenderReturnsNil() {
+        let a = makeImage(width: 20, height: 20, patternWidth: 20, patternHeight: 20)
+        let b = makeImage(width: 20, height: 20, patternWidth: 20, patternHeight: 10)
+        #expect(ImageDiffRenderer.differenceWithStats(a, b, shouldStop: { true }) == nil)
+        var polls = 0
+        // Stops partway through the rows, after decoding has finished.
+        let partial = ImageDiffRenderer.differenceWithStats(a, b, shouldStop: {
+            polls += 1
+            return polls > 5
+        })
+        #expect(partial == nil)
+        #expect(ImageDiffRenderer.differenceWithStats(a, b) != nil)
+    }
 }

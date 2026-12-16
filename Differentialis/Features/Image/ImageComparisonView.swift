@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 enum ImageMode: Int, CaseIterable, Hashable {
     case twoUp = 1, oneUp, split, difference
@@ -342,6 +343,7 @@ struct ImageComparisonView: View {
                 .monospacedDigit()
                 .foregroundStyle(stats.changedPixels == 0 ? Theme.added : Theme.conflict)
                 .opacity(current ? 1 : 0.5)
+                .accessibilityValue(current ? "" : "Updating for the new tolerance")
                 .help(sizesDiffer
                       ? "Counted over the region both images cover; the hatched strip isn’t compared."
                       : "Pixels whose largest channel change is above the tolerance.")
@@ -440,17 +442,26 @@ struct ImageComparisonView: View {
             // each change, so only the position it rests on renders. The old render stays on screen.
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
         case .idle:
-            // The first render at the default tolerance starts at once; a slider moved while it
-            // was still running waits for the drag to settle like above.
+            // A render at the default tolerance starts at once; otherwise (the slider moved during
+            // the first render, or a refresh at a nonzero tolerance) it waits like above.
             if tolerance > 0 {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
         }
         let key = taskKey
         let pair = Unchecked((ai, bi))
-        let result = await offMain {
-            Unchecked(ImageDiffRenderer.differenceWithStats(pair.value.0, pair.value.1, tolerance: tolerance))
-        }.value
+        // `offMain` work is detached, so cancelling this task alone wouldn't stop it: pass the
+        // cancellation in, so renders for superseded tolerances stop instead of piling up on the
+        // same images.
+        let stop = RenderCancellation()
+        let result = await withTaskCancellationHandler {
+            await offMain {
+                Unchecked(ImageDiffRenderer.differenceWithStats(pair.value.0, pair.value.1, tolerance: tolerance,
+                                                                shouldStop: { stop.isCancelled }))
+            }.value
+        } onCancel: {
+            stop.cancel()
+        }
         guard !Task.isCancelled,
               mode == .difference,
               revision == imageRevision,
@@ -460,6 +471,13 @@ struct ImageComparisonView: View {
             RenderedDifference(image: $0.image, stats: $0.stats, tolerance: tolerance)
         })
     }
+}
+
+/// A flag a cancelled render task sets so its detached pixel work can stop early.
+final class RenderCancellation: Sendable {
+    private let flag = Atomic<Bool>(false)
+    var isCancelled: Bool { flag.load(ordering: .relaxed) }
+    func cancel() { flag.store(true, ordering: .relaxed) }
 }
 
 /// Split-reveal comparison with a draggable divider.

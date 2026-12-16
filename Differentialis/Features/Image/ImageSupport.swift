@@ -291,10 +291,13 @@ enum ImageDiffRenderer {
     /// The difference image of two `NSImage`s plus how many overlap pixels changed by more than
     /// `tolerance` (a fraction of full scale, see `PixelDifference.threshold(forTolerance:)`).
     /// Pixels within the tolerance render dark and aren't counted.
+    /// `shouldStop` is polled between rows; when it returns true the render gives up with `nil`.
     static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
-                                    tolerance: Double = 0) -> (image: NSImage, stats: PixelDifferenceStats)? {
-        guard let ca = cgImage(from: a), let cb = cgImage(from: b),
-              let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance) else { return nil }
+                                    tolerance: Double = 0,
+                                    shouldStop: () -> Bool = { false }) -> (image: NSImage, stats: PixelDifferenceStats)? {
+        guard let ca = cgImage(from: a), let cb = cgImage(from: b), !shouldStop(),
+              let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
+                                               shouldStop: shouldStop) else { return nil }
         let image = NSImage(cgImage: result.image, size: CGSize(width: result.image.width, height: result.image.height))
         return (image, result.stats)
     }
@@ -319,8 +322,11 @@ enum ImageDiffRenderer {
     /// `difference(_:_:amplify:)` plus the changed-pixel count over the overlap. Overlap pixels
     /// whose largest channel delta is within `tolerance` render pure black and aren't counted; the
     /// hatched size-mismatch strip is never counted, since nothing there is compared.
+    /// `shouldStop` is polled between rows, so a superseded render (a newer tolerance) stops early
+    /// and returns `nil` instead of finishing work nobody will see.
     static func differenceWithStats(_ a: CGImage, _ b: CGImage, amplify: Bool = true,
-                                    tolerance: Double = 0) -> (image: CGImage, stats: PixelDifferenceStats)? {
+                                    tolerance: Double = 0,
+                                    shouldStop: () -> Bool = { false }) -> (image: CGImage, stats: PixelDifferenceStats)? {
         let canvas = canvasSize(a, b)
         let overlapWidth = min(a.width, b.width)
         let overlapHeight = min(a.height, b.height)
@@ -336,7 +342,7 @@ enum ImageDiffRenderer {
             colorSpace = p3
             pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: p3)
         }
-        guard let pixels = pair else { return nil }
+        guard let pixels = pair, !shouldStop() else { return nil }
         let (aPixels, bPixels) = pixels
 
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
@@ -356,17 +362,22 @@ enum ImageDiffRenderer {
         let threshold = PixelDifference.threshold(forTolerance: tolerance)
         var changed = 0
         var differing = 0
+        var stopped = false
         aPixels.withUnsafeBufferPointer { pa in
             bPixels.withUnsafeBufferPointer { pb in
                 amplifyLUT.withUnsafeBufferPointer { lut in
                     for y in 0..<overlapHeight {
+                        if shouldStop() {
+                            stopped = true
+                            return
+                        }
                         let row = out + y * outRowStride
                         for x in 0..<overlapWidth {
                             let d = PixelDifference.deltas(pa, pb, pixel: y * overlapWidth + x)
                             let o = x * 4
                             row[o + 3] = 255
                             if d.max > 0 { differing += 1 }
-                            guard d.max > threshold else {
+                            guard PixelDifference.isChanged(d.max, threshold: threshold) else {
                                 row[o] = 0
                                 row[o + 1] = 0
                                 row[o + 2] = 0
@@ -390,7 +401,7 @@ enum ImageDiffRenderer {
             }
         }
 
-        guard let overlapImage = ctx.makeImage() else { return nil }
+        guard !stopped, let overlapImage = ctx.makeImage() else { return nil }
         let stats = PixelDifferenceStats(changedPixels: changed, differingPixels: differing,
                                          comparedPixels: overlapWidth * overlapHeight, threshold: threshold)
 
