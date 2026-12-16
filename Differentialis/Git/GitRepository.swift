@@ -98,9 +98,12 @@ struct GitRepository {
     /// the commits they brought in are. (`--diff-merges=first-parent` would list them, but a rename
     /// made on a merged branch then shows at the merge, and `--follow` switches to the old name
     /// there and loses the branch's commits.) `--root` lists the commit that created the file
-    /// whatever `log.showRoot` says. `--topo-order`: in date order, `--follow` can switch names at a
-    /// branch's rename before reaching an older-named commit with the same timestamp on the other
-    /// side, and drop it.
+    /// whatever `log.showRoot` says. `--follow` tracks one name at a time, so the order commits
+    /// come out in decides which names they are matched against: plain log order can reach the
+    /// root after a merged branch's rename when timestamps tie (dropping it), and `--topo-order`
+    /// lists a merged branch before the mainline's rename (dropping the branch's edits under the
+    /// old name). `--date-order` keeps every parent after its children and otherwise goes by date,
+    /// which handles both.
     ///
     /// `--skip` is unreliable with `--follow` (git counts commits it later filters out), so each
     /// page reads the first `skip + limit + 1` revisions and keeps the last `limit`; with a fixed
@@ -114,7 +117,7 @@ struct GitRepository {
         // A header record (RS, then fields separated by US) before each commit's raw diff entries.
         let format = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s"
         let out = try run(["--literal-pathspecs", "log", "--follow", "--no-show-signature", "--no-color",
-                           "--root", "--topo-order", "--raw", "-z",
+                           "--root", "--date-order", "--raw", "-z",
                            "--pretty=tformat:\(format)", "-n", "\(skip + limit + 1)",
                            "--end-of-options", start, "--", path])
         let read = parseFileHistory(out, path: path)

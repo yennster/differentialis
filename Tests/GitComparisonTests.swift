@@ -1320,6 +1320,26 @@ extension GitComparisonTests {
         #expect(history[2].oldPath == "a.txt")
     }
 
+    @Test("file history keeps a merged branch's edits made under the old name of a file renamed on the mainline")
+    func fileHistoryRenameOnMainline() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("a\n", to: "a.txt")
+        try fixture.commitAll("root")
+        try fixture.git(["checkout", "--quiet", "-b", "feature"])
+        try fixture.write("a\nf\n", to: "a.txt")
+        try fixture.commitAll("feature edit")
+        try fixture.git(["checkout", "--quiet", "-"])
+        try fixture.git(["mv", "a.txt", "b.txt"])
+        try fixture.commitAll("main rename")
+        try fixture.git(["merge", "--quiet", "--no-edit", "--no-ff", "feature"])
+        let repo = fixture.repository
+        let start = try #require(try repo.historyStart())
+
+        let history = try repo.fileHistoryPage(path: "b.txt", from: start, limit: 100).revisions
+        #expect(history.map(\.commit.summary) == ["main rename", "feature edit", "root"])
+        #expect(history.map(\.path) == ["b.txt", "a.txt", "a.txt"])
+    }
+
     @Test("file history lists deletions and merges that changed the file, and nothing for an unknown path")
     func fileHistoryDeletionsAndMerges() throws {
         let fixture = try TemporaryGitRepository()

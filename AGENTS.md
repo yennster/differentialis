@@ -493,7 +493,7 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   Working Copy). The Repository view attaches `lineStat` to a commit's rows from
   `lineStats(forCommit:)`, a `--numstat -z` run of the same diff loaded after the file list
   (best-effort: a failure leaves rows without counts).
-- **File history** (`fileHistoryPage(path:from:skip:limit:)`) is `git log --follow --root --raw -z`
+- **File history** (`fileHistoryPage(path:from:skip:limit:)`) is `git log --follow --root --date-order --raw -z`
   from a fixed start SHA (`historyStart`). Merges aren't listed: `--diff-merges=first-parent` would
   list them, but then a rename made on a merged branch shows at the merge and `--follow` loses the
   branch's commits. `--skip` miscounts with `--follow`, so a page reads
