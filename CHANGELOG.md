@@ -17,6 +17,18 @@ When cutting a release, add a section here and use it as the release notes:
   up to that much, so a JPEG re-encode's noise renders dark and isn't counted while real edits
   still glow ("Identical within tolerance" when nothing is left). The tolerance starts at 0 for
   every comparison ([#28](https://github.com/yennster/differentialis/issues/28)).
+- **Copy changes between files and save them.** In a text diff where a side is a file on disk
+  (including a repository's working copy), the first line of each change in the split layout has
+  **→** / **←** arrows beside the column divider that copy it to B or to A; the row's context menu
+  (split or unified) has **Copy Change to B / A**, and `⌥⌘→` / `⌥⌘←` copy the current change.
+  Copies are undoable and stay unsaved, surviving a switch to another file, until **Save** (`⌘S`,
+  or the toolbar button) writes them in the file's own encoding, byte-order mark, and line
+  endings, keeping its permissions. Git snapshots (commits and the index), absent sides, links in
+  folder comparisons and working copies, and files whose encoding is only a guess (such as Latin-1) stay read-only;
+  a lock in the toolbar says why. Closing the comparison or changeset, the diff's Refresh, and Quit
+  (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
+  a file that changed on disk
+  ([#52](https://github.com/yennster/differentialis/issues/52)).
 - **Change overview ruler.** A thin strip beside a text diff marks where every added, removed,
   and changed line is in the whole file, with a box showing the part on screen. Click it to jump
   there, or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved

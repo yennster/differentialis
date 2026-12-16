@@ -65,6 +65,8 @@ final class AppModel {
     let store = ComparisonStore()
     let projects = RecentProjectsStore()
     let openStore = OpenChangesetStore()
+    /// Unsaved edits to files in text comparisons (Copy Change to A / B), by file.
+    let fileEdits = FileEditStore()
     let updater = SparkleUpdater()
     var openRepoPath: String?
     private var didProcessLaunchArguments = false
@@ -406,7 +408,10 @@ final class AppModel {
             alert.addButton(withTitle: "Cancel")
             return alert.runModal() == .alertFirstButtonReturn
         }
-        return true
+        // Copied changes not yet saved to a file this comparison shows (and no other tab does).
+        return fileEdits.confirmDiscarding(unsavedFilesOnlyIn(fileEdits.dirtyBuffers(for: comparison),
+                                                              closingComparison: comparison.id),
+                                           before: .close(title: comparison.title))
     }
 
     /// Returns false when the user kept the comparison open (Cancel on an unsaved-work prompt).
@@ -427,6 +432,23 @@ final class AppModel {
         closeComparison(comparison.id)
     }
 
+    /// The unsaved files among `buffers` that no other open tab still shows (an open comparison
+    /// of the file, a folder comparison or changeset holding it, or the open repository), so
+    /// closing one tab never asks about, or drops, edits another one is showing.
+    private func unsavedFilesOnlyIn(_ buffers: [FileEditBuffer], closingComparison: UUID? = nil,
+                                    closingChangeset: UUID? = nil) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
+        var shown = Set<URL>()
+        for comparison in comparisons where comparison.id != closingComparison {
+            shown.formUnion(fileEdits.dirtyBuffers(for: comparison).map { $0.url })
+        }
+        var folders = changesets.filter { $0.id != closingChangeset && ($0.a.isWorkingCopy || $0.b.isWorkingCopy) }
+            .map { $0.repo.url }
+        if let repo { folders.append(repo.url) }
+        shown.formUnion(fileEdits.dirtyBuffers(under: folders).map { $0.url })
+        return buffers.filter { !shown.contains($0.url) }
+    }
+
     /// Open merges whose choices or Result edits have not been saved.
     var mergesWithUnsavedChanges: [Comparison] {
         comparisons.filter { $0.mergeSession?.hasUnsavedChanges == true }
@@ -436,6 +458,12 @@ final class AppModel {
     /// close. Any prompt added here goes before the route moves.
     @discardableResult
     func closeChangeset(_ id: UUID) -> Bool {
+        // Only a changeset with a working-copy side can have edited anything.
+        if let closing = changeset(id), closing.a.isWorkingCopy || closing.b.isWorkingCopy {
+            guard fileEdits.confirmDiscarding(unsavedFilesOnlyIn(fileEdits.dirtyBuffers(under: [closing.repo.url]),
+                                                                 closingChangeset: id),
+                                              before: .close(title: closing.title)) else { return false }
+        }
         if route == .changeset(id) { route = routeAfterClosing([route]) }
         changesets.removeAll { $0.id == id }
         changesetRefreshes.cancel(id)

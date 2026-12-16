@@ -35,7 +35,7 @@ new version in place.
 
 ## Features
 
-- **Text diff** — a from-scratch Myers diff engine with **character-level** intra-line highlights, **syntax highlighting** (Swift, JavaScript/TypeScript, Python, JSON, YAML, Markdown, shell, and C-family, colored by your theme), **side-by-side and unified** layouts (unified shows both old and new line numbers), exact matching or ignoring whitespace, case, or blank lines, line-ending/final-newline diagnostics, **Show Invisibles** (`⇧⌘I`: spaces, tabs, and `LF`/`CRLF` badges), a Tab Width setting (2, 4, or 8), change bars, a **change overview ruler** beside the diff (click or drag to jump), collapsible unchanged regions (Expand / Collapse All), next/previous-change navigation, **Find** (`⌘F`) and **Go to Line** (`⌘L`), live insertion/deletion stats, and **Copy as Patch** / **Export ▸ Unified Diff…** for a `git apply`-ready unified diff of the whole comparison or the current change.
+- **Text diff** — a from-scratch Myers diff engine with **character-level** intra-line highlights, **syntax highlighting** (Swift, JavaScript/TypeScript, Python, JSON, YAML, Markdown, shell, and C-family, colored by your theme), **side-by-side and unified** layouts (unified shows both old and new line numbers), exact matching or ignoring whitespace, case, or blank lines, line-ending/final-newline diagnostics, **Show Invisibles** (`⇧⌘I`: spaces, tabs, and `LF`/`CRLF` badges), a Tab Width setting (2, 4, or 8), change bars, a **change overview ruler** beside the diff (click or drag to jump), collapsible unchanged regions (Expand / Collapse All), next/previous-change navigation, **Find** (`⌘F`) and **Go to Line** (`⌘L`), live insertion/deletion stats, and **Copy as Patch** / **Export ▸ Unified Diff…** for a `git apply`-ready unified diff of the whole comparison or the current change. When a side is a file on disk, **copy a change across** with the arrows beside the column divider (split layout), the row's context menu, or `⌥⌘→` / `⌥⌘←` (with undo), then **Save** (`⌘S`) in the file's own encoding and line endings; git snapshots stay read-only.
 - **Paste Text** — compare snippets without saving files: paste or type into two side-by-side editors (`⌘T`) and the diff updates live as you edit, with synced scrolling and line numbers. Copy any change from one side to the other (`⌥⌘→` / `⌥⌘←`), with full undo, or flip to the split/unified Diff view.
 
 - **Image diff** — four comparison modes with `⌘1`–`⌘4`:
@@ -97,12 +97,12 @@ Every command is in the menu bar, and **Help ▸ Keyboard Shortcuts** (`⌘/`) s
 | Next / previous change | `⌘]` / `⌘[` |
 | Find in diff or merge / next / previous match | `⌘F` / `⌘G` / `⇧⌘G` |
 | Go to line | `⌘L` |
-| Save a 3-way merge | `⌘S` |
+| Save a 3-way merge, or files edited in a text diff | `⌘S` |
 | 3-way merge: take Left / Right / Both / Both, Right first / Base | `⌃⌘1` – `⌃⌘5` |
 | Refresh (a repository: history and working files) | `⌘R` |
 | Toggle Split / Unified | `⌘U` |
 | Show / hide invisibles | `⇧⌘I` |
-| Pasted text: copy change to B / A | `⌥⌘→` / `⌥⌘←` |
+| Copy change to B / A (pasted text, or an editable file in a text diff) | `⌥⌘→` / `⌥⌘←` |
 | Image: Two-Up / One-Up / Split / Difference | `⌘1` / `⌘2` / `⌘3` / `⌘4` |
 | Code font size: bigger / smaller / reset (images: zoom in / out / fit) | `⌘+` / `⌘−` / `⌘0` |
 | Settings | `⌘,` |

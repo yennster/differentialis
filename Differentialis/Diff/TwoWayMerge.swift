@@ -54,6 +54,15 @@ enum TwoWayMerge {
         return hunks
     }
 
+    /// The hunk holding a diff row, from the row's 1-based A and B line numbers. Nil for a row
+    /// outside every hunk (an unchanged row, or one the line-matching options call equal).
+    static func hunkIndex(in hunks: [TextHunk], leftLine: Int?, rightLine: Int?) -> Int? {
+        hunks.firstIndex { hunk in
+            (leftLine.map { hunk.a.contains($0 - 1) } ?? false)
+                || (rightLine.map { hunk.b.contains($0 - 1) } ?? false)
+        }
+    }
+
     /// Per-line correspondence in both directions, used to keep two editors scrolled together.
     static func lineLinks(in rows: [DiffRow]) -> (aToB: [LineLink], bToA: [LineLink]) {
         var aToB: [LineLink] = [], bToA: [LineLink] = []

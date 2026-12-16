@@ -348,42 +348,10 @@ enum ComparisonSource: Hashable {
         Self.decodeText(try loadData())
     }
 
-    /// Decodes text with BOM/UTF-16/UTF-32 detection so Unicode files don't render as mojibake.
-    /// Latin-1 is the last resort because it round-trips any byte (never fails), which is why it
-    /// must come after the real candidates rather than swallowing them.
+    /// Decodes text with BOM/UTF-16/UTF-32 detection so Unicode files don't render as mojibake,
+    /// falling back to Latin-1. `TextFileEncoding.decode` also says which encoding it used.
     static func decodeText(_ data: Data) -> String {
-        if data.starts(with: [0xFF, 0xFE, 0x00, 0x00]),         // UTF-32 LE BOM (must precede UTF-16 LE)
-           let s = String(data: data.dropFirst(4), encoding: .utf32LittleEndian) { return s }
-        if data.starts(with: [0x00, 0x00, 0xFE, 0xFF]),         // UTF-32 BE BOM
-           let s = String(data: data.dropFirst(4), encoding: .utf32BigEndian) { return s }
-        if data.starts(with: [0xEF, 0xBB, 0xBF]) {              // UTF-8 BOM
-            return String(decoding: data.dropFirst(3), as: UTF8.self)
-        }
-        if data.starts(with: [0xFF, 0xFE]),                     // UTF-16 LE BOM
-           let s = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) { return s }
-        if data.starts(with: [0xFE, 0xFF]),                     // UTF-16 BE BOM
-           let s = String(data: data.dropFirst(2), encoding: .utf16BigEndian) { return s }
-        // No BOM but lots of NULs ⇒ likely UTF-16 without a BOM. This must run before the UTF-8
-        // attempt: mostly-ASCII UTF-16 (`00 48 00 65…`) is also valid UTF-8, NULs and all. Pick
-        // endianness from whether NULs land on even offsets (BE: 00 48) or odd offsets (LE:
-        // 48 00), since Foundation's UTF-16 LE decoder accepts almost any even-length byte
-        // sequence as CJK characters.
-        let sample = data.prefix(4096)
-        var evenNuls = 0
-        var oddNuls = 0
-        for (offset, byte) in sample.enumerated() where byte == 0 {
-            if offset & 1 == 0 { evenNuls += 1 } else { oddNuls += 1 }
-        }
-        if evenNuls + oddNuls > sample.count / 4 {
-            let candidates: [String.Encoding] = evenNuls > oddNuls
-                ? [.utf16BigEndian, .utf16LittleEndian]
-                : [.utf16LittleEndian, .utf16BigEndian]
-            for encoding in candidates {
-                if let s = String(data: data, encoding: encoding) { return s }
-            }
-        }
-        if let s = String(data: data, encoding: .utf8) { return s }
-        return String(data: data, encoding: .isoLatin1) ?? String(decoding: data, as: UTF8.self)
+        TextFileEncoding.decode(data).text
     }
 
     func loadImage() -> NSImage? {
