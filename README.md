@@ -42,7 +42,9 @@ new version in place.
   - **Two-Up** (side-by-side, horizontal or vertical)
   - **One-Up** (A/B with auto-blink)
   - **Split** (draggable slider reveal)
-  - **Difference** (false-color — only the changed pixels glow)
+  - **Difference** (false-color — only the changed pixels glow), with a changed-pixel count
+    ("1,284 px differ (0.42%)" or "Pixel-identical") and a tolerance slider that hides
+    compression noise
   - …with synced zoom/pan, explicit Fit/zoom controls, an accessible split divider, and a pixel-dimension readout.
 - **View As** — a file comparison's header can override the detected mode: show the files as **Text** or **Binary** (size and SHA-256), or try **Image** on a file detected as an image or as binary.
 - **Folder diff** — recursive scan classifying every file as **Added / Removed / Modified / Identical** (or **Unknown** when the other side's subfolder can't be read), with changes-only, name, and status filters, sorting by name, status, size, or date, ignore patterns (and optionally `.gitignore`) for noise like `node_modules`, plus click-through to the right diff for each file.

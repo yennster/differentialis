@@ -22,6 +22,12 @@ When cutting a release, add a section here and use it as the release notes:
   with **Reload from Disk…** to save or discard them first. Turn
   it off with **Settings ▸ Files ▸ Refresh automatically when files change**
   ([#25](https://github.com/yennster/differentialis/issues/25)).
+- **Changed-pixel count and tolerance in image Difference mode.** The info bar now says how much
+  changed, such as "1,284 px differ (0.42%)" or "Pixel-identical", counted over the region both
+  images cover when their sizes differ. A **Tolerance** slider (0–25%) ignores per-channel changes
+  up to that much, so a JPEG re-encode's noise renders dark and isn't counted while real edits
+  still glow ("Identical within tolerance" when nothing is left). The tolerance starts at 0 for
+  every comparison ([#28](https://github.com/yennster/differentialis/issues/28)).
 - **Copy changes between files and save them.** In a text diff where a side is a file on disk
   (including a repository's working copy), the first line of each change in the split layout has
   **→** / **←** arrows beside the column divider that copy it to B or to A; the row's context menu
