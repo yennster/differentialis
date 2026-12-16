@@ -161,6 +161,8 @@ struct TextComparisonView: View {
         }
         .task(id: taskKey) { await load() }
         .task(id: findKey) { await search() }
+        // An edit saved in another app reloads the diff, as ⌘R would.
+        .onSourceFilesChange([a, b]) { await reloadAfterDiskChange() }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
             nextChange: changeIDs.isEmpty ? nil : { navigate(1) },
             prevChange: changeIDs.isEmpty ? nil : { navigate(-1) },
@@ -271,6 +273,11 @@ struct TextComparisonView: View {
     /// part of `taskKey`); elsewhere this just reloads the file.
     private func refresh() {
         if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
+    }
+
+    /// A side's file changed on disk. Inside an open changeset its file list refreshes too.
+    private func reloadAfterDiskChange() async {
+        if let changesetRefresh { changesetRefresh() } else { await load() }
     }
 
     @ViewBuilder

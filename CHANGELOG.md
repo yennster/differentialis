@@ -11,6 +11,15 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Comparisons and repositories refresh when files change on disk.** Save a file in your editor and
+  its open text, image, or binary comparison reloads within about a second; a folder comparison
+  rescans in place, keeping its list on screen. In a repository, `git add`, a commit, a checkout, or
+  a saved file updates Changed Files, History, and the open diff without pressing ⌘R (git's own
+  bookkeeping, such as object writes and `FETCH_HEAD`, is ignored). A 3-way merge with nothing to
+  lose reloads too, but one with unsaved choices or edits shows a **Reload…** banner instead of
+  discarding them, and saving the merge over one of its own files doesn't count as a change. Turn
+  it off with **Settings ▸ Files ▸ Refresh automatically when files change**
+  ([#25](https://github.com/yennster/differentialis/issues/25)).
 - **Older history and other branches in the Repository view.** History no longer stops at 300
   commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
   reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD

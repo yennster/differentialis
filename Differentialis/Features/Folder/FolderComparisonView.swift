@@ -23,6 +23,7 @@ struct FolderComparisonView: View {
     @AppStorage("folderSortKey") private var sortKey = FolderSortKey.path
     @AppStorage("folderSortAscending") private var sortAscending = true
     @State private var showIssues = false
+    @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
     private var aRoot: URL? { if case .file(let url) = a { return url }; return nil }
     private var bRoot: URL? { if case .file(let url) = b { return url }; return nil }
@@ -79,6 +80,11 @@ struct FolderComparisonView: View {
             await scan()
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { Task { await scan() } }))
+        // Files added, removed, or saved under either folder rescan in place. The open file's own
+        // diff watches that file itself.
+        .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(autoRefresh)") {
+            await watchFolders()
+        }
         .onChange(of: query) { _, _ in keepSelectionVisible() }
         .onChange(of: statusFilter) { _, _ in keepSelectionVisible() }
         .onChange(of: changesOnly) { _, _ in keepSelectionVisible() }
@@ -375,15 +381,37 @@ struct FolderComparisonView: View {
         }
     }
 
-    private func scan() async {
+    /// Rescans in place while either folder's contents change on disk, skipping changes the scan
+    /// would leave out (`.git`, ignore patterns). One rescan at a time: events during a scan wait
+    /// for the next one.
+    private func watchFolders() async {
+        guard autoRefresh, let aRoot, let bRoot else { return }
+        let roots = await offMain {
+            [aRoot, bRoot].map { FilePaths.canonical($0.path, followingFinalLink: true) }
+        }
+        var seen = Set<String>()
+        let unique = roots.filter { seen.insert(FilePaths.key($0)).inserted }
+        let rules = FolderIgnoreRules(patterns: scanOptions.ignorePatterns)
+        guard !Task.isCancelled else { return }
+        for await batch in DirectoryWatcher.batches(watching: unique, quiet: .milliseconds(500)) {
+            guard !Task.isCancelled else { return }
+            guard FolderWatch.isRelevant(batch, roots: unique, ignoring: rules) else { continue }
+            await scan(inPlace: true)
+        }
+    }
+
+    /// `inPlace` (files changed on disk) keeps the current list on screen while the new scan runs.
+    private func scan(inPlace: Bool = false) async {
         let request = UUID()
         scanRequest = request
         scannedOptions = scanOptions
-        scanning = true
-        showIssues = false
-        entries = []
-        scanIssues = []
-        ignored = []
+        if !(inPlace && !scanning) {
+            scanning = true
+            showIssues = false
+            entries = []
+            scanIssues = []
+            ignored = []
+        }
         guard let aRoot, let bRoot else {
             guard request == scanRequest else { return }
             selection = nil

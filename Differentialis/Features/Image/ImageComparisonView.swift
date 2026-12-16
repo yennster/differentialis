@@ -104,6 +104,9 @@ struct ImageComparisonView: View {
             }
         }
         .task(id: taskKey) { await load() }
+        .onSourceFilesChange([a, b]) {
+            if let changesetRefresh { changesetRefresh() } else { await load(inPlace: true) }
+        }
         .task(id: differenceTaskKey) { await renderDifferenceIfNeeded() }
         .onChange(of: mode) { _, newMode in
             if newMode != .oneUp { blinking = false }
@@ -329,16 +332,20 @@ struct ImageComparisonView: View {
 
     // MARK: - Loading
 
-    private func load() async {
-        // Clear stale content so the spinner shows instead of the previous pair while loading.
+    /// `inPlace` (a file changed on disk) keeps the current pair, zoom, and pan on screen until the
+    /// new images are decoded; otherwise stale content is cleared so the spinner shows instead.
+    private func load(inPlace: Bool = false) async {
         let token = UUID()
         loadToken = token
-        imageRevision = nil
-        loadedAImage = nil
-        loadedBImage = nil
-        diffState = .idle
-        loadError = nil
-        zoom.reset()
+        let keepShowing = inPlace && loadError == nil && (loadedAImage != nil || loadedBImage != nil)
+        if !keepShowing {
+            imageRevision = nil
+            loadedAImage = nil
+            loadedBImage = nil
+            diffState = .idle
+            loadError = nil
+            zoom.reset()
+        }
         let a = a, b = b
         let key = taskKey
         // Read the bytes (possibly a git blob) and decode them off the main actor. An oriented
@@ -349,6 +356,8 @@ struct ImageComparisonView: View {
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
         loadedAImage = images.0
         loadedBImage = images.1
+        diffState = .idle
+        loadError = nil
         if loadedAImage == nil && loadedBImage == nil {
             loadError = "Neither side could be decoded as an image."
             return

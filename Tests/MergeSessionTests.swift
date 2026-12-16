@@ -214,6 +214,43 @@ struct MergeSessionTests {
         #expect(session.outputChangedOnDisk)
     }
 
+    @Test("a source changed on disk is noticed, but not the merge's own save over it")
+    func sourcesChangedOnDisk() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DifferentialisMergeSources-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = directory.appendingPathComponent("base.txt")
+        let left = directory.appendingPathComponent("left.txt")
+        let right = directory.appendingPathComponent("right.txt")
+        try Data("value = 1\nshared\n".utf8).write(to: base)
+        try Data("value = 2\nshared\n".utf8).write(to: left)
+        try Data("value = 3\nshared\n".utf8).write(to: right)
+
+        let session = MergeSession(base: .file(base), left: .file(left), right: .file(right))
+        #expect(!session.sourcesChangedOnDisk)
+        await session.load()
+        #expect(!session.sourcesChangedOnDisk)
+
+        try Data("value = 4\nshared, edited elsewhere\n".utf8).write(to: right)
+        #expect(session.sourcesChangedOnDisk)
+        await session.load()
+        #expect(!session.sourcesChangedOnDisk)
+        #expect(session.resultText.contains("value = 4"))
+
+        // Saving the merge over Left is the merge's own write.
+        try session.write(to: left)
+        #expect(!session.sourcesChangedOnDisk)
+        try FileManager.default.removeItem(at: base)
+        #expect(session.sourcesChangedOnDisk)
+
+        // Pasted text and git blobs have no file to watch.
+        let pasted = MergeSession(base: .text(content: "a", name: "base"), left: .text(content: "b", name: "left"),
+                                  right: .text(content: "c", name: "right"))
+        await pasted.load()
+        #expect(!pasted.sourcesChangedOnDisk)
+    }
+
     // MARK: - Undo and redo of Review choices
 
     /// An undo manager used directly, as MergeView's window manager would be: each change is its

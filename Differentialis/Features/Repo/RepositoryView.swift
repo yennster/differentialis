@@ -51,6 +51,7 @@ struct RepositoryView: View {
     @State private var revision = 0
     /// Refreshes still running; the toolbar button is off while any is.
     @State private var refreshesRunning = 0
+    @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
     var body: some View {
         Group {
@@ -66,6 +67,10 @@ struct RepositoryView: View {
         // in a list, turning off the diff's own commands.
         .environment(\.changesetRefresh, ChangesetRefreshAction(repository: refreshRequests))
         .environment(\.changesetRevision, revision)
+        // This view watches the whole repository (`watchRepository`); the diffs inside don't also
+        // watch their own files.
+        .environment(\.filesWatchedByAncestor, true)
+        .task(id: "\(repo.url.path)|\(autoRefresh)") { await watchRepository() }
         // Overlapping refreshes are fine: each loader's token drops all but the newest result.
         .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
         .task(id: repo.url.path) {
@@ -831,6 +836,40 @@ struct RepositoryView: View {
         changeset = ResolvedChangeset(files: repo.attachingLineStats(stats, to: current.files),
                                       a: current.a, aLabel: current.aLabel,
                                       b: current.b, bLabel: current.bLabel)
+    }
+
+    /// Follows the working tree and git directory while Settings ▸ Files ▸ Refresh Automatically
+    /// is on: a commit, checkout, or ref change reloads everything (as ⌘R does); staging, or a
+    /// saved file, reloads Changed Files, and the open diff when it shows that file. Changes are
+    /// handled one at a time; those arriving meanwhile wait for the next pass.
+    private func watchRepository() async {
+        guard autoRefresh else { return }
+        let root = repo.url
+        // Reads `.git` and resolves paths; no git runs, but it's still file-system work.
+        let watch = await offMain { RepositoryWatch(root: root) }
+        guard !Task.isCancelled else { return }
+        for await batch in DirectoryWatcher.batches(watching: watch.directories, quiet: .milliseconds(400)) {
+            guard !Task.isCancelled else { return }
+            let change = watch.changes(in: batch)
+            guard !change.isEmpty else { continue }
+            await apply(change)
+        }
+    }
+
+    private func apply(_ change: RepositoryDiskChange) async {
+        if change.refs {
+            await refresh()
+            return
+        }
+        // History doesn't move without a ref changing; Changed Files reloads when it's shown.
+        guard mode == .files else { return }
+        await loadWorkingFiles(inPlace: true)
+        let shown = filteredWorkingFiles.first(where: { $0.id == selectedFile }) ?? filteredWorkingFiles.first
+        let shownChanged = shown.map { file in
+            change.touches(file.path) || file.oldPath.map(change.touches) == true
+        } ?? false
+        // The index is one side of Staged and Unstaged diffs; a saved file is the other.
+        if change.index || shownChanged { revision &+= 1 }
     }
 
     private func refresh() async {
