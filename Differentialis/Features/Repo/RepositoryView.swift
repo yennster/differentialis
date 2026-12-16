@@ -371,7 +371,10 @@ struct RepositoryView: View {
                                                showsLayer: loadedWorkingScope == .all)
                                         .tag(file.id)
                                         .contextMenu {
-                                            GitFileMenu(repo: repo, file: file) { workingComparison(for: file) }
+                                            GitFileMenu(repo: repo, file: file,
+                                                        history: workingHistoryTarget(for: file)) {
+                                                workingComparison(for: file)
+                                            }
                                         }
                                 }
                             }
@@ -444,7 +447,9 @@ struct RepositoryView: View {
                 GitFileRow(file: file)
                     .tag(file.id)
                     .contextMenu {
-                        GitFileMenu(repo: repo, file: file) {
+                        GitFileMenu(repo: repo, file: file,
+                                    history: repo.fileHistoryTarget(for: file, a: changeset.a, aLabel: changeset.aLabel,
+                                                                    b: changeset.b, bLabel: changeset.bLabel)) {
                             repo.makeComparison(file: file, a: changeset.a, aLabel: changeset.aLabel,
                                                 b: changeset.b, bLabel: changeset.bLabel)
                         }
@@ -558,6 +563,21 @@ struct RepositoryView: View {
         case .unstaged:
             return repo.makeComparison(file: file, a: .index, aLabel: "Index",
                                        b: .workingCopy, bLabel: "Working Copy")
+        }
+    }
+
+    /// Show File History for a working row, from the same endpoints `workingComparison` uses.
+    private func workingHistoryTarget(for file: GitChangedFile) -> FileHistoryTarget? {
+        switch loadedWorkingScope {
+        case .all:
+            return repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
+                                          b: .workingCopy, bLabel: "Working Copy")
+        case .staged:
+            return repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
+                                          b: .index, bLabel: "Index")
+        case .unstaged:
+            return repo.fileHistoryTarget(for: file, a: .index, aLabel: "Index",
+                                          b: .workingCopy, bLabel: "Working Copy")
         }
     }
 

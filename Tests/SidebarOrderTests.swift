@@ -18,6 +18,20 @@ struct SidebarOrderTests {
                           .changeset(orphan)])
     }
 
+    @Test("File histories follow their project's changesets, and orphans follow orphan changesets")
+    func fileHistoryOrder() {
+        let h1 = UUID(), hOrphan = UUID()
+        let items = SidebarOrder.openItems(
+            projectPaths: ["/repo/one", "/repo/two"],
+            comparisons: [c1],
+            changesets: [(id: orphan, repoPath: "/elsewhere"), (id: p1, repoPath: "/repo/one")],
+            fileHistories: [(id: hOrphan, repoPath: "/elsewhere"), (id: h1, repoPath: "/repo/one")])
+        #expect(items == [.changeset(p1), .fileHistory(h1), .comparison(c1), .changeset(orphan),
+                          .fileHistory(hOrphan)])
+        #expect(SidebarOrder.neighbor(of: .fileHistory(h1), afterClosing: [.fileHistory(h1)], in: items)
+                == .comparison(c1))
+    }
+
     @Test("A project listed twice doesn't list its changesets twice")
     func duplicateProjectPath() {
         let items = SidebarOrder.openItems(projectPaths: ["/repo/one", "/repo/one"], comparisons: [],

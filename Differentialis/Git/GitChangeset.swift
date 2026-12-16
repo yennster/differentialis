@@ -68,6 +68,94 @@ extension GitRepository {
         return Comparison.make(a: aSource, b: bSource, title: file.path)
     }
 
+    // MARK: - File history
+
+    /// A revision of a file against its previous version: the file in the commit's first parent
+    /// (under its old name, for a rename) against the file as the commit left it. An added file has
+    /// no previous version and a deleted one no new version; each reads as an absent side. Like
+    /// `makeComparison`, called from view bodies, so it runs no git.
+    func makeComparison(previousVersionOf revision: GitFileRevision) -> Comparison {
+        let parentLabel = revision.commit.firstParent.map { String($0.prefix(7)) } ?? "—"
+        var comparison = Comparison.make(
+            a: source(revision.parentSide, path: revision.parentPath, label: parentLabel),
+            b: source(revision.side, path: revision.path, label: revision.commit.shortSHA),
+            title: "\(revision.path) @ \(revision.commit.shortSHA)")
+        if revision.isLinkOrSubmodule { comparison.mode = .text }
+        return comparison
+    }
+
+    /// Two revisions of a file against each other, `older` on the left, each under the name the
+    /// file had in that commit. A revision that deleted the file reads as absent.
+    func makeComparison(from older: GitFileRevision, to newer: GitFileRevision) -> Comparison {
+        var comparison = Comparison.make(
+            a: source(older.side, path: older.path, label: older.commit.shortSHA),
+            b: source(newer.side, path: newer.path, label: newer.commit.shortSHA),
+            title: "\(newer.path) @ \(older.commit.shortSHA) → \(newer.commit.shortSHA)")
+        if older.isLinkOrSubmodule || newer.isLinkOrSubmodule { comparison.mode = .text }
+        return comparison
+    }
+
+    /// A revision of a file against the working copy at `workingPath` (the name the file has now).
+    func makeComparison(_ revision: GitFileRevision, withWorkingCopyAt workingPath: String) -> Comparison {
+        var comparison = Comparison.make(
+            a: source(revision.side, path: revision.path, label: revision.commit.shortSHA),
+            b: source(.workingCopy, path: workingPath, label: "Working Copy"),
+            title: "\(workingPath) @ \(revision.commit.shortSHA) → Working Copy")
+        if revision.isLinkOrSubmodule { comparison.mode = .text }
+        return comparison
+    }
+
+    /// Where Show File History starts for a row of a changeset compared `a` → `b`. A row whose
+    /// newer side is a commit starts there, under the file's name there (a deletion too: its
+    /// history from that commit begins with the deleting commit), and so does one whose older side
+    /// is a commit and newer side absent. A working row (newer side the index or the working copy,
+    /// or an index → working copy or conflict row) starts at HEAD under its newest name, which the
+    /// view maps to HEAD's name for a staged rename, with `workingPath` set when the working copy
+    /// has the file. Nil for a file new since HEAD, which has no committed history. Runs no git.
+    func fileHistoryTarget(for file: GitChangedFile,
+                           a: GitSide, aLabel: String,
+                           b: GitSide, bLabel: String) -> FileHistoryTarget? {
+        let endpoints = file.comparison ?? GitFileComparison(
+            a: (file.status == .added || file.status == .untracked) ? nil : a,
+            aPath: file.oldPath ?? file.path, aLabel: aLabel,
+            b: file.status == .deleted ? nil : b,
+            bPath: file.path, bLabel: bLabel)
+        if case .ref(let ref)? = endpoints.b, !endpoints.bPath.isEmpty {
+            return FileHistoryTarget(path: endpoints.bPath, start: ref, startLabel: endpoints.bLabel)
+        }
+        // A commit's deletion: start at the commit that deleted it, which `b` names.
+        if endpoints.b == nil, file.comparison == nil, case .ref(let ref) = b, case .ref? = endpoints.a,
+           !endpoints.aPath.isEmpty {
+            return FileHistoryTarget(path: endpoints.aPath, start: ref, startLabel: bLabel)
+        }
+        switch endpoints.a {
+        case .ref(let ref)? where endpoints.b == nil:
+            guard !endpoints.aPath.isEmpty else { return nil }
+            return FileHistoryTarget(path: endpoints.aPath, start: ref, startLabel: endpoints.aLabel)
+        case .ref?, .index?, .indexStage?:
+            // A working row. Its newest name (a staged rename's new name, say) is resolved to HEAD's
+            // name when the history loads; the deleted side keeps the name it had.
+            let path = endpoints.b == nil ? endpoints.aPath : endpoints.bPath
+            guard !path.isEmpty else { return nil }
+            // An All Changes staged-only row (it carries its endpoints) has the index's bytes in the
+            // working copy too; a Staged scope row may not.
+            let indexMatchesWorkingCopy = endpoints.b == .index && file.comparison != nil
+            let workingPath = (endpoints.b == .workingCopy || indexMatchesWorkingCopy) ? endpoints.bPath : nil
+            return FileHistoryTarget(path: path, start: "HEAD", startLabel: "HEAD", workingPath: workingPath)
+        case .workingCopy?, nil:
+            // Absent before: new since `a`. When `a` is HEAD (the Repository view's working changes)
+            // that means no committed history; an older `a` (`v1.0` → Working Copy), or a staged
+            // deletion re-created in the working copy, can still have history at HEAD.
+            let path = endpoints.bPath
+            guard endpoints.b != nil, !path.isEmpty else { return nil }
+            let untracked = file.status == .untracked && file.layer != .stagedAndUnstaged
+            let newSinceHead = untracked || (a == .ref("HEAD") && file.layer != .stagedAndUnstaged)
+            guard !newSinceHead else { return nil }
+            let workingPath = endpoints.b == .workingCopy ? path : nil
+            return FileHistoryTarget(path: path, start: "HEAD", startLabel: "HEAD", workingPath: workingPath)
+        }
+    }
+
     /// A 3-way merge of an unresolved conflict's index stages: Base is stage 1, Left (Ours) stage 2,
     /// Right (Theirs) stage 3, each an absent (empty) source when git has no such stage, as in an
     /// add/add conflict (no common ancestor). Save writes the working-copy file.

@@ -76,7 +76,9 @@ struct GitChangesetView: View {
                     GitFileRow(file: file, showsLayer: showsLayers)
                         .tag(file.id)
                         .contextMenu {
-                            GitFileMenu(repo: repo, file: file) {
+                            GitFileMenu(repo: repo, file: file,
+                                        history: repo.fileHistoryTarget(for: file, a: a, aLabel: aLabel,
+                                                                        b: b, bLabel: bLabel)) {
                                 repo.makeComparison(file: file, a: a, aLabel: aLabel, b: b, bLabel: bLabel)
                             }
                         }
