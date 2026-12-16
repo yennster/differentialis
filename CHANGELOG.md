@@ -17,6 +17,11 @@ When cutting a release, add a section here and use it as the release notes:
   up to that much, so a JPEG re-encode's noise renders dark and isn't counted while real edits
   still glow ("Identical within tolerance" when nothing is left). The tolerance starts at 0 for
   every comparison ([#28](https://github.com/yennster/differentialis/issues/28)).
+- **Change overview ruler.** A thin strip beside a text diff marks where every added, removed,
+  and changed line is in the whole file, with a box showing the part on screen. Click it to jump
+  there, or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved
+  conflicts in the conflict color and the merge's other changes more faintly
+  ([#59](https://github.com/yennster/differentialis/issues/59)).
 - **Older history and other branches in the Repository view.** History no longer stops at 300
   commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
   reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD

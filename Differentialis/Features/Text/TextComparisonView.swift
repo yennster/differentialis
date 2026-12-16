@@ -131,6 +131,12 @@ struct TextComparisonView: View {
     @FocusState private var findFieldFocused: Bool
     @FocusState private var goToLineFieldFocused: Bool
     @FocusState private var diffFocused: Bool
+    /// The change overview ruler's items, rebuilt when the diff, its open gaps, or the layout change.
+    @State private var overview = OverviewRuler(items: [])
+    /// The diff `overview` was built for.
+    @State private var overviewDocument: UUID?
+    /// Which part of the list is on screen, for the ruler's viewport box.
+    @State private var overviewViewport = OverviewViewport()
 
     private struct ScrollTarget: Equatable {
         let id: UUID
@@ -403,6 +409,11 @@ struct TextComparisonView: View {
                         }
                     }
                 }
+                // The ruler takes its width from the right column, so the split still lines up
+                // with the PathBar headings and the column handle, which use the full width.
+                .safeAreaInset(edge: .trailing, spacing: 0) {
+                    OverviewRulerView(ruler: overview, viewport: overviewViewport) { proxy.overviewScroll($0) }
+                }
                 .environment(\.copyDiffHunk, { lines in copyPatch(covering: (lines.old, lines.new)) })
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
@@ -420,6 +431,30 @@ struct TextComparisonView: View {
             }
         }
         .background(Theme.well)
+        // Off the main actor: a long file has a row each, and every gap toggle rebuilds it.
+        .task(id: overviewKey) {
+            // A new diff: don't draw (or jump to) the old one's ticks while this one builds.
+            let key = overviewKey
+            if key.document != overviewDocument { overview = OverviewRuler(items: []) }
+            let sections = document.sections, expandedGaps = expandedGaps, unified = unified
+            let ruler = await offMain {
+                OverviewRuler.diff(sections: sections, expandedGaps: expandedGaps, unified: unified)
+            }
+            guard !Task.isCancelled else { return }
+            overview = ruler
+            overviewDocument = key.document
+        }
+    }
+
+    /// What the overview ruler's items depend on: the loaded diff, which gaps are open, and the layout.
+    private struct OverviewKey: Equatable {
+        let document: UUID?
+        let expandedGaps: Set<String>
+        let unified: Bool
+    }
+
+    private var overviewKey: OverviewKey {
+        OverviewKey(document: document?.allRows.first?.id, expandedGaps: expandedGaps, unified: unified)
     }
 
     private func leftColumnWidth(in width: CGFloat) -> CGFloat {
@@ -432,13 +467,16 @@ struct TextComparisonView: View {
         switch section {
         case .rows(let rows):
             ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter) }
-        case .gap(_, let hiddenCount, let rows):
+        case .gap(let gapID, let hiddenCount, let rows):
             if expandedGaps.contains(section.id) {
                 ForEach(rows) { row in rowView(row, leftWidth: leftWidth, gutter: gutter) }
             } else {
                 DiffGapView(count: hiddenCount) {
                     _ = expandedGaps.insert(section.id)
                 }
+                // The gap's own id, so the overview ruler can see and scroll to the folded bar.
+                .id(gapID)
+                .overviewItem(gapID, in: overviewViewport)
             }
         }
     }
@@ -470,6 +508,7 @@ struct TextComparisonView: View {
             }
         }
         .id(row.id)
+        .overviewItem(row.id, in: overviewViewport)
     }
 
     /// A 1-based line's ending, if that line has one.
