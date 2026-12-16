@@ -459,15 +459,17 @@ at the working-tree root: `makeComparison` is called from view bodies and uses
   Working Copy). The Repository view attaches `lineStat` to a commit's rows from
   `lineStats(forCommit:)`, a `--numstat -z` run of the same diff loaded after the file list
   (best-effort: a failure leaves rows without counts).
-- **File history** (`fileHistoryPage(path:from:skip:limit:)`) is `git log --follow
-  --diff-merges=first-parent --raw -z` from a fixed start SHA (`historyStart`), so a merge is listed
-  when its first-parent diff changed the file. `--skip` miscounts with `--follow`, so a page reads
+- **File history** (`fileHistoryPage(path:from:skip:limit:)`) is `git log --follow --root --raw -z`
+  from a fixed start SHA (`historyStart`). Merges aren't listed: `--diff-merges=first-parent` would
+  list them, but then a rename made on a merged branch shows at the merge and `--follow` loses the
+  branch's commits. `--skip` miscounts with `--follow`, so a page reads
   the first `skip + limit + 1` revisions and drops `skip`. Each `GitFileRevision` carries the file's
   name in that commit and, for a rename, in the first parent; `makeComparison(previousVersionOf:)`
   compares those (absent side for an add or delete), `makeComparison(from:to:)` two revisions.
-  `fileHistoryTarget(for:a:aLabel:b:bLabel:)` (no git; view bodies) picks the start: the newer
-  side's commit, else the older side's (a deletion), else HEAD for index/conflict sides; nil for
-  a file absent from every commit side. Histories are listed in the sidebar like changesets and
+  `fileHistoryTarget(for:a:aLabel:b:bLabel:)` (no git; view bodies) picks the start: a commit row's
+  commit (a deletion included, so it opens with the deleting commit), else HEAD for working rows,
+  whose `workingPath` feeds Compare with Working Copy and whose newest name the view maps to HEAD's
+  (`headPath(forIndexPath:)`, for a staged rename) off-main; nil for a new or untracked file. Histories are listed in the sidebar like changesets and
   ordered by `SidebarOrder` after each project's changesets.
 - `CustomSide` is the persisted UI definition; `ResolvedChangeset` has concrete
   `GitSide`s and files. The custom comparison's A side is reference/commit, while B

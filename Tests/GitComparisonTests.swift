@@ -1293,6 +1293,32 @@ extension GitComparisonTests {
         #expect(try working.b.loadText() == "working\n")
     }
 
+    @Test("file history follows a rename made on a merged branch, and lists the root commit whatever log.showRoot says")
+    func fileHistoryRenameOnMergedBranch() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.git(["config", "log.showRoot", "false"])
+        try fixture.write("a\n", to: "a.txt")
+        try fixture.commitAll("root")
+        try fixture.git(["checkout", "--quiet", "-b", "side"])
+        try fixture.git(["mv", "a.txt", "b.txt"])
+        try fixture.commitAll("side rename")
+        try fixture.write("a\nb\n", to: "b.txt")
+        try fixture.commitAll("side edit")
+        try fixture.git(["checkout", "--quiet", "-"])
+        try fixture.write("x\n", to: "other.txt")
+        try fixture.commitAll("main work")
+        try fixture.git(["merge", "--quiet", "--no-edit", "--no-ff", "side"])
+        try fixture.write("a\nb\nc\n", to: "b.txt")
+        try fixture.commitAll("after")
+        let repo = fixture.repository
+        let start = try #require(try repo.historyStart())
+
+        let history = try repo.fileHistoryPage(path: "b.txt", from: start, limit: 100).revisions
+        #expect(history.map(\.commit.summary) == ["after", "side edit", "side rename", "root"])
+        #expect(history.map(\.status) == [.modified, .modified, .renamed, .added])
+        #expect(history[2].oldPath == "a.txt")
+    }
+
     @Test("file history lists deletions and merges that changed the file, and nothing for an unknown path")
     func fileHistoryDeletionsAndMerges() throws {
         let fixture = try TemporaryGitRepository()
@@ -1314,7 +1340,8 @@ extension GitComparisonTests {
         #expect(history.map(\.commit.summary).first == "delete")
         #expect(history.first?.status == .deleted)
         #expect(history.first?.side == nil)
-        #expect(history.contains { $0.commit.parents.count == 2 && $0.status == .modified })
+        // The merge isn't listed; the commit it brought in is.
+        #expect(!history.contains { $0.commit.parents.count == 2 })
         #expect(history.map(\.commit.summary).contains("side change"))
         #expect(!history.map(\.commit.summary).contains("main change"))
         #expect(history.last?.status == .added)
@@ -1348,10 +1375,12 @@ extension GitComparisonTests {
         #expect(repo.fileHistoryTarget(for: renamed, a: changeset.a, aLabel: changeset.aLabel,
                                        b: changeset.b, bLabel: changeset.bLabel)
                 == FileHistoryTarget(path: "b.txt", start: commit.id, startLabel: commit.shortSHA))
-        let parent = try #require(commit.firstParent)
+        // A deletion starts at the deleting commit, so the history opens with it.
         #expect(repo.fileHistoryTarget(for: deleted, a: changeset.a, aLabel: changeset.aLabel,
                                        b: changeset.b, bLabel: changeset.bLabel)
-                == FileHistoryTarget(path: "gone.txt", start: parent, startLabel: String(parent.prefix(7))))
+                == FileHistoryTarget(path: "gone.txt", start: commit.id, startLabel: commit.shortSHA))
+        #expect(try repo.fileHistoryPage(path: "gone.txt", from: commit.id, limit: 10).revisions.first?.status
+                == .deleted)
 
         try fixture.write("b\n", to: "b.txt")
         try fixture.write("new\n", to: "new.txt")
@@ -1360,9 +1389,21 @@ extension GitComparisonTests {
         let untracked = try #require(working.first { $0.path == "new.txt" })
         #expect(repo.fileHistoryTarget(for: modified, a: .ref("HEAD"), aLabel: "HEAD",
                                        b: .workingCopy, bLabel: "Working Copy")
-                == FileHistoryTarget(path: "b.txt", start: "HEAD", startLabel: "HEAD"))
+                == FileHistoryTarget(path: "b.txt", start: "HEAD", startLabel: "HEAD", workingPath: "b.txt"))
         #expect(repo.fileHistoryTarget(for: untracked, a: .ref("HEAD"), aLabel: "HEAD",
                                        b: .workingCopy, bLabel: "Working Copy") == nil)
+        #expect(try repo.headPath(forIndexPath: "b.txt") == "b.txt")
+        #expect(try repo.headPath(forIndexPath: "new.txt") == nil)
+
+        // A staged rename, edited again: the row has the new name, which HEAD doesn't have yet.
+        try fixture.git(["mv", "b.txt", "c.txt"])
+        try fixture.write("c\n", to: "c.txt")
+        let renamedWorking = try #require(try repo.workingChanges(scope: .all).first { $0.path == "c.txt" })
+        let target = try #require(repo.fileHistoryTarget(for: renamedWorking, a: .ref("HEAD"), aLabel: "HEAD",
+                                                         b: .workingCopy, bLabel: "Working Copy"))
+        #expect(target.start == "HEAD")
+        #expect(target.workingPath == "c.txt")
+        #expect(try repo.headPath(forIndexPath: target.path) == "b.txt")
     }
 }
 

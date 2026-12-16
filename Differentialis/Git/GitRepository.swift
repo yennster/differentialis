@@ -94,12 +94,16 @@ struct GitRepository {
 
     /// One page of `path`'s history from `start` (a SHA from `historyStart`): the commits that
     /// changed it, newest first, following it back through renames (`git log --follow`), each with
-    /// what the commit did to the file. A merge is listed when it changed the file relative to its
-    /// first parent. `path` is the file's name at `start`.
+    /// what the commit did to the file. `path` is the file's name at `start`. Merges aren't listed:
+    /// the commits they brought in are. (`--diff-merges=first-parent` would list them, but a rename
+    /// made on a merged branch then shows at the merge, and `--follow` switches to the old name
+    /// there and loses the branch's commits.) `--root` lists the commit that created the file
+    /// whatever `log.showRoot` says.
     ///
     /// `--skip` is unreliable with `--follow` (git counts commits it later filters out), so each
     /// page reads the first `skip + limit + 1` revisions and keeps the last `limit`; with a fixed
-    /// start that prefix never changes between pages.
+    /// start that prefix never changes between pages. That makes paging quadratic in the number of
+    /// pages, which is fine at the view's 300 revisions a page.
     func fileHistoryPage(path: String, from start: String, skip: Int = 0, limit: Int) throws -> GitFileHistoryPage {
         guard limit > 0 else { return GitFileHistoryPage(revisions: [], hasMore: false) }
         guard !CustomSide.isOptionLike(start) else { throw GitError.unknownRevision(start) }
@@ -108,12 +112,24 @@ struct GitRepository {
         // A header record (RS, then fields separated by US) before each commit's raw diff entries.
         let format = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s"
         let out = try run(["--literal-pathspecs", "log", "--follow", "--no-show-signature", "--no-color",
-                           "--diff-merges=first-parent", "--raw", "--no-abbrev", "-z",
+                           "--root", "--raw", "--no-abbrev", "-z",
                            "--pretty=tformat:\(format)", "-n", "\(skip + limit + 1)",
                            "--end-of-options", start, "--", path])
         let read = parseFileHistory(out, path: path)
         let page = Array(read.dropFirst(skip))
         return GitFileHistoryPage(revisions: Array(page.prefix(limit)), hasMore: page.count > limit)
+    }
+
+    /// The name `path` (a name in the index) has at HEAD: itself when HEAD has it, else the name a
+    /// staged rename moved it from, else nil (a new file, or an unborn HEAD). Show File History for
+    /// a working row starts at HEAD, where a staged rename's new name doesn't exist yet.
+    func headPath(forIndexPath path: String) throws -> String? {
+        guard !path.isEmpty, (try? run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) != nil else {
+            return nil
+        }
+        if try treeEntry(ref: "HEAD", path: path) != nil { return path }
+        let staged = parseNameStatus(try run(["diff", "--raw", "-M", "-z", "--cached", "HEAD", "--"]))
+        return staged.first { $0.path == path && $0.status == .renamed }?.oldPath
     }
 
     /// Parses `fileHistoryPage`'s NUL-delimited log: a header token starting with RS, then the

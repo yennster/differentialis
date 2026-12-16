@@ -16,6 +16,9 @@ struct FileHistoryView: View {
     /// The commit the loaded pages start from (`history.target.start` resolved when the list
     /// loaded), so Load More keeps paging the same history after new commits land.
     @State private var start: String?
+    /// The file's name at `start` that the loaded pages follow (`target.path`, or for a staged
+    /// rename the name it had at HEAD).
+    @State private var startPath: String?
     @State private var hasMore = false
     @State private var loadingMore = false
     @State private var moreError: String?
@@ -122,7 +125,7 @@ struct FileHistoryView: View {
         } else {
             List(selection: $selection) {
                 ForEach(revisions) { revision in
-                    FileRevisionRow(revision: revision, historyPath: target.path)
+                    FileRevisionRow(revision: revision, historyPath: startPath ?? target.path)
                         .tag(revision.id)
                         .contextMenu { revisionMenu(revision) }
                 }
@@ -163,11 +166,10 @@ struct FileHistoryView: View {
     @ViewBuilder
     private func revisionMenu(_ revision: GitFileRevision) -> some View {
         Button("Open in New Tab") { model.open(repo.makeComparison(previousVersionOf: revision)) }
-        // The working copy has the file under the name it has at HEAD, which is `target.path`
-        // only when the history starts there.
-        if target.start == "HEAD" {
+        // Only a history opened from the working changes knows the file's name on disk.
+        if let workingPath = target.workingPath {
             Button("Compare with Working Copy") {
-                model.open(repo.makeComparison(revision, withWorkingCopyAt: target.path))
+                model.open(repo.makeComparison(revision, withWorkingCopyAt: workingPath))
             }
         }
         Divider()
@@ -304,12 +306,16 @@ struct FileHistoryView: View {
         let repo = repo
         let target = target
         let count = inPlace ? max(Self.pageSize, revisions.count) : Self.pageSize
-        let outcome = await Task.detached { () -> Result<(start: String?, page: GitFileHistoryPage), Error> in
+        let outcome = await Task.detached { () -> Result<(start: String?, path: String, page: GitFileHistoryPage), Error> in
             do {
+                // A working row may carry a staged rename's new name, which HEAD doesn't have yet.
+                var path = target.path
+                if target.workingPath != nil, let headPath = try repo.headPath(forIndexPath: path) { path = headPath }
                 guard let start = try repo.historyStart(target.start) else {
-                    return .success((start: nil, page: GitFileHistoryPage(revisions: [], hasMore: false)))
+                    return .success((start: nil, path: path, page: GitFileHistoryPage(revisions: [], hasMore: false)))
                 }
-                return .success((start: start, page: try repo.fileHistoryPage(path: target.path, from: start, limit: count)))
+                return .success((start: start, path: path,
+                                 page: try repo.fileHistoryPage(path: path, from: start, limit: count)))
             } catch {
                 return .failure(error)
             }
@@ -319,6 +325,7 @@ struct FileHistoryView: View {
         case .success(let loaded):
             loadError = nil
             start = loaded.start
+            startPath = loaded.path
             revisions = loaded.page.revisions
             hasMore = loaded.page.hasMore
             let kept = selection.intersection(revisions.map(\.id))
@@ -326,6 +333,7 @@ struct FileHistoryView: View {
         case .failure(let error):
             revisions = []
             start = nil
+            startPath = nil
             hasMore = false
             selection = []
             loadError = error.localizedDescription
@@ -335,13 +343,13 @@ struct FileHistoryView: View {
 
     /// Appends the next page, paging from the commit the list started at.
     private func loadMore() async {
-        guard hasMore, !loadingMore, let pageStart = start, let generation = loadToken else { return }
+        guard hasMore, !loadingMore, let pageStart = start, let path = startPath,
+              let generation = loadToken else { return }
         let token = UUID()
         moreToken = token
         loadingMore = true
         moreError = nil
         let repo = repo
-        let path = target.path
         let skip = revisions.count
         let pageSize = Self.pageSize
         let outcome = await Task.detached { () -> Result<GitFileHistoryPage, Error> in

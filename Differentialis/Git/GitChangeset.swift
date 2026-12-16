@@ -105,11 +105,13 @@ extension GitRepository {
         return comparison
     }
 
-    /// Where Show File History starts for a row of a changeset compared `a` → `b`: the newer side's
-    /// commit and the file's name there; when the newer side isn't a commit (the index, the working
-    /// copy) or is absent (a deletion), the older side's commit and name, or HEAD when the older
-    /// side is the index or a conflict stage. Nil for a file absent from every commit side (new or
-    /// untracked). Runs no git.
+    /// Where Show File History starts for a row of a changeset compared `a` → `b`. A row whose
+    /// newer side is a commit starts there, under the file's name there (a deletion too: its
+    /// history from that commit begins with the deleting commit), and so does one whose older side
+    /// is a commit and newer side absent. A working row (newer side the index or the working copy,
+    /// or an index → working copy or conflict row) starts at HEAD under its newest name, with
+    /// `workingPath` set when the working copy has the file (the view then looks up HEAD's name). Nil for a new or untracked file, which
+    /// has no committed history. Runs no git.
     func fileHistoryTarget(for file: GitChangedFile,
                            a: GitSide, aLabel: String,
                            b: GitSide, bLabel: String) -> FileHistoryTarget? {
@@ -118,19 +120,27 @@ extension GitRepository {
             aPath: file.oldPath ?? file.path, aLabel: aLabel,
             b: file.status == .deleted ? nil : b,
             bPath: file.path, bLabel: bLabel)
-        // The newer side, when it is a commit, names the file's committed name and where to start.
         if case .ref(let ref)? = endpoints.b, !endpoints.bPath.isEmpty {
             return FileHistoryTarget(path: endpoints.bPath, start: ref, startLabel: endpoints.bLabel)
         }
-        guard !endpoints.aPath.isEmpty else { return nil }
+        // A commit's deletion: start at the commit that deleted it, which `b` names.
+        if endpoints.b == nil, file.comparison == nil, case .ref(let ref) = b, case .ref? = endpoints.a,
+           !endpoints.aPath.isEmpty {
+            return FileHistoryTarget(path: endpoints.aPath, start: ref, startLabel: bLabel)
+        }
         switch endpoints.a {
-        case .ref(let ref)?:
+        case .ref(let ref)? where endpoints.b == nil:
+            guard !endpoints.aPath.isEmpty else { return nil }
             return FileHistoryTarget(path: endpoints.aPath, start: ref, startLabel: endpoints.aLabel)
-        case .index?, .indexStage?:
-            // Index → working copy and conflict rows: the file as staged, whose history is HEAD's.
-            return FileHistoryTarget(path: endpoints.aPath, start: "HEAD", startLabel: "HEAD")
+        case .ref?, .index?, .indexStage?:
+            // A working row. Its newest name (a staged rename's new name, say) is resolved to HEAD's
+            // name when the history loads; the deleted side keeps the name it had.
+            let path = endpoints.b == nil ? endpoints.aPath : endpoints.bPath
+            guard !path.isEmpty else { return nil }
+            // A staged-only row's working copy matches the index, so it has the file too.
+            let workingPath = (endpoints.b == .workingCopy || endpoints.b == .index) ? endpoints.bPath : nil
+            return FileHistoryTarget(path: path, start: "HEAD", startLabel: "HEAD", workingPath: workingPath)
         case .workingCopy?, nil:
-            // A new or untracked file (absent before) has no committed history yet.
             return nil
         }
     }
