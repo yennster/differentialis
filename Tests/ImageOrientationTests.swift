@@ -176,9 +176,12 @@ struct ImageOrientationTests {
     func failedRenderState() {
         #expect(DiffRenderState(rendered: nil).isFailed)
         let image = NSImage(size: CGSize(width: 1, height: 1))
-        #expect(!DiffRenderState(rendered: image).isFailed)
-        if case .ready(let shown) = DiffRenderState(rendered: image) {
-            #expect(shown === image)
+        let stats = PixelDifferenceStats(changedPixels: 0, differingPixels: 0, comparedPixels: 1, threshold: 0)
+        let rendered = RenderedDifference(image: image, stats: stats, tolerance: 0)
+        #expect(!DiffRenderState(rendered: rendered).isFailed)
+        if case .ready(let shown) = DiffRenderState(rendered: rendered) {
+            #expect(shown.image === image)
+            #expect(shown.stats == stats)
         } else {
             Issue.record("A rendered image should be ready")
         }

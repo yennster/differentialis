@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 enum ImageMode: Int, CaseIterable, Hashable {
     case twoUp = 1, oneUp, split, difference
@@ -21,18 +22,28 @@ enum ImageMode: Int, CaseIterable, Hashable {
     }
 }
 
+/// One finished Difference render: the image, its changed-pixel count, and the tolerance both
+/// were computed with (so a render for an older slider position can be told apart).
+struct RenderedDifference {
+    let image: NSImage
+    let stats: PixelDifferenceStats
+    let tolerance: Double
+}
+
 /// Where Difference mode's rendering stands for the loaded pair.
 enum DiffRenderState {
     /// Nothing rendered yet (or the loaded pair changed); rendering starts when Difference is shown.
     case idle
-    case ready(NSImage)
+    case ready(RenderedDifference)
     /// The renderer couldn't produce an image, so Difference shows an error instead of a spinner.
     case failed
 
     /// The outcome of one render: `nil` from the renderer is a failure, never a pending state.
-    init(rendered: NSImage?) {
+    init(rendered: RenderedDifference?) {
         self = rendered.map(DiffRenderState.ready) ?? .failed
     }
+
+    var rendered: RenderedDifference? { if case .ready(let r) = self { return r } else { return nil } }
 
     var isFailed: Bool { if case .failed = self { return true } else { return false } }
 }
@@ -58,6 +69,10 @@ struct ImageComparisonView: View {
     @State private var loadError: String?
     @State private var loadToken: UUID?
     @State private var imageRevision: UUID?
+    /// Difference mode's tolerance in percent (0–25): overlap pixels whose largest channel change
+    /// is within it render dark and aren't counted. Per comparison, starting exact, so a leftover
+    /// setting never hides changes in the next pair.
+    @State private var tolerancePercent: Double = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -119,8 +134,9 @@ struct ImageComparisonView: View {
 
     private var taskKey: LoadKey { LoadKey(a: a, b: b, revision: changesetRevision) }
     private var differenceTaskKey: String {
-        "\(mode.rawValue)|\(imageRevision?.uuidString ?? "loading")"
+        "\(mode.rawValue)|\(imageRevision?.uuidString ?? "loading")|\(tolerancePercent)"
     }
+    private var tolerance: Double { tolerancePercent / 100 }
     private var displayedA: ComparisonSource { swapped ? b : a }
     private var displayedB: ComparisonSource { swapped ? a : b }
     private var aImage: NSImage? { swapped ? loadedBImage : loadedAImage }
@@ -227,8 +243,8 @@ struct ImageComparisonView: View {
     @ViewBuilder
     private var difference: some View {
         switch diffState {
-        case .ready(let diffImage):
-            ZoomableImageView(image: diffImage, zoom: zoom)
+        case .ready(let rendered):
+            ZoomableImageView(image: rendered.image, zoom: zoom)
         case .failed:
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
@@ -278,7 +294,60 @@ struct ImageComparisonView: View {
             .help("Auto-switch A/B (blink)")
         }
 
+        if mode == .difference {
+            toleranceControl
+        }
+
         FilePropertiesButton(a: displayedA, b: displayedB)
+    }
+
+    /// Difference mode's tolerance slider: changes up to this share of full scale are ignored, so
+    /// compression noise (a JPEG re-encode) can be told apart from real edits.
+    private var toleranceControl: some View {
+        HStack(spacing: 6) {
+            Text("Tolerance")
+                .foregroundStyle(.secondary)
+            Slider(value: $tolerancePercent,
+                   in: (PixelDifference.toleranceRange.lowerBound * 100)...(PixelDifference.toleranceRange.upperBound * 100),
+                   step: 0.5)
+                .frame(width: 110)
+                .accessibilityLabel("Difference tolerance")
+                .accessibilityValue("\(Self.percentLabel(tolerancePercent)) percent")
+            Text("\(Self.percentLabel(tolerancePercent))%")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 38, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .controlSize(.small)
+        .fixedSize()
+        .help("Ignore per-channel changes up to this much (0–25%). Pixels within the tolerance render dark and aren’t counted.")
+    }
+
+    /// "2.5" or "3": half-percent steps without a trailing ".0".
+    private static func percentLabel(_ percent: Double) -> String {
+        percent.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
+    /// The changed-pixel summary for Difference mode, once a render for the loaded pair exists.
+    /// While a new tolerance renders, the previous count stays, dimmed.
+    @ViewBuilder
+    private var differenceSummary: some View {
+        if mode == .difference, let rendered = diffState.rendered, let aImage, let bImage {
+            let stats = rendered.stats
+            let sizesDiffer = aImage.pixelSize != bImage.pixelSize
+            let current = rendered.tolerance == tolerance
+            Label(stats.summary(sizesDiffer: sizesDiffer),
+                  systemImage: stats.changedPixels == 0 ? "checkmark.circle" : "plusminus.circle")
+                .monospacedDigit()
+                .foregroundStyle(stats.changedPixels == 0 ? Theme.added : Theme.conflict)
+                .opacity(current ? 1 : 0.5)
+                .accessibilityValue(current ? "" : "Updating for the new tolerance")
+                .help(sizesDiffer
+                      ? "Counted over the region both images cover; the hatched strip isn’t compared."
+                      : "Pixels whose largest channel change is above the tolerance.")
+        }
     }
 
     private var infoBar: some View {
@@ -293,6 +362,7 @@ struct ImageComparisonView: View {
                     .background(Theme.conflict.opacity(0.15), in: Capsule())
                     .help("A and B have different pixel dimensions. Split, One-Up, and Difference pin both to the top-left at the same scale and hatch the area only one side covers.")
             }
+            differenceSummary
             Spacer()
             HStack(spacing: 6) {
                 Button { zoom.zoom(by: 0.8) } label: {
@@ -359,21 +429,55 @@ struct ImageComparisonView: View {
 
     private func renderDifferenceIfNeeded() async {
         guard mode == .difference,
-              case .idle = diffState,
               let revision = imageRevision,
               let ai = loadedAImage,
               let bi = loadedBImage else { return }
+        let tolerance = tolerance
+        switch diffState {
+        case .failed:
+            return
+        case .ready(let rendered):
+            guard rendered.tolerance != tolerance else { return }
+            // A slider drag changes the tolerance many times a second; this task is cancelled by
+            // each change, so only the position it rests on renders. The old render stays on screen.
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+        case .idle:
+            // A render at the default tolerance starts at once; otherwise (the slider moved during
+            // the first render, or a refresh at a nonzero tolerance) it waits like above.
+            if tolerance > 0 {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+        }
         let key = taskKey
         let pair = Unchecked((ai, bi))
-        let rendered = await offMain {
-            Unchecked(ImageDiffRenderer.difference(pair.value.0, pair.value.1))
-        }.value
+        // `offMain` work is detached, so cancelling this task alone wouldn't stop it: pass the
+        // cancellation in, so renders for superseded tolerances stop instead of piling up on the
+        // same images.
+        let stop = RenderCancellation()
+        let result = await withTaskCancellationHandler {
+            await offMain {
+                Unchecked(ImageDiffRenderer.differenceWithStats(pair.value.0, pair.value.1, tolerance: tolerance,
+                                                                shouldStop: { stop.isCancelled }))
+            }.value
+        } onCancel: {
+            stop.cancel()
+        }
         guard !Task.isCancelled,
               mode == .difference,
               revision == imageRevision,
+              tolerance == self.tolerance,
               key == taskKey else { return }
-        diffState = DiffRenderState(rendered: rendered)
+        diffState = DiffRenderState(rendered: result.map {
+            RenderedDifference(image: $0.image, stats: $0.stats, tolerance: tolerance)
+        })
     }
+}
+
+/// A flag a cancelled render task sets so its detached pixel work can stop early.
+final class RenderCancellation: Sendable {
+    private let flag = Atomic<Bool>(false)
+    var isCancelled: Bool { flag.load(ordering: .relaxed) }
+    func cancel() { flag.store(true, ordering: .relaxed) }
 }
 
 /// Split-reveal comparison with a draggable divider.

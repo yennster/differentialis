@@ -95,7 +95,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Package traversal, scan errors (including unreadable subfolders), stable identities, folder list empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
 | `Tests/ComparisonModeTests.swift` | View As: modes each detected mode offers, override resolution, session overrides keyed by sources (SVG to binary and back, binary to text or image, image alternatives), the large-file check and its confirmation |
-| `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI |
+| `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI, changed-pixel count and tolerance darkening |
+| `Tests/PixelDifferenceTests.swift` | Changed-pixel counting over RGBA16 buffers: identical, one pixel per channel, tolerance suppression and threshold mapping, info-bar summary text |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
@@ -352,7 +353,7 @@ highlighted yet.
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
-| Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up |
+| Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up; `PixelDifference.swift`: the per-pixel change test, tolerance threshold, and changed-pixel stats the renderer and Difference's info bar share |
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering, issues, selection, embedded file comparison |
 | Git | `Features/Repo/RepositoryView.swift`: history/working changes, scope switch, conflict banner, commit context menu; `GitFileRow.swift`: shared file row and file context menu; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering; `FileHistoryView.swift`: one file's revisions (Show File History), previous-version and two-revision diffs |
 | Metadata/binary | `Features/FilePropertiesView.swift`: async metadata comparison for sources; `BinaryComparisonView.swift`: non-text fallback |
@@ -422,6 +423,9 @@ Important feature invariants:
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and
   ends in `DiffRenderState.ready` or `.failed` (an error view, never an endless spinner).
+  A ready render carries its `PixelDifferenceStats` and the tolerance it used; moving the
+  Tolerance slider re-renders after a short debounce while the previous render stays visible,
+  and the count covers only the overlap (the hatched strip isn't compared).
   One-Up blinking is a `.task` loop that only runs while blinking. Preserve shared
   zoom/pan and one-sided image handling.
 - Folder scans include hidden files and package contents, compare symlink destinations rather than targets, and stream regular-file
