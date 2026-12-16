@@ -285,9 +285,18 @@ enum ImageDiffRenderer {
 
     /// False-color difference: pixels that match appear dark, differences glow.
     static func difference(_ a: NSImage, _ b: NSImage, amplify: Bool = true) -> NSImage? {
+        differenceWithStats(a, b, amplify: amplify)?.image
+    }
+
+    /// The difference image of two `NSImage`s plus how many overlap pixels changed by more than
+    /// `tolerance` (a fraction of full scale, see `PixelDifference.threshold(forTolerance:)`).
+    /// Pixels within the tolerance render dark and aren't counted.
+    static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
+                                    tolerance: Double = 0) -> (image: NSImage, stats: PixelDifferenceStats)? {
         guard let ca = cgImage(from: a), let cb = cgImage(from: b),
-              let result = difference(ca, cb, amplify: amplify) else { return nil }
-        return NSImage(cgImage: result, size: CGSize(width: result.width, height: result.height))
+              let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance) else { return nil }
+        let image = NSImage(cgImage: result.image, size: CGSize(width: result.image.width, height: result.image.height))
+        return (image, result.stats)
     }
 
     /// Zero-preserving monotonic lift (`d^0.45`) so subtle 1–16/255 changes glow clearly without
@@ -304,6 +313,14 @@ enum ImageDiffRenderer {
     /// `max(widths) × max(heights)`. The overlapping region holds the (optionally amplified)
     /// difference; the rest of the canvas, which only one side or neither side covers, is hatched.
     static func difference(_ a: CGImage, _ b: CGImage, amplify: Bool = true) -> CGImage? {
+        differenceWithStats(a, b, amplify: amplify)?.image
+    }
+
+    /// `difference(_:_:amplify:)` plus the changed-pixel count over the overlap. Overlap pixels
+    /// whose largest channel delta is within `tolerance` render pure black and aren't counted; the
+    /// hatched size-mismatch strip is never counted, since nothing there is compared.
+    static func differenceWithStats(_ a: CGImage, _ b: CGImage, amplify: Bool = true,
+                                    tolerance: Double = 0) -> (image: CGImage, stats: PixelDifferenceStats)? {
         let canvas = canvasSize(a, b)
         let overlapWidth = min(a.width, b.width)
         let overlapHeight = min(a.height, b.height)
@@ -334,18 +351,29 @@ enum ImageDiffRenderer {
         // Compute true per-channel RGBA deltas instead of Porter-Duff CIDifferenceBlendMode:
         // identical semi-transparent pixels produce (0, 0, 0, 255) (pure black), and alpha-only
         // changes fold into RGB so transparent-vs-opaque changes on dark pixels stay visible.
+        // Pixels whose largest delta is within the tolerance render black and aren't counted, the
+        // same test `PixelDifference.stats` applies, so what glows is exactly what is counted.
+        let threshold = PixelDifference.threshold(forTolerance: tolerance)
+        var changed = 0
+        var differing = 0
         aPixels.withUnsafeBufferPointer { pa in
             bPixels.withUnsafeBufferPointer { pb in
                 amplifyLUT.withUnsafeBufferPointer { lut in
                     for y in 0..<overlapHeight {
                         let row = out + y * outRowStride
                         for x in 0..<overlapWidth {
-                            let i = (y * overlapWidth + x) * 4
-                            let da = abs(Int(pa[i + 3]) - Int(pb[i + 3]))
-                            let dr = max(abs(Int(pa[i]) - Int(pb[i])), da)
-                            let dg = max(abs(Int(pa[i + 1]) - Int(pb[i + 1])), da)
-                            let db = max(abs(Int(pa[i + 2]) - Int(pb[i + 2])), da)
+                            let d = PixelDifference.deltas(pa, pb, pixel: y * overlapWidth + x)
                             let o = x * 4
+                            row[o + 3] = 255
+                            if d.max > 0 { differing += 1 }
+                            guard d.max > threshold else {
+                                row[o] = 0
+                                row[o + 1] = 0
+                                row[o + 2] = 0
+                                continue
+                            }
+                            changed += 1
+                            let (dr, dg, db) = (d.r, d.g, d.b)
                             if amplify {
                                 row[o] = lut[dr]
                                 row[o + 1] = lut[dg]
@@ -356,7 +384,6 @@ enum ImageDiffRenderer {
                                 row[o + 1] = UInt8((dg + 128) / 257)
                                 row[o + 2] = UInt8((db + 128) / 257)
                             }
-                            row[o + 3] = 255
                         }
                     }
                 }
@@ -364,9 +391,11 @@ enum ImageDiffRenderer {
         }
 
         guard let overlapImage = ctx.makeImage() else { return nil }
+        let stats = PixelDifferenceStats(changedPixels: changed, differingPixels: differing,
+                                         comparedPixels: overlapWidth * overlapHeight, threshold: threshold)
 
         if a.width == b.width && a.height == b.height {
-            return overlapImage
+            return (overlapImage, stats)
         }
 
         // Core Image's origin is bottom-left: lift the overlap so its top edge sits at canvas top.
@@ -379,7 +408,8 @@ enum ImageDiffRenderer {
             }
         }
 
-        return context.createCGImage(output, from: bounds)
+        guard let composed = context.createCGImage(output, from: bounds) else { return nil }
+        return (composed, stats)
     }
 
     private static func rgba16Pair(_ a: CGImage, _ b: CGImage, width: Int, height: Int,

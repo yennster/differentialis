@@ -11,6 +11,12 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Changed-pixel count and tolerance in image Difference mode.** The info bar now says how much
+  changed, such as "1,284 px differ (0.42%)" or "Pixel-identical", counted over the region both
+  images cover when their sizes differ. A **Tolerance** slider (0–25%) ignores per-channel changes
+  up to that much, so a JPEG re-encode's noise renders dark and isn't counted while real edits
+  still glow ("Identical within tolerance" when nothing is left). The tolerance starts at 0 for
+  every comparison ([#28](https://github.com/yennster/differentialis/issues/28)).
 - **Older history and other branches in the Repository view.** History no longer stops at 300
   commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
   reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD
