@@ -366,31 +366,48 @@ struct WatchedFiles: Sendable {
 // MARK: - Folder comparisons
 
 enum FolderWatch {
+    /// One compared folder: its real path, and what git ignores in it (nil outside a work tree or
+    /// without Honor .gitignore).
+    struct Root: Sendable {
+        var path: String
+        var gitIgnored: GitIgnoredPaths? = nil
+    }
+
     /// Whether `batch` touched something a folder comparison of `roots` would list: not a `.git`
     /// folder's contents (always skipped), a path the ignore patterns leave out, or a path the last
-    /// scan left out (`ignoredPaths`: `FolderScanResult.ignored` as `FilePaths.key`s, which covers
-    /// `.gitignore`d build output).
-    static func isRelevant(_ batch: FileEventBatch, roots: [String], ignoring rules: FolderIgnoreRules,
+    /// scan left out because git ignores it on this side (`ignoredPaths`: `FolderScanResult.ignored`
+    /// as `FilePaths.key`s, which covers both sides; a path only the other side ignores still counts).
+    static func isRelevant(_ batch: FileEventBatch, roots: [Root], ignoring rules: FolderIgnoreRules,
                            ignoredPaths: Set<String> = []) -> Bool {
         if batch.mustRescan { return true }
         return batch.paths.contains { path in
             roots.contains { root in
-                guard let relative = FilePaths.relative(path, to: root), !relative.isEmpty else { return false }
-                return !isSkipped(relative, rules: rules, ignoredPaths: ignoredPaths)
+                guard let relative = FilePaths.relative(path, to: root.path), !relative.isEmpty else { return false }
+                if isSkipped(relative, rules: rules) { return false }
+                if let gitIgnored = root.gitIgnored, isHiddenByScan(relative, ignoredPaths: ignoredPaths),
+                   gitIgnored.ignores(relativePath: relative, isDirectory: false)
+                    || gitIgnored.ignores(relativePath: relative, isDirectory: true) {
+                    return false
+                }
+                return true
             }
         }
     }
 
-    /// A relative path a scan skips: inside `.git`, or ignored itself or by a folder above it.
-    static func isSkipped(_ relative: String, rules: FolderIgnoreRules, ignoredPaths: Set<String> = []) -> Bool {
+    /// The last scan left `relative`, or a folder above it, out.
+    private static func isHiddenByScan(_ relative: String, ignoredPaths: Set<String>) -> Bool {
+        guard !ignoredPaths.isEmpty else { return false }
+        let parts = relative.split(separator: "/").map(String.init)
+        return (1...max(parts.count, 1)).contains { depth in
+            ignoredPaths.contains(FilePaths.key(parts.prefix(depth).joined(separator: "/")))
+        }
+    }
+
+    /// A relative path a scan skips: inside `.git`, or ignored by a pattern, itself or by a folder
+    /// above it.
+    static func isSkipped(_ relative: String, rules: FolderIgnoreRules) -> Bool {
         let parts = relative.split(separator: "/").map(String.init)
         if parts.contains(".git") { return true }
-        if !ignoredPaths.isEmpty {
-            for depth in 1...max(parts.count, 1)
-            where ignoredPaths.contains(FilePaths.key(parts.prefix(depth).joined(separator: "/"))) {
-                return true
-            }
-        }
         guard !rules.isEmpty else { return false }
         for depth in 1..<max(parts.count, 1) {
             if rules.matches(relativePath: parts.prefix(depth).joined(separator: "/"), isDirectory: true) {

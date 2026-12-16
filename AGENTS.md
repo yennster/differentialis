@@ -252,17 +252,19 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
   old diff up and keeps it outright when both sides' bytes hash the same (`loadedContent`), so a
   refresh that changed nothing doesn't flash or scroll; images keep zoom and pan; binary keeps its
   verdict up. Unsaved Copy Change edits are never reloaded over: the load reads a dirty side's
-  `FileEditStore` buffer, not the file, and when that file changed on disk underneath
-  (`changedOnDisk`) the text diff shows a banner whose Reload from Disk… is ⌘R's save-or-discard
-  prompt.
+  `FileEditStore` buffer, not the file. Every load checks (off-main) whether a dirty side's file
+  changed on disk underneath, and the text diff then shows a banner whose Reload from Disk… is ⌘R's
+  save-or-discard prompt (Keep Edits remembers the fingerprint it dismissed). A clean buffer whose
+  file changed is dropped with its undo steps before the load, so redo can't bring old text back.
 - A merge never discards work on its own: `MergeSession.sourcesChangedOnDisk` compares the sources
   with the fingerprints its last load took (a save over a source retakes that one). With unsaved
   work `MergeView` shows a Reload banner (through `confirmDiscardingChanges`); otherwise it reloads,
   also after a failed load. Ignore retakes the fingerprints (`acknowledgeSourceChanges`). It also
   checks when the view comes back, since a merge isn't watched while out of view.
 - `FolderComparisonView` watches both roots and rescans in place (`scan(inPlace:)`), skipping events
-  the scan would leave out (`FolderWatch`: `.git`, ignore patterns, and what the last scan ignored,
-  `.gitignore`d output included), matching off the main actor.
+  the scan would leave out (`FolderWatch`: `.git`, ignore patterns, and what the last scan hid
+  because git ignores it on that side, from one `GitIgnoredPaths.load` per side when the watch
+  starts), matching off the main actor.
 - `RepositoryView` watches the working tree and git directory (`RepositoryWatch`, read from `.git`
   without running git, including linked worktrees) and sets `filesWatchedByAncestor` so its diffs
   don't watch too. `RepositoryDiskChange` sorts events: refs/HEAD/config (or lost events) run the

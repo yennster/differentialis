@@ -82,7 +82,7 @@ struct FolderComparisonView: View {
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { Task { await scan() } }))
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
-        .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(autoRefresh)") {
+        .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(honorGitignore)|\(autoRefresh)") {
             await watchFolders()
         }
         .onChange(of: query) { _, _ in keepSelectionVisible() }
@@ -386,14 +386,21 @@ struct FolderComparisonView: View {
     /// events during a scan merge into the next one.
     private func watchFolders() async {
         guard autoRefresh, let aRoot, let bRoot else { return }
+        let honorGitignore = honorGitignore
+        // What git ignores on each side (one git run per side, off the main actor), so build
+        // output the scan leaves out doesn't rescan, but the same path on the side that doesn't
+        // ignore it still does.
         let roots = await offMain {
-            [aRoot, bRoot].map { FilePaths.canonical($0.path, followingFinalLink: true) }
+            [aRoot, bRoot].map { root in
+                FolderWatch.Root(path: FilePaths.canonical(root.path, followingFinalLink: true),
+                                 gitIgnored: honorGitignore ? (try? GitIgnoredPaths.load(root: root)) : nil)
+            }
         }
         var seen = Set<String>()
-        let unique = roots.filter { seen.insert(FilePaths.key($0)).inserted }
+        let unique = roots.filter { seen.insert(FilePaths.key($0.path)).inserted }
         let rules = FolderIgnoreRules(patterns: scanOptions.ignorePatterns)
         guard !Task.isCancelled else { return }
-        for await batch in DirectoryWatcher.batches(watching: unique, quiet: .milliseconds(500)) {
+        for await batch in DirectoryWatcher.batches(watching: unique.map(\.path), quiet: .milliseconds(500)) {
             guard !Task.isCancelled else { return }
             // What the last scan left out, .gitignored build output included.
             let ignoredPaths = Set(ignored.map(FilePaths.key))

@@ -856,7 +856,7 @@ struct RepositoryView: View {
             await apply(change)
             // A build writing into the working tree would otherwise run git status back to back;
             // what changes meanwhile is merged into the next pass.
-            if !change.refs && !change.index {
+            if !change.refs && !change.index && mode == .files {
                 try? await Task.sleep(for: .seconds(1))
             }
         }

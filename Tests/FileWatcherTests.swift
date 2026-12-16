@@ -173,7 +173,7 @@ struct FileWatcherTests {
     @Test("folder events skip .git and ignored paths")
     func folderEventRelevance() {
         let rules = FolderIgnoreRules(patterns: ["node_modules", "build/", "*.log", "docs/tmp"])
-        let roots = ["/w/left", "/w/right"]
+        let roots = [FolderWatch.Root(path: "/w/left"), FolderWatch.Root(path: "/w/right")]
         func relevant(_ paths: Set<String>) -> Bool {
             FolderWatch.isRelevant(FileEventBatch(paths: paths), roots: roots, ignoring: rules)
         }
@@ -190,16 +190,25 @@ struct FileWatcherTests {
         #expect(relevant(["/w/right/docs/guide.md", "/w/right/server.log"]))
         #expect(FolderWatch.isRelevant(FileEventBatch(mustRescan: true), roots: roots, ignoring: rules))
 
-        // What the last scan left out (git-ignored output) doesn't rescan either.
+        // What the last scan left out because git ignores it on that side doesn't rescan either;
+        // the same path on the side that doesn't ignore it does.
         let ignored: Set<String> = [FilePaths.key("dist"), FilePaths.key("src/Generated.swift")]
+        let gitRoots = [
+            FolderWatch.Root(path: "/w/left",
+                             gitIgnored: GitIgnoredPaths.parse(lsFilesOutput: "dist/\0src/Generated.swift\0")),
+            FolderWatch.Root(path: "/w/right", gitIgnored: GitIgnoredPaths()),
+        ]
         func relevantAfterScan(_ path: String) -> Bool {
-            FolderWatch.isRelevant(FileEventBatch(paths: [path]), roots: roots, ignoring: rules, ignoredPaths: ignored)
+            FolderWatch.isRelevant(FileEventBatch(paths: [path]), roots: gitRoots, ignoring: rules,
+                                   ignoredPaths: ignored)
         }
         #expect(!relevantAfterScan("/w/left/dist/app.js"))
         #expect(!relevantAfterScan("/w/left/dist"))
-        #expect(!relevantAfterScan("/w/right/src/generated.swift"))
-        #expect(relevantAfterScan("/w/right/src/main.swift"))
-        #expect(relevantAfterScan("/w/right/distribution.txt"))
+        #expect(!relevantAfterScan("/w/left/src/Generated.swift"))
+        #expect(relevantAfterScan("/w/left/src/main.swift"))
+        #expect(relevantAfterScan("/w/right/dist/app.js"))
+        #expect(relevantAfterScan("/w/right/src/Generated.swift"))
+        #expect(relevantAfterScan("/w/left/distribution.txt"))
     }
 
     // MARK: - Repositories
