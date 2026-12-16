@@ -27,14 +27,25 @@ private struct SourceFilesWatcher: ViewModifier {
         let active: Bool
     }
 
+    /// Only the sources that can read a file: pasted text would restart the watcher per keystroke.
+    private var fileSources: [ComparisonSource] {
+        sources.filter { source in
+            switch source {
+            case .file, .symlink, .workingCopy: return true
+            case .text, .gitBlob, .empty: return false
+            }
+        }
+    }
+
     func body(content: Content) -> some View {
-        content.task(id: Key(sources: sources, active: enabled && !watchedByAncestor)) {
+        content.task(id: Key(sources: fileSources, active: enabled && !watchedByAncestor)) {
             guard enabled, !watchedByAncestor else { return }
-            let sources = sources
+            let sources = fileSources
+            guard !sources.isEmpty else { return }
             // Resolving paths and the first fingerprints are file-system calls: keep them off-main.
             var files = await offMain { WatchedFiles(paths: sources.compactMap { $0.watchedPath }) }
             guard !files.paths.isEmpty, !Task.isCancelled else { return }
-            for await batch in DirectoryWatcher.batches(watching: files.directories) {
+            for await batch in DirectoryWatcher.batches(watching: files.directories, onlyPaths: files.pathKeys) {
                 let current = files
                 let (updated, changed) = await offMain { () -> (WatchedFiles, Bool) in
                     var next = current

@@ -90,6 +90,11 @@ struct TextComparisonView: View {
     /// or renamed file (whose patch is just its header).
     @State private var textsIdentical = false
     @State private var loadRequest: UUID?
+    /// What the shown diff was loaded for, and a hash of both sides' bytes, so a reload of the same
+    /// files (a refresh, a change on disk) keeps the diff up meanwhile and changes nothing when the
+    /// bytes are the same.
+    @State private var loadedKey: LoadKey?
+    @State private var loadedContent: Int?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages.
     @State private var syntax: SyntaxLines?
     /// Each side's line endings, indexed by line number − 1, for the Show Invisibles badges.
@@ -741,22 +746,33 @@ struct TextComparisonView: View {
     private func load() async {
         let request = UUID()
         loadRequest = request
-        document = nil
-        loadError = nil
-        formatDifferences = []
-        textsIdentical = false
-        syntax = nil
-        lineEndings = ([], [])
-        maxLineNumber = 0
-        changeIDs = []
-        expandedGaps = []
-        gapByRow = [:]
-        currentChange = -1
-        currentChangeID = nil
-        lineTargetID = nil
+        let key = taskKey
+        // The same files and options again (⌘R, a changeset refresh, a change on disk): reload in
+        // place, without a spinner, rather than starting over.
+        let inPlace = document != nil && loadError == nil && loadedKey.map {
+            $0.a == key.a && $0.b == key.b && $0.options == key.options
+        } == true
+        let reExpandGaps = inPlace && canFoldGaps && allGapsExpanded
+        if !inPlace {
+            document = nil
+            loadError = nil
+            formatDifferences = []
+            textsIdentical = false
+            syntax = nil
+            lineEndings = ([], [])
+            maxLineNumber = 0
+            changeIDs = []
+            expandedGaps = []
+            gapByRow = [:]
+            currentChange = -1
+            currentChangeID = nil
+            lineTargetID = nil
+            loadedKey = nil
+            loadedContent = nil
+        }
         let a = a, b = b
         let options = matchOptions
-        let key = taskKey
+        let loadedContentSnapshot = inPlace ? loadedContent : nil
         // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
         let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
         let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
@@ -766,10 +782,19 @@ struct TextComparisonView: View {
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
         let outcome = await offMain { () -> (DiffDocument?, [String], SyntaxLines?, Bool, String?,
-                                             [LineEnding?], [LineEnding?]) in
+                                             [LineEnding?], [LineEnding?], Int?) in
             do {
                 let aData = aAbsent ? Data() : try a.loadData()
                 let bData = bAbsent ? Data() : try b.loadData()
+                var hasher = Hasher()
+                hasher.combine(aData.count)
+                aData.withUnsafeBytes { hasher.combine(bytes: $0) }
+                bData.withUnsafeBytes { hasher.combine(bytes: $0) }
+                let content = hasher.finalize()
+                // Nothing changed since the diff on screen: skip the diff and keep the view as is.
+                if inPlace && content == loadedContentSnapshot {
+                    return (nil, [], nil, false, nil, [], [], content)
+                }
                 let aText = ComparisonSource.decodeText(aData)
                 let bText = ComparisonSource.decodeText(bData)
                 var syntax: SyntaxLines?
@@ -787,15 +812,24 @@ struct TextComparisonView: View {
                                               leftAbsent: aAbsent, rightAbsent: bAbsent),
                         syntax, identical, nil,
                         aAbsent ? [] : LineEnding.endings(in: aText),
-                        bAbsent ? [] : LineEnding.endings(in: bText))
+                        bAbsent ? [] : LineEnding.endings(in: bText),
+                        content)
             } catch {
-                return (nil, [], nil, false, error.localizedDescription, [], [])
+                return (nil, [], nil, false, error.localizedDescription, [], [], nil)
             }
         }
         // Discard a result the user has already navigated past — otherwise an older, slower diff
         // can land after a newer one and overwrite it.
         guard !Task.isCancelled, request == loadRequest, key == taskKey else { return }
+        if inPlace, outcome.0 == nil, outcome.4 == nil, outcome.7 == loadedContent {
+            loadedKey = key
+            return
+        }
         if let doc = outcome.0 {
+            loadedKey = key
+            loadedContent = outcome.7
+            lineTargetID = nil
+            if inPlace { expandedGaps = [] }
             document = doc
             formatDifferences = outcome.1
             syntax = outcome.2
@@ -814,7 +848,11 @@ struct TextComparisonView: View {
             gapByRow = gaps
             currentChange = -1
             currentChangeID = nil
+            if reExpandGaps { expandAllGaps() }
         } else {
+            document = nil
+            loadedKey = nil
+            loadedContent = nil
             loadError = outcome.4
         }
     }

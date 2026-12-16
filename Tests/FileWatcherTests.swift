@@ -68,6 +68,24 @@ struct FileWatcherTests {
         #expect(buffer.takeIfDue(at: start.advanced(by: .seconds(7))) == FileEventBatch(mustRescan: true))
     }
 
+    @Test("a batch the listener hasn't taken merges into the next instead of being dropped")
+    func deliveryMergesUnreadBatches() async {
+        let (stream, continuation) = AsyncStream<FileEventBatch>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        FileEventBatch.deliver(FileEventBatch(paths: ["/r/a"]), to: continuation)
+        FileEventBatch.deliver(FileEventBatch(paths: ["/r/b"]), to: continuation)
+        FileEventBatch.deliver(FileEventBatch(paths: ["/r/c"], mustRescan: true), to: continuation)
+        var iterator = stream.makeAsyncIterator()
+        let merged = await iterator.next()
+        #expect(merged == FileEventBatch(paths: ["/r/a", "/r/b", "/r/c"], mustRescan: true))
+
+        FileEventBatch.deliver(FileEventBatch(paths: ["/r/d"]), to: continuation)
+        continuation.finish()
+        let next = await iterator.next()
+        #expect(next == FileEventBatch(paths: ["/r/d"]))
+        let end = await iterator.next()
+        #expect(end == nil)
+    }
+
     // MARK: - Paths
 
     @Test("relative paths match component by component, ignoring case and normalization")
@@ -118,9 +136,10 @@ struct FileWatcherTests {
         try Data("a".utf8).write(to: URL(fileURLWithPath: a))
         try Data("b".utf8).write(to: URL(fileURLWithPath: b))
 
-        var files = WatchedFiles(paths: [a, b, a.uppercased()])
+        var files = WatchedFiles(paths: [a, b, a])
         #expect(files.paths == [a, b])
         #expect(files.directories == [real])
+        #expect(files.pathKeys == [FilePaths.key(a), FilePaths.key(b)])
 
         // An event without a change (a touch of the folder, a repeat) isn't one.
         #expect(!files.update(with: FileEventBatch(paths: [a])))
@@ -162,6 +181,17 @@ struct FileWatcherTests {
         #expect(!relevant(["/w/right/docs/tmp/x"]))
         #expect(relevant(["/w/right/docs/guide.md", "/w/right/server.log"]))
         #expect(FolderWatch.isRelevant(FileEventBatch(mustRescan: true), roots: roots, ignoring: rules))
+
+        // What the last scan left out (git-ignored output) doesn't rescan either.
+        let ignored: Set<String> = [FilePaths.key("dist"), FilePaths.key("src/Generated.swift")]
+        func relevantAfterScan(_ path: String) -> Bool {
+            FolderWatch.isRelevant(FileEventBatch(paths: [path]), roots: roots, ignoring: rules, ignoredPaths: ignored)
+        }
+        #expect(!relevantAfterScan("/w/left/dist/app.js"))
+        #expect(!relevantAfterScan("/w/left/dist"))
+        #expect(!relevantAfterScan("/w/right/src/generated.swift"))
+        #expect(relevantAfterScan("/w/right/src/main.swift"))
+        #expect(relevantAfterScan("/w/right/distribution.txt"))
     }
 
     // MARK: - Repositories
@@ -222,7 +252,8 @@ struct FileWatcherTests {
         #expect(watch.root == worktree)
         #expect(watch.gitDirectory == gitDirectory)
         #expect(watch.commonDirectory == main + "/.git")
-        #expect(watch.directories == [worktree, gitDirectory, main + "/.git"])
+        // The worktree's git directory is inside the common one, which FSEvents watches whole.
+        #expect(watch.directories == [worktree, main + "/.git"])
 
         #expect(change([gitDirectory + "/HEAD"], in: watch).refs)
         #expect(change([gitDirectory + "/index"], in: watch) == RepositoryDiskChange(index: true))

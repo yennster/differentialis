@@ -535,7 +535,8 @@ struct MergeView: View {
     /// A source file changed on disk: reload a merge with nothing to lose, or else say so and let
     /// the person choose (`sourcesChangedBanner`).
     private func sourcesChangedOnDisk() async {
-        guard session.loaded, session.sourcesChangedOnDisk else { return }
+        // A load that failed (a file missing mid-checkout) is retried too.
+        guard session.loaded || session.loadError != nil, session.sourcesChangedOnDisk else { return }
         if session.hasUnsavedChanges {
             sourcesChanged = true
         } else {
@@ -550,12 +551,15 @@ struct MergeView: View {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.modified)
-            Text("A file in this merge changed on disk. Reload to merge the new version; your choices and edits here are kept until you do.")
+            Text("A file in this merge changed on disk. Reload to merge the new version, or Ignore to keep working on this one.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             Spacer(minLength: 12)
-            Button("Ignore") { sourcesChanged = false }
+            Button("Ignore") {
+                session.acknowledgeSourceChanges()
+                sourcesChanged = false
+            }
                 .buttonStyle(.borderless)
                 .help("Keep working on the merge as loaded")
             Button("Reload…") { reload() }

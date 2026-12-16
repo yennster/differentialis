@@ -58,6 +58,9 @@ struct ImageComparisonView: View {
     @State private var loadError: String?
     @State private var loadToken: UUID?
     @State private var imageRevision: UUID?
+    /// The sources the shown images came from: reloading the same ones (a changeset refresh) keeps
+    /// zoom and pan, as a change on disk does.
+    @State private var loadedSources: [ComparisonSource]?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -337,7 +340,8 @@ struct ImageComparisonView: View {
     private func load(inPlace: Bool = false) async {
         let token = UUID()
         loadToken = token
-        let keepShowing = inPlace && loadError == nil && (loadedAImage != nil || loadedBImage != nil)
+        let keepShowing = (inPlace || loadedSources == [a, b]) && loadError == nil
+            && (loadedAImage != nil || loadedBImage != nil)
         if !keepShowing {
             imageRevision = nil
             loadedAImage = nil
@@ -356,6 +360,7 @@ struct ImageComparisonView: View {
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
         loadedAImage = images.0
         loadedBImage = images.1
+        loadedSources = [a, b]
         diffState = .idle
         loadError = nil
         if loadedAImage == nil && loadedBImage == nil {

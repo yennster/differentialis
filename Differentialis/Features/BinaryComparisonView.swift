@@ -45,6 +45,9 @@ struct BinaryComparisonView: View {
 
     @State private var result: BinaryComparisonResult?
     @State private var loadRequest: UUID?
+    /// The sources `result` describes: reloading the same ones (a refresh, a change on disk) keeps
+    /// it on screen until the new one is ready.
+    @State private var loadedSources: [ComparisonSource]?
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
 
@@ -148,7 +151,7 @@ struct BinaryComparisonView: View {
     private func load() async {
         let request = UUID()
         loadRequest = request
-        result = nil
+        if loadedSources != [a, b] { result = nil }
         let a = a, b = b
         let key = loadKey
         let loaded = await offMain { () -> BinaryComparisonResult? in
@@ -192,5 +195,6 @@ struct BinaryComparisonView: View {
         }
         guard !Task.isCancelled, request == loadRequest, key == loadKey, let loaded else { return }
         result = loaded
+        loadedSources = [a, b]
     }
 }

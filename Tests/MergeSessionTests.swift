@@ -243,6 +243,9 @@ struct MergeSessionTests {
         #expect(!session.sourcesChangedOnDisk)
         try FileManager.default.removeItem(at: base)
         #expect(session.sourcesChangedOnDisk)
+        // Ignore on the banner: keep this merge, and stop counting that change.
+        session.acknowledgeSourceChanges()
+        #expect(!session.sourcesChangedOnDisk)
 
         // Pasted text and git blobs have no file to watch.
         let pasted = MergeSession(base: .text(content: "a", name: "base"), left: .text(content: "b", name: "left"),

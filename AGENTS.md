@@ -235,7 +235,8 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
 `Models/FileWatcher.swift` watches folders with FSEvents (`DirectoryWatcher.batches`, file-level
 events on a private queue) and hands each burst over as one `FileEventBatch` once it has been quiet
 for a moment or a longest delay has passed (`EventCoalescer`), so a checkout or build refreshes now
-and then rather than per file. Watched paths must be real paths (`FilePaths.canonical`: FSEvents
+and then rather than per file. A batch the listener hasn't taken yet merges into the next
+(`FileEventBatch.deliver`), so a slow reload is followed by one more pass, never a queue. Watched paths must be real paths (`FilePaths.canonical`: FSEvents
 reports `/private/var`, not `/var`) and are matched with `FilePaths.key` (case- and
 normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `AutoRefresh.key`
 (default on); every watcher checks it.
@@ -243,23 +244,31 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
 - File comparisons (text, image, binary, merge) use `.onSourceFilesChange` (`Features/AutoRefresh.swift`):
   it watches each source's file (`ComparisonSource.watchedPath`; none for git blobs, pasted text, or
   an absent side) through its folder, since an atomic save replaces the file, and acts only when a
-  `FileFingerprint` really changed (`WatchedFiles`). The action is what ⌘R does, through
-  `changesetRefresh` inside a changeset; images reload in place, keeping zoom and pan.
+  `FileFingerprint` really changed (`WatchedFiles`); events for other files in that folder are
+  dropped on the FSEvents queue. The action is what ⌘R does, through `changesetRefresh` inside a
+  changeset. Reloading the same sources is in place in every file view: the text diff keeps the
+  old diff up and keeps it outright when both sides' bytes hash the same (`loadedContent`), so a
+  refresh that changed nothing doesn't flash or scroll; images keep zoom and pan; binary keeps its
+  verdict up.
 - A merge never discards work on its own: `MergeSession.sourcesChangedOnDisk` compares the sources
   with the fingerprints its last load took (a save over a source retakes that one). With unsaved
-  work `MergeView` shows a Reload banner (through `confirmDiscardingChanges`); otherwise it reloads.
-  It also checks when the view comes back, since a merge isn't watched while out of view.
+  work `MergeView` shows a Reload banner (through `confirmDiscardingChanges`); otherwise it reloads,
+  also after a failed load. Ignore retakes the fingerprints (`acknowledgeSourceChanges`). It also
+  checks when the view comes back, since a merge isn't watched while out of view.
 - `FolderComparisonView` watches both roots and rescans in place (`scan(inPlace:)`), skipping events
-  the scan would leave out (`FolderWatch`: `.git`, ignore patterns).
+  the scan would leave out (`FolderWatch`: `.git`, ignore patterns, and what the last scan ignored,
+  `.gitignore`d output included), matching off the main actor.
 - `RepositoryView` watches the working tree and git directory (`RepositoryWatch`, read from `.git`
   without running git, including linked worktrees) and sets `filesWatchedByAncestor` so its diffs
   don't watch too. `RepositoryDiskChange` sorts events: refs/HEAD/config (or lost events) run the
   full ⌘R refresh; the index or working files reload Changed Files (in that mode only), bumping the
-  diff's revision only for the index or the shown file. Objects, logs, locks, `FETCH_HEAD`, other
+  diff's revision only for the index, the shown file, or a change to its row. Events are sorted off
+  the main actor, and a working-files-only pass waits a second before the next, so a build writing
+  into the tree doesn't run `git status` back to back. Objects, logs, locks, `FETCH_HEAD`, other
   worktrees', and submodules' git directories are ignored. git runs with optional locks off, so the
   app's own `git status` never rewrites the index and retriggers itself.
-- Each watcher handles one batch at a time and awaits its reload, so changes arriving meanwhile wait
-  for the next pass instead of cancelling a running one.
+- Each watcher handles one batch at a time and awaits its reload, so changes arriving meanwhile merge
+  into the next pass instead of cancelling a running one.
 
 ### Concurrency rules
 

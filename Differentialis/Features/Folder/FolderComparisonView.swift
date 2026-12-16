@@ -382,8 +382,8 @@ struct FolderComparisonView: View {
     }
 
     /// Rescans in place while either folder's contents change on disk, skipping changes the scan
-    /// would leave out (`.git`, ignore patterns). One rescan at a time: events during a scan wait
-    /// for the next one.
+    /// would leave out (`.git`, ignore patterns, what the last scan ignored). One rescan at a time:
+    /// events during a scan merge into the next one.
     private func watchFolders() async {
         guard autoRefresh, let aRoot, let bRoot else { return }
         let roots = await offMain {
@@ -395,7 +395,13 @@ struct FolderComparisonView: View {
         guard !Task.isCancelled else { return }
         for await batch in DirectoryWatcher.batches(watching: unique, quiet: .milliseconds(500)) {
             guard !Task.isCancelled else { return }
-            guard FolderWatch.isRelevant(batch, roots: unique, ignoring: rules) else { continue }
+            // What the last scan left out, .gitignored build output included.
+            let ignoredPaths = Set(ignored.map(FilePaths.key))
+            // A big batch (an npm install) is a lot of matching: keep it off the main actor.
+            let relevant = await offMain {
+                FolderWatch.isRelevant(batch, roots: unique, ignoring: rules, ignoredPaths: ignoredPaths)
+            }
+            guard relevant, !Task.isCancelled else { continue }
             await scan(inPlace: true)
         }
     }

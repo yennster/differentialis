@@ -841,7 +841,7 @@ struct RepositoryView: View {
     /// Follows the working tree and git directory while Settings ▸ Files ▸ Refresh Automatically
     /// is on: a commit, checkout, or ref change reloads everything (as ⌘R does); staging, or a
     /// saved file, reloads Changed Files, and the open diff when it shows that file. Changes are
-    /// handled one at a time; those arriving meanwhile wait for the next pass.
+    /// handled one at a time; those arriving meanwhile merge into the next pass.
     private func watchRepository() async {
         guard autoRefresh else { return }
         let root = repo.url
@@ -850,9 +850,15 @@ struct RepositoryView: View {
         guard !Task.isCancelled else { return }
         for await batch in DirectoryWatcher.batches(watching: watch.directories, quiet: .milliseconds(400)) {
             guard !Task.isCancelled else { return }
-            let change = watch.changes(in: batch)
-            guard !change.isEmpty else { continue }
+            // A checkout or an npm install is a big batch: sort it off the main actor.
+            let change = await offMain { watch.changes(in: batch) }
+            guard !change.isEmpty, !Task.isCancelled else { continue }
             await apply(change)
+            // A build writing into the working tree would otherwise run git status back to back;
+            // what changes meanwhile is merged into the next pass.
+            if !change.refs && !change.index {
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 
@@ -863,13 +869,22 @@ struct RepositoryView: View {
         }
         // History doesn't move without a ref changing; Changed Files reloads when it's shown.
         guard mode == .files else { return }
+        let before = shownWorkingFile
         await loadWorkingFiles(inPlace: true)
-        let shown = filteredWorkingFiles.first(where: { $0.id == selectedFile }) ?? filteredWorkingFiles.first
-        let shownChanged = shown.map { file in
-            change.touches(file.path) || file.oldPath.map(change.touches) == true
-        } ?? false
-        // The index is one side of Staged and Unstaged diffs; a saved file is the other.
-        if change.index || shownChanged { revision &+= 1 }
+        guard let shown = shownWorkingFile else { return }
+        // A different file is a new diff anyway; the same one reloads when its endpoints changed
+        // (staged, unstaged), its file was written, or the index it's compared with was.
+        let entryChanged = before?.id == shown.id && before != shown
+        let fileWritten = change.touches(shown.path) || shown.oldPath.map(change.touches) == true
+        // Every working row but an untracked file reads the index on one side. An index rewrite
+        // that changed nothing (another tool's git status) reloads to the same bytes, which the
+        // diff views keep as shown.
+        if entryChanged || fileWritten || change.index { revision &+= 1 }
+    }
+
+    /// The working file whose diff is on screen.
+    private var shownWorkingFile: GitChangedFile? {
+        filteredWorkingFiles.first(where: { $0.id == selectedFile }) ?? filteredWorkingFiles.first
     }
 
     private func refresh() async {

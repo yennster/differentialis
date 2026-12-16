@@ -19,6 +19,26 @@ struct FileEventBatch: Sendable, Equatable {
     var mustRescan = false
 
     var isEmpty: Bool { paths.isEmpty && !mustRescan }
+
+    /// Whether everything `other` reports is already in this batch.
+    func contains(_ other: FileEventBatch) -> Bool {
+        (mustRescan || !other.mustRescan) && other.paths.isSubset(of: paths)
+    }
+
+    mutating func merge(_ other: FileEventBatch) {
+        paths.formUnion(other.paths)
+        mustRescan = mustRescan || other.mustRescan
+    }
+
+    /// Hands `batch` to a stream that buffers only its newest element. A batch the listener hasn't
+    /// taken yet is merged into the new one rather than lost, so a listener busy reloading gets
+    /// everything that happened meanwhile as one batch, and one more pass.
+    static func deliver(_ batch: FileEventBatch, to continuation: AsyncStream<FileEventBatch>.Continuation) {
+        var pending = batch
+        while case .dropped(let unread) = continuation.yield(pending), !pending.contains(unread) {
+            pending.merge(unread)
+        }
+    }
 }
 
 /// Decides when a burst of file-system events is over: `quiet` after the latest event, and never
@@ -99,21 +119,25 @@ final class FileEventBuffer: @unchecked Sendable {
 
 enum DirectoryWatcher {
     /// Batches of changes under `directories` (and everything inside them), each delivered once a
-    /// burst of events is over. Watching stops when the consuming task is cancelled or stops
-    /// iterating. Paths must be real paths (`FilePaths.canonical`), which is how FSEvents reports
-    /// them. Ends at once when FSEvents can't watch them.
+    /// burst of events is over. Batches the listener hasn't taken yet merge into one
+    /// (`FileEventBatch.deliver`), so a slow reload is followed by one more, not a queue of them.
+    /// With `onlyPaths` (`FilePaths.key`s), events for other paths are dropped on the FSEvents
+    /// queue: a file's folder may be large and busy. Watching stops when the consuming task is
+    /// cancelled or stops iterating. Paths must be real paths (`FilePaths.canonical`), which is how
+    /// FSEvents reports them. Ends at once when FSEvents can't watch them.
     static func batches(watching directories: [String],
+                        onlyPaths: Set<String>? = nil,
                         latency: TimeInterval = 0.15,
                         quiet: Duration = .milliseconds(300),
                         maxDelay: Duration = .seconds(2)) -> AsyncStream<FileEventBatch> {
-        // Unbounded: each batch carries different paths, so none may be dropped while the listener
-        // is still handling the one before.
-        AsyncStream(bufferingPolicy: .unbounded) { continuation in
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let buffer = FileEventBuffer(quiet: quiet, maxDelay: maxDelay)
             // One pending wake-up at most: the buffer holds the events themselves.
             let (wakeUps, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             guard let stream = FSEventStreamHandle(paths: directories, latency: latency, handler: { paths, rescan in
-                buffer.add(paths, mustRescan: rescan)
+                let kept = onlyPaths.map { only in paths.filter { only.contains(FilePaths.key($0)) } } ?? paths
+                guard !kept.isEmpty || rescan else { return }
+                buffer.add(kept, mustRescan: rescan)
                 wake.yield()
             }) else {
                 continuation.finish()
@@ -127,7 +151,7 @@ enum DirectoryWatcher {
                         }
                         if Task.isCancelled { return }
                         if let batch = buffer.takeIfDue() {
-                            continuation.yield(batch)
+                            FileEventBatch.deliver(batch, to: continuation)
                             break
                         }
                     }
@@ -164,9 +188,11 @@ final class FSEventStreamHandle: @unchecked Sendable {
         let info = Unmanaged.passRetained(Callback(handler)).toOpaque()
         var context = FSEventStreamContext(version: 0, info: info, retain: nil, release: nil,
                                            copyDescription: nil)
+        // WatchRoot: a watched folder that is moved or deleted reports RootChanged.
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes
                                              | kFSEventStreamCreateFlagFileEvents
-                                             | kFSEventStreamCreateFlagNoDefer)
+                                             | kFSEventStreamCreateFlagNoDefer
+                                             | kFSEventStreamCreateFlagWatchRoot)
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault,
             { _, info, count, eventPaths, eventFlags, _ in
@@ -292,22 +318,26 @@ extension ComparisonSource {
 /// The files one comparison shows, and what they looked like last time: tells a batch that really
 /// changed one of them from events about their neighbors (FSEvents watches folders) or repeats.
 struct WatchedFiles: Sendable {
-    /// Real paths, in order, without duplicates.
+    /// Real paths, in order, without duplicates. Two names differing only in case are both kept
+    /// (a case-sensitive volume can hold both).
     let paths: [String]
     /// Each file's folder, which is what FSEvents watches: an atomic save replaces the file itself.
     let directories: [String]
-    private let keys: [String: String]
+    /// `FilePaths.key` of every path, to drop other events early (`DirectoryWatcher.batches`).
+    let pathKeys: Set<String>
+    private let keys: [String: [String]]
     private var fingerprints: [String: FileFingerprint]
 
     /// Takes each file's fingerprint (a stat), so call it off the main actor.
     init(paths candidates: [String]) {
         var seen = Set<String>()
-        paths = candidates.filter { seen.insert(FilePaths.key($0)).inserted }
+        paths = candidates.filter { seen.insert($0).inserted }
         var directorySeen = Set<String>()
         directories = paths
             .map { ($0 as NSString).deletingLastPathComponent }
-            .filter { !$0.isEmpty && directorySeen.insert(FilePaths.key($0)).inserted }
-        keys = Dictionary(paths.map { (FilePaths.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+            .filter { !$0.isEmpty && directorySeen.insert($0).inserted }
+        pathKeys = Set(paths.map(FilePaths.key))
+        keys = Dictionary(grouping: paths, by: FilePaths.key)
         fingerprints = Dictionary(paths.map { ($0, FileFingerprint(of: URL(fileURLWithPath: $0))) },
                                   uniquingKeysWith: { first, _ in first })
     }
@@ -319,7 +349,7 @@ struct WatchedFiles: Sendable {
         if batch.mustRescan {
             touched = paths
         } else {
-            touched = Set(batch.paths.compactMap { keys[FilePaths.key($0)] }).sorted()
+            touched = Set(batch.paths.flatMap { keys[FilePaths.key($0)] ?? [] }).sorted()
         }
         var changed = false
         for path in touched {
@@ -337,21 +367,30 @@ struct WatchedFiles: Sendable {
 
 enum FolderWatch {
     /// Whether `batch` touched something a folder comparison of `roots` would list: not a `.git`
-    /// folder's contents (always skipped) or a path the ignore patterns leave out.
-    static func isRelevant(_ batch: FileEventBatch, roots: [String], ignoring rules: FolderIgnoreRules) -> Bool {
+    /// folder's contents (always skipped), a path the ignore patterns leave out, or a path the last
+    /// scan left out (`ignoredPaths`: `FolderScanResult.ignored` as `FilePaths.key`s, which covers
+    /// `.gitignore`d build output).
+    static func isRelevant(_ batch: FileEventBatch, roots: [String], ignoring rules: FolderIgnoreRules,
+                           ignoredPaths: Set<String> = []) -> Bool {
         if batch.mustRescan { return true }
         return batch.paths.contains { path in
             roots.contains { root in
                 guard let relative = FilePaths.relative(path, to: root), !relative.isEmpty else { return false }
-                return !isSkipped(relative, rules: rules)
+                return !isSkipped(relative, rules: rules, ignoredPaths: ignoredPaths)
             }
         }
     }
 
     /// A relative path a scan skips: inside `.git`, or ignored itself or by a folder above it.
-    static func isSkipped(_ relative: String, rules: FolderIgnoreRules) -> Bool {
+    static func isSkipped(_ relative: String, rules: FolderIgnoreRules, ignoredPaths: Set<String> = []) -> Bool {
         let parts = relative.split(separator: "/").map(String.init)
         if parts.contains(".git") { return true }
+        if !ignoredPaths.isEmpty {
+            for depth in 1...max(parts.count, 1)
+            where ignoredPaths.contains(FilePaths.key(parts.prefix(depth).joined(separator: "/"))) {
+                return true
+            }
+        }
         guard !rules.isEmpty else { return false }
         for depth in 1..<max(parts.count, 1) {
             if rules.matches(relativePath: parts.prefix(depth).joined(separator: "/"), isDirectory: true) {
@@ -409,11 +448,13 @@ struct RepositoryWatch: Sendable {
         self.commonDirectory = commonDirectory ?? gitDirectory
     }
 
-    /// The working tree, and each git directory outside it.
+    /// The working tree, and each git directory outside it, without one inside another (FSEvents
+    /// watches folders recursively).
     var directories: [String] {
         var result = [root]
         for directory in [gitDirectory, commonDirectory].compactMap({ $0 })
         where !result.contains(where: { FilePaths.relative(directory, to: $0) != nil }) {
+            result.removeAll { FilePaths.relative($0, to: directory) != nil }
             result.append(directory)
         }
         return result
@@ -435,7 +476,7 @@ struct RepositoryWatch: Sendable {
     /// Files git rewrites without changing anything shown: every fetch writes `FETCH_HEAD`, even
     /// one that brings nothing.
     private static let ignoredGitFiles: Set<String> = [
-        "fetch_head", "commit_editmsg", "gc.pid", "gc.log", "description",
+        "fetch_head", "commit_editmsg", "gc.pid", "gc.log", "description", "fsmonitor--daemon.ipc",
     ]
 
     private func classify(_ path: String, into change: inout RepositoryDiskChange) {

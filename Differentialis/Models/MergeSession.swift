@@ -350,6 +350,14 @@ extension MergeSession {
         }
     }
 
+    /// Keeps working on the merge as loaded although its sources changed (the banner's Ignore):
+    /// those changes no longer count, so neither a later event nor coming back reloads for them.
+    func acknowledgeSourceChanges() {
+        for path in sourceFingerprints.keys {
+            sourceFingerprints[path] = FileFingerprint(of: URL(fileURLWithPath: path))
+        }
+    }
+
     /// The fingerprint of each source that reads a file, by its real path.
     static func fingerprints(of sources: [ComparisonSource]) -> [String: FileFingerprint] {
         var result: [String: FileFingerprint] = [:]
