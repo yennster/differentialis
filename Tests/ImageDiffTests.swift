@@ -219,4 +219,62 @@ struct ImageDiffTests {
         let same = try #require(ImageDiffRenderer.difference(a, a, amplify: true))
         #expect(pixels(of: same).joined().allSatisfy(isBlack))
     }
+
+    @Test("The render counts changed overlap pixels and darkens those within the tolerance")
+    func changedPixelCountAndTolerance() throws {
+        // 4×4 gray; B nudges pixel (0, 0) by 2/255 (noise) and pixel (3, 2) by 60/255 (an edit).
+        var bytes = [UInt8](repeating: 100, count: 4 * 4 * 4)
+        for i in stride(from: 3, to: bytes.count, by: 4) { bytes[i] = 255 }
+        func image(_ data: [UInt8]) -> CGImage {
+            let provider = CGDataProvider(data: Data(data) as CFData)!
+            return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 16,
+                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        }
+        var edited = bytes
+        edited[0] = 102
+        edited[(2 * 4 + 3) * 4 + 1] = 160
+        let a = image(bytes), b = image(edited)
+
+        let exact = try #require(ImageDiffRenderer.differenceWithStats(a, b, amplify: false))
+        #expect(exact.stats.changedPixels == 2 && exact.stats.differingPixels == 2)
+        #expect(exact.stats.comparedPixels == 16)
+        #expect(pixels(of: exact.image)[0][0] == RGBA(r: 2, g: 0, b: 0, a: 255), "exact render shows the 2/255 nudge")
+
+        let tolerant = try #require(ImageDiffRenderer.differenceWithStats(a, b, amplify: true, tolerance: 0.02))
+        #expect(tolerant.stats.changedPixels == 1 && tolerant.stats.differingPixels == 2)
+        let rows = pixels(of: tolerant.image)
+        #expect(rows[0][0] == RGBA(r: 0, g: 0, b: 0, a: 255), "noise within tolerance renders black")
+        #expect(rows[2][3].g > 100, "the real edit still glows: \(rows[2][3])")
+        // The plain `difference` call is the exact (tolerance 0) render.
+        let plain = try #require(ImageDiffRenderer.difference(a, b, amplify: true))
+        #expect(pixels(of: plain)[0][0].r > 0)
+    }
+
+    @Test("A size mismatch counts only the overlap, never the hatched strip")
+    func changedPixelCountIgnoresHatch() throws {
+        let a = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
+        let b = makeImage(width: 45, height: 32, patternWidth: 40, patternHeight: 30)
+        let result = try #require(ImageDiffRenderer.differenceWithStats(a, b, amplify: false))
+        #expect(result.image.width == 45 && result.image.height == 32)
+        #expect(result.stats.comparedPixels == 40 * 30)
+        #expect(result.stats.changedPixels == 0)
+        #expect(result.stats.summary(sizesDiffer: true) == "Overlap is pixel-identical")
+    }
+
+    @Test("A render told to stop gives up instead of returning a partial image")
+    func stoppedRenderReturnsNil() {
+        let a = makeImage(width: 20, height: 20, patternWidth: 20, patternHeight: 20)
+        let b = makeImage(width: 20, height: 20, patternWidth: 20, patternHeight: 10)
+        #expect(ImageDiffRenderer.differenceWithStats(a, b, shouldStop: { true }) == nil)
+        var polls = 0
+        // Stops partway through the rows, after decoding has finished.
+        let partial = ImageDiffRenderer.differenceWithStats(a, b, shouldStop: {
+            polls += 1
+            return polls > 5
+        })
+        #expect(partial == nil)
+        #expect(ImageDiffRenderer.differenceWithStats(a, b) != nil)
+    }
 }
