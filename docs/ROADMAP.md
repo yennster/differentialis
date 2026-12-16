@@ -62,7 +62,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
-| R-010 | S | Open | **Change minimap / overview ruler** beside the diff showing where changes are. | `Features/Text/`; unit-test the pure position math. |
+| R-010 | S | Shipped (next version) | **Change minimap / overview ruler** beside the diff showing where changes are. | `Features/Text/`; unit-test the pure position math. |
 | R-011 | S | Shipped (v0.5.0) | **Go to line** (`⌘L`) in text and diff views. | `App/AppCommands.swift`, `Features/Text/`; add to `KeyboardShortcutsView` and README table. |
 | R-012 | S | Shipped (v0.5.0) | **Find in diff** (`⌘F`) with next/previous match. | `Features/Text/`; test the matching helper. |
 | R-013 | S | Shipped (v0.6.0) | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |

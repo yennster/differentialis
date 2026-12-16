@@ -23,6 +23,11 @@ When cutting a release, add a section here and use it as the release notes:
   (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
   a file that changed on disk
   ([#52](https://github.com/yennster/differentialis/issues/52)).
+- **Change overview ruler.** A thin strip beside a text diff marks where every added, removed,
+  and changed line is in the whole file, with a box showing the part on screen. Click it to jump
+  there, or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved
+  conflicts in the conflict color and the merge's other changes more faintly
+  ([#59](https://github.com/yennster/differentialis/issues/59)).
 - **Older history and other branches in the Repository view.** History no longer stops at 300
   commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
   reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD

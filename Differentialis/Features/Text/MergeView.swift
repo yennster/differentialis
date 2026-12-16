@@ -22,6 +22,8 @@ struct MergeView: View {
     @State private var scrollRequest = 0
     /// Scroll identity for the line-ending choice, which is not a hunk.
     @State private var lineStyleStopID = UUID()
+    /// Which Review cards are on screen, for the change overview ruler.
+    @State private var overviewViewport = OverviewViewport()
     /// View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
     @AppStorage(MergeNavigation.autoAdvanceKey) private var autoAdvance = false
 
@@ -137,6 +139,7 @@ struct MergeView: View {
                             choose(source, at: lineStyleStopID)
                         }
                             .id(lineStyleStopID)
+                            .overviewItem(lineStyleStopID, in: overviewViewport)
                     }
                     ForEach(Array(session.hunks.enumerated()), id: \.element.id) { index, hunk in
                         HunkBlock(hunk: hunk, isCurrent: hunk.id == currentStopID,
@@ -146,16 +149,27 @@ struct MergeView: View {
                             choose(source, at: hunk.id)
                         }
                         .id(hunk.id)
+                        .overviewItem(hunk.id, in: overviewViewport)
                     }
                 }
                 .padding(.vertical, 6)
             }
+            .safeAreaInset(edge: .trailing, spacing: 0) {
+                OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
+                                                lineStyleID: lineStyleStopID),
+                                  viewport: overviewViewport) {
+                    proxy.overviewScroll($0, hunks: session.hunks, viewport: overviewViewport)
+                }
+            }
             .background(Theme.well)
             .onChange(of: scrollRequest) { _, _ in
+                // A late line scroll from an earlier ruler click mustn't pull the view back.
+                overviewViewport.cancelPendingScroll()
                 guard let id = currentStopID else { return }
                 withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: findScrollRequest) { _, request in
+                overviewViewport.cancelPendingScroll()
                 guard let findIndex, findIndex < findMatches.count else { return }
                 let match = findMatches[findIndex]
                 // Bring the hunk into the lazy stack, then centre the matching line: an unchanged
