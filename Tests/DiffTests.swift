@@ -860,6 +860,113 @@ struct ThreeWayMergeTests {
     }
 }
 
+@Suite("Three-way merge simple conflicts")
+struct SimpleConflictTests {
+    @Test("edits to different words of one line are a conflict with a word-level auto-merge")
+    func differentWordsSameLine() throws {
+        let hunks = ThreeWayMerge.merge(base: "keep\nlet total = price * count\nend",
+                                        left: "keep\nvar total = price * count\nend",
+                                        right: "keep\nlet total = price * quantity\nend")
+        // Line by line it is still a conflict: nothing is applied until the person opts in.
+        #expect(ThreeWayMerge.conflictCount(hunks) == 1)
+        let conflict = try #require(hunks.first { $0.isConflict })
+        #expect(conflict.autoMerged == ["var total = price * quantity"])
+        #expect(ThreeWayMerge.mergedText(hunks).contains("<<<<<<< left"))
+        // Clean hunks carry no auto-merge.
+        #expect(hunks.filter { !$0.isConflict }.allSatisfy { $0.autoMerged == nil })
+    }
+
+    @Test("choosing the auto-merge resolves the hunk and it can be changed afterwards")
+    func chooseAndChange() throws {
+        var hunks = ThreeWayMerge.merge(base: "a b c", left: "A b c", right: "a b C")
+        #expect(hunks.count == 1)
+        hunks[0].choose(.autoMerged)
+        #expect(hunks[0].resolution == .autoMerged)
+        #expect(hunks[0].resolved)
+        #expect(ThreeWayMerge.mergedText(hunks) == "A b C")
+        hunks[0].choose(.takeRight)
+        #expect(ThreeWayMerge.mergedText(hunks) == "a b C")
+        // The auto-merge stays on offer after another choice.
+        hunks[0].choose(.autoMerged)
+        #expect(ThreeWayMerge.mergedText(hunks) == "A b C")
+    }
+
+    @Test("a conflict without an auto-merge can't take one")
+    func noAutoMergeToTake() {
+        var hunks = ThreeWayMerge.merge(base: "x = 1", left: "x = 2", right: "x = 3")
+        #expect(hunks[0].autoMerged == nil)
+        hunks[0].choose(.autoMerged)
+        #expect(hunks[0].isConflict)
+        #expect(!hunks[0].resolved)
+    }
+
+    @Test("safe cases: separate words on every line, one-sided lines, and identical edits")
+    func safeCases() {
+        // Several lines, each edited in different places; one line changed by one side only; and a
+        // line both sides changed identically.
+        #expect(ThreeWayMerge.simpleMerge(base: ["foo(a, b)", "one two", "same"],
+                                          left: ["bar(a, b)", "ONE two", "SAME"],
+                                          right: ["foo(a, c)", "one two", "SAME"])
+                == ["bar(a, c)", "ONE two", "SAME"])
+        // An identical edit shared by both sides next to a one-sided one.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "a b c d", left: "A b C d", right: "A b c D") == "A b C D")
+        // Insertions at the two ends of the line.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "call(x)", left: "try call(x)", right: "call(x);")
+                == "try call(x);")
+        // Whitespace edits count as edits of their own token.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "if a {", left: "if  a {", right: "if a {}") == "if  a {}")
+    }
+
+    @Test("unsafe cases stay conflicts")
+    func unsafeCases() {
+        // The same word changed two ways.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "x = 1", left: "x = 2", right: "x = 3") == nil)
+        // Edits that touch: no unchanged token between them.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "a.b", left: "A.b", right: "a,b") == nil)
+        #expect(ThreeWayMerge.simpleMergeLine(base: "a b", left: "a  b", right: "a c") == nil)
+        // Two different insertions at the same place.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "f(x)", left: "f(x) // l", right: "f(x) // r") == nil)
+        // The same word changed on both sides, among other edits.
+        #expect(ThreeWayMerge.simpleMergeLine(base: "one two three", left: "uno dos three",
+                                              right: "one 2 three") == nil)
+        // A side that deleted one line and added another keeps the count but moved its lines:
+        // pairing by index would put Right's edit of line 1 onto line 2.
+        #expect(ThreeWayMerge.simpleMerge(base: ["x(1); // one", "x(2); // two"],
+                                          left: ["x(2); // two", "x(3); // three"],
+                                          right: ["y(1); // one", "x(2);  // two"]) == nil)
+        let moved = ThreeWayMerge.merge(base: "x(1); // one\nx(2); // two",
+                                        left: "x(2); // two\nx(3); // three",
+                                        right: "y(1); // one\nx(2);  // two")
+        #expect(moved.filter(\.isConflict).allSatisfy { $0.autoMerged == nil })
+        // Different line counts are never simple.
+        #expect(ThreeWayMerge.simpleMerge(base: ["a b"], left: ["A b"], right: ["a B", "extra"]) == nil)
+        #expect(ThreeWayMerge.simpleMerge(base: [], left: [], right: []) == nil)
+        // One line that can't merge spoils the hunk.
+        #expect(ThreeWayMerge.simpleMerge(base: ["a b c", "x = 1"], left: ["A b c", "x = 2"],
+                                          right: ["a b C", "x = 3"]) == nil)
+        let hunks = ThreeWayMerge.merge(base: "a\nb\nc", left: "a\nB\nB2\nc", right: "a\nb3\nc")
+        #expect(hunks.first { $0.isConflict }?.autoMerged == nil)
+    }
+
+    @Test("over-long lines aren't tokenized")
+    func longLines() {
+        let long = String(repeating: "w ", count: ThreeWayMerge.simpleMergeMaxLineBytes)
+        #expect(ThreeWayMerge.simpleMergeLine(base: "a " + long + "z", left: "A " + long + "z",
+                                              right: "a " + long + "Z") == nil)
+    }
+
+    @Test("tokens rejoin to the exact bytes, NFD and emoji included, and compare by bytes")
+    func exactBytes() {
+        let nfc = "caf\u{E9} \u{1F468}\u{200D}\u{1F469} x_1+y"
+        let nfd = "cafe\u{301} \u{1F468}\u{200D}\u{1F469} x_1+y"
+        #expect(ThreeWayMerge.tokens(nfc).map(\.text).joined().hasSameBytes(as: nfc))
+        #expect(ThreeWayMerge.tokens("x_1+y  z").map(\.text) == ["x_1", "+", "y", "  ", "z"])
+        // Left renormalizes a word (a byte change), Right edits another word: both are kept.
+        let merged = ThreeWayMerge.simpleMergeLine(base: nfc, left: nfd, right: "caf\u{E9} \u{1F468}\u{200D}\u{1F469} x_1+Y")
+        #expect(merged?.hasSameBytes(as: "cafe\u{301} \u{1F468}\u{200D}\u{1F469} x_1+Y") == true)
+    }
+}
+
 @Suite("Three-way merge Review numbering and conflict highlights")
 struct MergeReviewDisplayTests {
     @Test("Result line numbers follow mergedText, markers included, and move when a conflict resolves")

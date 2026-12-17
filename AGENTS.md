@@ -83,8 +83,8 @@ includes `Tests/` automatically through XcodeGen.
 
 | Test file | Coverage |
 | --- | --- |
-| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
-| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, Resolve All Remaining, line styles per choice and changing them later, conflict-marker labels, noticing an output file changed on disk |
+| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
+| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, conflict-marker labels, noticing an output file changed on disk |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
@@ -311,6 +311,13 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   `ThreeWayMerge.conflictHighlights` aligns a conflict's Left and Right with `LineDiff.rows` and is
   computed once per load (off-main, by hunk id), since a resolved hunk no longer says it was a
   conflict but undo can bring the card back.
+  A conflict whose three sides have the same number of lines carries `MergeHunk.autoMerged` when
+  `ThreeWayMerge.simpleMerge` can merge every line by words (`tokens`: word runs, whitespace runs,
+  single punctuation): each side's unsplit token edits must be separated from the other side's by
+  an untouched token, or be identical, and neither side may match a base line at another index
+  (a deleted-and-added line keeps the count but would pair the wrong lines). It is only offered: `.autoMerged` is applied by the card's
+  Auto-Merge, the ↻ menu, or `MergeSession.resolveSimpleConflicts()` (one undo step, Review only),
+  never on load, and isn't in `MergeResolution.choices` (no ⌃⌘ key, not a Resolve All source).
 
 - `OverviewRuler.swift` is the change overview ruler's position math, in *units* (about one per
   drawn line: a collapsed gap is one, a unified modified row two, a merge card its lines plus

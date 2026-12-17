@@ -161,7 +161,9 @@ enum TextSearch {
                 offset = parts[..<index].reduce(0) { $0 + $1.lines.count } + anchor.line
             } else if parts.first?.part == .chosen {
                 switch (hunk.resolution, anchor.part) {
-                case (.takeLeft, .left), (.takeRight, .right), (.takeBoth, .left), (.takeBothRightFirst, .right):
+                case (.takeLeft, .left), (.takeRight, .right), (.takeBoth, .left), (.takeBothRightFirst, .right),
+                     // An auto-merge has as many lines as each side, line for line.
+                     (.autoMerged, .left), (.autoMerged, .right):
                     offset = anchor.line
                 case (.takeBoth, .right):
                     // Identical sides are taken once.
