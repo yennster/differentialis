@@ -347,6 +347,101 @@ struct FileEditStoreTests {
         #expect(store.dirtyBuffers.isEmpty)
         #expect(try String(contentsOf: url, encoding: .utf8) == "one\n")
     }
+
+    @Test("typing keeps an unsaved buffer with no undo step, and the editor shows it")
+    func typing() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let store = FileEditStore()
+        let file = try editableFile(.file(url))
+        #expect(store.buffer(showing: file) == nil)
+
+        let revision = store.revision
+        try store.type("one\ntwo\n", into: file)
+        let buffer = try #require(store.buffer(showing: file))
+        #expect(buffer.text == "one\ntwo\n")
+        #expect(buffer.isDirty)
+        #expect(store.revision != revision)
+        // Typing back to the file's text leaves nothing unsaved, but the editor still shows it.
+        try store.type("one\n", into: file)
+        #expect(!buffer.isDirty)
+        #expect(store.buffer(showing: file) === buffer)
+        #expect(store.dirtyBuffers.isEmpty)
+    }
+
+    @Test("typing straight after a save carries on from the saved file, not the read before it")
+    func typingAfterSave() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let store = FileEditStore()
+        // The side as the comparison read it, before the save; its reload hasn't landed yet.
+        let file = try editableFile(.file(url))
+        try store.type("two\n", into: file)
+        let buffer = try #require(store.buffer(showing: file))
+        try store.save(buffer)
+        #expect(store.buffer(showing: file) === buffer)
+
+        try store.type("two\nthree\n", into: file)
+        let typed = try #require(store.dirtyBuffers.first)
+        #expect(typed.file.text == "two\n")
+        #expect(!store.changedOnDisk(typed))
+        try store.save(typed)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "two\nthree\n")
+    }
+
+    @Test("a clean buffer from an older read of a file changed on disk isn't shown")
+    func staleCleanBuffer() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let store = FileEditStore()
+        let old = try editableFile(.file(url))
+        try store.type("two\n", into: old)
+        try store.save(try #require(store.buffer(showing: old)))
+        // Someone else changes the file; a fresh read shows their text, not the old buffer's.
+        try Data("someone else's, longer\n".utf8).write(to: url)
+        let fresh = try editableFile(.file(url))
+        #expect(store.buffer(showing: fresh) == nil)
+
+        try store.type("mine\n", into: fresh)
+        let buffer = try #require(store.buffer(showing: fresh))
+        #expect(buffer.file.text == "someone else's, longer\n")
+        #expect(!store.changedOnDisk(buffer))
+    }
+
+    @Test("typing what the file's encoding can't hold is refused and changes nothing")
+    func typingCannotEncode() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bytes = Data([0x63, 0x61, 0x66, 0xE9, 0x0A])
+        let url = try write(bytes, "latin.txt", in: directory)
+        let store = FileEditStore()
+        let file = EditableFile(url: url.resolvingSymlinksInPath().standardizedFileURL,
+                                encoding: TextFileEncoding(kind: .latin1, hasBOM: false),
+                                data: bytes, text: "café\n", fingerprint: FileFingerprint(of: url))
+        try store.type("café!\n", into: file)
+        let buffer = try #require(store.buffer(showing: file))
+        #expect(throws: FileEditStore.CannotEncode.self) {
+            try store.type("café 👋\n", into: file)
+        }
+        #expect(buffer.text == "café!\n")
+    }
+
+    @Test("Return and pasted text in a CRLF file take CRLF")
+    func typedLineEnding() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("a\r\nb\r\nc\n".utf8), "crlf.txt", in: directory)
+        let file = try editableFile(.file(url))
+        // The file's dominant ending, as the editors take it for typed and pasted lines.
+        let ending = ThreeWayMerge.lineStyle(of: file.text).ending
+        #expect(ending == "\r\n")
+        #expect(ThreeWayMerge.normalizingLineEndings("x\ny\rz\r\n", to: ending, finalNewline: false)
+                == "x\r\ny\r\nz\r\n")
+        #expect(ThreeWayMerge.normalizingLineEndings("no newline", to: ending, finalNewline: false) == "no newline")
+    }
 }
 
 @Suite("Copy Change row lookup")
@@ -384,5 +479,22 @@ struct HunkIndexTests {
         for row in rows where row.kind.isChange {
             #expect(TwoWayMerge.hunkIndex(in: hunks, leftLine: row.leftNumber, rightLine: row.rightNumber) != nil)
         }
+    }
+
+    @Test("the editors' changes are the diff's, in the same order, so switching keeps the current one",
+          arguments: [
+            LineMatchOptions(),
+            LineMatchOptions(whitespace: .ignoreAll),
+            LineMatchOptions(ignoreCase: true),
+            LineMatchOptions(ignoreBlankLines: true),
+          ])
+    func editorHunksMatchDiff(_ options: LineMatchOptions) {
+        let a = "one\n\ntwo  x\nThree\nfour\nfive\n"
+        let b = "one\ntwo x\n\nthree\nFOUR!\nsix\nfive\n"
+        let document = LineDiff.document(a, b, options: options)
+        let diffHunks = TwoWayMerge.hunks(in: document.allRows)
+        let editorHunks = PastedTextAnalysis.make(a: a, b: b, options: options).hunks
+        #expect(diffHunks.map(\.a) == editorHunks.map(\.a))
+        #expect(diffHunks.map(\.b) == editorHunks.map(\.b))
     }
 }

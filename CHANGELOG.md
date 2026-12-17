@@ -11,6 +11,16 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Type directly in a file diff.** A text diff where a side is a file on disk now has a
+  **Diff / Edit** switch in its toolbar. **Edit** shows both files in editors you can type in,
+  re-diffed as you pause, with changed lines and characters highlighted and the two panes
+  scrolling together. Smart quotes, dashes, and autocorrect stay off; Return and pasted text take
+  the file's own line endings, and characters its encoding can't hold are refused. **Copy to A /
+  B** (and `⌥⌘←` / `⌥⌘→`) copy the current change from editor to editor, `⌘]` / `⌘[` step between
+  changes, `⌘F` searches the focused editor, and `⌘Z` undoes typing. Edits stay unsaved like copied
+  changes until **Save** (`⌘S`). A git snapshot or another side that can't be edited shows its
+  text read-only, with a lock saying why
+  ([#52](https://github.com/yennster/differentialis/issues/52)).
 - **File history.** Right-click a file in a commit, the working changes, or an open changeset and
   choose **Show File History** to list the commits that changed it, newest first, followed back
   through renames, including renames made on a branch that was merged. Select a revision to compare it with its previous version, or ⌘-click two to
