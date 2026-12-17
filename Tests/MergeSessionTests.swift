@@ -507,4 +507,48 @@ struct MergeSessionTests {
         session.resolve(hunk: conflict.id, as: .takeLeft)
         #expect(session.conflictHighlights[conflict.id] != nil)
     }
+
+    @Test("Resolve Simple Conflicts takes every simple conflict's auto-merge, as one undo step")
+    func resolveSimpleConflicts() async throws {
+        let session = await loadedSession(base: "let a = b + c\nshared\nx = 1",
+                                          left: "var a = b + c\nshared\nx = 2",
+                                          right: "let a = b + d\nshared\nx = 3")
+        let undoManager = undoable(session)
+        // Never applied on load.
+        #expect(session.unresolvedConflicts == 2)
+        #expect(session.simpleConflicts == 1)
+        #expect(!session.hasUnsavedChanges)
+
+        session.resolveSimpleConflicts()
+        #expect(session.unresolvedConflicts == 1)
+        #expect(session.simpleConflicts == 0)
+        #expect(session.hasUnsavedChanges)
+        #expect(session.resultText.hasPrefix("var a = b + d\nshared\n<<<<<<< left"))
+        #expect(undoManager.undoActionName == "Resolve Simple Conflicts")
+        let simple = try #require(session.hunks.first { $0.resolution == .autoMerged })
+
+        // The choice stays changeable, and the auto-merge can be taken back.
+        session.resolve(hunk: simple.id, as: .takeLeft)
+        #expect(session.resultText.hasPrefix("var a = b + c\n"))
+        #expect(undoManager.undoActionName == "Take Left")
+        session.resolve(hunk: simple.id, as: .autoMerged)
+        #expect(session.resultText.hasPrefix("var a = b + d\n"))
+        #expect(undoManager.undoActionName == "Auto-Merge")
+
+        undoManager.undo()
+        undoManager.undo()
+        undoManager.undo()
+        #expect(session.simpleConflicts == 1)
+        #expect(!session.hasUnsavedChanges)
+
+        // Nothing simple left: no empty undo step. Resolve All doesn't take auto-merges.
+        session.resolveSimpleConflicts()
+        session.resolveSimpleConflicts()
+        #expect(undoManager.undoActionName == "Resolve Simple Conflicts")
+        let other = try #require(session.hunks.first { $0.isConflict && !$0.resolved })
+        session.resolve(hunk: other.id, as: .autoMerged)
+        session.resolveAllRemaining(as: .autoMerged)
+        #expect(session.unresolvedConflicts == 1)
+        #expect(undoManager.undoActionName == "Resolve Simple Conflicts")
+    }
 }

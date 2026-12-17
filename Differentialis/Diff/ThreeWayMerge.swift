@@ -7,6 +7,7 @@ enum MergeResolution: String, Hashable {
     case takeBoth      // both sides' lines: their shared edit, or left then right when the user picks Both
     case takeBothRightFirst // the user picked Both with Right's lines before Left's
     case takeBase      // the user kept the ancestor's lines for a changed or conflicting hunk
+    case autoMerged    // a simple conflict's word-level merge: both sides' edits to the same lines
     case conflict
 }
 
@@ -21,6 +22,10 @@ struct MergeHunk: Identifiable, Hashable {
     var chosen: [String]
     /// Whether a conflict has been resolved by the user.
     var resolved: Bool
+    /// For a conflict whose sides change different parts of the same lines, those lines with both
+    /// sides' edits applied (`ThreeWayMerge.simpleMerge`); nil for any other hunk. Kept after the
+    /// conflict is resolved, so `.autoMerged` stays on offer if another choice is made first.
+    var autoMerged: [String]? = nil
 
     var isConflict: Bool { resolution == .conflict }
     var isChange: Bool { resolution != .unchanged }
@@ -37,6 +42,10 @@ struct MergeHunk: Identifiable, Hashable {
         case .takeBothRightFirst:
             chosen = ExactText.equal(leftLines, rightLines) ? rightLines : rightLines + leftLines
         case .takeBase: chosen = baseLines
+        case .autoMerged:
+            // Only a simple conflict has a word-level merge to take.
+            guard let autoMerged else { return }
+            chosen = autoMerged
         case .unchanged, .conflict: return
         }
         resolution = source
@@ -155,10 +164,15 @@ enum ThreeWayMerge {
             } else {
                 resolution = .conflict; chosen = leftSlice; resolved = false
             }
+            let baseLines = baseSlice.map(\.text), leftLines = leftSlice.map(\.text)
+            let rightLines = rightSlice.map(\.text)
+            // Offered, never applied: the person opts in with Resolve Simple Conflicts.
+            let autoMerged = resolution == .conflict
+                ? simpleMerge(base: baseLines, left: leftLines, right: rightLines) : nil
             hunks.append(MergeHunk(resolution: resolution,
-                                   baseLines: baseSlice.map(\.text), leftLines: leftSlice.map(\.text),
-                                   rightLines: rightSlice.map(\.text),
-                                   chosen: chosen.map(\.text), resolved: resolved))
+                                   baseLines: baseLines, leftLines: leftLines, rightLines: rightLines,
+                                   chosen: chosen.map(\.text), resolved: resolved,
+                                   autoMerged: autoMerged))
         }
 
         for sb in stable {
@@ -421,8 +435,10 @@ enum ThreeWayMerge {
         return hunks
     }
 
-    /// Convert a Myers edit script into replacement ranges in base coordinates.
-    private static func changes(from base: [ExactText], to edited: [ExactText]) -> [BaseChange] {
+    /// Convert a Myers edit script into replacement ranges in base coordinates. With `splitting`,
+    /// same-length multi-line replacements become one-line changes that remember their `block`.
+    private static func changes(from base: [ExactText], to edited: [ExactText],
+                                splitting: Bool = true) -> [BaseChange] {
         var result: [BaseChange] = []
         var baseCursor = 0
         var editedCursor = 0
@@ -439,7 +455,7 @@ enum ThreeWayMerge {
             guard let baseStart = changeBaseStart, let editedStart = changeEditedStart else { return }
             let range = baseStart..<baseCursor
             let replacement = Array(edited[editedStart..<editedCursor])
-            if range.count == replacement.count, range.count > 1 {
+            if splitting, range.count == replacement.count, range.count > 1 {
                 // Myers has no stable anchor inside a run where every adjacent line changed, so it
                 // reports the whole run as one replacement. Split same-length replacements into
                 // line-sized edits; this lets a change shared by both sides coexist with an
@@ -472,6 +488,113 @@ enum ThreeWayMerge {
             }
         }
         flushChange()
+        return result
+    }
+
+    // MARK: - Simple conflicts
+
+    /// The longest line, in UTF-8 bytes on any side, that a simple-conflict merge tokenizes. Every
+    /// conflict is tried on each load, before anyone asks, so this keeps a line's token diffs small.
+    static let simpleMergeMaxLineBytes = 2_000
+
+    /// A conflict's lines with both sides' edits applied, when every side has the same number of
+    /// lines and, line by line, Left and Right change different words: the conflicts JetBrains
+    /// calls simple. Nil when any line can't be merged that way, so a hunk is offered whole or not
+    /// at all. Equality is by UTF-8 bytes, like the line merge.
+    static func simpleMerge(base: [String], left: [String], right: [String]) -> [String]? {
+        guard !base.isEmpty, base.count == left.count, base.count == right.count else { return nil }
+        // Lines pair by index only when each side edited them in place. A side that deleted one
+        // line and added another keeps its count but matches a base line at another index; pairing
+        // by index would then move the other side's edit onto a line it never touched.
+        func editedInPlace(_ side: [String]) -> Bool {
+            myersDiff(base.map(ExactText.init), side.map(ExactText.init)).allSatisfy {
+                if case let .equal(i, j) = $0 { return i == j }
+                return true
+            }
+        }
+        guard editedInPlace(left), editedInPlace(right) else { return nil }
+        var merged: [String] = []
+        merged.reserveCapacity(base.count)
+        for index in base.indices {
+            guard let line = simpleMergeLine(base: base[index], left: left[index], right: right[index])
+            else { return nil }
+            merged.append(line)
+        }
+        return merged
+    }
+
+    /// One line of `simpleMerge`: a three-way merge of its words. Each side's edits are runs of
+    /// words, spaces, and punctuation replaced in the base line; they combine only when every edit
+    /// on one side is separated from every edit on the other by at least one token neither side
+    /// touched. Edits that touch or overlap, including two insertions at the same place, are a
+    /// real conflict, unless both sides made exactly the same edit.
+    static func simpleMergeLine(base: String, left: String, right: String) -> String? {
+        if left.hasSameBytes(as: base) { return right }
+        if right.hasSameBytes(as: base) || left.hasSameBytes(as: right) { return left }
+        guard base.utf8.count <= simpleMergeMaxLineBytes, left.utf8.count <= simpleMergeMaxLineBytes,
+              right.utf8.count <= simpleMergeMaxLineBytes else { return nil }
+        let b = tokens(base), l = tokens(left), r = tokens(right)
+        // Unsplit: a run of rewritten tokens is one edit, so nothing from the other side can land
+        // between two of its tokens. Myers' over-budget fallback is one large edit, which overlaps:
+        // the safe direction.
+        let leftChanges = changes(from: b, to: l, splitting: false)
+        let rightChanges = changes(from: b, to: r, splitting: false)
+
+        func separated(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+            a.upperBound < b.lowerBound || b.upperBound < a.lowerBound
+        }
+        var combined: [BaseChange] = []
+        var li = 0, ri = 0
+        while li < leftChanges.count || ri < rightChanges.count {
+            guard li < leftChanges.count else { combined.append(rightChanges[ri]); ri += 1; continue }
+            guard ri < rightChanges.count else { combined.append(leftChanges[li]); li += 1; continue }
+            let x = leftChanges[li], y = rightChanges[ri]
+            if x == y {
+                combined.append(x); li += 1; ri += 1
+            } else if !separated(x.range, y.range) {
+                return nil
+            } else if x.range.upperBound < y.range.lowerBound {
+                combined.append(x); li += 1
+            } else {
+                combined.append(y); ri += 1
+            }
+        }
+
+        var output = ""
+        var cursor = 0
+        for change in combined {
+            // Each side's own edits are ordered and disjoint; separation keeps the sides apart.
+            guard change.range.lowerBound >= cursor else { return nil }
+            for token in b[cursor..<change.range.lowerBound] { output += token.text }
+            for token in change.replacement { output += token.text }
+            cursor = change.range.upperBound
+        }
+        for token in b[cursor...] { output += token.text }
+        return output
+    }
+
+    /// A line split into runs of word characters (letters, digits, `_`), runs of whitespace, and
+    /// single punctuation or symbol characters. Joining the tokens gives back the line's exact bytes.
+    static func tokens(_ line: String) -> [ExactText] {
+        enum Kind { case word, space, other }
+        func kind(_ character: Character) -> Kind {
+            if character.isLetter || character.isNumber || character == "_" { return .word }
+            return character.isWhitespace ? .space : .other
+        }
+        var result: [ExactText] = []
+        var current = ""
+        var currentKind = Kind.other
+        for character in line {
+            let next = kind(character)
+            if !current.isEmpty, next == currentKind, next != .other {
+                current.append(character)
+            } else {
+                if !current.isEmpty { result.append(ExactText(current)) }
+                current = String(character)
+                currentKind = next
+            }
+        }
+        if !current.isEmpty { result.append(ExactText(current)) }
         return result
     }
 
