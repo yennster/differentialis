@@ -154,6 +154,9 @@ struct TextComparisonView: View {
     @State private var editing = false
     /// The live diff the editors paint, made by each load while editing.
     @State private var editAnalysis: PastedTextAnalysis?
+    /// The `FileEditStore.revision` `editAnalysis` was made at: it describes the editors' text
+    /// only while that's still the revision.
+    @State private var editAnalysisRevision: Int?
     @State private var editController = PastedTextEditorController()
     /// The editors' current change, an index into `editAnalysis.hunks` (the same changes, in the
     /// same order, as `hunks`).
@@ -176,7 +179,7 @@ struct TextComparisonView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar(a: a, b: b, splitFraction: unified ? 0.5 : splitFraction) { toolbar }
+            PathBar(a: a, b: b, splitFraction: unified && !editing ? 0.5 : splitFraction) { toolbar }
             Divider().opacity(0.4)
             // Kept up through a reload, so the bars don't flicker or lose what's typed.
             if findVisible {
@@ -233,8 +236,9 @@ struct TextComparisonView: View {
         .focused($diffFocused)
         .focusEffectDisabled()
         // Not while typing in the Find or Go to Line field: it takes typed brackets.
-        .onKeyPress("]") { guard !typingInBar else { return .ignored }; navigate(1); return .handled }
-        .onKeyPress("[") { guard !typingInBar else { return .ignored }; navigate(-1); return .handled }
+        // Nor while editing, where brackets are text (⌘] / ⌘[ still step between changes).
+        .onKeyPress("]") { guard !typingInBar, !editing else { return .ignored }; navigate(1); return .handled }
+        .onKeyPress("[") { guard !typingInBar, !editing else { return .ignored }; navigate(-1); return .handled }
     }
 
     /// What a load depends on. The sources themselves, not their labels: two repositories with
@@ -818,7 +822,13 @@ struct TextComparisonView: View {
 
     /// Typing (and the editor's own undo) lands in the store, unsaved, with no window undo step.
     private func typed(_ text: String, on side: PastedTextSide) {
-        guard let file = loadedSide(side)?.editing?.file else { return }
+        guard let loaded = loadedSide(side), let file = loaded.editing?.file else { return }
+        // The side shows edits since discarded (Refresh ▸ Don't Save), until its reload lands:
+        // typing on top would bring them back.
+        if loaded.isUnsaved, model.fileEdits.buffer(showing: file) == nil {
+            NSSound.beep()
+            return
+        }
         do {
             try model.fileEdits.type(text, into: file)
         } catch {
@@ -829,16 +839,20 @@ struct TextComparisonView: View {
     }
 
     private func editPane(_ sides: (a: LoadedTextSide, b: LoadedTextSide)) -> some View {
+        // A file compared with itself is typed into on A only: two editors on one buffer would
+        // each replace the other's text, and its undo, on every keystroke.
+        let sameFile = sides.a.editing?.file != nil && sides.a.editing?.file?.url == sides.b.editing?.file?.url
         func side(_ which: PastedTextSide, _ loaded: LoadedTextSide) -> FileTextEditPane.Side {
-            let file = loaded.editing?.file
+            let file = which == .b && sameFile ? nil : loaded.editing?.file
             var canInsert: ((String) -> Bool)?
             if let encoding = file?.encoding {
                 canInsert = { encoding.encode($0) != nil }
             }
             return FileTextEditPane.Side(
                 text: Binding(get: { editText(which) }, set: { typed($0, on: which) }),
-                readOnlyReason: file == nil
-                    ? (loaded.editing?.readOnlyReason ?? "This side can’t be edited.") : nil,
+                readOnlyReason: file != nil ? nil
+                    : which == .b && sameFile ? "B is the same file as A; type in A."
+                    : (loaded.editing?.readOnlyReason ?? "This side can’t be edited."),
                 typedLineEnding: file == nil ? nil : (which == .a ? typedEndings.a : typedEndings.b),
                 canInsert: canInsert)
         }
@@ -852,20 +866,20 @@ struct TextComparisonView: View {
 
     /// Whether the editors' analysis describes the text they hold now (not mid-typing).
     private var editAnalysisIsCurrent: Bool {
-        guard let editAnalysis else { return false }
-        return editAnalysis.aText.hasSameBytes(as: editText(.a)) && editAnalysis.bText.hasSameBytes(as: editText(.b))
+        editAnalysis != nil && editAnalysisRevision == model.fileEdits.revision
     }
 
     private func canCopyEdited(_ direction: TwoWayMerge.Direction) -> Bool {
-        guard let sides, let editAnalysis, let editHunk, editHunk < editAnalysis.hunks.count,
+        guard let sides, editAnalysisIsCurrent, let editAnalysis, let editHunk, editHunk < editAnalysis.hunks.count,
               // Text decoded by a guess could carry mojibake into the other file.
               !sides.a.textIsUncertain, !sides.b.textIsUncertain else { return false }
+        if direction == .aToB, sides.a.editing?.file?.url == sides.b.editing?.file?.url { return false }
         return (direction == .aToB ? sides.b : sides.a).editing?.file != nil
     }
 
     /// Copy Change in the editors: through the target editor, so it's undoable like typing.
     private func copyEditedChange(_ direction: TwoWayMerge.Direction) {
-        guard canCopyEdited(direction), editAnalysisIsCurrent, let analysis = editAnalysis,
+        guard canCopyEdited(direction), let analysis = editAnalysis,
               let index = editHunk else {
             NSSound.beep()
             return
@@ -890,6 +904,18 @@ struct TextComparisonView: View {
         if !editController.replaceText(on: target, with: text, actionName: actionName) {
             typed(text, on: target)
         }
+    }
+
+    /// A clean buffer from an older read of a file this diff just read afresh isn't what it shows;
+    /// dropping it spares `buffer(showing:)` a file-system check on every redraw.
+    private func dropStaleCleanBuffers() {
+        guard let sides else { return }
+        let store = model.fileEdits
+        let stale = [sides.a, sides.b].compactMap { $0.editing?.file }.filter { file in
+            guard let buffer = store.buffer(for: file.url), !buffer.isDirty else { return false }
+            return store.buffer(showing: file) == nil
+        }.map(\.url)
+        if !stale.isEmpty { store.discardClean(stale) }
     }
 
     private func navigateEdited(_ delta: Int) {
@@ -1142,7 +1168,8 @@ struct TextComparisonView: View {
         } == true
         let reExpandGaps = inPlace && canFoldGaps && allGapsExpanded
         // Typing: let a burst of keystrokes settle (each cancels this task) before re-diffing.
-        if inPlace, key.editing, let loadedKey, loadedKey.edits != key.edits {
+        if inPlace, key.editing, let loadedKey, loadedKey.edits != key.edits,
+           key.edits == model.fileEdits.typingRevision {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, request == loadRequest else { return }
         }
@@ -1176,6 +1203,13 @@ struct TextComparisonView: View {
         }
         let a = a, b = b
         let editing = key.editing
+        // A side that can't take edits (a git snapshot, which takes a git run to read) doesn't
+        // change with them: an edit's reload keeps it rather than reading it again.
+        let keptSides: (a: LoadedTextSide?, b: LoadedTextSide?) = {
+            guard inPlace, let loadedKey, key.sameComparison(as: loadedKey), loadedKey.edits != key.edits,
+                  let sides else { return (nil, nil) }
+            return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
+        }()
         let options = matchOptions
         // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
         let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
@@ -1205,8 +1239,8 @@ struct TextComparisonView: View {
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
         let outcome = await offMain { () -> Result<Loaded, Error> in
             Result<Loaded, Error> {
-                let aSide = try FileEditStore.load(a, unsaved: aUnsaved)
-                let bSide = try FileEditStore.load(b, unsaved: bUnsaved)
+                let aSide = try keptSides.a ?? FileEditStore.load(a, unsaved: aUnsaved)
+                let bSide = try keptSides.b ?? FileEditStore.load(b, unsaved: bUnsaved)
                 let aText = aSide.text, bText = bSide.text
                 var syntax: SyntaxLines?
                 // The editors aren't highlighted, so typing doesn't tokenize.
@@ -1218,15 +1252,16 @@ struct TextComparisonView: View {
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.
                 let identical = ComparisonPatch.isEmpty(aData: aSide.data, bData: bSide.data, a: a, b: b)
-                return Loaded(document: LineDiff.document(aText, bText, options: options,
-                                                          leftAbsent: aAbsent, rightAbsent: bAbsent),
+                let document = LineDiff.document(aText, bText, options: options,
+                                                 leftAbsent: aAbsent, rightAbsent: bAbsent)
+                return Loaded(document: document,
                               formatDifferences: textFormatDifferences(aText, bText,
                                                                        leftAbsent: aAbsent, rightAbsent: bAbsent),
                               syntax: syntax, identical: identical,
                               leftEndings: aAbsent ? [] : LineEnding.endings(in: aText),
                               rightEndings: bAbsent ? [] : LineEnding.endings(in: bText),
                               a: aSide, b: bSide,
-                              analysis: editing ? PastedTextAnalysis.make(a: aText, b: bText, options: options) : nil,
+                              analysis: editing ? PastedTextAnalysis.make(a: aText, b: bText, rows: document.allRows) : nil,
                               // The file's style on disk, not the edits': a typed line can't sway it.
                               aEnding: aSide.editing?.file.map { ThreeWayMerge.lineStyle(of: $0.text).ending },
                               bEnding: bSide.editing?.file.map { ThreeWayMerge.lineStyle(of: $0.text).ending })
@@ -1276,7 +1311,9 @@ struct TextComparisonView: View {
             }
             pendingChangeIndex = nil
             typedEndings = (loaded.aEnding, loaded.bEnding)
+            editAnalysisRevision = key.edits
             adoptEditAnalysis(loaded.analysis)
+            dropStaleCleanBuffers()
         case .failure(let error):
             document = nil
             sides = nil

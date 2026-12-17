@@ -419,8 +419,11 @@ Important feature invariants:
   holds typing and Copy Change, which goes through `replaceText`). Entering Edit clears the
   window's Copy Change steps (they'd restore a whole file over typing); leaving it drops the
   editors' steps with their views. `LoadKey.editing` makes each load also build the editors'
-  `PastedTextAnalysis` (skipping syntax tokens), loads after typing wait 150 ms for keystrokes to
-  settle, and a changeset refresh reloads in place so the editors stay up. `DiffTextView.typedLineEnding`
+  `PastedTextAnalysis` from the diff's own rows (skipping syntax tokens). A load after typing
+  (`FileEditStore.typingRevision`) waits 150 ms for keystrokes to settle and keeps the read-only
+  sides it already has instead of re-running git; a changeset refresh reloads in place so the
+  editors stay up. A side that showed edits since discarded refuses typing until its reload lands,
+  and a file compared with itself is typed into on A only. `DiffTextView.typedLineEnding`
   gives Return and pasted or dropped text the file's dominant ending; `canInsert` refuses text the
   file's encoding can't hold.
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);

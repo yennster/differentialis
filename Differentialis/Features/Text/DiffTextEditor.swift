@@ -165,8 +165,17 @@ final class DiffTextView: NSTextView {
         guard let typedLineEnding, type == .string, let string = pboard.string(forType: .string) else {
             return super.readSelection(from: pboard, type: type)
         }
-        insertText(ThreeWayMerge.normalizingLineEndings(string, to: typedLineEnding, finalNewline: false),
-                   replacementRange: selectedRange())
+        let text = ThreeWayMerge.normalizingLineEndings(string, to: typedLineEnding, finalNewline: false)
+        let range = selectedRange()
+        // Its own undo step, named for what it is, rather than merged into the typing before it.
+        breakUndoCoalescing()
+        guard shouldChangeText(in: range, replacementString: text), let storage = textStorage else { return false }
+        storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: typingAttributes))
+        didChangeText()
+        undoManager?.setActionName("Paste")
+        setSelectedRange(NSRange(location: range.location + (text as NSString).length, length: 0))
+        scrollRangeToVisible(selectedRange())
+        breakUndoCoalescing()
         return true
     }
 

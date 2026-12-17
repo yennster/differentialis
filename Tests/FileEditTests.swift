@@ -359,6 +359,7 @@ struct FileEditStoreTests {
 
         let revision = store.revision
         try store.type("one\ntwo\n", into: file)
+        #expect(store.typingRevision == store.revision)
         let buffer = try #require(store.buffer(showing: file))
         #expect(buffer.text == "one\ntwo\n")
         #expect(buffer.isDirty)
@@ -381,6 +382,8 @@ struct FileEditStoreTests {
         try store.type("two\n", into: file)
         let buffer = try #require(store.buffer(showing: file))
         try store.save(buffer)
+        // A save isn't typing: the editors' reload doesn't wait for more keystrokes.
+        #expect(store.typingRevision != store.revision)
         #expect(store.buffer(showing: file) === buffer)
 
         try store.type("two\nthree\n", into: file)
@@ -429,7 +432,7 @@ struct FileEditStoreTests {
         #expect(buffer.text == "café!\n")
     }
 
-    @Test("Return and pasted text in a CRLF file take CRLF")
+    @Test("a CRLF file's typed line ending is CRLF, and pasted lines are rewritten to it")
     func typedLineEnding() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -479,22 +482,5 @@ struct HunkIndexTests {
         for row in rows where row.kind.isChange {
             #expect(TwoWayMerge.hunkIndex(in: hunks, leftLine: row.leftNumber, rightLine: row.rightNumber) != nil)
         }
-    }
-
-    @Test("the editors' changes are the diff's, in the same order, so switching keeps the current one",
-          arguments: [
-            LineMatchOptions(),
-            LineMatchOptions(whitespace: .ignoreAll),
-            LineMatchOptions(ignoreCase: true),
-            LineMatchOptions(ignoreBlankLines: true),
-          ])
-    func editorHunksMatchDiff(_ options: LineMatchOptions) {
-        let a = "one\n\ntwo  x\nThree\nfour\nfive\n"
-        let b = "one\ntwo x\n\nthree\nFOUR!\nsix\nfive\n"
-        let document = LineDiff.document(a, b, options: options)
-        let diffHunks = TwoWayMerge.hunks(in: document.allRows)
-        let editorHunks = PastedTextAnalysis.make(a: a, b: b, options: options).hunks
-        #expect(diffHunks.map(\.a) == editorHunks.map(\.a))
-        #expect(diffHunks.map(\.b) == editorHunks.map(\.b))
     }
 }
