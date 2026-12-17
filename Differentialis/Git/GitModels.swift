@@ -7,8 +7,53 @@ struct GitCommit: Identifiable, Hashable {
     var author: String
     var date: Date
     var parents: [String]
+    /// The branches and tags pointing at the commit (`git log`'s `%D`), in git's order. Empty
+    /// where the history wasn't read with decorations, such as a file's history.
+    var labels: [GitCommitLabel] = []
+    /// When the commit was made, which a rebase, amend, or cherry-pick moves past `date` (the
+    /// author date). Nil where it wasn't read.
+    var committerDate: Date? = nil
 
     var firstParent: String? { parents.first }
+}
+
+/// A branch, remote branch, tag, or detached HEAD pointing at a commit, as History shows it in a
+/// small capsule. `isHead` marks the branch HEAD has checked out (`HEAD -> main`); a detached HEAD
+/// is its own label, of kind `.head`.
+struct GitCommitLabel: Hashable {
+    var name: String
+    var fullName: String
+    var kind: GitRefKind
+    var isHead = false
+
+    var symbol: String { GitRef(name: name, fullName: fullName, kind: kind).symbol }
+
+    /// What VoiceOver reads for the capsule, such as "tag v1.0" or "current branch main".
+    var accessibilityDescription: String {
+        switch kind {
+        case .head: return "detached HEAD"
+        case .branch: return isHead ? "current branch \(name)" : "branch \(name)"
+        case .remoteBranch: return "remote branch \(name)"
+        case .tag: return "tag \(name)"
+        }
+    }
+}
+
+extension Array where Element == GitCommitLabel {
+    /// HEAD first (the checked-out branch, or a detached HEAD), then local branches, tags, and
+    /// remote branches, each group in git's order.
+    var sortedForDisplay: [GitCommitLabel] {
+        func rank(_ label: GitCommitLabel) -> Int {
+            if label.isHead || label.kind == .head { return 0 }
+            switch label.kind {
+            case .head: return 0
+            case .branch: return 1
+            case .tag: return 2
+            case .remoteBranch: return 3
+            }
+        }
+        return enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
 }
 
 /// A slice of `git log`, as the Repository view's history pages through it.

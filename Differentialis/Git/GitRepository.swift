@@ -71,23 +71,66 @@ struct GitRepository {
 
     /// `git log` from an already resolved, non-option `start`.
     private func log(from start: String, skip: Int, limit: Int) throws -> [GitCommit] {
-        // Fields separated by US (0x1f), records terminated by RS (0x1e).
-        let format = "%H\u{1f}%h\u{1f}%an\u{1f}%aI\u{1f}%P\u{1f}%s\u{1e}"
         // Suppress signature verification output when the user has log.showSignature = true,
-        // otherwise git prepends gpg lines before %H and corrupts commit.id.
-        let out = try run(["log", "--no-show-signature", "--pretty=tformat:\(format)",
+        // otherwise git prepends gpg lines before %H and corrupts commit.id. `--decorate=full`
+        // makes `%D` name refs in full, so branches, remote branches, and tags can be told apart.
+        let out = try run(["log", "--no-show-signature", "--decorate=full", "--pretty=tformat:\(Self.logFormat)",
                            "--skip=\(max(skip, 0))", "-n", "\(limit)", "--end-of-options", start, "--"])
+        return parseLog(out)
+    }
+
+    /// Fields separated by US (0x1f), records terminated by RS (0x1e). The subject goes last,
+    /// so nothing after it can be thrown off by what a message holds.
+    static let logFormat = "%H\u{1f}%h\u{1f}%an\u{1f}%aI\u{1f}%cI\u{1f}%P\u{1f}%D\u{1f}%s\u{1e}"
+
+    /// Parses `log`'s output (see `logFormat`).
+    func parseLog(_ out: String) -> [GitCommit] {
         let iso = ISO8601DateFormatter()
         return out.components(separatedBy: "\u{1e}").compactMap { record in
             let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
-            let fields = trimmed.components(separatedBy: "\u{1f}")
-            guard fields.count >= 6 else { return nil }
-            let parents = fields[4].split(separator: " ").map(String.init)
-            return GitCommit(id: fields[0], shortSHA: fields[1], summary: fields[5],
+            let fields = trimmed.split(separator: "\u{1f}", maxSplits: 7, omittingEmptySubsequences: false)
+                .map(String.init)
+            guard fields.count == 8 else { return nil }
+            return GitCommit(id: fields[0], shortSHA: fields[1], summary: fields[7],
                              author: fields[2], date: iso.date(from: fields[3]) ?? .distantPast,
-                             parents: parents)
+                             parents: fields[5].split(separator: " ").map(String.init),
+                             labels: Self.parseDecorations(fields[6]),
+                             committerDate: iso.date(from: fields[4]))
         }
+    }
+
+    /// Parses `%D` written with `--decorate=full`, such as
+    /// `HEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1.0`, into the labels
+    /// History shows. A ref name can't hold a space, so `, ` and ` -> ` only ever separate. Remote
+    /// HEADs (`refs/remotes/<remote>/HEAD`, which only repeat a remote branch) and refs outside
+    /// branches and tags (the stash, notes) are left out.
+    static func parseDecorations(_ field: String) -> [GitCommitLabel] {
+        var labels: [GitCommitLabel] = []
+        for item in field.components(separatedBy: ", ") {
+            var ref = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ref.isEmpty else { continue }
+            if ref == "HEAD" {
+                labels.append(GitCommitLabel(name: "HEAD", fullName: "HEAD", kind: .head))
+                continue
+            }
+            var isHead = false
+            if ref.hasPrefix("HEAD -> ") {
+                isHead = true
+                ref.removeFirst("HEAD -> ".count)
+            }
+            if ref.hasPrefix("tag: ") { ref.removeFirst("tag: ".count) }
+            if let name = ref.removing(prefix: "refs/heads/") {
+                labels.append(GitCommitLabel(name: name, fullName: ref, kind: .branch, isHead: isHead))
+            } else if let name = ref.removing(prefix: "refs/remotes/") {
+                let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+                if parts.count == 2, parts[1] == "HEAD" { continue }
+                labels.append(GitCommitLabel(name: name, fullName: ref, kind: .remoteBranch))
+            } else if let name = ref.removing(prefix: "refs/tags/") {
+                labels.append(GitCommitLabel(name: name, fullName: ref, kind: .tag))
+            }
+        }
+        return labels
     }
 
     // MARK: - File history
@@ -183,6 +226,13 @@ struct GitRepository {
             revisions.append(revision)
         }
         return revisions
+    }
+
+    /// A commit's message without its subject (`%b`): the paragraphs after the first, trimmed.
+    /// Empty for a one-line message.
+    func messageBody(of sha: String) throws -> String {
+        try run(["log", "-1", "--no-show-signature", "--format=%b", "--end-of-options", sha, "--"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// A commit's whole message (subject and body), as written.
@@ -866,4 +916,12 @@ private final class ProcessBox: @unchecked Sendable {
 /// Reference box so a background pipe read can hand its bytes back without a data race on a `var`.
 private final class ByteSink: @unchecked Sendable {
     var data = Data()
+}
+
+private extension String {
+    /// The rest of the string after `prefix`, or nil when it doesn't start with it (or is only it).
+    func removing(prefix: String) -> String? {
+        guard hasPrefix(prefix), count > prefix.count else { return nil }
+        return String(dropFirst(prefix.count))
+    }
 }

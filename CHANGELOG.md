@@ -11,6 +11,13 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Branch and tag labels and full commit messages in History.** Commit rows show small capsules
+  for the branches, remote branches, and tags pointing at each commit, with the checked-out branch
+  outlined (a detached HEAD gets its own capsule). The selected commit's header shows every label
+  and the whole message under the subject, read only when the commit is selected; a long message
+  starts collapsed behind **Show More**, and the text is selectable. When a rebase or amend moved
+  the commit date, the header shows it beside the author date
+  ([#29](https://github.com/yennster/differentialis/issues/29)).
 - **File history.** Right-click a file in a commit, the working changes, or an open changeset and
   choose **Show File History** to list the commits that changed it, newest first, followed back
   through renames, including renames made on a branch that was merged. Select a revision to compare it with its previous version, or ⌘-click two to

@@ -367,6 +367,84 @@ struct GitComparisonTests {
         #expect(try fixture.repository.fullMessage(of: commit.id) == "Subject line\n\nBody paragraph.")
     }
 
+    @Test("%D decorations parse into branch, remote, tag, and HEAD labels")
+    func decorationParsing() {
+        let checkedOut = GitRepository.parseDecorations(
+            "HEAD -> refs/heads/main, refs/remotes/origin/main, refs/remotes/origin/HEAD, tag: refs/tags/v1.0")
+        #expect(checkedOut == [
+            GitCommitLabel(name: "main", fullName: "refs/heads/main", kind: .branch, isHead: true),
+            GitCommitLabel(name: "origin/main", fullName: "refs/remotes/origin/main", kind: .remoteBranch),
+            GitCommitLabel(name: "v1.0", fullName: "refs/tags/v1.0", kind: .tag),
+        ])
+
+        // A detached HEAD is its own label; slashes stay in names; a remote branch merely named
+        // HEAD deeper in a path is kept; the stash and other refs are left out.
+        let detached = GitRepository.parseDecorations(
+            "HEAD, refs/heads/feature/x, refs/remotes/origin/feature/HEAD, refs/stash, tag: refs/tags/release/2.0")
+        #expect(detached == [
+            GitCommitLabel(name: "HEAD", fullName: "HEAD", kind: .head),
+            GitCommitLabel(name: "feature/x", fullName: "refs/heads/feature/x", kind: .branch),
+            GitCommitLabel(name: "origin/feature/HEAD", fullName: "refs/remotes/origin/feature/HEAD", kind: .remoteBranch),
+            GitCommitLabel(name: "release/2.0", fullName: "refs/tags/release/2.0", kind: .tag),
+        ])
+
+        #expect(GitRepository.parseDecorations("").isEmpty)
+        #expect(detached.sortedForDisplay.map(\.name) == ["HEAD", "feature/x", "release/2.0", "origin/feature/HEAD"])
+        let remoteFirst = GitRepository.parseDecorations("tag: refs/tags/v2, refs/remotes/origin/main, HEAD -> refs/heads/main")
+        #expect(remoteFirst.sortedForDisplay.map(\.name) == ["main", "v2", "origin/main"])
+    }
+
+    @Test("log records parse labels, both dates, and a subject holding separators")
+    func logParsing() throws {
+        let fixture = try TemporaryGitRepository()
+        let records = [
+            "aaaa\u{1f}aa\u{1f}Ann\u{1f}2024-01-02T03:04:05Z\u{1f}2024-02-02T03:04:05Z\u{1f}pppp qqqq\u{1f}"
+                + "HEAD -> refs/heads/main, tag: refs/tags/v1\u{1f}Merge: a, b \u{1f} c\u{1e}",
+            "\nbbbb\u{1f}bb\u{1f}Bo\u{1f}2024-01-01T00:00:00Z\u{1f}2024-01-01T00:00:00Z\u{1f}\u{1f}\u{1f}Root\u{1e}\n",
+        ]
+        let commits = fixture.repository.parseLog(records.joined())
+        #expect(commits.count == 2)
+        let merge = try #require(commits.first)
+        #expect(merge.id == "aaaa")
+        #expect(merge.parents == ["pppp", "qqqq"])
+        #expect(merge.summary == "Merge: a, b \u{1f} c")
+        #expect(merge.labels.map(\.name) == ["main", "v1"])
+        #expect(merge.labels.first?.isHead == true)
+        #expect(merge.committerDate == ISO8601DateFormatter().date(from: "2024-02-02T03:04:05Z"))
+        let root = try #require(commits.last)
+        #expect(root.parents.isEmpty)
+        #expect(root.labels.isEmpty)
+        #expect(root.summary == "Root")
+    }
+
+    @Test("history lists branch and tag labels and reads the selected commit's body")
+    func historyLabelsAndBody() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "file.txt")
+        try fixture.git(["add", "--all"])
+        try fixture.git(["commit", "--quiet", "--message", "First", "--message", "Why it changed.\n\nMore detail."])
+        try fixture.git(["tag", "--no-sign", "v1.0"])
+        try fixture.git(["branch", "side"])
+        try fixture.write("two\n", to: "file.txt")
+        try fixture.commitAll("Second")
+        let branch = try fixture.git(["branch", "--show-current"]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let commits = try fixture.repository.commits(limit: 10)
+        #expect(commits.count == 2)
+        #expect(commits[0].labels == [GitCommitLabel(name: branch, fullName: "refs/heads/\(branch)", kind: .branch, isHead: true)])
+        #expect(Set(commits[1].labels.map(\.fullName)) == ["refs/heads/side", "refs/tags/v1.0"])
+        #expect(commits[1].committerDate != nil)
+
+        #expect(try fixture.repository.messageBody(of: commits[1].id) == "Why it changed.\n\nMore detail.")
+        #expect(try fixture.repository.messageBody(of: commits[0].id) == "")
+
+        // Detached, HEAD labels the commit on its own and the branch loses its HEAD mark.
+        try fixture.git(["checkout", "--quiet", "--detach", commits[0].id])
+        let detached = try #require(try fixture.repository.commits(limit: 1).first)
+        #expect(detached.labels.sortedForDisplay.first == GitCommitLabel(name: "HEAD", fullName: "HEAD", kind: .head))
+        #expect(detached.labels.contains(GitCommitLabel(name: branch, fullName: "refs/heads/\(branch)", kind: .branch)))
+    }
+
     @Test("add-add conflicts load ours and theirs in every scope")
     func addAddConflictSnapshots() throws {
         let fixture = try TemporaryGitRepository()
