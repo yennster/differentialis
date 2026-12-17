@@ -454,7 +454,10 @@ struct MergeView: View {
             if session.loaded && session.loadError == nil {
                 // Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text
                 // wouldn't change to match.
-                if session.unresolvedConflicts > 0 && session.presentation == .review { resolveAllMenu }
+                if session.presentation == .review {
+                    if session.simpleConflicts > 0 { resolveSimpleButton }
+                    if session.unresolvedConflicts > 0 { resolveAllMenu }
+                }
                 lineEndingMenu
             }
             Button { save() } label: {
@@ -465,6 +468,21 @@ struct MergeView: View {
             .disabled(!session.loaded)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// Takes the word-level merge of every conflict whose sides change different parts of the same
+    /// lines, as one undo step. Offered, never applied on open.
+    private var resolveSimpleButton: some View {
+        let count = session.simpleConflicts
+        let summary = "\(count) conflict\(count == 1 ? "" : "s") can be resolved automatically"
+        return Button { session.resolveSimpleConflicts() } label: {
+            Label(count == 1 ? "Resolve 1 Simple Conflict" : "Resolve \(count) Simple Conflicts",
+                  systemImage: "wand.and.stars")
+        }
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help("\(summary): Left and Right change different parts of the same lines, so both edits are kept. Each stays changeable, and Edit ▸ Undo reverts it.")
+        .accessibilityHint(summary)
     }
 
     /// Resolves every conflict still open the same way, as one undo step.
@@ -820,7 +838,8 @@ private struct HunkBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Circle().fill(hunk.resolution.tint).frame(width: 7, height: 7)
-                Text("Took \(hunk.resolution.label)").font(.system(size: 10.5, weight: .semibold))
+                Text(hunk.resolution == .autoMerged ? "Auto-merged" : "Took \(hunk.resolution.label)")
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(hunk.resolution.tint)
                 Spacer()
                 sourceMenu
@@ -868,6 +887,13 @@ private struct HunkBlock: View {
                 Button("Use Base") { choose(.takeBase) }
                     .buttonStyle(.bordered)
                     .help("The common ancestor’s lines (⌃⌘5 when selected)")
+                if hunk.autoMerged != nil {
+                    Button { choose(.autoMerged) } label: {
+                        Label("Auto-Merge", systemImage: "wand.and.stars")
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Left and Right change different parts of the same lines: keep both edits")
+                }
             }
             .controlSize(.small)
         }
@@ -907,6 +933,10 @@ private struct HunkBlock: View {
         Menu {
             ForEach(MergeResolution.choices, id: \.self) { source in
                 Button(source.choiceTitle) { choose(source) }
+            }
+            if hunk.autoMerged != nil {
+                Divider()
+                Button(MergeResolution.autoMerged.choiceTitle) { choose(.autoMerged) }
             }
         } label: {
             Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10))
