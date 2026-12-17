@@ -651,7 +651,9 @@ struct RepositoryView: View {
                     commitMessageBody(messageBody.text)
                 }
             }
-            Spacer(minLength: 0)
+            // Takes the whole width itself: beside a Spacer, a body's full-width frames would
+            // split the pane with it and wrap everything at half width.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -1067,7 +1069,7 @@ struct CommitLabelCapsule: View {
     }
 }
 
-/// Proposes at most `maxWidth` to its content and takes the content's own size, so a short
+/// Proposes at most `maxWidth` (the capsule's text and icon, inside its padding) to its content and takes the content's own size, so a short
 /// capsule stays short (a `.frame(maxWidth:)` would grow to the cap) and a long one truncates.
 private struct WidthCap: Layout {
     var maxWidth: CGFloat
@@ -1079,7 +1081,8 @@ private struct WidthCap: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: min(bounds.width, maxWidth),
+                                                                           height: bounds.height))
     }
 }
 
@@ -1095,7 +1098,10 @@ private struct CommitLabelFlow: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (subview, frame) in zip(subviews, arrange(subviews, width: bounds.width)) {
+        // Lines as measured for the width on offer: `sizeThatFits` reports the widest line, and
+        // re-wrapping at that exact width could push a line's last capsule down by a rounding error.
+        let width = max(proposal.width ?? bounds.width, bounds.width)
+        for (subview, frame) in zip(subviews, arrange(subviews, width: width)) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           proposal: ProposedViewSize(frame.size))
         }
