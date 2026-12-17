@@ -926,9 +926,18 @@ struct SimpleConflictTests {
         #expect(ThreeWayMerge.simpleMergeLine(base: "a b", left: "a  b", right: "a c") == nil)
         // Two different insertions at the same place.
         #expect(ThreeWayMerge.simpleMergeLine(base: "f(x)", left: "f(x) // l", right: "f(x) // r") == nil)
-        // An edit overlapping a larger rewrite.
+        // The same word changed on both sides, among other edits.
         #expect(ThreeWayMerge.simpleMergeLine(base: "one two three", left: "uno dos three",
                                               right: "one 2 three") == nil)
+        // A side that deleted one line and added another keeps the count but moved its lines:
+        // pairing by index would put Right's edit of line 1 onto line 2.
+        #expect(ThreeWayMerge.simpleMerge(base: ["x(1); // one", "x(2); // two"],
+                                          left: ["x(2); // two", "x(3); // three"],
+                                          right: ["y(1); // one", "x(2);  // two"]) == nil)
+        let moved = ThreeWayMerge.merge(base: "x(1); // one\nx(2); // two",
+                                        left: "x(2); // two\nx(3); // three",
+                                        right: "y(1); // one\nx(2);  // two")
+        #expect(moved.filter(\.isConflict).allSatisfy { $0.autoMerged == nil })
         // Different line counts are never simple.
         #expect(ThreeWayMerge.simpleMerge(base: ["a b"], left: ["A b"], right: ["a B", "extra"]) == nil)
         #expect(ThreeWayMerge.simpleMerge(base: [], left: [], right: []) == nil)

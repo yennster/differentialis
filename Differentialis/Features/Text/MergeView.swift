@@ -463,7 +463,8 @@ struct MergeView: View {
         let count = session.simpleConflicts
         let summary = "\(count) conflict\(count == 1 ? "" : "s") can be resolved automatically"
         return Button { session.resolveSimpleConflicts() } label: {
-            Label("Resolve Simple Conflicts", systemImage: "wand.and.stars")
+            Label(count == 1 ? "Resolve 1 Simple Conflict" : "Resolve \(count) Simple Conflicts",
+                  systemImage: "wand.and.stars")
         }
         .buttonStyle(.borderless)
         .fixedSize()

@@ -493,8 +493,9 @@ enum ThreeWayMerge {
 
     // MARK: - Simple conflicts
 
-    /// The longest line, in UTF-8 bytes on any side, that a simple-conflict merge tokenizes.
-    static let simpleMergeMaxLineBytes = 10_000
+    /// The longest line, in UTF-8 bytes on any side, that a simple-conflict merge tokenizes. Every
+    /// conflict is tried on each load, before anyone asks, so this keeps a line's token diffs small.
+    static let simpleMergeMaxLineBytes = 2_000
 
     /// A conflict's lines with both sides' edits applied, when every side has the same number of
     /// lines and, line by line, Left and Right change different words: the conflicts JetBrains
@@ -502,6 +503,16 @@ enum ThreeWayMerge {
     /// at all. Equality is by UTF-8 bytes, like the line merge.
     static func simpleMerge(base: [String], left: [String], right: [String]) -> [String]? {
         guard !base.isEmpty, base.count == left.count, base.count == right.count else { return nil }
+        // Lines pair by index only when each side edited them in place. A side that deleted one
+        // line and added another keeps its count but matches a base line at another index; pairing
+        // by index would then move the other side's edit onto a line it never touched.
+        func editedInPlace(_ side: [String]) -> Bool {
+            myersDiff(base.map(ExactText.init), side.map(ExactText.init)).allSatisfy {
+                if case let .equal(i, j) = $0 { return i == j }
+                return true
+            }
+        }
+        guard editedInPlace(left), editedInPlace(right) else { return nil }
         var merged: [String] = []
         merged.reserveCapacity(base.count)
         for index in base.indices {

@@ -314,7 +314,8 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   A conflict whose three sides have the same number of lines carries `MergeHunk.autoMerged` when
   `ThreeWayMerge.simpleMerge` can merge every line by words (`tokens`: word runs, whitespace runs,
   single punctuation): each side's unsplit token edits must be separated from the other side's by
-  an untouched token, or be identical. It is only offered: `.autoMerged` is applied by the card's
+  an untouched token, or be identical, and neither side may match a base line at another index
+  (a deleted-and-added line keeps the count but would pair the wrong lines). It is only offered: `.autoMerged` is applied by the card's
   Auto-Merge, the ↻ menu, or `MergeSession.resolveSimpleConflicts()` (one undo step, Review only),
   never on load, and isn't in `MergeResolution.choices` (no ⌃⌘ key, not a Resolve All source).
 
