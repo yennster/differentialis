@@ -109,6 +109,7 @@ extension MergeResolution {
         case .takeRight: return Theme.modified
         case .takeBoth, .takeBothRightFirst: return Theme.added
         case .takeBase: return .secondary
+        case .autoMerged: return Theme.brand
         case .conflict: return Theme.conflict
         }
     }
@@ -121,6 +122,7 @@ extension MergeResolution {
         case .takeBoth: return "Both"
         case .takeBothRightFirst: return "Both (Right then Left)"
         case .takeBase: return "Base"
+        case .autoMerged: return "Auto-Merged"
         case .conflict: return "Conflict"
         }
     }
@@ -132,6 +134,7 @@ extension MergeResolution {
     var choiceTitle: String {
         switch self {
         case .takeBoth: return "Both (Left then Right)"
+        case .autoMerged: return "Auto-Merged (Both Sides’ Edits)"
         default: return label
         }
     }

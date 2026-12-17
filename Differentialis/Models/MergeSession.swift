@@ -68,6 +68,12 @@ final class MergeSession {
         hunks.filter { $0.isConflict && !$0.resolved }.count + (lineStyleConflict ? 1 : 0)
     }
 
+    /// Unresolved conflicts whose sides change different parts of the same lines, which Resolve
+    /// Simple Conflicts can settle with their word-level merge.
+    var simpleConflicts: Int {
+        hunks.filter { $0.isConflict && !$0.resolved && $0.autoMerged != nil }.count
+    }
+
     /// True until the first load has finished (or after a failed one), unless a load is running.
     /// A view appearing again for an already-loaded session must not reload and wipe the work.
     var needsLoad: Bool { !loaded && loadToken == nil }
@@ -158,9 +164,11 @@ final class MergeSession {
         // Context has no sources to choose between.
         guard let index = hunks.firstIndex(where: { $0.id == id }), hunks[index].isChange,
               source != .unchanged, source != .conflict else { return }
+        // Only a simple conflict has a word-level merge to take.
+        guard source != .autoMerged || hunks[index].autoMerged != nil else { return }
         // Choosing what's already chosen changes nothing, so it leaves no empty undo step.
         guard hunks[index].resolution != source || !hunks[index].resolved else { return }
-        registerUndo(of: reviewState, named: "Take \(source.label)")
+        registerUndo(of: reviewState, named: source == .autoMerged ? "Auto-Merge" : "Take \(source.label)")
         hunks[index].choose(source)
         changed()
         if !resultDirty { synchronizeResult() }
@@ -185,7 +193,7 @@ final class MergeSession {
         case .takeLeft: return leftLineStyle
         case .takeRight: return rightLineStyle
         case .takeBase: return baseLineStyle
-        case .takeBoth, .takeBothRightFirst, .unchanged, .conflict: return nil
+        case .takeBoth, .takeBothRightFirst, .autoMerged, .unchanged, .conflict: return nil
         }
     }
 
@@ -194,7 +202,8 @@ final class MergeSession {
     /// Both leaves it, since it names no single style. Conflicts already resolved keep their choice.
     @MainActor
     func resolveAllRemaining(as source: MergeResolution) {
-        guard source != .unchanged, source != .conflict else { return }
+        // Not every conflict has an auto-merge; `resolveSimpleConflicts()` takes the ones that do.
+        guard source != .unchanged, source != .conflict, source != .autoMerged else { return }
         let targets = hunks.indices.filter { hunks[$0].isConflict && !hunks[$0].resolved }
         let style = lineStyleConflict ? lineStyle(for: source) : nil
         guard !targets.isEmpty || style != nil else { return }
@@ -205,6 +214,21 @@ final class MergeSession {
             finalNewline = style.finalNewline
             lineStyleConflict = false
         }
+        changed()
+        if !resultDirty { synchronizeResult() }
+    }
+
+    /// Takes the word-level merge for every unresolved simple conflict (`simpleConflicts`), in one
+    /// undo step. Never done on load: the person opts in. Each hunk stays changeable afterwards,
+    /// and other conflicts and the line-ending choice are left as they are.
+    @MainActor
+    func resolveSimpleConflicts() {
+        let targets = hunks.indices.filter {
+            hunks[$0].isConflict && !hunks[$0].resolved && hunks[$0].autoMerged != nil
+        }
+        guard !targets.isEmpty else { return }
+        registerUndo(of: reviewState, named: "Resolve Simple Conflicts")
+        for index in targets { hunks[index].choose(.autoMerged) }
         changed()
         if !resultDirty { synchronizeResult() }
     }

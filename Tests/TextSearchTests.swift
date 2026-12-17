@@ -92,6 +92,16 @@ struct TextSearchTests {
         #expect(TextSearch.reviewPosition(of: anchor, in: hunks) == 1)
     }
 
+    @Test("after an auto-merge, a Left or Right line maps to the same merged line")
+    func autoMergeKeepsLinePositions() throws {
+        var hunks = ThreeWayMerge.merge(base: "a b c\nd e f", left: "A b c\nD e f", right: "a b C\nd e F")
+        let conflict = try #require(hunks.firstIndex { $0.isConflict })
+        let anchor = TextSearch.ReviewAnchor(hunk: hunks[conflict].id, part: .right, line: 1)
+        hunks[conflict].choose(.autoMerged)
+        #expect(hunks[conflict].chosen == ["A b C", "D e F"])
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks) == 1)
+    }
+
     @Test("searches past the limit keep exactly the limit and say there are more")
     func truncatesAtLimit() {
         let over = Array(0...TextSearch.matchLimit)   // limit + 1, as views search

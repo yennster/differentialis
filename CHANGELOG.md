@@ -18,6 +18,13 @@ When cutting a release, add a section here and use it as the release notes:
   starts collapsed behind **Show More**, and the text is selectable. When a rebase or amend moved
   the commit date, the header shows it beside the author date
   ([#29](https://github.com/yennster/differentialis/issues/29)).
+- **Resolve Simple Conflicts in 3-way merge.** When Left and Right change different words of the
+  same lines, such as one renaming a variable and the other changing an argument, the conflict
+  card offers **Auto-Merge**, which keeps both edits, and the header's **Resolve Simple Conflicts**
+  does it for every such conflict at once. Nothing is merged until you ask, the word-level merge
+  only applies when every line of the conflict merges without the edits touching, and an
+  auto-merged hunk keeps its ↻ menu so you can take Left, Right, Both, or Base instead
+  ([#57](https://github.com/yennster/differentialis/issues/57)).
 - **File history.** Right-click a file in a commit, the working changes, or an open changeset and
   choose **Show File History** to list the commits that changed it, newest first, followed back
   through renames, including renames made on a branch that was merged. Select a revision to compare it with its previous version, or ⌘-click two to
