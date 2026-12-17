@@ -636,22 +636,21 @@ struct RepositoryView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 if !commit.labels.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(commit.labels.sortedForDisplay, id: \.fullName) { CommitLabelCapsule(label: $0) }
-                        }
+                    // Wraps onto more lines rather than scrolling, so every label stays in view.
+                    CommitLabelFlow(spacing: 4) {
+                        ForEach(commit.labels.sortedForDisplay, id: \.fullName) { CommitLabelCapsule(label: $0) }
                     }
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 }
                 Text(commit.summary).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
+                    .textSelection(.enabled)
                 Text(commitByline(commit))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
                     .help(commitDatesHelp(commit))
                 if let messageBody, messageBody.commit == commit.id, !messageBody.text.isEmpty {
                     commitMessageBody(messageBody.text)
                 }
             }
-            .textSelection(.enabled)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -683,21 +682,24 @@ struct RepositoryView: View {
     @ViewBuilder
     private func commitMessageBody(_ text: String) -> some View {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
-        let isLong = lines > Self.collapsedBodyLines || text.count > 600
+        // The character rule catches long unwrapped paragraphs, which take many lines on screen.
+        let isLong = lines > Self.collapsedBodyLines || text.count > 900
         let bodyText = Text(text).font(.system(size: 12)).foregroundStyle(Color.primary.opacity(0.85))
+            .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         VStack(alignment: .leading, spacing: 2) {
             if isLong && !messageExpanded {
                 Text(text).font(.system(size: 12)).foregroundStyle(Color.primary.opacity(0.85))
                     .lineLimit(Self.collapsedBodyLines)
+                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if isLong {
-                ViewThatFits(in: .vertical) {
-                    bodyText
-                    ScrollView { bodyText }
-                }
-                .frame(maxHeight: 240)
+                // Hugs a body shorter than the cap: the fixed size asks for the ideal height,
+                // which the frame clamps, instead of taking all the height on offer.
+                ScrollView { bodyText }
+                    .frame(maxHeight: 240)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 bodyText
             }
@@ -879,8 +881,11 @@ struct RepositoryView: View {
             changesetLoading = true
             changeset = nil
         }
-        if messageBody?.commit != commit.id { messageBody = nil }
-        Task { await loadMessageBody(for: commit, token: token) }
+        // A commit's body never changes, so a refresh of the same commit keeps the one it has.
+        if messageBody?.commit != commit.id {
+            messageBody = nil
+            Task { await loadMessageBody(for: commit, token: token) }
+        }
         let repo = repo
         let outcome = await Task.detached { () -> ((files: [GitChangedFile], a: GitSide, b: GitSide, aLabel: String, bLabel: String)?, String?) in
             do { return (try repo.changeset(forCommit: commit), nil) }
@@ -922,11 +927,7 @@ struct RepositoryView: View {
         let repo = repo
         let body = await offMain { try? repo.messageBody(of: commit.id) }
         guard token == changesetLoadToken, commit.id == selectedCommit else { return }
-        if let body {
-            messageBody = (commit: commit.id, text: body)
-        } else if messageBody?.commit != commit.id {
-            messageBody = nil
-        }
+        if let body { messageBody = (commit: commit.id, text: body) }
     }
 
     /// Line counts arrive after the file list: `--numstat` reads every blob. Decoration only, so a
@@ -1004,8 +1005,8 @@ struct CommitRow: View {
                 HStack(spacing: 4) {
                     let labels = commit.labels.sortedForDisplay
                     ForEach(labels.prefix(Self.visibleLabels), id: \.fullName) { label in
-                        // Ahead of the subject for space, so a long subject truncates first.
-                        CommitLabelCapsule(label: label, maxWidth: 110).layoutPriority(1)
+                        // Ahead of the subject for space (it keeps a minimum width below).
+                        CommitLabelCapsule(label: label, maxWidth: 80).layoutPriority(1)
                     }
                     if labels.count > Self.visibleLabels {
                         let rest = labels.dropFirst(Self.visibleLabels)
@@ -1013,9 +1014,11 @@ struct CommitRow: View {
                             .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                             .fixedSize().layoutPriority(1)
                             .help(rest.map(\.name).joined(separator: "\n"))
-                            .accessibilityLabel(rest.map(\.accessibilityDescription).joined(separator: ", "))
+                            .accessibilityLabel("and \(rest.count) more: "
+                                                + rest.map(\.accessibilityDescription).joined(separator: ", "))
                     }
                     Text(commit.summary).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        .frame(minWidth: 80, alignment: .leading)
                 }
                 HStack(spacing: 6) {
                     Text(commit.author).font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -1037,16 +1040,17 @@ struct CommitLabelCapsule: View {
     var maxWidth: CGFloat = 180
 
     var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: label.symbol).font(.system(size: 8, weight: .semibold))
-            Text(label.name).font(.system(size: 10, weight: label.isHead ? .bold : .medium))
-                .lineLimit(1).truncationMode(.middle)
+        WidthCap(maxWidth: maxWidth) {
+            HStack(spacing: 3) {
+                Image(systemName: label.symbol).font(.system(size: 8, weight: .semibold))
+                Text(label.name).font(.system(size: 10, weight: label.isHead ? .bold : .medium))
+                    .lineLimit(1).truncationMode(.middle)
+            }
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 6).padding(.vertical, 1.5)
         .background(tint.opacity(0.14), in: Capsule())
         .overlay(Capsule().strokeBorder(tint.opacity(label.isHead ? 0.7 : 0.25), lineWidth: label.isHead ? 1 : 0.5))
-        .frame(maxWidth: maxWidth)
         .fixedSize(horizontal: false, vertical: true)
         .help(label.fullName)
         .accessibilityElement(children: .ignore)
@@ -1060,6 +1064,59 @@ struct CommitLabelCapsule: View {
         case .remoteBranch: return .secondary
         case .tag: return .orange
         }
+    }
+}
+
+/// Proposes at most `maxWidth` to its content and takes the content's own size, so a short
+/// capsule stays short (a `.frame(maxWidth:)` would grow to the cap) and a long one truncates.
+private struct WidthCap: Layout {
+    var maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        return content.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? .infinity, maxWidth),
+                                                     height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Lays capsules out left to right, wrapping onto a new line when the next one doesn't fit.
+private struct CommitLabelFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = arrange(subviews, width: proposal.width ?? .infinity)
+        let width = frames.map(\.maxX).max() ?? 0
+        let height = frames.map(\.maxY).max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, arrange(subviews, width: bounds.width)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [CGRect] {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return frames
     }
 }
 

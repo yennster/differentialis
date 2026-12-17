@@ -396,13 +396,12 @@ struct GitComparisonTests {
 
     @Test("log records parse labels, both dates, and a subject holding separators")
     func logParsing() throws {
-        let fixture = try TemporaryGitRepository()
         let records = [
             "aaaa\u{1f}aa\u{1f}Ann\u{1f}2024-01-02T03:04:05Z\u{1f}2024-02-02T03:04:05Z\u{1f}pppp qqqq\u{1f}"
                 + "HEAD -> refs/heads/main, tag: refs/tags/v1\u{1f}Merge: a, b \u{1f} c\u{1e}",
             "\nbbbb\u{1f}bb\u{1f}Bo\u{1f}2024-01-01T00:00:00Z\u{1f}2024-01-01T00:00:00Z\u{1f}\u{1f}\u{1f}Root\u{1e}\n",
         ]
-        let commits = fixture.repository.parseLog(records.joined())
+        let commits = GitRepository.parseLog(records.joined())
         #expect(commits.count == 2)
         let merge = try #require(commits.first)
         #expect(merge.id == "aaaa")
@@ -422,7 +421,8 @@ struct GitComparisonTests {
         let fixture = try TemporaryGitRepository()
         try fixture.write("one\n", to: "file.txt")
         try fixture.git(["add", "--all"])
-        try fixture.git(["commit", "--quiet", "--message", "First", "--message", "Why it changed.\n\nMore detail."])
+        try fixture.git(["commit", "--quiet", "--date", "2020-01-02T03:04:05Z",
+                         "--message", "First", "--message", "Why it changed.\n\n    indented code  \nMore detail."])
         try fixture.git(["tag", "--no-sign", "v1.0"])
         try fixture.git(["branch", "side"])
         try fixture.write("two\n", to: "file.txt")
@@ -433,9 +433,11 @@ struct GitComparisonTests {
         #expect(commits.count == 2)
         #expect(commits[0].labels == [GitCommitLabel(name: branch, fullName: "refs/heads/\(branch)", kind: .branch, isHead: true)])
         #expect(Set(commits[1].labels.map(\.fullName)) == ["refs/heads/side", "refs/tags/v1.0"])
-        #expect(commits[1].committerDate != nil)
+        // --date sets the author date only; the commit date is now.
+        #expect(commits[1].date == ISO8601DateFormatter().date(from: "2020-01-02T03:04:05Z"))
+        #expect(try #require(commits[1].committerDate) > commits[1].date.addingTimeInterval(3600))
 
-        #expect(try fixture.repository.messageBody(of: commits[1].id) == "Why it changed.\n\nMore detail.")
+        #expect(try fixture.repository.messageBody(of: commits[1].id) == "Why it changed.\n\n    indented code\nMore detail.")
         #expect(try fixture.repository.messageBody(of: commits[0].id) == "")
 
         // Detached, HEAD labels the commit on its own and the branch loses its HEAD mark.

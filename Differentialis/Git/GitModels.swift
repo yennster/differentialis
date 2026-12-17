@@ -44,7 +44,7 @@ extension Array where Element == GitCommitLabel {
     /// remote branches, each group in git's order.
     var sortedForDisplay: [GitCommitLabel] {
         func rank(_ label: GitCommitLabel) -> Int {
-            if label.isHead || label.kind == .head { return 0 }
+            if label.isHead { return 0 }
             switch label.kind {
             case .head: return 0
             case .branch: return 1

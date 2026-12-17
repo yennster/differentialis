@@ -76,7 +76,7 @@ struct GitRepository {
         // makes `%D` name refs in full, so branches, remote branches, and tags can be told apart.
         let out = try run(["log", "--no-show-signature", "--decorate=full", "--pretty=tformat:\(Self.logFormat)",
                            "--skip=\(max(skip, 0))", "-n", "\(limit)", "--end-of-options", start, "--"])
-        return parseLog(out)
+        return Self.parseLog(out)
     }
 
     /// Fields separated by US (0x1f), records terminated by RS (0x1e). The subject goes last,
@@ -84,7 +84,7 @@ struct GitRepository {
     static let logFormat = "%H\u{1f}%h\u{1f}%an\u{1f}%aI\u{1f}%cI\u{1f}%P\u{1f}%D\u{1f}%s\u{1e}"
 
     /// Parses `log`'s output (see `logFormat`).
-    func parseLog(_ out: String) -> [GitCommit] {
+    static func parseLog(_ out: String) -> [GitCommit] {
         let iso = ISO8601DateFormatter()
         return out.components(separatedBy: "\u{1e}").compactMap { record in
             let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,7 +95,7 @@ struct GitRepository {
             return GitCommit(id: fields[0], shortSHA: fields[1], summary: fields[7],
                              author: fields[2], date: iso.date(from: fields[3]) ?? .distantPast,
                              parents: fields[5].split(separator: " ").map(String.init),
-                             labels: Self.parseDecorations(fields[6]),
+                             labels: parseDecorations(fields[6]),
                              committerDate: iso.date(from: fields[4]))
         }
     }
@@ -228,11 +228,17 @@ struct GitRepository {
         return revisions
     }
 
-    /// A commit's message without its subject (`%b`): the paragraphs after the first, trimmed.
-    /// Empty for a one-line message.
+    /// A commit's message without its subject (`%b`), for History's header, which already shows
+    /// the subject: the paragraphs after the first, with blank lines and trailing whitespace
+    /// trimmed but the first line's indentation kept. Empty for a one-line message.
     func messageBody(of sha: String) throws -> String {
-        try run(["log", "-1", "--no-show-signature", "--format=%b", "--end-of-options", sha, "--"])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try run(["log", "-1", "--no-show-signature", "--format=%b", "--end-of-options", sha, "--"])
+        var lines = body.components(separatedBy: "\n")
+        while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
+        while let last = lines.last, last.allSatisfy(\.isWhitespace) { lines.removeLast() }
+        return lines.map { line in
+            String(line.reversed().drop(while: \.isWhitespace).reversed())
+        }.joined(separator: "\n")
     }
 
     /// A commit's whole message (subject and body), as written.
