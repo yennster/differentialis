@@ -10,6 +10,7 @@ struct PastedTextComparisonView: View {
     @AppStorage("textWhitespacePolicy") private var whitespacePolicy = WhitespacePolicy.significant
     @AppStorage("textIgnoreCase") private var ignoreCase = false
     @AppStorage("textIgnoreBlankLines") private var ignoreBlankLines = false
+    @AppStorage(TextFilter.storageKey) private var textFilters = ""
     @State private var presentation = Presentation.edit
     @State private var analysis: PastedTextAnalysis?
     @State private var currentHunk: Int?
@@ -40,7 +41,8 @@ struct PastedTextComparisonView: View {
 
     private var matchOptions: LineMatchOptions {
         LineMatchOptions(whitespace: whitespacePolicy, ignoreCase: ignoreCase,
-                         ignoreBlankLines: ignoreBlankLines)
+                         ignoreBlankLines: ignoreBlankLines,
+                         filters: .enabled(inStored: textFilters))
     }
 
     var body: some View {

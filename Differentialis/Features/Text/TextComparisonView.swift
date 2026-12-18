@@ -82,6 +82,7 @@ struct TextComparisonView: View {
     @AppStorage("textWhitespacePolicy") private var whitespacePolicy = WhitespacePolicy.significant
     @AppStorage("textIgnoreCase") private var ignoreCase = false
     @AppStorage("textIgnoreBlankLines") private var ignoreBlankLines = false
+    @AppStorage(TextFilter.storageKey) private var textFilters = ""
     @State private var expandedGaps: Set<String> = []
     @State private var changeIDs: [UUID] = []
     @State private var currentChange = -1
@@ -291,7 +292,8 @@ struct TextComparisonView: View {
 
     private var matchOptions: LineMatchOptions {
         LineMatchOptions(whitespace: whitespacePolicy, ignoreCase: ignoreCase,
-                         ignoreBlankLines: ignoreBlankLines)
+                         ignoreBlankLines: ignoreBlankLines,
+                         filters: .enabled(inStored: textFilters))
     }
 
     private var typingInBar: Bool { findFieldFocused || goToLineFieldFocused }
@@ -1479,15 +1481,30 @@ struct ShowInvisiblesButton: View {
     }
 }
 
-/// Picks which differences count when matching lines: whitespace, letter case, blank lines.
+/// Picks which differences count when matching lines: whitespace, letter case, blank lines, and
+/// text filters (whose list is edited in Settings ▸ Text Filters).
 struct LineMatchingMenu: View {
     @Binding var whitespace: WhitespacePolicy
     @Binding var ignoreCase: Bool
     @Binding var ignoreBlankLines: Bool
+    @AppStorage(TextFilter.storageKey) private var storedFilters = ""
 
     private var options: LineMatchOptions {
         LineMatchOptions(whitespace: whitespace, ignoreCase: ignoreCase,
-                         ignoreBlankLines: ignoreBlankLines)
+                         ignoreBlankLines: ignoreBlankLines,
+                         filters: .enabled(inStored: storedFilters))
+    }
+
+    /// Turns one stored filter on or off; the list is shared by every comparison.
+    private func isEnabled(_ filter: TextFilter) -> Binding<Bool> {
+        Binding(
+            get: { filter.isEnabled },
+            set: { enabled in
+                var filters = TextFilter.decode(storedFilters)
+                guard let index = filters.firstIndex(where: { $0.id == filter.id }) else { return }
+                filters[index].isEnabled = enabled
+                storedFilters = TextFilter.encode(filters)
+            })
     }
 
     var body: some View {
@@ -1508,6 +1525,16 @@ struct LineMatchingMenu: View {
             Divider()
             Toggle("Ignore Case", isOn: $ignoreCase)
             Toggle("Ignore Blank Lines", isOn: $ignoreBlankLines)
+            Divider()
+            Section("Text Filters") {
+                ForEach(TextFilter.decode(storedFilters)) { filter in
+                    Toggle(filter.name, isOn: isEnabled(filter))
+                        .disabled(TextFilter.validationError(for: filter.pattern) != nil)
+                }
+                SettingsLink {
+                    Text("Edit Text Filters…")
+                }
+            }
         } label: {
             Image(systemName: options.isExact ? "space" : "space.circle.fill")
                 .foregroundStyle(options.isExact ? Color.gray : Theme.brandAlt)

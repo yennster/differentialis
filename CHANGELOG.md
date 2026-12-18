@@ -11,6 +11,15 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Text filters: ignore differences matching a regular expression.** Settings ▸ Text Filters
+  lists named regular expressions whose matches don't count as differences, so timestamps, UUIDs,
+  memory addresses, or comments that change on every run stop burying the real changes. Built-ins
+  cover ISO 8601 timestamps, UUIDs, hex addresses, `//` and `/* */` comments, and `#` comments
+  (all off until you turn them on), and you can add your own. Turn filters on and off from the
+  line-matching menu in a text comparison's toolbar. Lines that differ only in filtered text match
+  and are drawn dimmed rather than hidden, filtered text is never highlighted inside a changed
+  line, and a line a filter leaves blank (a comment-only line) is treated like a blank line
+  ([#55](https://github.com/yennster/differentialis/issues/55)).
 - **Branch and tag labels and full commit messages in History.** Commit rows show small capsules
   for the branches, remote branches, and tags pointing at each commit (two, then "+N" with the rest
   in its tooltip), with the checked-out branch outlined (a detached HEAD gets its own capsule). The selected commit's header shows every label

@@ -465,6 +465,7 @@ struct HunkIndexTests {
             LineMatchOptions(whitespace: .ignoreAll),
             LineMatchOptions(ignoreCase: true),
             LineMatchOptions(ignoreBlankLines: true),
+            LineMatchOptions(filters: TextFilterSet([TextFilter(name: "x", pattern: #"\s*x"#)])),
           ])
     func hunksMatchChangeStarts(_ options: LineMatchOptions) {
         let a = "one\n\ntwo  x\nThree\nfour\nfive\n"

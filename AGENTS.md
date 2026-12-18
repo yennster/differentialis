@@ -84,6 +84,7 @@ includes `Tests/` automatically through XcodeGen.
 | Test file | Coverage |
 | --- | --- |
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
+| `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji, invalid/disabled/empty-match filters skipped, built-in patterns, stored-list decoding (built-ins added later), randomized line-order invariants |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, conflict-marker labels, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items |
@@ -307,7 +308,13 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   long-line guard. `LineDiff.swift` builds aligned `DiffRow`s, stats, and collapsible
   `DiffDocument` sections. Similar delete/insert pairs become modified rows;
   unrelated pairs remain deletions/insertions. `LineMatchOptions` (whitespace policy,
-  ignore case, ignore blank lines) changes comparison keys, not the displayed source text.
+  ignore case, ignore blank lines, text filters) changes comparison keys, not the displayed source text.
+  Text filters (`Diff/TextFilter.swift`) are named regexes stored as JSON under
+  `TextFilter.storageKey` (built-ins merged in by `TextFilter.decode`, edited in Settings ▸ Text
+  Filters and toggled from `LineMatchingMenu`); `TextFilterSet` holds the enabled, compiled ones.
+  Their matches are removed from each line before the whitespace/case key, subtracted from a
+  modified row's highlights, and a non-blank line they leave blank is skipped like an ignored
+  blank line (`LineMatchOptions.ignoresLine`) even with Ignore Blank Lines off.
   With blank lines ignored, Myers aligns only the non-blank lines and blank lines are woven back
   in as `.equal` rows (one-sided when unmatched). Equal rows whose sides differ, or that have
   only one side, carry `isIgnored`; they never count as changes or hunks, and views draw them
@@ -402,7 +409,7 @@ highlighted yet.
 
 | Feature | Owning code and responsibilities |
 | --- | --- |
-| Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
+| Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines, text filters; `LineMatchingMenu`, with the list in `Features/Settings/TextFiltersSettings.swift`), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo; `FileTextEditPane.swift`: a file diff's Edit presentation |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
