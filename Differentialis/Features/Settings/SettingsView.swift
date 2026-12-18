@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,): appearance mode, per-appearance color themes
 /// (built-in, imported, and user-created), the code font size used by text comparisons, and
-/// the paths folder comparisons ignore, and how the app checks for updates.
+/// whether open files refresh when they change on disk, the paths folder comparisons ignore, and
+/// how the app checks for updates.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var theme = ThemeManager.shared
@@ -14,6 +15,7 @@ struct SettingsView: View {
     private var ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
     @AppStorage(FolderScanOptions.honorGitignoreKey)
     private var honorGitignore = FolderScanOptions.defaultHonorGitignore
+    @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
     var body: some View {
         @Bindable var theme = theme
@@ -137,6 +139,15 @@ struct SettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, 4)
+                }
+            }
+
+            section("Files") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Refresh automatically when files change", isOn: $autoRefresh)
+                    Text("Open comparisons, folder comparisons, and repositories reload when their files change on disk, such as after a save in your editor or a git command. A merge with unsaved choices or edits shows a Reload button instead.")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
