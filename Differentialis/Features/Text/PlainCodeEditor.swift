@@ -14,6 +14,7 @@ struct PlainCodeEditor: NSViewRepresentable {
     var handle: CodeEditorHandle? = nil
     /// Shows a line-number gutter (the merge Result, whose lines Go to Line counts).
     var showsLineNumbers = false
+    @Environment(\.appFileDrop) private var fileDrop
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -73,6 +74,7 @@ struct PlainCodeEditor: NSViewRepresentable {
                                                    name: NSView.boundsDidChangeNotification,
                                                    object: scrollView.contentView)
         }
+        textView.fileDrop = fileDrop
         handle?.attach(textView)
         return scrollView
     }
@@ -84,6 +86,7 @@ struct PlainCodeEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? NSTextView else { return }
+        if let diffView = textView as? DiffTextView, diffView.fileDrop != fileDrop { diffView.fileDrop = fileDrop }
         // Re-attaching also retries a request made before the editor was in a window.
         if let handle, handle.textView !== textView || handle.hasPendingRequest { handle.attach(textView) }
         // Compare code units, not Strings: String equality treats precomposed and decomposed

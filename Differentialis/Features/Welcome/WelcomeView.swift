@@ -1,31 +1,6 @@
 import SwiftUI
-import UniformTypeIdentifiers
-
-private final class DropURLCollector: @unchecked Sendable {
-    private var values: [URL?]
-    private let lock = NSLock()
-
-    init(count: Int) {
-        values = [URL?](repeating: nil, count: count)
-    }
-
-    func store(_ url: URL?, at index: Int) {
-        lock.lock()
-        values[index] = url
-        lock.unlock()
-    }
-
-    func completedURLs() -> [URL]? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard values.allSatisfy({ $0 != nil }) else { return nil }
-        return values.map { $0! }
-    }
-}
-
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
-    @State private var dropTargeted = false
 
     private let actions: [(title: String, subtitle: String, symbol: String, tint: Color, mode: AppModel.PickMode)] = [
         ("Text", "Compare two text or code files", "text.alignleft", Theme.modified, .text),
@@ -53,18 +28,6 @@ struct WelcomeView: View {
             .padding(40)
             .frame(maxWidth: .infinity)
         }
-        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            handleDrop(providers)
-        }
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(Theme.brand, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
-                    .padding(16)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: dropTargeted)
     }
 
     private var header: some View {
@@ -116,38 +79,5 @@ struct WelcomeView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .glassCard(cornerRadius: 12)
-    }
-
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard !providers.isEmpty else { return false }
-        guard providers.count <= 3 else {
-            model.errorMessage = "Open one repository, two items to compare, or three files to merge."
-            return true
-        }
-        let selected = providers
-        // One slot per provider, each written only by its own completion handler (guarded by a
-        // lock) — the old code appended to one shared array from concurrent callbacks (a data race)
-        // and then reordered by path, scrambling which file became A vs B.
-        let results = DropURLCollector(count: selected.count)
-        let group = DispatchGroup()
-        for (index, provider) in selected.enumerated() {
-            group.enter()
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                results.store(url, at: index)
-                group.leave()
-            }
-        }
-        group.notify(queue: .main) {
-            let urls = results.completedURLs()
-            Task { @MainActor in
-                guard let urls else {
-                    model.errorMessage = "One or more dropped items couldn’t be accessed."
-                    return
-                }
-                // Reuse the shared router: 1 = repository, 2 = comparison, 3 = merge.
-                await model.open(urls: urls)
-            }
-        }
-        return true
     }
 }
