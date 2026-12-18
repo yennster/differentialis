@@ -41,8 +41,8 @@ When cutting a release, add a section here and use it as the release notes:
   ([#25](https://github.com/yennster/differentialis/issues/25)).
 
 ### Fixed
-- **Drop files anywhere in the window, not just on Welcome.** Dragging files or folders onto the
-  sidebar, a comparison, a repository, or a text editor now opens them like the command line does
+- **Drop files on any screen, not just Welcome.** Dragging files or folders onto the sidebar, a
+  comparison, a repository, or a text editor now opens them like the command line does
   (one repository, two items to compare, three files to merge), with the dashed drop highlight
   around the window. Before, drops only worked on the Welcome screen
   ([#30](https://github.com/yennster/differentialis/issues/30)).

@@ -195,11 +195,27 @@ final class DiffTextView: NSTextView {
         isFileDrag = droppedFileURLs(sender) != nil
         guard isFileDrag else { return super.draggingEntered(sender) }
         fileDrop?.setTargeted(true)
-        return .copy
+        return Self.fileDropOperation(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        isFileDrag ? .copy : super.draggingUpdated(sender)
+        isFileDrag ? Self.fileDropOperation(sender) : super.draggingUpdated(sender)
+    }
+
+    /// Opening copies nothing anywhere, but `.copy` gives the familiar cursor when the source
+    /// allows it; a move-only drag gets `.generic` rather than being refused.
+    private static func fileDropOperation(_ sender: NSDraggingInfo) -> NSDragOperation {
+        sender.draggingSourceOperationMask.contains(.copy) ? .copy : .generic
+    }
+
+    /// An editor torn down mid-drag (a refresh, a tab switch) gets no `draggingExited`, so it
+    /// clears the window's highlight itself.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, isFileDrag {
+            isFileDrag = false
+            fileDrop?.setTargeted(false)
+        }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -218,7 +234,10 @@ final class DiffTextView: NSTextView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard isFileDrag else { return super.performDragOperation(sender) }
         fileDrop?.setTargeted(false)
-        guard let urls = droppedFileURLs(sender) else { return false }
+        guard let urls = droppedFileURLs(sender) else {
+            isFileDrag = false
+            return false
+        }
         fileDrop?.open(urls)
         return true
     }

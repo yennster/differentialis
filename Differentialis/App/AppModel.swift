@@ -137,7 +137,7 @@ final class AppModel {
                                   right: CommandLineWait.source(for: urls[2])))
             showMainWindow?()
         default:
-            errorMessage = "Open one repository, two items to compare, or three files to merge."
+            errorMessage = Self.tooManyItemsMessage
             showMainWindow?()
         }
     }

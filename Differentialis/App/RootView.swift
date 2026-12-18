@@ -49,15 +49,18 @@ struct RootView: View {
         }
         .environment(\.appFileDrop, AppFileDrop(model: model))
         .overlay {
-            if model.isFileDropTargeted {
-                RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(Theme.brand, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
-                    .padding(16)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+            // The animation is scoped to the highlight so it can't animate the rest of the window.
+            ZStack {
+                if model.isFileDropTargeted {
+                    RoundedRectangle(cornerRadius: 24)
+                        .strokeBorder(Theme.brand, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                        .padding(16)
+                        .transition(.opacity)
+                }
             }
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.15), value: model.isFileDropTargeted)
         }
-        .animation(.easeOut(duration: 0.15), value: model.isFileDropTargeted)
         .background { ZoomInEqualsShortcut() }
         .focusedSceneValue(\.mainWindowFocused, true)
         .background { HostingWindowReader { model.mainWindow = $0 } }

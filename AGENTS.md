@@ -169,6 +169,8 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   (`AppModel.isFileDropTargeted`); `DiffTextView` is an AppKit drop target of its own, so it reads
   the `appFileDrop` environment value and hands file drags to the same router rather than pasting
   their paths (text drags still insert text). Settings has no `appFileDrop`, so its editor is unchanged.
+  Not covered: a text field being edited (Find, Go to Line, filters; its field editor is a plain
+  `NSTextView` that inserts the path) and the toolbar strip, which is outside the hosting view.
 - `Models/Comparison.swift` describes one file/text comparison. Modes are text,
   image, folder, merge, binary, and pasted. `Features/ComparisonDetailView.swift`
   dispatches them to feature views. A repository changeset is a **file list plus

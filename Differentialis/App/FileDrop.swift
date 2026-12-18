@@ -66,16 +66,13 @@ final class DropURLCollector: @unchecked Sendable {
 }
 
 extension AppModel {
-    /// The error shown for a drop of more than three items.
-    static let tooManyDroppedItemsMessage = "Open one repository, two items to compare, or three files to merge."
+    /// The error for more than three items, from a drop or the command line.
+    static let tooManyItemsMessage = "Open one repository, two items to compare, or three files to merge."
 
     /// Opens file URLs dropped on the window (by an AppKit text view, which reads them itself).
     func openDropped(urls: [URL]) {
         guard !urls.isEmpty else { return }
-        guard urls.count <= 3 else {
-            errorMessage = Self.tooManyDroppedItemsMessage
-            return
-        }
+        // `open(urls:)` reports more than three items itself.
         Task { await open(urls: urls) }
     }
 
@@ -83,7 +80,7 @@ extension AppModel {
     func openDropped(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty else { return false }
         guard providers.count <= 3 else {
-            errorMessage = Self.tooManyDroppedItemsMessage
+            errorMessage = Self.tooManyItemsMessage
             return true
         }
         let results = DropURLCollector(count: providers.count)
