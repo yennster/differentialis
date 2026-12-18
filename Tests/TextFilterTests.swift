@@ -112,7 +112,7 @@ struct TextFilterTests {
         #expect(TextFilter.validationError(for: "(unclosed") != nil)
         #expect(TextFilter.validationError(for: "") != nil)
         #expect(TextFilter.validationError(for: #"\d+"#) == nil)
-        #expect(TextFilterSet([]) == .none)
+        #expect(TextFilterSet([]) == .empty)
         #expect(LineMatchOptions(filters: TextFilterSet([TextFilter(name: "off", pattern: "a", isEnabled: false)]))
                 .isExact)
     }
@@ -122,13 +122,85 @@ struct TextFilterTests {
         #expect(builtIn("builtin.isoTimestamp").filtered("at 2026-01-02T03:04:05.678Z.") == "at .")
         #expect(builtIn("builtin.isoTimestamp").filtered("on 2026-01-02 only") == nil)
         #expect(builtIn("builtin.uuid").filtered("{0F8FAD5B-D9CB-469F-A165-70867728950E}") == "{}")
+        #expect(builtIn("builtin.isoTimestamp").filtered("v12026-01-02 03:04") == nil)
         #expect(builtIn("builtin.hexAddress").filtered("<Obj: 0x600003a2c1e0>") == "<Obj: >")
-        #expect(builtIn("builtin.slashComment").filtered("f(a /* note */, b) // end") == "f(a , b)")
-        #expect(builtIn("builtin.hashComment").filtered("key: 1  # note") == "key: 1")
-        #expect(builtIn("builtin.hashComment").filtered("# heading") == "")
-        #expect(builtIn("builtin.hashComment").filtered("color:#fff a#b") == nil)
+        // Short hex literals are code, not addresses.
+        #expect(builtIn("builtin.hexAddress").filtered("mask = 0xFF | 0x0F00") == nil)
+        let slash = builtIn("builtin.slashComment")
+        #expect(slash.filtered("f(a /* note */, b) // end") == "f(a , b)")
+        #expect(slash.filtered("  // only") == "")
+        #expect(slash.filtered("x = 1   // a") == "x = 1")
+        #expect(slash.filtered("open https://a.example/x and file:///etc/hosts") == nil)
+        let hash = builtIn("builtin.hashComment")
+        #expect(hash.filtered("key: 1  # note") == "key: 1")
+        #expect(hash.filtered("key: 1 #") == "key: 1")
+        #expect(hash.filtered("# heading") == "")
+        #expect(hash.filtered("    # indented") == "")
+        // Not comments: colors, fragments, shebangs, preprocessor directives, Markdown levels.
+        for line in ["color:#fff a#b", "  color: #fff;", "#!/bin/sh", "#define MAX 10",
+                     "#include <stdio.h>", "  #if DEBUG", "## Section", "url#anchor"] {
+            #expect(hash.filtered(line) == nil, "\(line)")
+        }
+        #expect(!LineDiff.document("#define MAX 10", "#define MAX 99",
+                                   options: LineMatchOptions(filters: hash)).isIdentical)
         #expect(TextFilter.builtIns.allSatisfy { !$0.isEnabled && $0.isBuiltIn })
         #expect(TextFilter.builtIns.allSatisfy { TextFilter.validationError(for: $0.pattern) == nil })
+    }
+
+    @Test("built-in patterns stay fast on long runs of whitespace")
+    func whitespaceRunsAreLinear() {
+        let line = String(repeating: " ", count: 20_000) + "x"
+        let clock = ContinuousClock()
+        for id in ["builtin.slashComment", "builtin.hashComment"] {
+            let set = builtIn(id)
+            let elapsed = clock.measure { _ = set.filtered(line) }
+            #expect(elapsed < .seconds(1), "\(id) took \(elapsed)")
+        }
+        // Lines past the limit aren't filtered at all.
+        let long = String(repeating: "a", count: TextFilterSet.maxLineLength) + " // c"
+        #expect(builtIn("builtin.slashComment").filtered(long) == nil)
+    }
+
+    @Test("a mostly filtered line with a small edit is still a modification")
+    func similarityIgnoresFilteredText() {
+        let options = LineMatchOptions(filters: builtIn("builtin.uuid"))
+        let doc = LineDiff.document("0f8fad5b-d9cb-469f-a165-70867728950e a1",
+                                    "7c9e6679-7425-40de-944b-e07fc1f90ae7 a2", options: options)
+        #expect(doc.stats.modifications == 1)
+        #expect(doc.stats.insertions == 0 && doc.stats.deletions == 0)
+        #expect(doc.allRows[0].leftHighlights == [38..<39])
+    }
+
+    @Test("highlight masking works with case ignored")
+    func maskingWithIgnoreCase() {
+        let options = LineMatchOptions(ignoreCase: true, filters: set(#"\d+"#))
+        let doc = LineDiff.document("Build 12 OK alpha", "build 345 ok beta", options: options)
+        #expect(doc.stats.modifications == 1)
+        let row = doc.allRows[0]
+        // Neither the case change nor the numbers are highlighted: only alpha → beta.
+        #expect(row.leftHighlights.allSatisfy { $0.lowerBound >= 12 })
+        #expect(row.rightHighlights.allSatisfy { $0.lowerBound >= 13 })
+        #expect(!row.leftHighlights.isEmpty)
+    }
+
+    @Test("a match inside a character widens to the whole character")
+    func partialCharacterMatches() {
+        let combining = set(#"\u0301"#)
+        #expect(combining.characterRanges(in: "cafe\u{301}!") == [3..<4])
+        #expect(combining.filtered("cafe\u{301}!") == "caf!")
+        #expect(LineDiff.document("cafe\u{301}", "caf", options: LineMatchOptions(filters: combining))
+                    .isIdentical)
+    }
+
+    @Test("the compiled set follows the stored list")
+    func storedCache() {
+        var filters = TextFilter.builtIns
+        #expect(TextFilterSet.enabled(inStored: TextFilter.encode(filters)).isEmpty)
+        filters[1].isEnabled = true
+        let stored = TextFilter.encode(filters)
+        #expect(TextFilterSet.enabled(inStored: stored).names == ["UUIDs"])
+        #expect(TextFilterSet.enabled(inStored: stored) == TextFilterSet.enabled(inStored: stored))
+        #expect(TextFilterSet.enabled(inStored: "").isEmpty)
     }
 
     @Test("stored filters round-trip and pick up built-ins added later")
@@ -147,13 +219,23 @@ struct TextFilterTests {
         #expect(decoded[0].isEnabled == false)
         #expect(decoded[1].isEnabled == true)
         #expect(!custom.isBuiltIn)
+
+        // An entry that can't be read is dropped on its own; one missing optional fields loads.
+        let partial = #"[{"id":"a","name":"x","pattern":"x","isEnabled":true},{"name":"broken"},"#
+            + #"{"id":"c","pattern":"y"},{"id":"builtin.uuid","isEnabled":true,"pattern":"z"}]"#
+        let loaded = TextFilter.decode(partial)
+        #expect(loaded.map(\.id) == TextFilter.builtIns.map(\.id) + ["a", "c"])
+        #expect(loaded.first { $0.id == "builtin.uuid" }?.isEnabled == true)
+        // A built-in's stored pattern never replaces the built-in's own.
+        #expect(loaded.first { $0.id == "builtin.uuid" }?.pattern == TextFilter.builtIns[1].pattern)
+        #expect(loaded.last?.name == "y" && loaded.last?.isEnabled == false)
     }
 
     @Test("highlight subtraction splits and trims ranges")
     func subtraction() {
-        #expect(subtracting([2..<4], from: [0..<6]) == [0..<2, 4..<6])
-        #expect(subtracting([0..<3, 5..<9], from: [1..<4, 6..<8, 10..<12]) == [3..<4, 10..<12])
-        #expect(subtracting([], from: [1..<2]) == [1..<2])
+        #expect(TextFilterSet.subtracting([2..<4], from: [0..<6]) == [0..<2, 4..<6])
+        #expect(TextFilterSet.subtracting([0..<3, 5..<9], from: [1..<4, 6..<8, 10..<12]) == [3..<4, 10..<12])
+        #expect(TextFilterSet.subtracting([], from: [1..<2]) == [1..<2])
     }
 
     @Test("filtered lines keep every line exactly once and in order (randomized)")

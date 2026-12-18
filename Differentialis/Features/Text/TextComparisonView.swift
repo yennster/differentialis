@@ -1528,8 +1528,9 @@ struct LineMatchingMenu: View {
             Divider()
             Section("Text Filters") {
                 ForEach(TextFilter.decode(storedFilters)) { filter in
-                    Toggle(filter.name, isOn: isEnabled(filter))
-                        .disabled(TextFilter.validationError(for: filter.pattern) != nil)
+                    // An invalid pattern is skipped; it can still be turned off here.
+                    Toggle(TextFilter.validationError(for: filter.pattern) == nil
+                           ? filter.name : "\(filter.name) (Invalid)", isOn: isEnabled(filter))
                 }
                 SettingsLink {
                     Text("Edit Text Filters…")

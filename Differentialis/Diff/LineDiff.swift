@@ -39,7 +39,7 @@ struct LineMatchOptions: Hashable, Sendable {
     /// Text filters (Settings ▸ Text Filters): text they match is left out of each line's key and
     /// of a changed line's highlights. A non-blank line the filters leave blank (a comment-only
     /// line) is treated like an ignored blank line, whatever `ignoreBlankLines` says.
-    var filters: TextFilterSet = .none
+    var filters: TextFilterSet = .empty
 
     static let exact = LineMatchOptions()
 
@@ -84,8 +84,13 @@ struct LineMatchOptions: Hashable, Sendable {
     /// Whether `line` takes no part in the alignment: a blank line with blank lines ignored, or a
     /// line the filters leave blank. Such lines are woven back in as dimmed, unchanged rows.
     func ignoresLine(_ line: String) -> Bool {
+        ignoresLine(line, filtered: filters.filtered(line))
+    }
+
+    /// `ignoresLine` for a line whose `filters.filtered` result is already known.
+    fileprivate func ignoresLine(_ line: String, filtered: String?) -> Bool {
         if Self.isBlank(line) { return ignoreBlankLines }
-        return filters.filtered(line).map(Self.isBlank) ?? false
+        return filtered.map(Self.isBlank) ?? false
     }
 
     /// Whether some lines may be left out of the alignment at all.
@@ -135,8 +140,7 @@ enum LineDiff {
         }
         // Skipped: blank with blank lines ignored, or left blank by the filters.
         func skipped(_ lines: [String], _ filtered: [String?], _ index: Int) -> Bool {
-            if LineMatchOptions.isBlank(lines[index]) { return options.ignoreBlankLines }
-            return !filtered.isEmpty && filtered[index].map(LineMatchOptions.isBlank) ?? false
+            options.ignoresLine(lines[index], filtered: filtered.isEmpty ? nil : filtered[index])
         }
         let aSkipped = options.skipsLines ? a.indices.map { skipped(a, aFiltered, $0) } : []
         let bSkipped = options.skipsLines ? b.indices.map { skipped(b, bFiltered, $0) } : []
@@ -158,8 +162,8 @@ enum LineDiff {
         func characterDiff(_ left: String, _ right: String) -> CharDiffResult {
             var result = caseAwareCharacterDiff(left, right)
             if !options.filters.isEmpty {
-                result.left = subtracting(options.filters.characterRanges(in: left), from: result.left)
-                result.right = subtracting(options.filters.characterRanges(in: right), from: result.right)
+                result.left = TextFilterSet.subtracting(options.filters.characterRanges(in: left), from: result.left)
+                result.right = TextFilterSet.subtracting(options.filters.characterRanges(in: right), from: result.right)
             }
             return result
         }
@@ -190,9 +194,15 @@ enum LineDiff {
                 case let (d?, n?):
                     // One char diff yields both the similarity gate and the highlight ranges.
                     let cd = characterDiff(d.1, n.1)
+                    // Filtered text doesn't count toward how alike the lines are either: a line
+                    // that is mostly a UUID plus a small edit is still a modification.
+                    let leftFiltered = aFiltered.isEmpty ? nil : aFiltered[d.0]
+                    let rightFiltered = bFiltered.isEmpty ? nil : bFiltered[n.0]
+                    let similarity = leftFiltered == nil && rightFiltered == nil ? cd.similarity
+                        : caseAwareCharacterDiff(leftFiltered ?? d.1, rightFiltered ?? n.1).similarity
                     // A case-only edit has a zero case-sensitive LCS score but is still an obvious
                     // line modification rather than an unrelated delete/insert pair.
-                    let similar = cd.similarity > 0.25 || d.1.caseInsensitiveCompare(n.1) == .orderedSame
+                    let similar = similarity > 0.25 || d.1.caseInsensitiveCompare(n.1) == .orderedSame
                     if similar {
                         rows.append(DiffRow(kind: .modified,
                                             leftNumber: d.0 + 1, rightNumber: n.0 + 1,

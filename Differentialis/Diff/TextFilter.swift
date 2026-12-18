@@ -18,28 +18,47 @@ struct TextFilter: Codable, Hashable, Identifiable, Sendable {
         self.isEnabled = isEnabled
     }
 
+    private enum CodingKeys: String, CodingKey { case id, name, pattern, isEnabled }
+
+    /// Only `pattern` is required, so a stored filter missing a field (or written by a later
+    /// version without one) still loads instead of taking the whole list with it.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pattern = try container.decode(String.self, forKey: .pattern)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? pattern
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+    }
+
     /// Built-ins can be turned on and off but not edited or removed.
     var isBuiltIn: Bool { Self.builtIns.contains { $0.id == id } }
 
-    /// Filters offered from the start, all off until turned on.
+    /// Filters offered from the start, all off until turned on. Each matches within one line, so
+    /// they are deliberately narrow: a filter that eats real code would hide real changes.
+    /// Whitespace runs are anchored at their start (`(?<!\s)`), so a long run of spaces costs one
+    /// pass rather than one per space.
     static let builtIns: [TextFilter] = [
         TextFilter(id: "builtin.isoTimestamp", name: "ISO 8601 timestamps",
-                   pattern: #"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?"#,
+                   pattern: #"(?<![\d-])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?(?!\d))?"#,
                    isEnabled: false),
         TextFilter(id: "builtin.uuid", name: "UUIDs",
                    pattern: #"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#,
                    isEnabled: false),
-        TextFilter(id: "builtin.hexAddress", name: "hex addresses",
-                   pattern: #"\b0x[0-9A-Fa-f]+\b"#,
+        // Six or more digits: pointers, not the short hex literals code compares (0xFF).
+        TextFilter(id: "builtin.hexAddress", name: "memory addresses (0x…)",
+                   pattern: #"\b0x[0-9A-Fa-f]{6,16}\b"#,
                    isEnabled: false),
-        // `//` not preceded by ":" so URLs such as https://… aren't taken for comments. The
-        // whitespace before a trailing comment goes with it, so "x = 1 // a" matches "x = 1".
-        TextFilter(id: "builtin.slashComment", name: "// and /* */ comments",
-                   pattern: #"\s*(?<!:)//.*$|/\*.*?\*/"#,
+        // `//` not preceded by ":" or "/" so URLs (https://…, file:///…) aren't taken for
+        // comments. The whitespace before a trailing comment goes with it, so "x = 1 // a" matches
+        // "x = 1". A /* */ comment is matched only when it closes on the same line.
+        TextFilter(id: "builtin.slashComment", name: "// comments",
+                   pattern: #"(?<!\s)\s*(?<![:/])//.*$|/\*.*?\*/"#,
                    isEnabled: false),
-        // Only at the start of a line or after whitespace, so "a#b" and "color:#fff" stay.
+        // A whole-line comment, but not a shebang, a Markdown heading level (##), or a C
+        // preprocessor directive; or a trailing comment after whitespace, with "# " or a bare "#",
+        // so "color: #fff" and "a#b" stay.
         TextFilter(id: "builtin.hashComment", name: "# comments",
-                   pattern: #"(?:^|\s+)#.*$"#,
+                   pattern: #"^\s*#(?![!#]|(?:include|import|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line|region|endregion)\b).*$|(?<!\s)\s+#(?=\s|$).*$"#,
                    isEnabled: false),
     ]
 
@@ -63,8 +82,10 @@ struct TextFilter: Codable, Hashable, Identifiable, Sendable {
     /// built-ins' order and keeping each stored built-in's on/off state. Unreadable or empty
     /// storage yields the built-ins.
     static func decode(_ stored: String) -> [TextFilter] {
+        // Entry by entry, so one unreadable filter doesn't drop the others.
         let decoded = stored.data(using: .utf8)
-            .flatMap { try? JSONDecoder().decode([TextFilter].self, from: $0) } ?? []
+            .flatMap { try? JSONDecoder().decode([Lenient].self, from: $0) }?
+            .compactMap(\.filter) ?? []
         var result: [TextFilter] = builtIns.map { builtIn in
             guard let saved = decoded.first(where: { $0.id == builtIn.id }) else { return builtIn }
             var filter = builtIn
@@ -77,6 +98,11 @@ struct TextFilter: Codable, Hashable, Identifiable, Sendable {
             result.append(filter)
         }
         return result
+    }
+
+    private struct Lenient: Decodable {
+        let filter: TextFilter?
+        init(from decoder: Decoder) throws { filter = try? TextFilter(from: decoder) }
     }
 
     static func encode(_ filters: [TextFilter]) -> String {
@@ -92,7 +118,11 @@ struct TextFilterSet: Hashable, Sendable {
     let names: [String]
     private let compiled: CompiledPatterns
 
-    static let none = TextFilterSet([])
+    static let empty = TextFilterSet([])
+
+    /// Lines longer than this (in UTF-16 units) aren't filtered: a user's pattern can backtrack
+    /// badly, and NSRegularExpression has no time limit. Such lines compare as they are.
+    static let maxLineLength = 20_000
 
     /// Keeps the filters that are on and compile; the rest are skipped.
     init(_ filters: [TextFilter]) {
@@ -100,7 +130,8 @@ struct TextFilterSet: Hashable, Sendable {
         for filter in filters where filter.isEnabled {
             guard let regex = try? NSRegularExpression(pattern: filter.pattern) else { continue }
             patterns.append(filter.pattern)
-            names.append(filter.name)
+            names.append(filter.name.trimmingCharacters(in: .whitespaces).isEmpty
+                         ? filter.pattern : filter.name)
             regexes.append(regex)
         }
         self.patterns = patterns
@@ -122,12 +153,16 @@ struct TextFilterSet: Hashable, Sendable {
     /// The non-empty spans any filter matches in `line`, sorted and merged where they overlap or
     /// touch. Each filter searches the original line, so the order of filters doesn't matter.
     func matches(in line: String) -> [Range<String.Index>] {
-        guard !isEmpty, !line.isEmpty else { return [] }
+        guard !isEmpty, !line.isEmpty, line.utf16.count <= Self.maxLineLength else { return [] }
         let whole = NSRange(line.startIndex..., in: line)
+        let text = line as NSString
         var spans: [Range<String.Index>] = []
         for regex in compiled.regexes {
             for match in regex.matches(in: line, range: whole) where match.range.length > 0 {
-                if let range = Range(match.range, in: line) { spans.append(range) }
+                // Widen a match that splits a character (a combining mark, one emoji of a family)
+                // to the whole character, so offsets stay on `Character` boundaries.
+                let widened = text.rangeOfComposedCharacterSequences(for: match.range)
+                if let range = Range(widened, in: line) { spans.append(range) }
             }
         }
         guard spans.count > 1 else { return spans }
@@ -197,17 +232,19 @@ private final class CompiledPatterns: @unchecked Sendable {
     init(_ regexes: [NSRegularExpression]) { self.regexes = regexes }
 }
 
-/// `ranges` with every offset inside `masks` taken out. Both are sorted and non-overlapping.
-func subtracting(_ masks: [Range<Int>], from ranges: [Range<Int>]) -> [Range<Int>] {
-    guard !masks.isEmpty else { return ranges }
-    var result: [Range<Int>] = []
-    for range in ranges {
-        var lower = range.lowerBound
-        for mask in masks where mask.upperBound > lower && mask.lowerBound < range.upperBound {
-            if mask.lowerBound > lower { result.append(lower..<mask.lowerBound) }
-            lower = max(lower, mask.upperBound)
+extension TextFilterSet {
+    /// `ranges` with every offset inside `masks` taken out. Both are sorted and non-overlapping.
+    static func subtracting(_ masks: [Range<Int>], from ranges: [Range<Int>]) -> [Range<Int>] {
+        guard !masks.isEmpty else { return ranges }
+        var result: [Range<Int>] = []
+        for range in ranges {
+            var lower = range.lowerBound
+            for mask in masks where mask.upperBound > lower && mask.lowerBound < range.upperBound {
+                if mask.lowerBound > lower { result.append(lower..<mask.lowerBound) }
+                lower = max(lower, mask.upperBound)
+            }
+            if lower < range.upperBound { result.append(lower..<range.upperBound) }
         }
-        if lower < range.upperBound { result.append(lower..<range.upperBound) }
+        return result
     }
-    return result
 }
