@@ -24,6 +24,8 @@ struct MergeView: View {
     @State private var lineStyleStopID = UUID()
     /// Which Review cards are on screen, for the change overview ruler.
     @State private var overviewViewport = OverviewViewport()
+    /// Sideways scrolling for Review's lines while Wrap Lines is off.
+    @State private var horizontalScroll = HorizontalScroll()
     /// View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
     @AppStorage(MergeNavigation.autoAdvanceKey) private var autoAdvance = false
 
@@ -167,6 +169,8 @@ struct MergeView: View {
                 }
                 .padding(.vertical, 6)
             }
+            // Before the ruler's inset, so the sideways scroll bar stays under the lines.
+            .horizontalLineScrolling(horizontalScroll, content: session.hunks.first?.id)
             .safeAreaInset(edge: .trailing, spacing: 0) {
                 OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
                                                 lineStyleID: lineStyleStopID),
@@ -629,7 +633,8 @@ struct MergeView: View {
                 tabWidth: Theme.tabWidth,
                 accessibilityLabel: "Merged result",
                 handle: resultEditorHandle,
-                showsLineNumbers: true)
+                showsLineNumbers: true,
+                wrapsLines: Theme.wrapLines)
                 .padding(8)
                 .background(Theme.well)
         }
@@ -918,10 +923,13 @@ private struct HunkBlock: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     lineText(line, color: .primary, find: find[index], number: firstNumber.map { $0 + index },
-                             differences: differences[index] ?? [], differenceColor: differenceColor)
+                             differences: differences[index] ?? [], differenceColor: differenceColor,
+                             column: "conflict")
                         .id(MergeLineID(hunk: hunk.id, part: part, line: index))
                 }
-                if lines.isEmpty { lineText("(empty)", color: .secondary, number: nil, numbered: firstNumber != nil) }
+                if lines.isEmpty {
+                    lineText("(empty)", color: .secondary, number: nil, numbered: firstNumber != nil, column: "conflict")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(6)
@@ -947,10 +955,14 @@ private struct HunkBlock: View {
 
     /// One line of a hunk. `number` is its Result line number; `numbered` reserves the gutter for
     /// a line without one, so it stays aligned with numbered lines.
+    /// `column` groups lines for sideways scrolling with Wrap Lines off (`codeLineLayout`): the
+    /// narrower conflict columns overflow sooner than the full-width lines.
     private func lineText(_ text: String, color: Color, find: LineFindHighlights? = nil,
                           number: Int?, numbered: Bool? = nil,
-                          differences: [Range<Int>] = [], differenceColor: Color = .clear) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                          differences: [Range<Int>] = [], differenceColor: Color = .clear,
+                          column: String = "merge") -> some View {
+        let wraps = Theme.wrapLines
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if numbered ?? (number != nil) {
                 Text(number.map(String.init) ?? "")
                     .font(Theme.gutterFont)
@@ -973,7 +985,8 @@ private struct HunkBlock: View {
             .font(Theme.codeFont)
             .foregroundStyle(color)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: !wraps, vertical: true)
+            .codeLineLayout(wraps: wraps, column: column)
         }
         .fixedSize(horizontal: false, vertical: true)
     }

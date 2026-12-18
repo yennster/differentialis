@@ -26,6 +26,7 @@ struct KeyboardShortcutsView: View {
             Shortcut(label: "Next / previous change (diff focused)", keys: ["]", "["]),
             Shortcut(label: "Toggle Split / Unified", keys: ["⌘", "U"]),
             Shortcut(label: "Show / hide invisibles", keys: ["⇧", "⌘", "I"]),
+            Shortcut(label: "Wrap lines on / off", keys: ["⌥", "⌘", "L"]),
             Shortcut(label: "Find", keys: ["⌘", "F"]),
             Shortcut(label: "Find next match", keys: ["⌘", "G"]),
             Shortcut(label: "Find previous match", keys: ["⇧", "⌘", "G"]),

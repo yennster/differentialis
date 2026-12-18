@@ -133,6 +133,13 @@ struct SettingsView: View {
                     }
                     .padding(.top, 4)
                     VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Wrap long lines", isOn: $theme.wrapLines)
+                        Text("Breaks lines wider than the pane in text diffs, merges, and pasted text. Off, each line stays on one row and the view scrolls sideways. Also View ▸ Wrap Lines (⌥⌘L).")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                    VStack(alignment: .leading, spacing: 4) {
                         Toggle("Syntax highlighting", isOn: $theme.syntaxHighlighting)
                         Text("Colors code in text comparisons for Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files. Colors come from the theme.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)

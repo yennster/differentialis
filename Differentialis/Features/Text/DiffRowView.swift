@@ -46,21 +46,26 @@ func highlightedLine(_ text: String, ranges: [Range<Int>], color: Color,
 /// One line of code in a diff row, with its line-ending badge beside it when invisibles are shown.
 /// The badge is its own view, so selecting the line never copies it; VoiceOver reads the source
 /// text, not the drawn marks.
+///
+/// With Wrap Lines off the line stays on one row at its full length, scrolled sideways with the
+/// rest of its list (`codeLineLayout`); `column` names which kind of column it's in.
 struct CodeLineText: View {
     let text: String
     let attributed: AttributedString
     var ending: String?
+    var column = "lines"
 
     var body: some View {
+        let wraps = Theme.wrapLines
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(attributed)
                 .font(Theme.codeFont)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: !wraps, vertical: true)
                 .accessibilityLabel(Text(verbatim: text))
             if Theme.showInvisibles, let ending { LineEndingBadge(label: ending) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .codeLineLayout(wraps: wraps, column: column)
     }
 }
 
@@ -180,24 +185,27 @@ struct DiffRowView: View {
     private func half(number: Int?, text: String?, highlights: [Range<Int>], tokens: [SyntaxToken],
                       kind: DiffRow.Kind, side: Side, find: LineFindHighlights, ending: String?) -> some View {
         let accent = Theme.color(for: kind)
-        HStack(spacing: 0) {
-            // change bar + line number gutter
-            ZStack(alignment: .trailing) {
-                Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
-                Text(number.map(String.init) ?? "")
-                    .font(Theme.gutterFont)
-                    .foregroundStyle(.secondary.opacity(0.7))
-                    .padding(.trailing, 7)
-            }
-            .frame(width: gutter.splitWidth, alignment: .trailing)
+        // The number sits on the line's first baseline, so a wrapped line shows it once, at its top.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            // line number gutter
+            Text(number.map(String.init) ?? "")
+                .font(Theme.gutterFont)
+                .foregroundStyle(.secondary.opacity(0.7))
+                .padding(.trailing, 7)
+                .frame(width: gutter.splitWidth, alignment: .trailing)
 
             // line content
             lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending)
                 .padding(.leading, 8)
-                .padding(.vertical, 1.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 1.5)
+        // Fill the row's height, so the shorter half of a row whose other half wraps further
+        // still gets its fill and change bar all the way down.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(alignment: .leading) {
+            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        }
         .background(Theme.fill(for: kind))
     }
 
@@ -209,7 +217,7 @@ struct DiffRowView: View {
             CodeLineText(text: text,
                          attributed: highlightedLine(text, ranges: highlights, color: highlightColor,
                                                      tokens: tokens, palette: Theme.syntax, find: find),
-                         ending: ending)
+                         ending: ending, column: side == .left ? "left" : "right")
                 .foregroundStyle(.primary)
         } else {
             // empty placeholder for the absent side

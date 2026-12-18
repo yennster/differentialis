@@ -384,6 +384,18 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   AppKit editors take tab stops from `NSTextView.applyTabWidth` and `DiffTextView` draws its marks
   over the text rather than changing it.
 
+- **Wrap Lines** (`ThemeManager.wrapLines`, default on, View ▸ Wrap Lines `⌥⌘L`). The SwiftUI line
+  lists (diff rows, merge Review) lay each line out through `codeLineLayout`
+  (`Features/Text/HorizontalScroll.swift`): wrapping, at the column's width; unwrapped, at full
+  length, shifted by the list's one `HorizontalScroll` offset and clipped, so split halves and rows
+  stay aligned. `horizontalLineScrolling` gives a list that offset, `HorizontalScrollArea` (a local
+  scroll-wheel monitor for sideways swipes and Shift-scroll over the list, which the vertical
+  `ScrollView` would drop) and `HorizontalScrollBar`. Widths are learned from laid-out lines per
+  column kind (a lazy list measures nothing else); `reset` bumps a generation so on-screen lines
+  report again after a font, tab, invisibles, or content change. AppKit editors use
+  `NSTextView.setWrapsLines` (horizontal scroller, `DiffTextView` kept at least pane-wide), and
+  the paste editors sync their sideways scroll too.
+
 ### Syntax highlighting
 
 `Syntax/` is a dependency-free tokenizer, kept free of SwiftUI/AppKit like `Diff/`.

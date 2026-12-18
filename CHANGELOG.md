@@ -11,6 +11,12 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Wrap Lines on or off.** Text diffs, merge Review and Result, and pasted-text editors have
+  always wrapped long lines; **View ▸ Wrap Lines** (`⌥⌘L`, also in Settings) now turns that off
+  for one row per line. Unwrapped, the split diff's two halves and every row scroll sideways
+  together, so rows stay aligned: swipe sideways, Shift-scroll, or drag the bar under the list.
+  Wrapped rows now show their line number beside the first line instead of halfway down
+  ([#56](https://github.com/yennster/differentialis/issues/56)).
 - **Branch and tag labels and full commit messages in History.** Commit rows show small capsules
   for the branches, remote branches, and tags pointing at each commit (two, then "+N" with the rest
   in its tooltip), with the checked-out branch outlined (a detached HEAD gets its own capsule). The selected commit's header shows every label

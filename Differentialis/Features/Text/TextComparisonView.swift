@@ -98,6 +98,8 @@ struct TextComparisonView: View {
     @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
     /// The widest line number on either side, for sizing the gutters.
     @State private var maxLineNumber = 0
+    /// Sideways scrolling for the rows while Wrap Lines is off.
+    @State private var horizontalScroll = HorizontalScroll()
     /// Each side as loaded: its text (with any unsaved edits) and whether it can take edits.
     @State private var sides: (a: LoadedTextSide, b: LoadedTextSide)?
     /// The loaded diff's changes as line ranges, in the order of `changeIDs`, for Copy Change.
@@ -561,6 +563,8 @@ struct TextComparisonView: View {
                 }
                 // The ruler takes its width from the right column, so the split still lines up
                 // with the PathBar headings and the column handle, which use the full width.
+                // Before the ruler's inset, so the sideways scroll bar stays under the rows.
+                .horizontalLineScrolling(horizontalScroll, content: [overviewKey.document?.uuidString ?? "", "\(unified)"])
                 .safeAreaInset(edge: .trailing, spacing: 0) {
                     OverviewRulerView(ruler: overview, viewport: overviewViewport) { proxy.overviewScroll($0) }
                 }
@@ -1587,8 +1591,8 @@ struct UnifiedRowView: View {
     private func line(marker: String, old: Int?, new: Int?, text: String?, kind: DiffRow.Kind, highlights: [Range<Int>],
                       tokens: [SyntaxToken], find: LineFindHighlights, ending: String?) -> some View {
         let accent = Theme.color(for: kind)
-        HStack(spacing: 0) {
-            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        // On the first baseline, so a wrapped line shows its numbers once, at its top.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             // A's (old) and B's (new) line numbers, each sized to the file's widest number.
             Text(old.map(String.init) ?? "")
                 .font(Theme.gutterFont).foregroundStyle(.secondary.opacity(0.7))
@@ -1609,7 +1613,11 @@ struct UnifiedRowView: View {
                                                      tokens: tokens, palette: Theme.syntax, find: find),
                          ending: ending)
         }
+        .padding(.leading, 2.5)  // the change bar
         .padding(.vertical, 1.5)
+        .background(alignment: .leading) {
+            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        }
         .background(Theme.fill(for: kind))
     }
 }

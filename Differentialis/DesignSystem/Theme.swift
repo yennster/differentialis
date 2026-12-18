@@ -46,6 +46,7 @@ enum Theme {
 
     static var tabWidth: Int { ThemeManager.shared.tabWidth }
     static var showInvisibles: Bool { ThemeManager.shared.showInvisibles }
+    static var wrapLines: Bool { ThemeManager.shared.wrapLines }
     /// Marks for spaces, tabs, and line endings with invisibles shown.
     static var invisibleMark: Color { .secondary.opacity(0.45) }
     /// Marks for whitespace at the end of a line, which is usually a mistake.

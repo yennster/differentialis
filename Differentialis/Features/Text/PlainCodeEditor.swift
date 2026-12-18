@@ -14,6 +14,8 @@ struct PlainCodeEditor: NSViewRepresentable {
     var handle: CodeEditorHandle? = nil
     /// Shows a line-number gutter (the merge Result, whose lines Go to Line counts).
     var showsLineNumbers = false
+    /// Breaks long lines at the editor's width; off, it scrolls sideways (View ▸ Wrap Lines).
+    var wrapsLines = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -26,6 +28,7 @@ struct PlainCodeEditor: NSViewRepresentable {
         style.gutterFont = DiffEditorStyle.codeFont(max(8, font.pointSize - 1.5))
         style.tabWidth = tabWidth
         style.showInvisibles = false
+        style.wrapsLines = wrapsLines
         return style
     }
 
@@ -46,6 +49,7 @@ struct PlainCodeEditor: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         scrollView.documentView = textView
         textView.frame = NSRect(origin: .zero, size: scrollView.contentSize)
+        textView.setWrapsLines(wrapsLines)
         textView.configureForPlainCode()
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 4, height: 8)
@@ -113,6 +117,7 @@ struct PlainCodeEditor: NSViewRepresentable {
             diffView.style = gutterStyle
             context.coordinator.appliedGutter = gutter
         }
+        textView.setWrapsLines(wrapsLines)
         let tabStops = TabStops(width: tabWidth, font: font)
         if context.coordinator.appliedTabStops != tabStops {
             textView.applyTabWidth(tabWidth, font: font)
