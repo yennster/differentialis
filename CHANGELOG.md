@@ -141,7 +141,7 @@ When cutting a release, add a section here and use it as the release notes:
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **View as Text, Image, or Binary.** A file comparison's header has a View As menu that overrides
   the detected mode: open a file misdetected as binary as a text diff or try it as an image, see a
-  git file with an unknown extension as a binary summary instead of mojibake, or read an image's
+  git file with an unknown extension as a binary summary instead of garbled text, or read an image's
   bytes as text or its size and SHA-256. The choice sticks to those two files for the rest of the
   session, the detected mode is marked in the menu, and forcing text (or an image view on a binary
   file) on a file over 8 MB asks first
@@ -172,9 +172,9 @@ When cutting a release, add a section here and use it as the release notes:
   the comparison `Index ↔ Working Copy · Unstaged`, since that is what it compares. Swap is disabled
   while the right side is the working copy, and an empty commit field can no longer be compared or
   saved ([#98](https://github.com/yennster/differentialis/issues/98)).
-- **Skip and Later in the update banner work properly.** Skip now records the version so scheduled
+- **Skip and Later in the update banner now stick.** Skip now records the version so scheduled
   checks stop offering it (Check for Updates… still finds it, and clears the skip), and a skip from
-  an earlier version carries over. Later now ends the offer properly, so the next scheduled check
+  an earlier version carries over. Later now ends the offer, so the next scheduled check
   brings it back instead of waiting for a relaunch
   ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in the
