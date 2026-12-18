@@ -32,7 +32,11 @@ struct PastedTextAnalysis {
 
     static func make(a: String, b: String,
                      options: LineMatchOptions = .exact) -> PastedTextAnalysis {
-        let rows = LineDiff.rows(a, b, options: options)
+        make(a: a, b: b, rows: LineDiff.rows(a, b, options: options))
+    }
+
+    /// From rows already diffed (a file diff's `DiffDocument.allRows`), so they aren't diffed twice.
+    static func make(a: String, b: String, rows: [DiffRow]) -> PastedTextAnalysis {
         let hunks = TwoWayMerge.hunks(in: rows)
         let links = TwoWayMerge.lineLinks(in: rows)
         let aSpans = TwoWayMerge.lineSpans(in: a)

@@ -89,7 +89,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, row-to-hunk lookup and hunk alignment under every line-matching option |
+| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, typing into a file (no undo step, continuing after a save, stale clean buffers, unencodable text, typed line endings), row-to-hunk lookup and hunk alignment under every line-matching option |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
@@ -404,7 +404,7 @@ highlighted yet.
 | --- | --- |
 | Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
-| Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo |
+| Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo; `FileTextEditPane.swift`: a file diff's Edit presentation |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic UTF-8 save |
 | Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up; `PixelDifference.swift`: the per-pixel change test, tolerance threshold, and changed-pixel stats the renderer and Difference's info bar share |
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering, issues, selection, embedded file comparison |
@@ -464,6 +464,21 @@ Important feature invariants:
   replaced. Closing a comparison or a working-copy changeset asks about (and Don't Save drops)
   only unsaved files no other open tab or the open repository still shows (`unsavedFilesOnlyIn`);
   the diff's Refresh asks too, and Quit offers Save and Quit.
+- A file text diff's **Edit** presentation (toolbar Diff / Edit switch, offered when both sides
+  exist and one is an editable file) swaps the rows for `FileTextEditPane`: two `DiffTextEditor`s
+  sharing a `PastedTextEditorController`, a read-only side (`isEditable = false`) for a snapshot.
+  Editors show `FileEditStore.buffer(showing:)`'s text, else the side as loaded, and typing goes to
+  `FileEditStore.type(_:into:)`, which registers no window undo step (the editors' own undo manager
+  holds typing and Copy Change, which goes through `replaceText`). Entering Edit clears the
+  window's Copy Change steps (they'd restore a whole file over typing); leaving it drops the
+  editors' steps with their views. `LoadKey.editing` makes each load also build the editors'
+  `PastedTextAnalysis` from the diff's own rows (skipping syntax tokens). A load after typing
+  (`FileEditStore.typingRevision`) waits 150 ms for keystrokes to settle and keeps the read-only
+  sides it already has instead of re-running git; a changeset refresh reloads in place so the
+  editors stay up. A side that showed edits since discarded refuses typing until its reload lands,
+  and a file compared with itself is typed into on A only. `DiffTextView.typedLineEnding`
+  gives Return and pasted or dropped text the file's dominant ending; `canInsert` refuses text the
+  file's encoding can't hold.
 - `PlainCodeEditor` is a TextKit 1 `DiffTextView` (also for Settings' ignore patterns);
   `showsLineNumbers` adds the paste editors' `LineNumberRulerView`.
 - Editable code views (`DiffTextEditor`, the merge Result's `PlainCodeEditor`) use
