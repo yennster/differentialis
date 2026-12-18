@@ -11,6 +11,13 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Branch and tag labels and full commit messages in History.** Commit rows show small capsules
+  for the branches, remote branches, and tags pointing at each commit (two, then "+N" with the rest
+  in its tooltip), with the checked-out branch outlined (a detached HEAD gets its own capsule). The selected commit's header shows every label
+  and the whole message under the subject, read only when the commit is selected; a long message
+  starts collapsed behind **Show More**, and the text is selectable. When a rebase or amend moved
+  the commit date, the header shows it beside the author date
+  ([#29](https://github.com/yennster/differentialis/issues/29)).
 - **Type directly in a file diff.** A text diff where a side is a file on disk now has a
   **Diff / Edit** switch in its toolbar. **Edit** shows both files in editors you can type in,
   re-diffed as you pause, with changed lines and characters highlighted and the two panes
