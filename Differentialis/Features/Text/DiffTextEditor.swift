@@ -144,6 +144,41 @@ final class DiffTextView: NSTextView {
         }
     }
 
+    /// The line ending typed by Return and given to pasted or dropped text, so typing into a file
+    /// keeps its line endings. Nil leaves AppKit's behavior (LF, pasted text as is).
+    var typedLineEnding: String?
+
+    override func insertNewline(_ sender: Any?) {
+        guard let typedLineEnding, typedLineEnding != "\n" else { return super.insertNewline(sender) }
+        insertText(typedLineEnding, replacementRange: selectedRange())
+    }
+
+    override func insertNewlineIgnoringFieldEditor(_ sender: Any?) {
+        guard let typedLineEnding, typedLineEnding != "\n" else {
+            return super.insertNewlineIgnoringFieldEditor(sender)
+        }
+        insertText(typedLineEnding, replacementRange: selectedRange())
+    }
+
+    /// Paste and drop: plain text takes `typedLineEnding` on every line it brings in.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let typedLineEnding, type == .string, let string = pboard.string(forType: .string) else {
+            return super.readSelection(from: pboard, type: type)
+        }
+        let text = ThreeWayMerge.normalizingLineEndings(string, to: typedLineEnding, finalNewline: false)
+        let range = selectedRange()
+        // Its own undo step, named for what it is, rather than merged into the typing before it.
+        breakUndoCoalescing()
+        guard shouldChangeText(in: range, replacementString: text), let storage = textStorage else { return false }
+        storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: typingAttributes))
+        didChangeText()
+        undoManager?.setActionName("Paste")
+        setSelectedRange(NSRange(location: range.location + (text as NSString).length, length: 0))
+        scrollRangeToVisible(selectedRange())
+        breakUndoCoalescing()
+        return true
+    }
+
     fileprivate var cachedLineStarts: [Int]?
 
     /// UTF-16 offset of each line's first character, with `LineDiff.split` line semantics.
@@ -609,6 +644,13 @@ struct DiffTextEditor: NSViewRepresentable {
     var style: DiffEditorStyle
     let controller: PastedTextEditorController
     var onCaretMove: (Int) -> Void
+    /// False for a side that can't take edits (a file diff's git snapshot): still selectable.
+    var isEditable = true
+    /// See `DiffTextView.typedLineEnding`.
+    var typedLineEnding: String? = nil
+    /// Whether text typed, pasted, or copied in can go into this side (its file's encoding can
+    /// hold it). Refused text beeps and changes nothing. Nil accepts everything.
+    var canInsert: ((String) -> Bool)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -634,6 +676,8 @@ struct DiffTextEditor: NSViewRepresentable {
         textView.insertionPointColor = .textColor
         textView.setAccessibilityLabel(side == .a ? "Original text (A)" : "Modified text (B)")
         textView.style = style
+        textView.isEditable = isEditable
+        textView.typedLineEnding = typedLineEnding
         textView.string = text
         textView.font = style.font
         textView.applyTabWidth(style.tabWidth, font: style.font)
@@ -669,6 +713,8 @@ struct DiffTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? DiffTextView else { return }
         controller.attach(textView, side: side)
         textView.style = style
+        if textView.isEditable != isEditable { textView.isEditable = isEditable }
+        textView.typedLineEnding = typedLineEnding
         // By bytes: an NFC-to-NFD replacement is `==` to the old text but still has to be adopted.
         if !textView.string.hasSameBytes(as: text) {
             // Edits made through the controller are already in the view; anything else (a change
@@ -707,6 +753,14 @@ struct DiffTextEditor: NSViewRepresentable {
 
         func undoManager(for view: NSTextView) -> UndoManager? {
             parent.controller.undoManager
+        }
+
+        func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange,
+                      replacementString: String?) -> Bool {
+            guard let replacementString, let canInsert = parent.canInsert,
+                  !canInsert(replacementString) else { return true }
+            NSSound.beep()
+            return false
         }
 
         func textDidChange(_ notification: Notification) {

@@ -165,6 +165,28 @@ struct TextComparisonView: View {
     /// Which part of the list is on screen, for the ruler's viewport box.
     @State private var overviewViewport = OverviewViewport()
 
+    // Edit presentation: both files in editors you type into (`FileTextEditPane`).
+    @State private var editing = false
+    /// The live diff the editors paint, made by each load while editing.
+    @State private var editAnalysis: PastedTextAnalysis?
+    /// The `FileEditStore.revision` `editAnalysis` was made at: it describes the editors' text
+    /// only while that's still the revision.
+    @State private var editAnalysisRevision: Int?
+    @State private var editController = PastedTextEditorController()
+    /// The editors' current change, an index into `editAnalysis.hunks` (the same changes, in the
+    /// same order, as `hunks`).
+    @State private var editHunk: Int?
+    @State private var editCaret: EditCaret?
+    /// After Copy Change in the editors, scroll to the change taking its place once re-diffed.
+    @State private var revealEditHunk = false
+    /// Each editable file's own line ending (from its text on disk), for Return and pasted text.
+    @State private var typedEndings: (a: String?, b: String?) = (nil, nil)
+
+    private struct EditCaret: Equatable {
+        var side: PastedTextSide
+        var location: Int
+    }
+
     private struct ScrollTarget: Equatable {
         let id: UUID
         let token: Int
@@ -172,7 +194,7 @@ struct TextComparisonView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar(a: a, b: b, splitFraction: unified ? 0.5 : splitFraction) { toolbar }
+            PathBar(a: a, b: b, splitFraction: unified && !editing ? 0.5 : splitFraction) { toolbar }
             Divider().opacity(0.4)
             // Kept up through a reload, so the bars don't flicker or lose what's typed.
             if findVisible {
@@ -199,7 +221,7 @@ struct TextComparisonView: View {
         // An edit saved in another app reloads the diff, as ⌘R would, but never over unsaved edits.
         .onSourceFilesChange([a, b]) { await reloadAfterDiskChange() }
         .task(id: findKey) { await search() }
-        .focusedSceneValue(\.diffCommands, DiffCommandActions(
+        .focusedSceneValue(\.diffCommands, editing ? editCommands : DiffCommandActions(
             nextChange: changeIDs.isEmpty ? nil : { navigate(1) },
             prevChange: changeIDs.isEmpty ? nil : { navigate(-1) },
             toggleLayout: { unified.toggle() },
@@ -216,6 +238,14 @@ struct TextComparisonView: View {
             copyChangeAsPatch: canPatch && currentChangeID != nil ? { copyPatch(currentChangeOnly: true) } : nil,
             exportPatch: canPatch ? { exportPatch() } : nil,
             save: editedBuffers.isEmpty ? nil : { save() }))
+        // Another file in the same view (a folder or changeset list): start it in the diff.
+        .onChange(of: [a, b]) { _, _ in
+            guard editing else { return }
+            editing = false
+            editAnalysis = nil
+            editHunk = nil
+            editCaret = nil
+        }
         // Undo steps for copied changes act on this comparison's files; they mustn't stay on the
         // window's undo manager, which every sidebar item shares, once it's gone.
         .onDisappear {
@@ -226,8 +256,9 @@ struct TextComparisonView: View {
         .focused($diffFocused)
         .focusEffectDisabled()
         // Not while typing in the Find or Go to Line field: it takes typed brackets.
-        .onKeyPress("]") { guard !typingInBar else { return .ignored }; navigate(1); return .handled }
-        .onKeyPress("[") { guard !typingInBar else { return .ignored }; navigate(-1); return .handled }
+        // Nor while editing, where brackets are text (⌘] / ⌘[ still step between changes).
+        .onKeyPress("]") { guard !typingInBar, !editing else { return .ignored }; navigate(1); return .handled }
+        .onKeyPress("[") { guard !typingInBar, !editing else { return .ignored }; navigate(-1); return .handled }
     }
 
     /// What a load depends on. The sources themselves, not their labels: two repositories with
@@ -239,8 +270,10 @@ struct TextComparisonView: View {
         let revision: Int
         /// Unsaved file edits (`FileEditStore.revision`): a change here reloads in place.
         let edits: Int
+        /// The Edit presentation, whose loads also make the editors' analysis.
+        let editing: Bool
 
-        /// The same comparison, differing at most in its edits.
+        /// The same comparison, differing at most in its edits and presentation.
         func sameComparison(as other: LoadKey) -> Bool {
             sameFiles(as: other) && revision == other.revision
         }
@@ -253,7 +286,7 @@ struct TextComparisonView: View {
 
     private var taskKey: LoadKey {
         LoadKey(a: a, b: b, options: matchOptions, revision: changesetRevision,
-                edits: model.fileEdits.revision)
+                edits: model.fileEdits.revision, editing: editing)
     }
 
     private var matchOptions: LineMatchOptions {
@@ -373,7 +406,9 @@ struct TextComparisonView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let document {
+        if editing, let sides {
+            editPane(sides)
+        } else if let document {
             if isEmptyFileChange(document) {
                 emptyFileState(added: a.isAbsent)
             } else if document.isIdentical && !viewingUnchangedFile && formatDifferences.isEmpty {
@@ -463,6 +498,30 @@ struct TextComparisonView: View {
 
         ShowInvisiblesButton()
 
+        if !editing {
+            diffLayoutControls
+        }
+
+        if canEditFiles || editing {
+            GlassSegmentedControl(
+                selection: Binding(get: { editing }, set: { setEditing($0) }),
+                options: [
+                    .init(value: false, title: "Diff", systemImage: "rectangle.split.2x1"),
+                    .init(value: true, title: "Edit", systemImage: "square.and.pencil"),
+                ],
+                compact: true)
+            .fixedSize()
+            .help(editing ? "Back to the diff" : "Type in the files, re-diffed as you go")
+        }
+
+        FilePropertiesButton(a: a, b: b)
+
+        if let accessory { accessory }
+    }
+
+    /// Fold all gaps and Split / Unified: the diff's own, hidden while editing.
+    @ViewBuilder
+    private var diffLayoutControls: some View {
         Button { allGapsExpanded ? collapseAllGaps() : expandAllGaps() } label: {
             Image(systemName: allGapsExpanded && canFoldGaps ? "rectangle.compress.vertical"
                                                              : "rectangle.expand.vertical")
@@ -481,10 +540,6 @@ struct TextComparisonView: View {
             ],
             compact: true)
         .fixedSize()
-
-        FilePropertiesButton(a: a, b: b)
-
-        if let accessory { accessory }
     }
 
     // MARK: - Diff scroll
@@ -634,6 +689,7 @@ struct TextComparisonView: View {
     // MARK: - Navigation
 
     private func navigate(_ delta: Int) {
+        if editing { return navigateEdited(delta) }
         guard !changeIDs.isEmpty else { return }
         lineTargetID = nil
         findAnchor = nil
@@ -762,6 +818,193 @@ struct TextComparisonView: View {
             notes.append("\(name)’s text encoding is a guess, so its changes can’t be copied.")
         }
         return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+
+    // MARK: - Edit presentation
+
+    /// Edit is offered when both sides exist and at least one is an editable file.
+    private var canEditFiles: Bool {
+        guard let sides, !a.isAbsent, !b.isAbsent else { return false }
+        return sides.a.editing?.file != nil || sides.b.editing?.file != nil
+    }
+
+    /// Switches between the diff and the editors. Each starts a fresh undo history: Copy Change's
+    /// steps in the diff restore a whole file's text, which would also throw away typing, and the
+    /// editors' typing steps go with their text views.
+    private func setEditing(_ on: Bool) {
+        guard on != editing else { return }
+        if on {
+            undoManager?.removeAllActions(withTarget: model.fileEdits)
+            findVisible = false
+            goToLineVisible = false
+            pendingFindStep = nil
+            // Both list the same changes in the same order.
+            editHunk = currentChange >= 0 ? currentChange : nil
+            editCaret = nil
+        } else {
+            // The diff picks up at the change the editors were on.
+            pendingChangeIndex = editHunk
+            editAnalysis = nil
+            editCaret = nil
+        }
+        editing = on
+    }
+
+    /// Menu commands while editing: Find goes to the focused editor's own find bar, and there's
+    /// no layout, gap folding, Go to Line, or single-change patch.
+    private var editCommands: DiffCommandActions {
+        let hasChanges = !(editAnalysis?.hunks.isEmpty ?? true)
+        return DiffCommandActions(
+            nextChange: hasChanges ? { navigate(1) } : nil,
+            prevChange: hasChanges ? { navigate(-1) } : nil,
+            refresh: { refresh() },
+            copyChangeToA: canCopyEdited(.bToA) ? { copyEditedChange(.bToA) } : nil,
+            copyChangeToB: canCopyEdited(.aToB) ? { copyEditedChange(.aToB) } : nil,
+            copyPatch: canPatch ? { copyPatch(currentChangeOnly: false) } : nil,
+            exportPatch: canPatch ? { exportPatch() } : nil,
+            findInTextView: true,
+            save: editedBuffers.isEmpty ? nil : { save() })
+    }
+
+    private func loadedSide(_ side: PastedTextSide) -> LoadedTextSide? {
+        side == .a ? sides?.a : sides?.b
+    }
+
+    /// What an editor shows: the file's unsaved (or just saved) text, else the text as loaded.
+    private func editText(_ side: PastedTextSide) -> String {
+        guard let loaded = loadedSide(side) else { return "" }
+        if let file = loaded.editing?.file, let buffer = model.fileEdits.buffer(showing: file) {
+            return buffer.text
+        }
+        return loaded.text
+    }
+
+    /// Typing (and the editor's own undo) lands in the store, unsaved, with no window undo step.
+    private func typed(_ text: String, on side: PastedTextSide) {
+        guard let loaded = loadedSide(side), let file = loaded.editing?.file else { return }
+        // The side shows edits since discarded (Refresh ▸ Don't Save), until its reload lands:
+        // typing on top would bring them back.
+        if loaded.isUnsaved, model.fileEdits.buffer(showing: file) == nil {
+            NSSound.beep()
+            return
+        }
+        do {
+            try model.fileEdits.type(text, into: file)
+        } catch {
+            // The editor refuses what the encoding can't hold before it gets here; if something
+            // slips through anyway, the editor goes back to the stored text on its next update.
+            NSSound.beep()
+        }
+    }
+
+    private func editPane(_ sides: (a: LoadedTextSide, b: LoadedTextSide)) -> some View {
+        // A file compared with itself is typed into on A only: two editors on one buffer would
+        // each replace the other's text, and its undo, on every keystroke.
+        let sameFile = sides.a.editing?.file != nil && sides.a.editing?.file?.url == sides.b.editing?.file?.url
+        func side(_ which: PastedTextSide, _ loaded: LoadedTextSide) -> FileTextEditPane.Side {
+            let file = which == .b && sameFile ? nil : loaded.editing?.file
+            var canInsert: ((String) -> Bool)?
+            if let encoding = file?.encoding {
+                canInsert = { encoding.encode($0) != nil }
+            }
+            return FileTextEditPane.Side(
+                text: Binding(get: { editText(which) }, set: { typed($0, on: which) }),
+                readOnlyReason: file != nil ? nil
+                    : which == .b && sameFile ? "B is the same file as A; type in A."
+                    : (loaded.editing?.readOnlyReason ?? "This side can’t be edited."),
+                typedLineEnding: file == nil ? nil : (which == .a ? typedEndings.a : typedEndings.b),
+                canInsert: canInsert)
+        }
+        return FileTextEditPane(a: side(.a, sides.a), b: side(.b, sides.b),
+                                analysis: editAnalysis, currentHunk: editHunk,
+                                controller: editController, splitFraction: $splitFraction,
+                                canCopy: { canCopyEdited($0) },
+                                copy: { copyEditedChange($0) },
+                                onCaretMove: { editCaretMoved($0, to: $1) })
+    }
+
+    /// Whether the editors' analysis describes the text they hold now (not mid-typing).
+    private var editAnalysisIsCurrent: Bool {
+        editAnalysis != nil && editAnalysisRevision == model.fileEdits.revision
+    }
+
+    private func canCopyEdited(_ direction: TwoWayMerge.Direction) -> Bool {
+        guard let sides, editAnalysisIsCurrent, let editAnalysis, let editHunk, editHunk < editAnalysis.hunks.count,
+              // Text decoded by a guess could carry mojibake into the other file.
+              !sides.a.textIsUncertain, !sides.b.textIsUncertain else { return false }
+        if direction == .aToB, sides.a.editing?.file?.url == sides.b.editing?.file?.url { return false }
+        return (direction == .aToB ? sides.b : sides.a).editing?.file != nil
+    }
+
+    /// Copy Change in the editors: through the target editor, so it's undoable like typing.
+    private func copyEditedChange(_ direction: TwoWayMerge.Direction) {
+        guard canCopyEdited(direction), let analysis = editAnalysis,
+              let index = editHunk else {
+            NSSound.beep()
+            return
+        }
+        let merged = TwoWayMerge.apply(analysis.hunks[index], direction, a: analysis.aText, b: analysis.bText)
+        let target: PastedTextSide = direction == .aToB ? .b : .a
+        let text = direction == .aToB ? merged.b : merged.a
+        guard let file = loadedSide(target)?.editing?.file else { return }
+        guard file.encoding.encode(text) != nil else {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Couldn’t copy the change"
+            alert.informativeText = FileEditStore.CannotEncode(name: file.url.lastPathComponent,
+                                                               encoding: file.encoding).localizedDescription
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        editCaret = nil
+        revealEditHunk = true
+        let actionName = direction == .aToB ? "Copy Change to B" : "Copy Change to A"
+        if !editController.replaceText(on: target, with: text, actionName: actionName) {
+            typed(text, on: target)
+        }
+    }
+
+    private func navigateEdited(_ delta: Int) {
+        guard let analysis = editAnalysis, !analysis.hunks.isEmpty else { return }
+        let count = analysis.hunks.count
+        let next = editHunk.map { ($0 + delta + count) % count } ?? (delta > 0 ? 0 : count - 1)
+        editHunk = next
+        editCaret = nil
+        editController.reveal(a: analysis.a.hunkRanges[next], b: analysis.b.hunkRanges[next], onlyIfNeeded: false)
+    }
+
+    /// A click or arrow key in an editor makes the change under the caret current.
+    private func editCaretMoved(_ side: PastedTextSide, to location: Int) {
+        editCaret = EditCaret(side: side, location: location)
+        if editAnalysisIsCurrent, let index = editAnalysis?.hunkIndex(containing: location, on: side) {
+            editHunk = index
+        }
+    }
+
+    /// Takes a load's analysis for the editors: their scroll links, and the current change (the
+    /// one under the caret, else the same index, kept in range).
+    private func adoptEditAnalysis(_ analysis: PastedTextAnalysis?) {
+        editAnalysis = analysis
+        guard let analysis else {
+            editController.aToB = []
+            editController.bToA = []
+            return
+        }
+        editController.aToB = analysis.aToB
+        editController.bToA = analysis.bToA
+        if let editCaret, let index = analysis.hunkIndex(containing: editCaret.location, on: editCaret.side) {
+            editHunk = index
+        } else if let current = editHunk {
+            editHunk = analysis.hunks.isEmpty ? nil : min(current, analysis.hunks.count - 1)
+        }
+        if revealEditHunk {
+            revealEditHunk = false
+            if let editHunk {
+                editController.reveal(a: analysis.a.hunkRanges[editHunk], b: analysis.b.hunkRanges[editHunk],
+                                      onlyIfNeeded: true)
+            }
+        }
     }
 
     // MARK: - Patch export
@@ -966,9 +1209,18 @@ struct TextComparisonView: View {
         let key = taskKey
         // An edit (Copy Change, undo, save), a refresh, or a change on disk reloads in place: the
         // diff stays up while the new one is computed, and the change that took the copied one's
-        // place becomes current.
-        let inPlace = document != nil && loadedKey.map { key.sameFiles(as: $0) } == true
+        // place becomes current. While editing, a change of line-matching options does too, so the
+        // editors stay up.
+        let inPlace = document != nil && loadedKey.map {
+            key.sameFiles(as: $0) || (key.editing && key.a == $0.a && key.b == $0.b)
+        } == true
         let reExpandGaps = inPlace && canFoldGaps && allGapsExpanded
+        // Typing: let a burst of keystrokes settle (each cancels this task) before re-diffing.
+        if inPlace, key.editing, let loadedKey, loadedKey.edits != key.edits,
+           key.edits == model.fileEdits.typingRevision {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, request == loadRequest else { return }
+        }
         if !inPlace {
             // Another file's undo steps mustn't stay on the window's undo manager.
             if let loadedKey, loadedKey.a != key.a || loadedKey.b != key.b {
@@ -993,6 +1245,10 @@ struct TextComparisonView: View {
             loadedKey = nil
             loadedContent = nil
             pendingChangeIndex = nil
+            editAnalysis = nil
+            editHunk = nil
+            editCaret = nil
+            typedEndings = (nil, nil)
         }
         // A clean copy of a file that has since changed on disk holds undo and redo steps built on
         // the old text: redoing one would bring the old file back as if current. Drop them.
@@ -1003,8 +1259,21 @@ struct TextComparisonView: View {
             model.fileEdits.discardClean(staleClean.map(\.url))
         }
         let a = a, b = b
+        let editing = key.editing
+        // A side that can't take edits (a git snapshot, which takes a git run to read) doesn't
+        // change with them: an edit's reload keeps it rather than reading it again.
+        let keptSides: (a: LoadedTextSide?, b: LoadedTextSide?) = {
+            // Only for typing: a save, discard, or Refresh reads every side again.
+            guard inPlace, let loadedKey, key.sameComparison(as: loadedKey), loadedKey.edits != key.edits,
+                  key.edits == model.fileEdits.typingRevision, let sides else { return (nil, nil) }
+            return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
+        }()
         let options = matchOptions
-        let shownContent = inPlace ? loadedContent : nil
+        // Switching between Diff and Edit needs what the other presentation computes (syntax
+        // tokens, or the editors' analysis), and new line-matching options a new diff, even over
+        // the same bytes.
+        let shownContent = inPlace && loadedKey.map { key.sameFiles(as: $0) && $0.editing == key.editing } == true
+            ? loadedContent : nil
         // Files with unsaved edits, and what they looked like when read, to tell whether they have
         // changed on disk underneath (checked off the main actor with the load).
         let edited = editedBuffers.map { (url: $0.url, read: $0.file.fingerprint) }
@@ -1027,6 +1296,10 @@ struct TextComparisonView: View {
             var rightEndings: [LineEnding?]
             var a: LoadedTextSide
             var b: LoadedTextSide
+            /// The editors' diff, made only while editing.
+            var analysis: PastedTextAnalysis?
+            var aEnding: String?
+            var bEnding: String?
         }
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
@@ -1041,8 +1314,8 @@ struct TextComparisonView: View {
                     guard onDisk != file.read, keptEdits[file.url] != onDisk else { return nil }
                     return ChangedUnderEdits(url: file.url, onDisk: onDisk)
                 }
-                let aSide = try FileEditStore.load(a, unsaved: aUnsaved)
-                let bSide = try FileEditStore.load(b, unsaved: bUnsaved)
+                let aSide = try keptSides.a ?? FileEditStore.load(a, unsaved: aUnsaved)
+                let bSide = try keptSides.b ?? FileEditStore.load(b, unsaved: bUnsaved)
                 var hasher = Hasher()
                 hasher.combine(aSide.data.count)
                 aSide.data.withUnsafeBytes { hasher.combine(bytes: $0) }
@@ -1051,7 +1324,8 @@ struct TextComparisonView: View {
                 if content == shownContent { return (nil, aSide, bSide, content, changedUnderEdits) }
                 let aText = aSide.text, bText = bSide.text
                 var syntax: SyntaxLines?
-                if let leftLanguage, let rightLanguage {
+                // The editors aren't highlighted, so typing doesn't tokenize.
+                if !editing, let leftLanguage, let rightLanguage {
                     syntax = SyntaxLines(
                         left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
                         right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
@@ -1059,14 +1333,19 @@ struct TextComparisonView: View {
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.
                 let identical = ComparisonPatch.isEmpty(aData: aSide.data, bData: bSide.data, a: a, b: b)
-                let loaded = Loaded(document: LineDiff.document(aText, bText, options: options,
-                                                          leftAbsent: aAbsent, rightAbsent: bAbsent),
+                let document = LineDiff.document(aText, bText, options: options,
+                                                 leftAbsent: aAbsent, rightAbsent: bAbsent)
+                let loaded = Loaded(document: document,
                               formatDifferences: textFormatDifferences(aText, bText,
                                                                        leftAbsent: aAbsent, rightAbsent: bAbsent),
                               syntax: syntax, identical: identical,
                               leftEndings: aAbsent ? [] : LineEnding.endings(in: aText),
                               rightEndings: bAbsent ? [] : LineEnding.endings(in: bText),
-                              a: aSide, b: bSide)
+                              a: aSide, b: bSide,
+                              analysis: editing ? PastedTextAnalysis.make(a: aText, b: bText, rows: document.allRows) : nil,
+                              // The file's style on disk, not the edits': a typed line can't sway it.
+                              aEnding: aSide.editing?.file.map { ThreeWayMerge.lineStyle(of: $0.text).ending },
+                              bEnding: bSide.editing?.file.map { ThreeWayMerge.lineStyle(of: $0.text).ending })
                 return (loaded, aSide, bSide, content, changedUnderEdits)
             }
         }
@@ -1080,6 +1359,8 @@ struct TextComparisonView: View {
             sides = (result.a, result.b)
             loadedKey = key
             pendingChangeIndex = nil
+            // The editors' analysis still describes these bytes, at the store's new revision.
+            if editAnalysis != nil { editAnalysisRevision = key.edits }
         case .success(let result):
             guard let loaded = result.loaded else { return }
             changedUnderEdits = result.changedUnderEdits
@@ -1122,9 +1403,13 @@ struct TextComparisonView: View {
                 currentChangeID = nil
             }
             pendingChangeIndex = nil
+            typedEndings = (loaded.aEnding, loaded.bEnding)
+            editAnalysisRevision = key.edits
+            adoptEditAnalysis(loaded.analysis)
         case .failure(let error):
             document = nil
             sides = nil
+            editAnalysis = nil
             hunks = []
             changeIDs = []
             changeStartIDs = []

@@ -38,6 +38,8 @@ struct LoadedTextSide: Sendable {
     /// The encoding was a guess that may be wrong (`TextFileEncoding.isUncertain`), so its text
     /// isn't copied into another file either.
     var textIsUncertain = false
+    /// The text is a buffer's unsaved edits, not the file's.
+    var isUnsaved = false
 }
 
 /// A file's unsaved text, kept while the comparison showing it is torn down and rebuilt.
@@ -85,6 +87,9 @@ final class FileEditStore {
     private(set) var buffers: [URL: FileEditBuffer] = [:]
     /// Bumped by every edit, undo, save, and discard, so open comparisons reload what they show.
     private(set) var revision = 0
+    /// The `revision` the latest `type(_:into:)` made (typing, or Copy Change in the editors), so
+    /// an editor's reload waits out a burst of keystrokes but not a save or discard.
+    private(set) var typingRevision: Int?
 
     struct CannotEncode: LocalizedError {
         let name: String
@@ -118,7 +123,7 @@ final class FileEditStore {
                                  unsaved: (file: EditableFile, text: String)? = nil) throws -> LoadedTextSide {
         if let unsaved {
             let data = unsaved.file.encoding.encode(unsaved.text) ?? Data(unsaved.text.utf8)
-            return LoadedTextSide(data: data, text: unsaved.text, editing: .editable(unsaved.file))
+            return LoadedTextSide(data: data, text: unsaved.text, editing: .editable(unsaved.file), isUnsaved: true)
         }
         if source.isAbsent {
             return LoadedTextSide(data: Data(), text: "",
@@ -234,6 +239,33 @@ final class FileEditStore {
             buffers[file.url] = buffer
         }
         setText(text, of: file.url, undoManager: undoManager, actionName: actionName)
+    }
+
+    /// The buffer holding the text a comparison that read `file` shows and types into: one with
+    /// unsaved edits, one made from that same read, or one saved here since (still the file on
+    /// disk). Nil when there's none, or only a clean one from a read older than `file`.
+    func buffer(showing file: EditableFile) -> FileEditBuffer? {
+        guard let buffer = buffers[file.url] else { return nil }
+        if buffer.isDirty || buffer.file.fingerprint == file.fingerprint { return buffer }
+        // A stat, reached only in the moment between a save and the comparison's reload.
+        return FileFingerprint(of: file.url) == buffer.file.fingerprint ? buffer : nil
+    }
+
+    /// The text of `file` as typed in a file diff's Edit presentation. Registers no undo step: the
+    /// editor keeps its own typing undo. Continues `buffer(showing:)`'s buffer, so typing straight
+    /// after a save neither starts over from the pre-save read nor calls the file changed on disk.
+    /// Throws `CannotEncode` (changing nothing) when the file's encoding can't store the text.
+    func type(_ text: String, into file: EditableFile) throws {
+        let before = revision
+        if let buffer = buffer(showing: file) {
+            guard buffer.file.encoding.encode(text) != nil else {
+                throw CannotEncode(name: file.url.lastPathComponent, encoding: buffer.file.encoding)
+            }
+            setText(text, of: file.url, undoManager: nil, actionName: "Typing")
+        } else {
+            try edit(file, to: text, undoManager: nil, actionName: "Typing")
+        }
+        if revision != before { typingRevision = revision }
     }
 
     private func setText(_ text: String, of url: URL, undoManager: UndoManager?, actionName: String) {
