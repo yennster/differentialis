@@ -578,9 +578,10 @@ struct TextComparisonView: View {
                     revealChangeSideways(id)
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
                 }
-                .onChange(of: findIndex) { _, index in
-                    guard let index, index < findMatches.count else { return }
-                    revealFindMatchSideways(findMatches[index])
+                // The match itself, not its index: a new query can keep the index and move the match.
+                .onChange(of: currentFindMatch) { _, match in
+                    guard let match else { return }
+                    revealFindMatchSideways(match)
                 }
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
@@ -684,6 +685,11 @@ struct TextComparisonView: View {
     /// The `codeLineLayout` column a side's lines are drawn in.
     private func lineColumn(_ side: DiffSide) -> String {
         unified ? "lines" : side == .left ? "left" : "right"
+    }
+
+    private var currentFindMatch: DiffSearchMatch? {
+        guard let findIndex, findIndex < findMatches.count else { return nil }
+        return findMatches[findIndex]
     }
 
     /// Scrolls sideways to a Find match past the edge of its column.

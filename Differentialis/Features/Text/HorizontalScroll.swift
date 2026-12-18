@@ -60,12 +60,14 @@ final class HorizontalScroll {
     /// Scrolls sideways, if needed, so `x..<x + width` (a Find match or change, in points from the
     /// start of a line in `column`) is on screen, a little in from the left edge. The line may not
     /// have reported its width yet (the list is still scrolling to it), so this may go past the
-    /// learned range far enough to show the span; the next clamp corrects any excess.
+    /// learned range far enough to show the span, until that line reports.
     func reveal(x: CGFloat, width: CGFloat, column: String) {
         guard let viewport = columns[column]?.viewport, viewport > 0 else { return }
         if x >= offset, x + width <= offset + viewport { return }
         let target = x + min(width, viewport) <= viewport ? 0 : x - viewport / 4
-        let limit = max(maxOffset, x + width - viewport + 24)
+        // Past the learned range only for a span beyond the column's widest line so far.
+        let known = (columns[column]?.content ?? 0) >= x + width
+        let limit = known ? maxOffset : max(maxOffset, x + width - viewport + 24)
         let newOffset = min(max(0, target), limit)
         if newOffset != offset { offset = newOffset }
     }
@@ -121,7 +123,12 @@ extension HorizontalScroll {
         let display = DisplayLine(text, tabWidth: Theme.tabWidth, showInvisibles: invisibles && Theme.showInvisibles)
         let shown = display.map(range)
         // A monospaced font: one advance per Character (wide glyphs make this an estimate).
-        let advance = ("M" as NSString).size(withAttributes: [.font: DiffEditorStyle.codeFont(Theme.codeFontSize)]).width
+        // The font `Theme.codeFont` draws with: a custom family only while it's still installed.
+        var font = NSFont.monospacedSystemFont(ofSize: Theme.codeFontSize, weight: .regular)
+        if let name = ThemeManager.shared.codeFontName, ThemeManager.monospaceFontFamilies.contains(name) {
+            font = DiffEditorStyle.codeFont(Theme.codeFontSize)
+        }
+        let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
         reveal(x: CGFloat(shown.lowerBound) * advance, width: CGFloat(shown.count) * advance, column: column)
     }
 }
