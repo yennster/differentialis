@@ -111,6 +111,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
 | `Tests/FileWatcherTests.swift` | Auto-refresh: event coalescing (quiet period, longest delay) and the thread-safe buffer, path matching (`/private/var`, case, normalization, links followed or not), watched-file fingerprints, folder-event relevance (`.git`, ignore patterns), repository event classification (refs, index, working paths, git bookkeeping ignored, linked worktrees), and a live FSEvents stream |
 | `Tests/SkippedUpdateTests.swift` | Sparkle's skip keys: skipped build and Settings label, clearing, migrating the legacy key, forgetting a skip the app updated past |
+| `Tests/FileDropTests.swift` | Window file drops: URLs kept in drop order, incomplete loads, reading only file URLs from a drag pasteboard |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
 suite for other behavioral changes; prefer observable results over private helper
@@ -163,6 +164,11 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   multi-pane layouts. Detail subtrees use `.id(comparison.id)` / `.id(changeset.id)`
   to reset view-local state when selection changes. Its startup task processes
   launch arguments and restores open changesets.
+- `App/FileDrop.swift`: files dropped anywhere on the main window go through `AppModel.open(urls:)`
+  (the CLI's 1/2/3-item rules). `RootView` owns the `.onDrop` and the dashed highlight
+  (`AppModel.isFileDropTargeted`); `DiffTextView` is an AppKit drop target of its own, so it reads
+  the `appFileDrop` environment value and hands file drags to the same router rather than pasting
+  their paths (text drags still insert text). Settings has no `appFileDrop`, so its editor is unchanged.
 - `Models/Comparison.swift` describes one file/text comparison. Modes are text,
   image, folder, merge, binary, and pasted. `Features/ComparisonDetailView.swift`
   dispatches them to feature views. A repository changeset is a **file list plus
@@ -189,7 +195,7 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
 Typical flow:
 
 ```text
-Menus / Welcome / drop / CLI / Finder
+Menus / Welcome / window drop / CLI / Finder
   -> AppModel -> RootView route
       -> ComparisonDetailView -> feature view -> ComparisonSource -> bytes
       -> RepositoryView / ChangesetDetailView

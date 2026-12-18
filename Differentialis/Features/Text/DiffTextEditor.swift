@@ -179,6 +179,59 @@ final class DiffTextView: NSTextView {
         return true
     }
 
+    /// Opens files dragged onto this view the way the rest of the window does (`RootView`), instead
+    /// of AppKit pasting their paths in. Nil (Settings) keeps AppKit's behavior.
+    var fileDrop: AppFileDrop?
+    /// The drag over this view carries files that go to `fileDrop`.
+    private var isFileDrag = false
+
+    private func droppedFileURLs(_ sender: NSDraggingInfo) -> [URL]? {
+        guard fileDrop != nil else { return nil }
+        let urls = AppFileDrop.fileURLs(on: sender.draggingPasteboard)
+        return urls.isEmpty ? nil : urls
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isFileDrag = droppedFileURLs(sender) != nil
+        guard isFileDrag else { return super.draggingEntered(sender) }
+        fileDrop?.setTargeted(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isFileDrag ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        guard isFileDrag else { return super.draggingExited(sender) }
+        isFileDrag = false
+        fileDrop?.setTargeted(false)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if isFileDrag { return true }
+        // An optional protocol method: AppKit's default (no implementation) means yes.
+        guard NSTextView.instancesRespond(to: #selector(prepareForDragOperation(_:))) else { return true }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard isFileDrag else { return super.performDragOperation(sender) }
+        fileDrop?.setTargeted(false)
+        guard let urls = droppedFileURLs(sender) else { return false }
+        fileDrop?.open(urls)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if isFileDrag {
+            isFileDrag = false
+            return
+        }
+        guard NSTextView.instancesRespond(to: #selector(concludeDragOperation(_:))) else { return }
+        super.concludeDragOperation(sender)
+    }
+
     fileprivate var cachedLineStarts: [Int]?
 
     /// UTF-16 offset of each line's first character, with `LineDiff.split` line semantics.
@@ -651,6 +704,7 @@ struct DiffTextEditor: NSViewRepresentable {
     /// Whether text typed, pasted, or copied in can go into this side (its file's encoding can
     /// hold it). Refused text beeps and changes nothing. Nil accepts everything.
     var canInsert: ((String) -> Bool)? = nil
+    @Environment(\.appFileDrop) private var fileDrop
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -678,6 +732,7 @@ struct DiffTextEditor: NSViewRepresentable {
         textView.style = style
         textView.isEditable = isEditable
         textView.typedLineEnding = typedLineEnding
+        textView.fileDrop = fileDrop
         textView.string = text
         textView.font = style.font
         textView.applyTabWidth(style.tabWidth, font: style.font)
@@ -715,6 +770,7 @@ struct DiffTextEditor: NSViewRepresentable {
         textView.style = style
         if textView.isEditable != isEditable { textView.isEditable = isEditable }
         textView.typedLineEnding = typedLineEnding
+        if textView.fileDrop != fileDrop { textView.fileDrop = fileDrop }
         // By bytes: an NFC-to-NFD replacement is `==` to the old text but still has to be adopted.
         if !textView.string.hasSameBytes(as: text) {
             // Edits made through the controller are already in the view; anything else (a change

@@ -77,6 +77,8 @@ final class AppModel {
     var repoRefs: [GitRef] = []
 
     var errorMessage: String?
+    /// Files are being dragged over the main window (`RootView` draws its drop highlight).
+    var isFileDropTargeted = false
     var showShortcuts = false
     let store = ComparisonStore()
     let projects = RecentProjectsStore()

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct RootView: View {
     static let windowID = "main"
@@ -39,6 +40,24 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Files dropped anywhere in the window open like command-line paths (see `FileDrop.swift`):
+        // one repository, two items to compare, or three files to merge. Text editors inside take
+        // file drops themselves and route them here through `appFileDrop`.
+        .onDrop(of: [.fileURL], isTargeted: Binding(get: { model.isFileDropTargeted },
+                                                    set: { AppFileDrop(model: model).setTargeted($0) })) { providers in
+            model.openDropped(providers)
+        }
+        .environment(\.appFileDrop, AppFileDrop(model: model))
+        .overlay {
+            if model.isFileDropTargeted {
+                RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(Theme.brand, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                    .padding(16)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: model.isFileDropTargeted)
         .background { ZoomInEqualsShortcut() }
         .focusedSceneValue(\.mainWindowFocused, true)
         .background { HostingWindowReader { model.mainWindow = $0 } }
