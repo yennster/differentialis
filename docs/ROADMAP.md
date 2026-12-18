@@ -5,13 +5,17 @@ one at a time. Read [AGENTS.md](../AGENTS.md#autonomous-roadmap-work) before cla
 
 _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the code and confirmed not yet implemented._
 
-## Where we are (v0.6.0)
+## Where we are (v0.7.0)
 
 Shipped: Myers text diff with character-level highlights and syntax highlighting (split/unified),
-Find and Go to Line, ignore whitespace/case/blank lines, Paste Text comparisons
-with per-change copy and unified patch export, image diff (Two-Up / One-Up / Split / Difference), recursive folder diff
+Find and Go to Line, ignore whitespace/case/blank lines, Show Invisibles, a change overview ruler, copying changes into
+files on disk and saving them, Paste Text comparisons
+with per-change copy and unified patch export, image diff (Two-Up / One-Up / Split / Difference, with a changed-pixel
+count and tolerance), View As overrides, recursive folder diff
 with ignore patterns, `.gitignore` support, and sorting,
-three-way merge with conflict navigation, git history and changed-files views, Custom Comparison (ref/commit/working copy,
+three-way merge with conflict navigation, keyboard choices, undo/redo, Resolve All, and word-level Resolve Simple Conflicts,
+git history (paged, any branch or tag) and changed-files views (All / Staged / Unstaged, conflicts open in 3-way merge),
+file history across renames, Custom Comparison (ref/commit/working copy, since common ancestor,
 saved), themes and fonts, a bundled `differentialis` CLI launcher that also works as git difftool/mergetool (`--wait`,
 `--output`), and Sparkle self-update.
 See the [changelog](../CHANGELOG.md). Bugs and committed work are tracked as GitHub issues; this file is the feature backlog.
@@ -62,7 +66,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
-| R-010 | S | Shipped (next version) | **Change minimap / overview ruler** beside the diff showing where changes are. | `Features/Text/`; unit-test the pure position math. |
+| R-010 | S | Shipped (v0.7.0) | **Change minimap / overview ruler** beside the diff showing where changes are. | `Features/Text/`; unit-test the pure position math. |
 | R-011 | S | Shipped (v0.5.0) | **Go to line** (`⌘L`) in text and diff views. | `App/AppCommands.swift`, `Features/Text/`; add to `KeyboardShortcutsView` and README table. |
 | R-012 | S | Shipped (v0.5.0) | **Find in diff** (`⌘F`) with next/previous match. | `Features/Text/`; test the matching helper. |
 | R-013 | S | Shipped (v0.6.0) | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |
@@ -77,7 +81,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | R-020 | S | Open | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
 | R-021 | M | Open | **Git difftool/mergetool setup**: a Settings button (and documented snippet) that writes `difftool.differentialis` / `mergetool.differentialis` into global git config; show current status. | `Git/`, `Features/Settings/`; test config-argument builder with a temp `GIT_CONFIG_GLOBAL`. |
 | R-022 | M | Open | **`differentialis://` URL scheme** to open a path or comparison. Update README and site copy. | `App/`, `project.yml` (then `xcodegen generate`); test URL parsing. |
-| R-023 | S | Shipped (next version) | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |
+| R-023 | S | Shipped (v0.7.0) | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |
 | R-024 | M | Open | **Read-only blame** view for a file at a ref (`git blame --porcelain` parser). | `Git/`, `Features/Repo/`; parser unit tests with fixture output. |
 | R-025 | S | Open | **Stash browser**: list stashes and open one as a changeset. | `Git/`; temp-repo tests. |
 | R-026 | S | Open | **Commit search** in history by message/author. | `Features/Repo/RepositoryView.swift`, `Git/`; test the filter/args. |
@@ -104,7 +108,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | --- | --- | --- |
 | R-100 | Epic | Syntax highlighting inside diffs. Text diff shipped (v0.5.0) with a no-dependency tokenizer (`Syntax/`); still open: the merge Result editor, Paste Text editors, more languages. |
 | R-101 | Epic | Directory/package (`.app`, `.xcassets`) aware folder diff. |
-| R-102 | Epic | Editable text diff (edit either side with live re-diff, save). Copy Change between files and Save shipped (next version); free editing remains. |
+| R-102 | Epic | Editable text diff (edit either side with live re-diff, save). Copy Change between files and Save shipped (v0.7.0); free editing remains. |
 | R-103 | Epic | Shortcuts/App Intents actions ("Compare two files"). |
 | R-104 | Epic | Localization. |
 | R-105 | Epic | Audio/video and PDF-content comparison. |

@@ -10,74 +10,66 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-18
+
 ### Added
-- **Resolve Simple Conflicts in 3-way merge.** When Left and Right change different words of the
-  same lines, such as one renaming a variable and the other changing an argument, the conflict
-  card offers **Auto-Merge**, which keeps both edits, and the header's **Resolve Simple Conflicts**
-  does it for every such conflict at once. Nothing is merged until you ask, the word-level merge
-  only applies when every line of the conflict merges without the edits touching, and an
-  auto-merged hunk keeps its ↻ menu so you can take Left, Right, Both, or Base instead
-  ([#57](https://github.com/yennster/differentialis/issues/57)).
 - **File history.** Right-click a file in a commit, the working changes, or an open changeset and
   choose **Show File History** to list the commits that changed it, newest first, followed back
-  through renames, including renames made on a branch that was merged. Select a revision to compare it with its previous version, or ⌘-click two to
-  compare them with each other; right-click a revision to open it in its own tab or compare it
-  with the working copy. Histories open in the sidebar under their project, page in 300 at a time,
-  and refresh with `⌘R` ([#64](https://github.com/yennster/differentialis/issues/64)).
+  through renames, including renames made on a branch that was merged. Select a revision to compare
+  it with its previous version, or ⌘-click two to compare them with each other; right-click a
+  revision to open it in its own tab or compare it with the working copy. Histories open in the
+  sidebar under their project, page in 300 at a time, and refresh with `⌘R`
+  ([#64](https://github.com/yennster/differentialis/issues/64)).
 - **Changed-pixel count and tolerance in image Difference mode.** The info bar now says how much
   changed, such as "1,284 px differ (0.42%)" or "Pixel-identical", counted over the region both
   images cover when their sizes differ. A **Tolerance** slider (0–25%) ignores per-channel changes
-  up to that much, so a JPEG re-encode's noise renders dark and isn't counted while real edits
-  still glow ("Identical within tolerance" when nothing is left). The tolerance starts at 0 for
-  every comparison ([#28](https://github.com/yennster/differentialis/issues/28)).
+  up to that much, so a JPEG re-encode's noise renders dark and isn't counted while real edits still
+  glow ("Identical within tolerance" when nothing is left). The tolerance starts at 0 for every
+  comparison ([#28](https://github.com/yennster/differentialis/issues/28)).
 - **Copy changes between files and save them.** In a text diff where a side is a file on disk
   (including a repository's working copy), the first line of each change in the split layout has
   **→** / **←** arrows beside the column divider that copy it to B or to A; the row's context menu
-  (split or unified) has **Copy Change to B / A**, and `⌥⌘→` / `⌥⌘←` copy the current change.
-  Copies are undoable and stay unsaved, surviving a switch to another file, until **Save** (`⌘S`,
-  or the toolbar button) writes them in the file's own encoding, byte-order mark, and line
-  endings, keeping its permissions. Git snapshots (commits and the index), absent sides, links in
-  folder comparisons and working copies, and files whose encoding is only a guess (such as Latin-1) stay read-only;
-  a lock in the toolbar says why. Closing the comparison or changeset, the diff's Refresh, and Quit
-  (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing
-  a file that changed on disk
-  ([#52](https://github.com/yennster/differentialis/issues/52)).
-- **Change overview ruler.** A thin strip beside a text diff marks where every added, removed,
-  and changed line is in the whole file, with a box showing the part on screen. Click it to jump
-  there, or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved
-  conflicts in the conflict color and the merge's other changes more faintly
+  (split or unified) has **Copy Change to B / A**, and `⌥⌘→` / `⌥⌘←` copy the current change. Copies
+  are undoable and stay unsaved, surviving a switch to another file, until **Save** (`⌘S`, or the
+  toolbar button) writes them in the file's own encoding, byte-order mark, and line endings, keeping
+  its permissions. Git snapshots (commits and the index), absent sides, links in folder comparisons
+  and working copies, and files whose encoding is only a guess (such as Latin-1) stay read-only; a
+  lock in the toolbar says why. Closing the comparison or changeset, the diff's Refresh, and Quit
+  (which offers Save and Quit) ask before discarding unsaved edits, and Save asks before replacing a
+  file that changed on disk ([#52](https://github.com/yennster/differentialis/issues/52)).
+- **Change overview ruler.** A thin strip beside a text diff marks where every added, removed, and
+  changed line is in the whole file, with a box showing the part on screen. Click it to jump there,
+  or drag the box to scroll. In a 3-way merge's Review, the strip marks unresolved conflicts in the
+  conflict color and the merge's other changes more faintly
   ([#59](https://github.com/yennster/differentialis/issues/59)).
 - **Older history and other branches in the Repository view.** History no longer stops at 300
   commits: scrolling to the end loads the next 300 (or click **Load More Commits**), and the count
-  reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD
-  or any local branch, remote branch, or tag without checking it out. Refresh keeps the pages
-  already loaded ([#24](https://github.com/yennster/differentialis/issues/24)).
-- **Close comparisons with ⌘W.** **File ▸ Close Comparison** (`⌘W`) closes the selected
-  comparison or changeset, like closing a tab, and selects the next one in the sidebar (or the one
-  above it, or Welcome when nothing is left). On Welcome or a repository, `⌘W` closes the window as
-  before; **Close Window** is now `⇧⌘W`. Open sidebar rows show a ✕ button on hover, and the Open
-  section's context menu has **Close All**. An unsaved 3-way merge still asks before it closes, and so
-  does a Pasted Text comparison with text in it
+  reads "300+ commits" while older ones remain. A picker above the list shows the history of HEAD or
+  any local branch, remote branch, or tag without checking it out. Refresh keeps the pages already
+  loaded ([#24](https://github.com/yennster/differentialis/issues/24)).
+- **Close buttons and Close All in the sidebar.** Open sidebar rows show a ✕ button on hover, and
+  the Open section's context menu has **Close All**. An unsaved 3-way merge still asks before it
+  closes, and so does a Paste Text comparison with text in it
   ([#27](https://github.com/yennster/differentialis/issues/27)).
-- **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in
-  Changed Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges
-  git's Base, Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save**
-  writes the working-copy file, asking first if the file changed after the merge opened; staging
-  it is still up to you. Opening the same conflict again returns to its merge. Conflicts where one
-  side deleted the file, and image or binary conflicts, aren't offered
+- **Resolve conflicts in a 3-way merge from the Repository view.** An unresolved conflict in Changed
+  Files now has an **Open in 3-Way Merge** button (and context-menu item) that merges git's Base,
+  Ours, and Theirs stages (an add/add conflict merges with an empty Base). **Save** writes the
+  working-copy file, asking first if the file changed after the merge opened; staging it is still up
+  to you. Opening the same conflict again returns to its merge. Conflicts where one side deleted the
+  file, and image or binary conflicts, aren't offered
   ([#99](https://github.com/yennster/differentialis/issues/99)).
-- **All / Staged / Unstaged in Changed Files.** A switch above the list shows every working
-  change, only the index (HEAD → Index), or only the working tree (Index → Working Copy). In All,
-  each row is marked Staged, Unstaged, or Staged + Unstaged, and its tooltip names the two
-  snapshots it compares ([#99](https://github.com/yennster/differentialis/issues/99)).
-- **Richer file and commit rows.** A commit's files show their folder, a renamed file's
-  `old → new` path, and added/deleted line counts. Right-click a file to open it in a new tab,
-  copy its name or path, or reveal it in Finder; right-click a commit to copy its SHA or full
-  message, compare it with HEAD or the working copy, or open it in its own tab
+- **All / Staged / Unstaged in Changed Files.** A switch above the list shows every working change,
+  only the index (HEAD → Index), or only the working tree (Index → Working Copy). In All, each row
+  is marked Staged, Unstaged, or Staged + Unstaged, and its tooltip names the two snapshots it
+  compares ([#99](https://github.com/yennster/differentialis/issues/99)).
+- **Richer file and commit rows.** A commit's files show their folder, a renamed file's `old → new`
+  path, and added/deleted line counts. Right-click a file to open it in a new tab, copy its name or
+  path, or reveal it in Finder; right-click a commit to copy its SHA or full message, compare it
+  with HEAD or the working copy, or open it in its own tab
   ([#99](https://github.com/yennster/differentialis/issues/99)).
-- **3-Way Merge line numbers.** The Result editor has a line-number gutter, and Review numbers
-  every line by where it lands in the Result, conflict markers included, so the numbers match Go
-  to Line (`⌘L`). Review hides them while the Result has hand edits, since they no longer match
+- **3-Way Merge line numbers.** The Result editor has a line-number gutter, and Review numbers every
+  line by where it lands in the Result, conflict markers included, so the numbers match Go to Line
+  (`⌘L`). Review hides them while the Result has hand edits, since they no longer match
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Changed characters in merge conflicts.** A conflict card highlights what differs between its
   Left and Right lines: only the changed characters of similar lines, and the whole line where the
@@ -86,20 +78,25 @@ When cutting a release, add a section here and use it as the release notes:
   through conflict and hunk choices and the line-ending choice. Undoing back to what was last saved
   clears the unsaved-changes prompt. Undoing a choice leaves hand edits in the Result alone; typing
   in the Result keeps its own undo. The history is cleared when the merge is reloaded or you switch
-  to another item
-  ([#101](https://github.com/yennster/differentialis/issues/101)).
+  to another item ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Resolve merge conflicts from the keyboard.** View ▸ Resolve Conflict takes Left (`⌃⌘1`), Right
   (`⌃⌘2`), Both (`⌃⌘3`), Both with Right first (`⌃⌘4`), or Base (`⌃⌘5`) for the conflict or change
-  `⌘]` / `⌘[` moved to (or the first open conflict, before you've moved), so a whole merge can be stepped through and saved without the mouse. Turn on
-  **Advance to Next Conflict After Choosing** in the same menu to move on automatically
+  `⌘]` / `⌘[` moved to (or the first open conflict, before you've moved), so a whole merge can be
+  stepped through and saved without the mouse. Turn on **Advance to Next Conflict After Choosing**
+  in the same menu to move on automatically. Both with Right first, which puts Right's lines before
+  Left's, is new, and is also on the conflict card (**Use Both, Right First**) and a resolved hunk's
+  menu ([#101](https://github.com/yennster/differentialis/issues/101)).
+- **Resolve All.** In Review, the merge header's **Resolve All** menu takes Left, Right, either
+  Both, or Base for every conflict still open, in one step that `⌘Z` undoes. Conflicts you already
+  chose keep their choice; Left, Right, and Base also settle a line-ending conflict
   ([#101](https://github.com/yennster/differentialis/issues/101)).
-- **Both, Right first.** A conflict can now take both sides with Right's lines before Left's, from
-  its card (**Use Both, Right First**), a resolved hunk's menu, or `⌃⌘4`
-  ([#101](https://github.com/yennster/differentialis/issues/101)).
-- **Resolve All.** In Review, the merge header's **Resolve All** menu takes Left, Right, either Both, or Base
-  for every conflict still open, in one step that `⌘Z` undoes. Conflicts you already chose keep
-  their choice; Left, Right, and Base also settle a line-ending conflict
-  ([#101](https://github.com/yennster/differentialis/issues/101)).
+- **Resolve Simple Conflicts in 3-way merge.** When Left and Right change different words of the
+  same lines, such as one renaming a variable and the other changing an argument, the conflict card
+  offers **Auto-Merge**, which keeps both edits, and the header's **Resolve Simple Conflicts** does
+  it for every such conflict at once. Nothing is merged until you ask, the word-level merge only
+  applies when every line of the conflict merges without the edits touching, and an auto-merged hunk
+  keeps its ↻ menu so you can take Left, Right, Both, or Base instead
+  ([#57](https://github.com/yennster/differentialis/issues/57)).
 - **Line-ending menu in the merge header.** It shows the output's line ending and final newline
   (`LF · final newline`) and changes them at any time, not only while they conflict: pick LF, CRLF,
   or CR, toggle the final newline, or use Base's, Left's, or Right's style (while Left and Right
@@ -107,24 +104,24 @@ When cutting a release, add a section here and use it as the release notes:
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 - **Since common ancestor (A…B).** Custom Comparison has a checkbox that compares from the point
   where the right side branched off, like a pull request or `git diff A...B`, so commits added to
-  the base branch afterwards no longer show up. Saved comparisons remember it, and branches with
-  no shared history say so plainly ([#98](https://github.com/yennster/differentialis/issues/98)).
+  the base branch afterwards no longer show up. Saved comparisons remember it, and branches with no
+  shared history say so plainly ([#98](https://github.com/yennster/differentialis/issues/98)).
 - **Grouped reference picker.** Custom Comparison's reference menu groups Local Branches, Remote
   Branches, and Tags, and keeps a branch and a tag with the same name apart
   ([#98](https://github.com/yennster/differentialis/issues/98)).
-- **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check
-  now, see when the app last checked, and clear a skipped version so the next check offers it
-  again ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **Settings ▸ Updates.** Turn automatic update checks and automatic downloads on or off, check now,
+  see when the app last checked, and clear a skipped version so the next check offers it again
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Updating asks before ending a `--wait` comparison.** If a comparison opened by
-  `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when
-  an update is about to relaunch the app, it asks first. **Not Now** leaves the update to install
-  the next time you quit ([#93](https://github.com/yennster/differentialis/issues/93)).
+  `differentialis --wait` (for example from `git difftool` or `git mergetool`) is still open when an
+  update is about to relaunch the app, it asks first. **Not Now** leaves the update to install the
+  next time you quit ([#93](https://github.com/yennster/differentialis/issues/93)).
 - **Show Invisibles.** View ▸ Show Invisibles (`⇧⌘I`), or the ¶ button in a text diff's toolbar,
   draws spaces as `·`, tabs as `→`, and each line's ending as an `LF`, `CRLF`, or `CR` badge, with
   trailing whitespace marked in red. It works in split and unified diffs and in the Paste Text
-  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. The
-  marks are only drawn: the row menu's Copy Left / Right and the editors copy the original text,
-  while a mouse selection in a diff row copies what's shown, including spaces for an expanded tab
+  editors. A unified line whose only change is its ending shows both, such as `CRLF → LF`. The marks
+  are only drawn: the row menu's Copy Left / Right and the editors copy the original text, while a
+  mouse selection in a diff row copies what's shown, including spaces for an expanded tab
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **Both line numbers in Unified.** Unified diffs show A's (old) and B's (new) line numbers in two
   columns, so B's numbers stay visible on unchanged lines after an insertion or deletion. Line
@@ -135,92 +132,96 @@ When cutting a release, add a section here and use it as the release notes:
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **View File and Expand / Collapse All.** The "No differences" and "Text matches, formatting
   differs" summaries have a **View File** button that shows the lines (with Show Invisibles, each
-  line's ending). A toolbar button and View ▸ Expand / Collapse All Unchanged Lines unfold or
-  fold every run of unchanged lines at once
+  line's ending). A toolbar button and View ▸ Expand All Unchanged Lines / Collapse All Unchanged
+  Lines unfold or fold every run of unchanged lines at once
   ([#100](https://github.com/yennster/differentialis/issues/100)).
 - **Tab width.** Settings ▸ Code Font ▸ Tab width (2, 4, or 8 spaces, default 4) sets where tabs
-  stop in text diffs, the merge Review and Result, and the Paste Text editors. Tabs used to stop
-  at AppKit's 28-point intervals in the editors and at a different width in diff rows, so
-  tab-indented code didn't line up between them
+  stop in text diffs, the merge Review and Result, and the Paste Text editors, so tab-indented code
+  now lines up the same way in diffs and editors
   ([#100](https://github.com/yennster/differentialis/issues/100)).
-
-- **View as Text, Image, or Binary.** A file comparison's header has a View As menu that
-  overrides the detected mode: open a file misdetected as binary as a text diff or try it as an
-  image, see a git blob with an unknown extension as a binary summary instead of mojibake, or read
-  an image's bytes as text or its size and SHA-256. The choice sticks to those two files for the
-  rest of the session, the detected mode is marked in the menu, and forcing text (or an image
-  view on a binary file) on a file over 8 MB asks first
+- **View as Text, Image, or Binary.** A file comparison's header has a View As menu that overrides
+  the detected mode: open a file misdetected as binary as a text diff or try it as an image, see a
+  git file with an unknown extension as a binary summary instead of garbled text, or read an image's
+  bytes as text or its size and SHA-256. The choice sticks to those two files for the rest of the
+  session, the detected mode is marked in the menu, and forcing text (or an image view on a binary
+  file) on a file over 8 MB asks first
   ([#26](https://github.com/yennster/differentialis/issues/26)).
 
 ### Changed
+- **`⌘W` closes the selected comparison instead of the window.** **File ▸ Close Comparison** (`⌘W`)
+  closes the selected comparison or changeset, like closing a tab, and selects the next one in the
+  sidebar (or the one above it, or Welcome when nothing is left). **Close Window** is now `⇧⌘W`; on
+  Welcome or a repository, `⌘W` still closes the window
+  ([#27](https://github.com/yennster/differentialis/issues/27)).
 - **Conflict markers name their sources.** A merge saved with unresolved conflicts writes
-  `<<<<<<< Ours` / `>>>>>>> Theirs` for a git conflict, and the file or pasted-text names
-  otherwise, instead of always `left` and `right`
+  `<<<<<<< Ours` / `>>>>>>> Theirs` for a git conflict, and the file or pasted-text names otherwise,
+  instead of always `left` and `right`
   ([#101](https://github.com/yennster/differentialis/issues/101)).
 
 ### Fixed
 - **Symbolic links compare their link paths, and submodules open.** In a folder comparison, a
   changed link to a folder used to open a nested folder comparison, links to files with the same
-  contents said "Files are identical", and a broken link was left out of the list. Links now compare the
-  path they point to, as the folder list's status already did, and show a link icon; a link to a
+  contents said "Files are identical", and a broken link was left out of the list. Links now compare
+  the path they point to, as the folder list's status already did, and show a link icon; a link to a
   file facing a regular file (as `git difftool --dir-diff` creates) still compares the file. In
-  repositories, the working copy reads a link's path instead of its target, and a submodule
-  update shows `Subproject commit <sha>` (with `-dirty` for uncommitted work inside it) instead of
-  failing. File Properties shows a link's own details and what it points to
+  repositories, the working copy reads a link's path instead of its target, and a submodule update
+  shows `Subproject commit <sha>` (with `-dirty` for uncommitted work inside it) instead of failing.
+  File Properties shows a link's own details and what it points to
   ([#89](https://github.com/yennster/differentialis/issues/89)).
-- **Custom Comparison with Working Copy · Unstaged** now shows Side A as "Index (staged)" and
-  titles the comparison `Index ↔ Working Copy · Unstaged`, since that is what it compares. Swap is
-  disabled while the right side is the working copy, and an empty commit field can no longer be
-  compared or saved ([#98](https://github.com/yennster/differentialis/issues/98)).
-- **The update banner's Skip and Later use Sparkle's own update session.** Skip records the
-  version the way Sparkle's own alert does, so scheduled checks stop offering it (Check for
-  Updates… still finds it, and clears the skip), and a skip from an earlier version carries over.
-  Later now ends the offer properly, so the next scheduled check brings it back instead of
-  waiting for a relaunch ([#93](https://github.com/yennster/differentialis/issues/93)).
-- **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in
-  the middle used to show its first and last three lines beside the collapsed gaps; now a long
-  unchanged start or end of the file (more than seven lines) folds into a single gap, with three
-  lines of context kept only next to the change ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Text that differs only in Unicode normalization is a difference.** `café` typed as one
-  character (NFC) and as `e` plus a combining accent (NFD) used to compare as identical in text
-  diffs and three-way merges, even though the bytes differ and `git diff` and Copy as Patch show a
-  change. They are now a modified line with the accent highlighted, Paste Text's Copy Change
-  writes the other side's exact bytes, and a merge keeps the edit
+- **Custom Comparison with Working Copy · Unstaged** now shows Side A as "Index (staged)" and titles
+  the comparison `Index ↔ Working Copy · Unstaged`, since that is what it compares. Swap is disabled
+  while the right side is the working copy, and an empty commit field can no longer be compared or
+  saved ([#98](https://github.com/yennster/differentialis/issues/98)).
+- **Skip and Later in the update banner now stick.** Skip now records the version so scheduled
+  checks stop offering it (Check for Updates… still finds it, and clears the skip), and a skip from
+  an earlier version carries over. Later now ends the offer, so the next scheduled check
+  brings it back instead of waiting for a relaunch
+  ([#93](https://github.com/yennster/differentialis/issues/93)).
+- **Unchanged lines at the top and bottom of a diff collapse fully.** A file with one change in the
+  middle used to show its first and last three lines beside the collapsed gaps; now a long unchanged
+  start or end of the file (more than seven lines) folds into a single gap, with three lines of
+  context kept only next to the change
   ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Merge: an insertion inside a block the other side rewrote is a conflict.** When one side
-  rewrote several adjacent lines and the other inserted a line between two of them, the merge
-  used to splice the insertion into the rewritten block silently. It is now flagged as a conflict
-  to resolve ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Find Previous works with the Find bar closed.** `⌘G` / `⇧⌘G` reopened Find and then ignored
-  the direction, so `⇧⌘G` went forward to the next match. Both now reopen Find and step to the next
-  or previous match from the current change (or the line Go to Line moved to), in text
-  comparisons and merge Review ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Text that differs only in Unicode normalization is a difference.** `café` typed as one character
+  (NFC) and as `e` plus a combining accent (NFD) used to compare as identical in text diffs and
+  three-way merges, even though the bytes differ and `git diff` and Copy as Patch show a change.
+  They are now a modified line with the accent highlighted, Paste Text's Copy Change writes the
+  other side's exact bytes, and a merge keeps the edit
+  ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Merge: an insertion inside a block the other side rewrote is a conflict.** When one side rewrote
+  several adjacent lines and the other inserted a line between two of them, the merge used to splice
+  the insertion into the rewritten block silently. It is now flagged as a conflict to resolve
+  ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Find Previous works with the Find bar closed.** `⌘G` / `⇧⌘G` reopened Find and then ignored the
+  direction, so `⇧⌘G` went forward to the next match. Both now reopen Find and step to the next or
+  previous match from the current change (or the line Go to Line moved to), in text comparisons and
+  merge Review ([#95](https://github.com/yennster/differentialis/issues/95)).
 - **Find's count at the 10,000-match limit.** Stepping to the end of a capped search used to show
-  "10000 of 10,000+" for two different matches; the search now keeps exactly 10,000 and numbers
-  them once each ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Paste Text: undo after switching to Diff and back.** Undo no longer holds edits made in editors
-  that Diff replaced, which pointed at text views that were gone, and text adopted wholesale
-  starts a fresh undo history ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Paste Text: the current insertion point stays marked.** With Ignore Blank Lines, several
-  insertion points can sit at the same spot; the current one is now tracked by its change and
-  drawn on top, so another marker there can't hide it
+  "10000 of 10,000+" for two different matches; the search now keeps exactly 10,000 and numbers them
+  once each ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Paste Text: undo after switching to Diff and back.** Undo no longer tries to reverse edits made
+  before you switched to Diff and back
   ([#95](https://github.com/yennster/differentialis/issues/95)).
-- **Text and image comparisons reload when only the repository changes.** The same file at the
-  same ref in two repositories used to keep showing the first repository's comparison
+- **Paste Text: the current insertion point stays marked.** With Ignore Blank Lines, several
+  insertion points can sit at the same spot; the current insertion marker is now always drawn on
+  top, so another marker at the same spot can't hide it
+  ([#95](https://github.com/yennster/differentialis/issues/95)).
+- **Text and image comparisons reload when only the repository changes.** The same file at the same
+  ref in two repositories used to keep showing the first repository's comparison
   ([#95](https://github.com/yennster/differentialis/issues/95)).
 - **Syntax highlighting handles more real-world code.** Swift raw strings (`#"""…"""#`), nested
-  JavaScript/TypeScript template literals, YAML `|` and `>` block scalars (such as `run: |`
-  scripts in workflow files), and shell comments right after `;`, `&`, `|`, `<`, or `>`
-  (`echo foo;# don't`) no longer mis-color the rest of the file. Within a line, Swift string
-  interpolation with quotes inside (`"\(a.joined(separator: ", "))"`), raw strings like
-  `#"C:\"#`, YAML keys with escaped quotes, Markdown inline code with backticks inside, Markdown
-  links with parentheses in their URL, and JSX text like `<div>/path/</div>` are colored correctly
+  JavaScript/TypeScript template literals, YAML `|` and `>` block scalars (such as `run: |` scripts
+  in workflow files), and shell comments right after `;`, `&`, `|`, `<`, or `>` (`echo foo;# don't`)
+  no longer mis-color the rest of the file. Within a line, Swift string interpolation with quotes
+  inside (`"\(a.joined(separator: ", "))"`), raw strings like `#"C:\"#`, YAML keys with escaped
+  quotes, Markdown inline code with backticks inside, Markdown links with parentheses in their URL,
+  and JSX text like `<div>/path/</div>` are colored correctly
   ([#96](https://github.com/yennster/differentialis/issues/96)).
 - **Folder comparisons no longer call files Added or Removed when the other side's folder couldn't
   be read.** If a subfolder exists on both sides but one copy can't be opened (for example,
   permission denied), the files under it are now marked **Unknown** (`?`), with a note on the row
-  that points to the scan issue, instead of looking like real differences. Filter by **Unknown**
-  to see them all ([#82](https://github.com/yennster/differentialis/issues/82)).
+  that points to the scan issue, instead of looking like real differences. Filter by **Unknown** to
+  see them all ([#82](https://github.com/yennster/differentialis/issues/82)).
 
 ## [0.6.0] — 2026-12-05
 
@@ -747,7 +748,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/yennster/differentialis/releases/tag/v0.7.0
 [0.6.0]: https://github.com/yennster/differentialis/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yennster/differentialis/releases/tag/v0.5.0
 [0.3.1]: https://github.com/yennster/differentialis/releases/tag/v0.3.1
