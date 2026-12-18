@@ -26,6 +26,9 @@ final class HorizontalScroll {
     /// Bumped by `reset`; lines report again whenever it changes, even at an unchanged width.
     private(set) var generation = 0
     @ObservationIgnored private var clampScheduled = false
+    /// Whether any line has reported since the last `reset`; until one has, the range is unknown
+    /// and the offset isn't clamped to it.
+    @ObservationIgnored private var hasLines = false
 
     /// How far the offset can go: enough to show the end of the widest line in its column.
     var maxOffset: CGFloat { columns.values.map(\.overflow).max() ?? 0 }
@@ -46,8 +49,25 @@ final class HorizontalScroll {
 
     /// A line laid out at its full `width` in `column`.
     func noteLine(width: CGFloat, column: String) {
+        if !hasLines {
+            hasLines = true
+            clampSoon()
+        }
         guard width > (columns[column]?.content ?? 0) else { return }
         columns[column, default: Column()].content = width
+    }
+
+    /// Scrolls sideways, if needed, so `x..<x + width` (a Find match or change, in points from the
+    /// start of a line in `column`) is on screen, a little in from the left edge. The line may not
+    /// have reported its width yet (the list is still scrolling to it), so this may go past the
+    /// learned range far enough to show the span; the next clamp corrects any excess.
+    func reveal(x: CGFloat, width: CGFloat, column: String) {
+        guard let viewport = columns[column]?.viewport, viewport > 0 else { return }
+        if x >= offset, x + width <= offset + viewport { return }
+        let target = x + min(width, viewport) <= viewport ? 0 : x - viewport / 4
+        let limit = max(maxOffset, x + width - viewport + 24)
+        let newOffset = min(max(0, target), limit)
+        if newOffset != offset { offset = newOffset }
     }
 
     /// `column`'s visible width.
@@ -63,8 +83,8 @@ final class HorizontalScroll {
     /// it's clamped once the lines have reported.
     func reset() {
         columns = [:]
+        hasLines = false
         generation &+= 1
-        clampSoon()
     }
 
     /// Lines report one at a time during a layout pass, so the range only settles after it:
@@ -75,7 +95,7 @@ final class HorizontalScroll {
         Task { @MainActor [weak self] in
             guard let self else { return }
             clampScheduled = false
-            if offset > maxOffset { offset = maxOffset }
+            if hasLines, offset > maxOffset { offset = maxOffset }
         }
     }
 }
@@ -90,6 +110,19 @@ extension View {
         } else {
             modifier(HorizontallyScrolledLine(column: column))
         }
+    }
+}
+
+extension HorizontalScroll {
+    /// Reveals `range` (Character offsets) of `text` drawn with the code font, tab width, and
+    /// invisibles setting, as `highlightedLine` draws it. A no-op while lines wrap.
+    func reveal(_ range: Range<Int>, in text: String, column: String, invisibles: Bool = true) {
+        guard !Theme.wrapLines else { return }
+        let display = DisplayLine(text, tabWidth: Theme.tabWidth, showInvisibles: invisibles && Theme.showInvisibles)
+        let shown = display.map(range)
+        // A monospaced font: one advance per Character (wide glyphs make this an estimate).
+        let advance = ("M" as NSString).size(withAttributes: [.font: DiffEditorStyle.codeFont(Theme.codeFontSize)]).width
+        reveal(x: CGFloat(shown.lowerBound) * advance, width: CGFloat(shown.count) * advance, column: column)
     }
 }
 
@@ -215,7 +248,9 @@ struct HorizontalScrollBar: View {
                 .frame(maxHeight: .infinity)
             }
             .frame(height: Self.height)
-            .background(.primary.opacity(0.03))
+            // Opaque: the rows scroll on under the bar.
+            .background(Theme.well)
+            .background(.bar)
             .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.06)).frame(height: 1) }
             .accessibilityElement()
             .accessibilityLabel("Horizontal scroll")

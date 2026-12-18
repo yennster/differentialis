@@ -110,6 +110,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 | `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
 | `Tests/FileWatcherTests.swift` | Auto-refresh: event coalescing (quiet period, longest delay) and the thread-safe buffer, path matching (`/private/var`, case, normalization, links followed or not), watched-file fingerprints, folder-event relevance (`.git`, ignore patterns), repository event classification (refs, index, working paths, git bookkeeping ignored, linked worktrees), and a live FSEvents stream |
+| `Tests/HorizontalScrollTests.swift` | Wrap Lines off: sideways range from the most-overflowing column, clamping, revealing a span past the edge, keeping the place across a reset until lines report |
 | `Tests/SkippedUpdateTests.swift` | Sparkle's skip keys: skipped build and Settings label, clearing, migrating the legacy key, forgetting a skip the app updated past |
 
 **Add or update tests when changing the diff or merge engines.** Extend the relevant
@@ -392,7 +393,9 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   scroll-wheel monitor for sideways swipes and Shift-scroll over the list, which the vertical
   `ScrollView` would drop) and `HorizontalScrollBar`. Widths are learned from laid-out lines per
   column kind (a lazy list measures nothing else); `reset` bumps a generation so on-screen lines
-  report again after a font, tab, invisibles, or content change. AppKit editors use
+  report again after a font, tab, invisibles, or content change. Find, Next/Previous Change, and
+  Go to Line scroll sideways to their target (`HorizontalScroll.reveal`, estimated from the
+  monospaced advance). AppKit editors use
   `NSTextView.setWrapsLines` (horizontal scroller, `DiffTextView` kept at least pane-wide), and
   the paste editors sync their sideways scroll too.
 

@@ -433,6 +433,10 @@ final class DiffTextView: NSTextView {
         guard let layoutManager, let textContainer else { return NSRange(location: 0, length: 0) }
         var containerRect = rect
         containerRect.origin.y -= textContainerOrigin.y
+        // Every line in the band, however far it's scrolled sideways: with Wrap Lines off a short
+        // line can lie wholly left of the visible rect, and still needs its number and fill.
+        containerRect.origin.x = 0
+        containerRect.size.width = textContainer.size.width
         let glyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
         let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         // Include the boundary so the insertion marker / extra line fragment at the very end draws.

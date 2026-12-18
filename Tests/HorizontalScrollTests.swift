@@ -45,6 +45,24 @@ struct HorizontalScrollTests {
         #expect(scroll.offset == 0)
     }
 
+    @Test func revealScrollsOnlyWhenTheSpanIsOffScreen() {
+        let scroll = HorizontalScroll()
+        scroll.noteViewport(width: 200, column: "right")
+        scroll.noteLine(width: 1_000, column: "right")
+        // Already visible: stays put.
+        scroll.reveal(x: 50, width: 20, column: "right")
+        #expect(scroll.offset == 0)
+        // Past the right edge: brought in, a quarter of the way from the left.
+        scroll.reveal(x: 600, width: 20, column: "right")
+        #expect(scroll.offset == 550)
+        // Back near the start: all the way left.
+        scroll.reveal(x: 10, width: 20, column: "right")
+        #expect(scroll.offset == 0)
+        // A line that hasn't reported yet: far enough to show the span, past the learned range.
+        scroll.reveal(x: 1_500, width: 30, column: "right")
+        #expect(scroll.offset == 1_354)
+    }
+
     @Test func resetForgetsWidthsButKeepsThePlaceUntilLinesReport() async {
         let scroll = HorizontalScroll()
         scroll.noteViewport(width: 100, column: "lines")

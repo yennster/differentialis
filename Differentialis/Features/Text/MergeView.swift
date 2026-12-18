@@ -189,6 +189,7 @@ struct MergeView: View {
                 overviewViewport.cancelPendingScroll()
                 guard let findIndex, findIndex < findMatches.count else { return }
                 let match = findMatches[findIndex]
+                revealSideways(match)
                 // Bring the hunk into the lazy stack, then centre the matching line: an unchanged
                 // hunk can be thousands of lines long.
                 proxy.scrollTo(match.hunkID, anchor: .center)
@@ -210,6 +211,20 @@ struct MergeView: View {
                 Task { @MainActor in scrollRequest &+= 1 }
             }
         }
+    }
+
+    /// With Wrap Lines off, scrolls sideways to a Find match past the edge of its line's column.
+    private func revealSideways(_ match: MergeSearchMatch) {
+        guard let hunk = session.hunks.first(where: { $0.id == match.hunkID }) else { return }
+        let lines: [String]
+        let column: String
+        switch match.part {
+        case .left: lines = hunk.leftLines; column = "conflict"
+        case .right: lines = hunk.rightLines; column = "conflict"
+        case .chosen: lines = hunk.chosen; column = hunk.resolution == .unchanged ? "unchanged" : "resolved"
+        }
+        guard match.line < lines.count else { return }
+        horizontalScroll.reveal(match.range, in: lines[match.line], column: column, invisibles: false)
     }
 
     // MARK: - Find and Go to Line
@@ -832,7 +847,7 @@ private struct HunkBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
                 lineText(line, color: .secondary.opacity(0.7), find: find[.chosen]?[index],
-                         number: numbers.map { $0.start + index })
+                         number: numbers.map { $0.start + index }, column: "unchanged")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -852,7 +867,7 @@ private struct HunkBlock: View {
             .padding(.bottom, 3)
             ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
                 lineText(line, color: .primary, find: find[.chosen]?[index],
-                         number: numbers.map { $0.start + index })
+                         number: numbers.map { $0.start + index }, column: "resolved")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }

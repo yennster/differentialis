@@ -575,7 +575,12 @@ struct TextComparisonView: View {
                              } : nil)
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
+                    revealChangeSideways(id)
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                }
+                .onChange(of: findIndex) { _, index in
+                    guard let index, index < findMatches.count else { return }
+                    revealFindMatchSideways(findMatches[index])
                 }
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
@@ -672,6 +677,33 @@ struct TextComparisonView: View {
         }
         .id(row.id)
         .overviewItem(row.id, in: overviewViewport)
+    }
+
+    // MARK: - Sideways scrolling (Wrap Lines off)
+
+    /// The `codeLineLayout` column a side's lines are drawn in.
+    private func lineColumn(_ side: DiffSide) -> String {
+        unified ? "lines" : side == .left ? "left" : "right"
+    }
+
+    /// Scrolls sideways to a Find match past the edge of its column.
+    private func revealFindMatchSideways(_ match: DiffSearchMatch) {
+        guard !Theme.wrapLines, let row = document?.allRows.first(where: { $0.id == match.rowID }),
+              let text = match.side == .left ? row.leftText : row.rightText else { return }
+        horizontalScroll.reveal(match.range, in: text, column: lineColumn(match.side))
+    }
+
+    /// Scrolls sideways to the first changed characters of the change Next/Previous moved to, or
+    /// back to the start of the lines when it has none (an added or removed line).
+    private func revealChangeSideways(_ rowID: UUID) {
+        guard !Theme.wrapLines, let row = document?.allRows.first(where: { $0.id == rowID }) else { return }
+        if let range = row.rightHighlights.min(by: { $0.lowerBound < $1.lowerBound }), let text = row.rightText {
+            horizontalScroll.reveal(range, in: text, column: lineColumn(.right))
+        } else if let range = row.leftHighlights.min(by: { $0.lowerBound < $1.lowerBound }), let text = row.leftText {
+            horizontalScroll.reveal(range, in: text, column: lineColumn(.left))
+        } else {
+            horizontalScroll.scroll(to: 0)
+        }
     }
 
     /// A 1-based line's ending, if that line has one.
@@ -1184,6 +1216,7 @@ struct TextComparisonView: View {
               let id = TextSearch.row(forLine: line, side: goToLineSide, in: rows) else { return }
         lineTargetID = id
         findAnchor = nil
+        if !Theme.wrapLines { horizontalScroll.scroll(to: 0) }
         reveal(id)
     }
 

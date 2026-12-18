@@ -203,8 +203,10 @@ struct DiffRowView: View {
         // Fill the row's height, so the shorter half of a row whose other half wraps further
         // still gets its fill and change bar all the way down.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // The change bar at the gutter's trailing edge, between the number and the code.
         .background(alignment: .leading) {
             Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+                .padding(.leading, max(0, gutter.splitWidth - 2.5))
         }
         .background(Theme.fill(for: kind))
     }
