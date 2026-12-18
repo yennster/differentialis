@@ -28,7 +28,7 @@ struct TextFiltersSettings: View {
             .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Text a filter matches doesn't count as a difference: lines that differ only there match and are drawn dimmed, and a line left blank by a filter (such as a comment-only line) is treated like a blank line. Each pattern is a regular expression matched within one line. The filters apply to every text comparison; turn them on and off here or from a comparison's line-matching menu.")
+                Text("Text a filter matches doesn't count as a difference: lines that differ only there match and are drawn dimmed, and a line left blank by a filter (such as a comment-only line) is treated like a blank line. Each pattern is a regular expression matched within one line. The filters apply to every text comparison, whatever the file type; turn them on and off here or from a comparison's line-matching menu.")
                     .font(.system(size: 10.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -91,6 +91,7 @@ private struct CustomTextFilterRow: View {
     @State private var name = ""
     @State private var pattern = ""
     @FocusState private var focused: Field?
+    @Environment(\.controlActiveState) private var controlActiveState
 
     private enum Field { case name, pattern }
 
@@ -132,11 +133,18 @@ private struct CustomTextFilterRow: View {
             }
             .buttonStyle(.borderless)
             .help("Remove Filter")
-            .accessibilityLabel("Remove \(filter.name)")
+            .accessibilityLabel("Remove \(filter.displayName)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .onAppear { name = filter.name; pattern = filter.pattern }
+        // Closing Settings, or going back to a comparison while a field is focused, doesn't
+        // move focus within this window, so save then too. A commit after Remove finds no row
+        // and writes nothing.
+        .onDisappear { commit(drafted) }
+        .onChange(of: controlActiveState) { _, state in
+            if state != .key { commit(drafted) }
+        }
         .onChange(of: focused) { old, _ in
             if old != nil { commit(drafted) }
         }

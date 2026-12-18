@@ -20,14 +20,20 @@ struct TextFilter: Codable, Hashable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case id, name, pattern, isEnabled }
 
-    /// Only `pattern` is required, so a stored filter missing a field (or written by a later
-    /// version without one) still loads instead of taking the whole list with it.
+    /// Only `pattern` is required, so a stored filter missing a field still loads instead of
+    /// taking the whole list with it.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         pattern = try container.decode(String.self, forKey: .pattern)
-        id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        // Without a stored id, one made from the pattern, so it stays the same on every decode.
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? "custom.pattern.\(pattern)"
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? pattern
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+    }
+
+    /// The name, or the pattern when the name is blank.
+    var displayName: String {
+        name.trimmingCharacters(in: .whitespaces).isEmpty ? pattern : name
     }
 
     /// Built-ins can be turned on and off but not edited or removed.
@@ -39,14 +45,14 @@ struct TextFilter: Codable, Hashable, Identifiable, Sendable {
     /// pass rather than one per space.
     static let builtIns: [TextFilter] = [
         TextFilter(id: "builtin.isoTimestamp", name: "ISO 8601 timestamps",
-                   pattern: #"(?<![\d-])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?(?!\d))?"#,
+                   pattern: #"(?<!\d)(?<!\d-)\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?(?!\d))?"#,
                    isEnabled: false),
         TextFilter(id: "builtin.uuid", name: "UUIDs",
                    pattern: #"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#,
                    isEnabled: false),
-        // Six or more digits: pointers, not the short hex literals code compares (0xFF).
+        // Nine or more digits: 64-bit pointers, not hex constants such as 0xFF or 0xFFFFFFFF.
         TextFilter(id: "builtin.hexAddress", name: "memory addresses (0x…)",
-                   pattern: #"\b0x[0-9A-Fa-f]{6,16}\b"#,
+                   pattern: #"\b0x[0-9A-Fa-f]{9,16}\b"#,
                    isEnabled: false),
         // `//` not preceded by ":" or "/" so URLs (https://…, file:///…) aren't taken for
         // comments. The whitespace before a trailing comment goes with it, so "x = 1 // a" matches
@@ -54,11 +60,12 @@ struct TextFilter: Codable, Hashable, Identifiable, Sendable {
         TextFilter(id: "builtin.slashComment", name: "// comments",
                    pattern: #"(?<!\s)\s*(?<![:/])//.*$|/\*.*?\*/"#,
                    isEnabled: false),
-        // A whole-line comment, but not a shebang, a Markdown heading level (##), or a C
-        // preprocessor directive; or a trailing comment after whitespace, with "# " or a bare "#",
-        // so "color: #fff" and "a#b" stay.
+        // "#" followed by whitespace or the line's end: a whole-line comment (but not a spaced-out
+        // C preprocessor directive such as "#  define"), or a trailing one after whitespace. So
+        // shebangs, #define, Swift macros (#expect), Rust attributes (#[…]), "##" headings,
+        // "color: #fff", and "a#b" all stay.
         TextFilter(id: "builtin.hashComment", name: "# comments",
-                   pattern: #"^\s*#(?![!#]|(?:include|import|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line|region|endregion)\b).*$|(?<!\s)\s+#(?=\s|$).*$"#,
+                   pattern: #"^\s*#(?=\s|$)(?!\s*(?:include|import|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line)\b).*$|(?<!\s)\s+#(?=\s|$).*$"#,
                    isEnabled: false),
     ]
 
@@ -130,8 +137,7 @@ struct TextFilterSet: Hashable, Sendable {
         for filter in filters where filter.isEnabled {
             guard let regex = try? NSRegularExpression(pattern: filter.pattern) else { continue }
             patterns.append(filter.pattern)
-            names.append(filter.name.trimmingCharacters(in: .whitespaces).isEmpty
-                         ? filter.pattern : filter.name)
+            names.append(filter.displayName)
             regexes.append(regex)
         }
         self.patterns = patterns

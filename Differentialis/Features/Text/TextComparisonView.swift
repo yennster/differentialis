@@ -1527,10 +1527,11 @@ struct LineMatchingMenu: View {
             Toggle("Ignore Blank Lines", isOn: $ignoreBlankLines)
             Divider()
             Section("Text Filters") {
-                ForEach(TextFilter.decode(storedFilters)) { filter in
-                    // An invalid pattern is skipped; it can still be turned off here.
+                // A filter still being written (no pattern yet) isn't offered. An invalid pattern
+                // is skipped, but it can still be turned off here.
+                ForEach(TextFilter.decode(storedFilters).filter { !$0.pattern.isEmpty }) { filter in
                     Toggle(TextFilter.validationError(for: filter.pattern) == nil
-                           ? filter.name : "\(filter.name) (Invalid)", isOn: isEnabled(filter))
+                           ? filter.displayName : "\(filter.displayName) (Invalid)", isOn: isEnabled(filter))
                 }
                 SettingsLink {
                     Text("Edit Text Filters…")

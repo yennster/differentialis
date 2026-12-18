@@ -125,7 +125,8 @@ struct TextFilterTests {
         #expect(builtIn("builtin.isoTimestamp").filtered("v12026-01-02 03:04") == nil)
         #expect(builtIn("builtin.hexAddress").filtered("<Obj: 0x600003a2c1e0>") == "<Obj: >")
         // Short hex literals are code, not addresses.
-        #expect(builtIn("builtin.hexAddress").filtered("mask = 0xFF | 0x0F00") == nil)
+        #expect(builtIn("builtin.hexAddress").filtered("mask = 0xFF | 0x0F00 | 0xFFFFFFFF") == nil)
+        #expect(builtIn("builtin.isoTimestamp").filtered("build-2026-01-02T03:04:05Z") == "build-")
         let slash = builtIn("builtin.slashComment")
         #expect(slash.filtered("f(a /* note */, b) // end") == "f(a , b)")
         #expect(slash.filtered("  // only") == "")
@@ -138,7 +139,9 @@ struct TextFilterTests {
         #expect(hash.filtered("    # indented") == "")
         // Not comments: colors, fragments, shebangs, preprocessor directives, Markdown levels.
         for line in ["color:#fff a#b", "  color: #fff;", "#!/bin/sh", "#define MAX 10",
-                     "#include <stdio.h>", "  #if DEBUG", "## Section", "url#anchor"] {
+                     "#include <stdio.h>", "  #if DEBUG", "## Section", "url#anchor",
+                     "#expect(a == b)", "    #expect(x)", "#Preview {", "#[derive(Debug)]",
+                     "#  define X", "# include <a.h>", "#  if FOO"] {
             #expect(hash.filtered(line) == nil, "\(line)")
         }
         #expect(!LineDiff.document("#define MAX 10", "#define MAX 99",
@@ -229,6 +232,9 @@ struct TextFilterTests {
         // A built-in's stored pattern never replaces the built-in's own.
         #expect(loaded.first { $0.id == "builtin.uuid" }?.pattern == TextFilter.builtIns[1].pattern)
         #expect(loaded.last?.name == "y" && loaded.last?.isEnabled == false)
+        // An entry without an id gets the same one on every decode, so it can be found again.
+        #expect(TextFilter.decode(partial).map(\.id) == loaded.map(\.id))
+        #expect(TextFilter(name: " ", pattern: "p").displayName == "p")
     }
 
     @Test("highlight subtraction splits and trims ranges")

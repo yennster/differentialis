@@ -14,14 +14,15 @@ When cutting a release, add a section here and use it as the release notes:
 - **Text filters: ignore differences matching a regular expression.** Settings ▸ Text Filters
   lists named regular expressions whose matches don't count as differences, so timestamps, UUIDs,
   memory addresses, or comments that change on every run stop burying the real changes. Built-ins
-  cover ISO 8601 timestamps, UUIDs, memory addresses (`0x` and six or more hex digits), `//`
-  comments (and `/* */` comments that close on the same line), and `#` comments (not shebangs or
-  preprocessor directives), all off until you turn them on, and you can add your own. Patterns
-  match within one line. Turn filters on and off from the line-matching menu in a text
-  comparison's toolbar; like the whitespace and case options, they apply to every comparison. Lines that differ only in filtered text match
-  and are drawn dimmed rather than hidden, filtered text is never highlighted inside a changed
-  line, and a line a filter leaves blank (a comment-only line) is treated like a blank line
-  ([#55](https://github.com/yennster/differentialis/issues/55)).
+  cover ISO 8601 timestamps, UUIDs, memory addresses (`0x` and nine or more hex digits), `//`
+  comments (and `/* */` comments that close on the same line), and `#` comments (a `#` followed
+  by a space or the line's end, so not shebangs, `#define`, Swift macros, or Rust attributes),
+  all off until you turn them on, and you can add your own. Patterns match within one line. Turn
+  filters on and off from the line-matching menu in a text comparison's toolbar; like the
+  whitespace and case options, they apply to every comparison. Lines that differ only in
+  filtered text match and are drawn dimmed rather than hidden, filtered text is never highlighted
+  inside a changed line, and a line a filter leaves blank (a comment-only line) is treated like a
+  blank line ([#55](https://github.com/yennster/differentialis/issues/55)).
 - **Branch and tag labels and full commit messages in History.** Commit rows show small capsules
   for the branches, remote branches, and tags pointing at each commit (two, then "+N" with the rest
   in its tooltip), with the checked-out branch outlined (a detached HEAD gets its own capsule). The selected commit's header shows every label
