@@ -87,8 +87,8 @@ final class FileEditStore {
     private(set) var buffers: [URL: FileEditBuffer] = [:]
     /// Bumped by every edit, undo, save, and discard, so open comparisons reload what they show.
     private(set) var revision = 0
-    /// The `revision` the latest `type(_:into:)` made, so an editor's reload waits out a burst of
-    /// keystrokes but not a save, discard, or copy.
+    /// The `revision` the latest `type(_:into:)` made (typing, or Copy Change in the editors), so
+    /// an editor's reload waits out a burst of keystrokes but not a save or discard.
     private(set) var typingRevision: Int?
 
     struct CannotEncode: LocalizedError {

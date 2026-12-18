@@ -1206,8 +1206,9 @@ struct TextComparisonView: View {
         // A side that can't take edits (a git snapshot, which takes a git run to read) doesn't
         // change with them: an edit's reload keeps it rather than reading it again.
         let keptSides: (a: LoadedTextSide?, b: LoadedTextSide?) = {
+            // Only for typing: a save, discard, or Refresh reads every side again.
             guard inPlace, let loadedKey, key.sameComparison(as: loadedKey), loadedKey.edits != key.edits,
-                  let sides else { return (nil, nil) }
+                  key.edits == model.fileEdits.typingRevision, let sides else { return (nil, nil) }
             return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
         }()
         let options = matchOptions
