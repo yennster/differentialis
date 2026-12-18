@@ -3,9 +3,9 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,): appearance mode, per-appearance color themes
-/// (built-in, imported, and user-created), the code font size used by text comparisons, and
-/// whether open files refresh when they change on disk, the paths folder comparisons ignore, and
-/// how the app checks for updates.
+/// (built-in, imported, and user-created), the code font size used by text comparisons, the text
+/// filters they can ignore, whether open files refresh when they change on disk, the paths folder
+/// comparisons ignore, and how the app checks for updates.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var theme = ThemeManager.shared
@@ -140,6 +140,10 @@ struct SettingsView: View {
                     }
                     .padding(.top, 4)
                 }
+            }
+
+            section("Text Filters") {
+                TextFiltersSettings()
             }
 
             section("Files") {

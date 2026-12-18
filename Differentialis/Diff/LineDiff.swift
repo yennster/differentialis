@@ -36,6 +36,10 @@ struct LineMatchOptions: Hashable, Sendable {
     /// Lines that are empty or whitespace-only never count as insertions or deletions. They still
     /// appear, as ignored rows, so the line numbers on each side stay continuous.
     var ignoreBlankLines = false
+    /// Text filters (Settings ▸ Text Filters): text they match is left out of each line's key and
+    /// of a changed line's highlights. A non-blank line the filters leave blank (a comment-only
+    /// line) is treated like an ignored blank line, whatever `ignoreBlankLines` says.
+    var filters: TextFilterSet = .empty
 
     static let exact = LineMatchOptions()
 
@@ -51,6 +55,11 @@ struct LineMatchOptions: Hashable, Sendable {
         }
         if ignoreCase { parts.append("case") }
         if ignoreBlankLines { parts.append("blank lines") }
+        switch filters.names.count {
+        case 0: break
+        case 1, 2: parts.append(contentsOf: filters.names)
+        case let count: parts.append("\(count) text filters")
+        }
         guard !parts.isEmpty else { return nil }
         let list = parts.count == 1 ? parts[0]
             : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
@@ -58,6 +67,11 @@ struct LineMatchOptions: Hashable, Sendable {
     }
 
     func comparisonKey(for line: String) -> String {
+        key(forFiltered: filters.filtered(line) ?? line)
+    }
+
+    /// The key of a line the filters have already been applied to.
+    fileprivate func key(forFiltered line: String) -> String {
         let key = whitespace.comparisonKey(for: line)
         // Case folding, not just lowercasing: "STRASSE" matches "straße", "ΟΔΟΣ" matches "οδος".
         return ignoreCase ? key.folding(options: .caseInsensitive, locale: nil) : key
@@ -66,6 +80,21 @@ struct LineMatchOptions: Hashable, Sendable {
     static func isBlank(_ line: String) -> Bool {
         line.allSatisfy(\.isWhitespace)
     }
+
+    /// Whether `line` takes no part in the alignment: a blank line with blank lines ignored, or a
+    /// line the filters leave blank. Such lines are woven back in as dimmed, unchanged rows.
+    func ignoresLine(_ line: String) -> Bool {
+        ignoresLine(line, filtered: filters.filtered(line))
+    }
+
+    /// `ignoresLine` for a line whose `filters.filtered` result is already known.
+    fileprivate func ignoresLine(_ line: String, filtered: String?) -> Bool {
+        if Self.isBlank(line) { return ignoreBlankLines }
+        return filtered.map(Self.isBlank) ?? false
+    }
+
+    /// Whether some lines may be left out of the alignment at all.
+    fileprivate var skipsLines: Bool { ignoreBlankLines || !filters.isEmpty }
 }
 
 enum LineDiff {
@@ -100,17 +129,27 @@ enum LineDiff {
                      leftAbsent: Bool = false, rightAbsent: Bool = false) -> [DiffRow] {
         let a = leftAbsent || (rightAbsent && aText.isEmpty) ? [] : split(aText)
         let b = rightAbsent || (leftAbsent && bText.isEmpty) ? [] : split(bText)
-        // With blank lines ignored, they take no part in the alignment at all: Myers runs on the
-        // remaining lines only, so blank lines can never pull content out of alignment. They are
-        // woven back in afterwards (see `flushPending`).
-        let aLines = options.ignoreBlankLines ? a.indices.filter { !LineMatchOptions.isBlank(a[$0]) }
-                                              : Array(a.indices)
-        let bLines = options.ignoreBlankLines ? b.indices.filter { !LineMatchOptions.isBlank(b[$0]) }
-                                              : Array(b.indices)
+        // Skipped lines (blank ones when ignored, or ones the filters leave blank) take no part in
+        // the alignment at all: Myers runs on the remaining lines only, so they can never pull
+        // content out of alignment. They are woven back in afterwards (see `flushPending`).
+        // Each line with the filters applied, run once per line (nil where nothing matched).
+        let aFiltered = options.filters.isEmpty ? [] : a.map { options.filters.filtered($0) }
+        let bFiltered = options.filters.isEmpty ? [] : b.map { options.filters.filtered($0) }
+        func filtered(_ lines: [String], _ filtered: [String?], _ index: Int) -> String {
+            filtered.isEmpty ? lines[index] : filtered[index] ?? lines[index]
+        }
+        // Skipped: blank with blank lines ignored, or left blank by the filters.
+        func skipped(_ lines: [String], _ filtered: [String?], _ index: Int) -> Bool {
+            options.ignoresLine(lines[index], filtered: filtered.isEmpty ? nil : filtered[index])
+        }
+        let aSkipped = options.skipsLines ? a.indices.map { skipped(a, aFiltered, $0) } : []
+        let bSkipped = options.skipsLines ? b.indices.map { skipped(b, bFiltered, $0) } : []
+        let aLines = options.skipsLines ? a.indices.filter { !aSkipped[$0] } : Array(a.indices)
+        let bLines = options.skipsLines ? b.indices.filter { !bSkipped[$0] } : Array(b.indices)
         // Keys compare by bytes, so canonically equivalent but differently encoded lines (NFC vs
         // NFD) are a change, as they are to git and to Copy as Patch.
-        let edits = myersDiff(aLines.map { ExactText(options.comparisonKey(for: a[$0])) },
-                              bLines.map { ExactText(options.comparisonKey(for: b[$0])) })
+        let edits = myersDiff(aLines.map { ExactText(options.key(forFiltered: filtered(a, aFiltered, $0))) },
+                              bLines.map { ExactText(options.key(forFiltered: filtered(b, bFiltered, $0))) })
 
         var rows: [DiffRow] = []
         var pendingDeletes: [(Int, String)] = []
@@ -119,7 +158,16 @@ enum LineDiff {
         // With case ignored, compare characters case-insensitively too, so an edit that also
         // changes case only highlights the real change. Lowercasing can change the character
         // count (rarely), which would misalign the ranges; fall back to the exact diff then.
+        // Text the filters match is never highlighted: only the rest of the line changed.
         func characterDiff(_ left: String, _ right: String) -> CharDiffResult {
+            var result = caseAwareCharacterDiff(left, right)
+            if !options.filters.isEmpty {
+                result.left = TextFilterSet.subtracting(options.filters.characterRanges(in: left), from: result.left)
+                result.right = TextFilterSet.subtracting(options.filters.characterRanges(in: right), from: result.right)
+            }
+            return result
+        }
+        func caseAwareCharacterDiff(_ left: String, _ right: String) -> CharDiffResult {
             guard options.ignoreCase else { return charDiff(left, right) }
             let lowerLeft = left.lowercased(), lowerRight = right.lowercased()
             guard lowerLeft.count == left.count, lowerRight.count == right.count else {
@@ -146,9 +194,15 @@ enum LineDiff {
                 case let (d?, n?):
                     // One char diff yields both the similarity gate and the highlight ranges.
                     let cd = characterDiff(d.1, n.1)
+                    // Filtered text doesn't count toward how alike the lines are either: a line
+                    // that is mostly a UUID plus a small edit is still a modification.
+                    let leftFiltered = aFiltered.isEmpty ? nil : aFiltered[d.0]
+                    let rightFiltered = bFiltered.isEmpty ? nil : bFiltered[n.0]
+                    let similarity = leftFiltered == nil && rightFiltered == nil ? cd.similarity
+                        : caseAwareCharacterDiff(leftFiltered ?? d.1, rightFiltered ?? n.1).similarity
                     // A case-only edit has a zero case-sensitive LCS score but is still an obvious
                     // line modification rather than an unrelated delete/insert pair.
-                    let similar = cd.similarity > 0.25 || d.1.caseInsensitiveCompare(n.1) == .orderedSame
+                    let similar = similarity > 0.25 || d.1.caseInsensitiveCompare(n.1) == .orderedSame
                     if similar {
                         rows.append(DiffRow(kind: .modified,
                                             leftNumber: d.0 + 1, rightNumber: n.0 + 1,
@@ -183,22 +237,23 @@ enum LineDiff {
         }
 
         func flushPending() {
-            guard options.ignoreBlankLines else {
+            guard options.skipsLines else {
                 appendChangeRows()
                 return
             }
-            // Blank lines leave the change run and become unchanged rows. The remaining lines pair
-            // up as usual; each blank row is then placed before the first change row that comes
-            // after it on its side, so line numbers stay in order in both columns. Blank lines
-            // due on both sides at once share a row; leftovers get a dimmed one-sided row.
-            let blankDeletes = pendingDeletes.filter { LineMatchOptions.isBlank($0.1) }
-            let blankInserts = pendingInserts.filter { LineMatchOptions.isBlank($0.1) }
+            // Skipped lines (blank, or left blank by the filters) leave the change run and become
+            // unchanged rows. The remaining lines pair up as usual; each skipped row is then placed
+            // before the first change row that comes after it on its side, so line numbers stay in
+            // order in both columns. Skipped lines due on both sides at once share a row; leftovers
+            // get a dimmed one-sided row.
+            let blankDeletes = pendingDeletes.filter { aSkipped[$0.0] }
+            let blankInserts = pendingInserts.filter { bSkipped[$0.0] }
             guard !blankDeletes.isEmpty || !blankInserts.isEmpty else {
                 appendChangeRows()
                 return
             }
-            pendingDeletes.removeAll { LineMatchOptions.isBlank($0.1) }
-            pendingInserts.removeAll { LineMatchOptions.isBlank($0.1) }
+            pendingDeletes.removeAll { aSkipped[$0.0] }
+            pendingInserts.removeAll { bSkipped[$0.0] }
             let start = rows.count
             appendChangeRows()
             let changeRows = Array(rows[start...])
