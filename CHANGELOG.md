@@ -10,6 +10,8 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-18
+
 ### Added
 - **Resolve Simple Conflicts in 3-way merge.** When Left and Right change different words of the
   same lines, such as one renaming a variable and the other changing an argument, the conflict
@@ -143,7 +145,6 @@ When cutting a release, add a section here and use it as the release notes:
   at AppKit's 28-point intervals in the editors and at a different width in diff rows, so
   tab-indented code didn't line up between them
   ([#100](https://github.com/yennster/differentialis/issues/100)).
-
 - **View as Text, Image, or Binary.** A file comparison's header has a View As menu that
   overrides the detected mode: open a file misdetected as binary as a text diff or try it as an
   image, see a git blob with an unknown extension as a binary summary instead of mojibake, or read
@@ -747,7 +748,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/yennster/differentialis/releases/tag/v0.7.0
 [0.6.0]: https://github.com/yennster/differentialis/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yennster/differentialis/releases/tag/v0.5.0
 [0.3.1]: https://github.com/yennster/differentialis/releases/tag/v0.3.1
