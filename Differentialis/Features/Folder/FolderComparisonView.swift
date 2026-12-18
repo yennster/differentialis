@@ -23,6 +23,7 @@ struct FolderComparisonView: View {
     @AppStorage("folderSortKey") private var sortKey = FolderSortKey.path
     @AppStorage("folderSortAscending") private var sortAscending = true
     @State private var showIssues = false
+    @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
     private var aRoot: URL? { if case .file(let url) = a { return url }; return nil }
     private var bRoot: URL? { if case .file(let url) = b { return url }; return nil }
@@ -79,6 +80,11 @@ struct FolderComparisonView: View {
             await scan()
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { Task { await scan() } }))
+        // Files added, removed, or saved under either folder rescan in place. The open file's own
+        // diff watches that file itself.
+        .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(honorGitignore)|\(autoRefresh)") {
+            await watchFolders()
+        }
         .onChange(of: query) { _, _ in keepSelectionVisible() }
         .onChange(of: statusFilter) { _, _ in keepSelectionVisible() }
         .onChange(of: changesOnly) { _, _ in keepSelectionVisible() }
@@ -375,15 +381,50 @@ struct FolderComparisonView: View {
         }
     }
 
-    private func scan() async {
+    /// Rescans in place while either folder's contents change on disk, skipping changes the scan
+    /// would leave out (`.git`, ignore patterns, what the last scan ignored). One rescan at a time:
+    /// events during a scan merge into the next one.
+    private func watchFolders() async {
+        guard autoRefresh, let aRoot, let bRoot else { return }
+        let honorGitignore = honorGitignore
+        // What git ignores on each side (one git run per side, off the main actor), so build
+        // output the scan leaves out doesn't rescan, but the same path on the side that doesn't
+        // ignore it still does.
+        let roots = await offMain {
+            [aRoot, bRoot].map { root in
+                FolderWatch.Root(path: FilePaths.canonical(root.path, followingFinalLink: true),
+                                 gitIgnored: honorGitignore ? (try? GitIgnoredPaths.load(root: root)) : nil)
+            }
+        }
+        var seen = Set<String>()
+        let unique = roots.filter { seen.insert(FilePaths.key($0.path)).inserted }
+        let rules = FolderIgnoreRules(patterns: scanOptions.ignorePatterns)
+        guard !Task.isCancelled else { return }
+        for await batch in DirectoryWatcher.batches(watching: unique.map(\.path), quiet: .milliseconds(500)) {
+            guard !Task.isCancelled else { return }
+            // What the last scan left out, .gitignored build output included.
+            let ignoredPaths = Set(ignored.map(FilePaths.key))
+            // A big batch (an npm install) is a lot of matching: keep it off the main actor.
+            let relevant = await offMain {
+                FolderWatch.isRelevant(batch, roots: unique, ignoring: rules, ignoredPaths: ignoredPaths)
+            }
+            guard relevant, !Task.isCancelled else { continue }
+            await scan(inPlace: true)
+        }
+    }
+
+    /// `inPlace` (files changed on disk) keeps the current list on screen while the new scan runs.
+    private func scan(inPlace: Bool = false) async {
         let request = UUID()
         scanRequest = request
         scannedOptions = scanOptions
-        scanning = true
-        showIssues = false
-        entries = []
-        scanIssues = []
-        ignored = []
+        if !(inPlace && !scanning) {
+            scanning = true
+            showIssues = false
+            entries = []
+            scanIssues = []
+            ignored = []
+        }
         guard let aRoot, let bRoot else {
             guard request == scanRequest else { return }
             selection = nil
