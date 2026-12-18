@@ -106,6 +106,21 @@ struct TextComparisonView: View {
     @State private var changeStartIDs: Set<UUID> = []
     /// What the shown diff was loaded for, so an edit only reloads in place.
     @State private var loadedKey: LoadKey?
+    /// A hash of both sides' bytes as shown, so reloading the same files (a refresh, a change on
+    /// disk) to the same bytes keeps the view exactly as it is.
+    @State private var loadedContent: Int?
+    /// Files with unsaved edits that changed on disk since: their edits are still what's shown, and
+    /// a banner offers to reload from disk instead. Worked out by every load.
+    @State private var changedUnderEdits: [ChangedUnderEdits] = []
+    /// What each file looked like on disk when Keep Edits dismissed the banner for it, so only a
+    /// newer change brings it back.
+    @State private var keptEdits: [URL: FileFingerprint] = [:]
+
+    /// A file with unsaved edits, and what it looks like on disk now that it has changed.
+    private struct ChangedUnderEdits: Sendable, Equatable {
+        var url: URL
+        var onDisk: FileFingerprint
+    }
     /// After a copy, the change to make current once the re-diff lands (the one taking its place).
     @State private var pendingChangeIndex: Int?
     /// The sources View File was pressed for, on the "No differences" / "formatting differs"
@@ -174,10 +189,15 @@ struct TextComparisonView: View {
                             go: goToLine, close: { goToLineVisible = false; diffFocused = true })
                 Divider().opacity(0.4)
             }
+            if !changedUnderEdits.isEmpty {
+                changedUnderEditsBanner
+            }
             content
                 .codeFontZoomGesture()
         }
         .task(id: taskKey) { await load() }
+        // An edit saved in another app reloads the diff, as ⌘R would, but never over unsaved edits.
+        .onSourceFilesChange([a, b]) { await reloadAfterDiskChange() }
         .task(id: findKey) { await search() }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
             nextChange: changeIDs.isEmpty ? nil : { navigate(1) },
@@ -222,7 +242,12 @@ struct TextComparisonView: View {
 
         /// The same comparison, differing at most in its edits.
         func sameComparison(as other: LoadKey) -> Bool {
-            a == other.a && b == other.b && options == other.options && revision == other.revision
+            sameFiles(as: other) && revision == other.revision
+        }
+
+        /// The same files and options, at most refreshed (`revision`) or edited.
+        func sameFiles(as other: LoadKey) -> Bool {
+            a == other.a && b == other.b && options == other.options
         }
     }
 
@@ -310,6 +335,40 @@ struct TextComparisonView: View {
         // Saved or discarded: either way the copies are no longer this diff's to undo.
         if !edited.isEmpty { undoManager?.removeAllActions(withTarget: model.fileEdits) }
         if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
+    }
+
+    /// A side's file changed on disk. A side with unsaved edits keeps showing them (the load reads
+    /// its buffer, not the file), so only the other side really reloads, and the load raises the
+    /// banner. Inside an open changeset its file list refreshes too.
+    private func reloadAfterDiskChange() async {
+        if let changesetRefresh { changesetRefresh() } else { await load() }
+    }
+
+    private var changedUnderEditsBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.modified)
+            Text("\(changedUnderEdits.map { $0.url.lastPathComponent }.joined(separator: ", ")) changed on disk. Your unsaved edits are still shown; saving asks before replacing the file.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Spacer(minLength: 12)
+            Button("Keep Edits") {
+                for changed in changedUnderEdits { keptEdits[changed.url] = changed.onDisk }
+                changedUnderEdits = []
+            }
+                .buttonStyle(.borderless)
+                .help("Keep working on your unsaved edits")
+            Button("Reload from Disk…") { refresh() }
+                .buttonStyle(.glassProminent).tint(Theme.brand)
+                .controlSize(.small)
+                .help("Re-read the files; asks to save or discard your edits first")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) { Divider().opacity(0.4) }
     }
 
     @ViewBuilder
@@ -905,9 +964,10 @@ struct TextComparisonView: View {
         let request = UUID()
         loadRequest = request
         let key = taskKey
-        // An edit (Copy Change, undo, save) reloads in place: the diff stays up while the new one
-        // is computed, and the change that took the copied one's place becomes current.
-        let inPlace = document != nil && loadedKey.map { key.sameComparison(as: $0) } == true
+        // An edit (Copy Change, undo, save), a refresh, or a change on disk reloads in place: the
+        // diff stays up while the new one is computed, and the change that took the copied one's
+        // place becomes current.
+        let inPlace = document != nil && loadedKey.map { key.sameFiles(as: $0) } == true
         let reExpandGaps = inPlace && canFoldGaps && allGapsExpanded
         if !inPlace {
             // Another file's undo steps mustn't stay on the window's undo manager.
@@ -931,10 +991,24 @@ struct TextComparisonView: View {
             hunks = []
             changeStartIDs = []
             loadedKey = nil
+            loadedContent = nil
             pendingChangeIndex = nil
+        }
+        // A clean copy of a file that has since changed on disk holds undo and redo steps built on
+        // the old text: redoing one would bring the old file back as if current. Drop them.
+        let staleClean = editableURLs.compactMap { model.fileEdits.buffer(for: $0) }
+            .filter { !$0.isDirty && model.fileEdits.changedOnDisk($0) }
+        if !staleClean.isEmpty {
+            undoManager?.removeAllActions(withTarget: model.fileEdits)
+            model.fileEdits.discardClean(staleClean.map(\.url))
         }
         let a = a, b = b
         let options = matchOptions
+        let shownContent = inPlace ? loadedContent : nil
+        // Files with unsaved edits, and what they looked like when read, to tell whether they have
+        // changed on disk underneath (checked off the main actor with the load).
+        let edited = editedBuffers.map { (url: $0.url, read: $0.file.fingerprint) }
+        let keptEdits = keptEdits
         // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
         let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
         let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
@@ -957,10 +1031,24 @@ struct TextComparisonView: View {
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
-        let outcome = await offMain { () -> Result<Loaded, Error> in
-            Result<Loaded, Error> {
+        // `loaded` is nil when both sides' bytes are the ones already shown.
+        let outcome = await offMain {
+            () -> Result<(loaded: Loaded?, a: LoadedTextSide, b: LoadedTextSide, content: Int,
+                          changedUnderEdits: [ChangedUnderEdits]), Error> in
+            Result {
+                let changedUnderEdits = edited.compactMap { file -> ChangedUnderEdits? in
+                    let onDisk = FileFingerprint(of: file.url)
+                    guard onDisk != file.read, keptEdits[file.url] != onDisk else { return nil }
+                    return ChangedUnderEdits(url: file.url, onDisk: onDisk)
+                }
                 let aSide = try FileEditStore.load(a, unsaved: aUnsaved)
                 let bSide = try FileEditStore.load(b, unsaved: bUnsaved)
+                var hasher = Hasher()
+                hasher.combine(aSide.data.count)
+                aSide.data.withUnsafeBytes { hasher.combine(bytes: $0) }
+                bSide.data.withUnsafeBytes { hasher.combine(bytes: $0) }
+                let content = hasher.finalize()
+                if content == shownContent { return (nil, aSide, bSide, content, changedUnderEdits) }
                 let aText = aSide.text, bText = bSide.text
                 var syntax: SyntaxLines?
                 if let leftLanguage, let rightLanguage {
@@ -971,7 +1059,7 @@ struct TextComparisonView: View {
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.
                 let identical = ComparisonPatch.isEmpty(aData: aSide.data, bData: bSide.data, a: a, b: b)
-                return Loaded(document: LineDiff.document(aText, bText, options: options,
+                let loaded = Loaded(document: LineDiff.document(aText, bText, options: options,
                                                           leftAbsent: aAbsent, rightAbsent: bAbsent),
                               formatDifferences: textFormatDifferences(aText, bText,
                                                                        leftAbsent: aAbsent, rightAbsent: bAbsent),
@@ -979,13 +1067,23 @@ struct TextComparisonView: View {
                               leftEndings: aAbsent ? [] : LineEnding.endings(in: aText),
                               rightEndings: bAbsent ? [] : LineEnding.endings(in: bText),
                               a: aSide, b: bSide)
+                return (loaded, aSide, bSide, content, changedUnderEdits)
             }
         }
         // Discard a result the user has already navigated past — otherwise an older, slower diff
         // can land after a newer one and overwrite it.
         guard !Task.isCancelled, request == loadRequest, key == taskKey else { return }
         switch outcome {
-        case .success(let loaded):
+        case .success(let result) where result.loaded == nil:
+            // Same bytes as shown: keep the diff, scroll, folds, and current change as they are.
+            changedUnderEdits = result.changedUnderEdits
+            sides = (result.a, result.b)
+            loadedKey = key
+            pendingChangeIndex = nil
+        case .success(let result):
+            guard let loaded = result.loaded else { return }
+            changedUnderEdits = result.changedUnderEdits
+            loadedContent = result.content
             let doc = loaded.document
             document = doc
             loadError = nil
@@ -1031,6 +1129,8 @@ struct TextComparisonView: View {
             changeIDs = []
             changeStartIDs = []
             loadedKey = nil
+            loadedContent = nil
+            changedUnderEdits = []
             pendingChangeIndex = nil
             currentChange = -1
             currentChangeID = nil

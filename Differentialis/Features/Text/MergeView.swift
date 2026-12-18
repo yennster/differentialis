@@ -50,11 +50,18 @@ struct MergeView: View {
     @State private var findCurrentLine: MergeLineID?
     @FocusState private var findFieldFocused: Bool
     @FocusState private var goToLineFieldFocused: Bool
+    /// A source changed on disk while the merge had unsaved work: offer a reload instead of
+    /// discarding the work automatically.
+    @State private var sourcesChanged = false
+    @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().opacity(0.4)
+            if sourcesChanged {
+                sourcesChangedBanner
+            }
             if findVisible && canFindInReview {
                 FindBar(query: $findQuery, options: $findOptions,
                         matchCount: findMatches.count, hasMoreMatches: findHasMore, currentIndex: findIndex,
@@ -83,7 +90,17 @@ struct MergeView: View {
         .codeFontZoomGesture()
         // The session outlives this view, so coming back to an already-loaded merge keeps its
         // choices and edits instead of re-reading the sources.
-        .task { if session.needsLoad { await session.load() } }
+        .task {
+            if session.needsLoad {
+                await session.load()
+            } else if autoRefresh {
+                // Coming back to a merge: its sources may have changed while it was out of view.
+                await sourcesChangedOnDisk()
+            }
+        }
+        .onSourceFilesChange([session.base, session.left, session.right]) { await sourcesChangedOnDisk() }
+        // Any reload (⌘R, the banner, a change on disk) answers the banner.
+        .onChange(of: session.loaded) { _, loaded in if loaded { sourcesChanged = false } }
         .onAppear { session.undoManager = undoManager }
         .onChange(of: undoManager) { old, new in
             old?.removeAllActions(withTarget: session)
@@ -99,11 +116,7 @@ struct MergeView: View {
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
             nextChange: canNavigate ? { navigate(1) } : nil,
             prevChange: canNavigate ? { navigate(-1) } : nil,
-            refresh: {
-                guard session.confirmDiscardingChanges(before: .reload) else { return }
-                currentStopID = nil
-                Task { await session.load() }
-            },
+            refresh: { reload() },
             find: canFind ? { showFind() } : nil,
             findNext: canFind ? { stepFind(1) } : nil,
             findPrevious: canFind ? { stepFind(-1) } : nil,
@@ -527,6 +540,54 @@ struct MergeView: View {
         .help(open ? "Left and Right use different line endings: choose the output’s"
                    : "The saved file’s line ending and final newline. Click to change them.")
         .accessibilityLabel(open ? "Line ending conflict" : "Line ending: \(current.label)")
+    }
+
+    /// Refresh (⌘R) and the changed-on-disk banner's Reload: asks before discarding unsaved work.
+    private func reload() {
+        guard session.confirmDiscardingChanges(before: .reload) else { return }
+        currentStopID = nil
+        sourcesChanged = false
+        Task { await session.load() }
+    }
+
+    /// A source file changed on disk: reload a merge with nothing to lose, or else say so and let
+    /// the person choose (`sourcesChangedBanner`).
+    private func sourcesChangedOnDisk() async {
+        // A load that failed (a file missing mid-checkout) is retried too.
+        guard session.loaded || session.loadError != nil, session.sourcesChangedOnDisk else { return }
+        if session.hasUnsavedChanges {
+            sourcesChanged = true
+        } else {
+            currentStopID = nil
+            sourcesChanged = false
+            await session.load()
+        }
+    }
+
+    private var sourcesChangedBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.modified)
+            Text("A file in this merge changed on disk. Reload to merge the new version, or Ignore to keep working on this one.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 12)
+            Button("Ignore") {
+                session.acknowledgeSourceChanges()
+                sourcesChanged = false
+            }
+                .buttonStyle(.borderless)
+                .help("Keep working on the merge as loaded")
+            Button("Reload…") { reload() }
+                .buttonStyle(.glassProminent).tint(Theme.brand)
+                .controlSize(.small)
+                .help("Re-read the files; asks to save your work first")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) { Divider().opacity(0.4) }
     }
 
     /// The Save button and File ▸ Save (⌘S).

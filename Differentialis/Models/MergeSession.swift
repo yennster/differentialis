@@ -54,6 +54,10 @@ final class MergeSession {
     /// the file. A reload doesn't retake it: it reads the sources, not `output`, so it says nothing
     /// about whether the file's current contents are safe to replace.
     @ObservationIgnored private var outputFingerprint: FileFingerprint?
+    /// Each file-backed source as the last load read it, by real path, so a change made on disk
+    /// since then can be noticed (`sourcesChangedOnDisk`). A save over a source retakes that one:
+    /// the merge wrote it.
+    @ObservationIgnored private var sourceFingerprints: [String: FileFingerprint] = [:]
 
     init(base: ComparisonSource, left: ComparisonSource, right: ComparisonSource, output: URL? = nil) {
         self.base = base
@@ -109,8 +113,11 @@ final class MergeSession {
         if outputFingerprint == nil { outputFingerprint = output.map(FileFingerprint.init(of:)) }
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
-        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights])?, String?)
+        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights])?, String?,
+                      [String: FileFingerprint])
             = await offMain {
+            // Before reading, so a write that lands during the read still counts as a change.
+            let fingerprints = MergeSession.fingerprints(of: [base, left, right])
             do {
                 let baseText = try base.loadText()
                 let leftText = try left.loadText()
@@ -120,15 +127,16 @@ final class MergeSession {
                                                             left: leftText,
                                                             right: rightText)
                 let highlights = ThreeWayMerge.conflictHighlights(for: hunks)
-                return ((hunks, style, highlights), nil)
+                return ((hunks, style, highlights), nil, fingerprints)
             } catch {
-                return (nil, error.localizedDescription)
+                return (nil, error.localizedDescription, fingerprints)
             }
         }
         // A newer Refresh supersedes this load. The result is applied even if the view that
         // started it has gone away: it belongs to the session, not the view.
         guard token == loadToken else { return }
         loadToken = nil
+        sourceFingerprints = outcome.2
         if let result = outcome.0 {
             install(hunks: result.0, style: result.1, highlights: result.2)
         } else {
@@ -267,6 +275,11 @@ final class MergeSession {
                                                          finalNewline: finalNewline)
         try text.write(to: url, atomically: true, encoding: .utf8)
         markSaved()
+        // Saved over one of the sources: that change is the merge's own, not one to reload for.
+        let written = FilePaths.key(FilePaths.canonical(url.path, followingFinalLink: true))
+        for path in sourceFingerprints.keys where FilePaths.key(path) == written {
+            sourceFingerprints[path] = FileFingerprint(of: URL(fileURLWithPath: path))
+        }
         if url.standardizedFileURL == output?.standardizedFileURL {
             outputResolved = !containsConflictMarkers(text)
             outputFingerprint = FileFingerprint(of: url)
@@ -351,6 +364,31 @@ extension MergeSession {
     var outputChangedOnDisk: Bool {
         guard let output, let outputFingerprint else { return false }
         return FileFingerprint(of: output) != outputFingerprint
+    }
+
+    /// True when a file-backed source has been modified, replaced, or removed since the last load
+    /// read it (saving the merge over a source doesn't count). Stats at most three files.
+    var sourcesChangedOnDisk: Bool {
+        sourceFingerprints.contains { path, fingerprint in
+            FileFingerprint(of: URL(fileURLWithPath: path)) != fingerprint
+        }
+    }
+
+    /// Keeps working on the merge as loaded although its sources changed (the banner's Ignore):
+    /// those changes no longer count, so neither a later event nor coming back reloads for them.
+    func acknowledgeSourceChanges() {
+        for path in sourceFingerprints.keys {
+            sourceFingerprints[path] = FileFingerprint(of: URL(fileURLWithPath: path))
+        }
+    }
+
+    /// The fingerprint of each source that reads a file, by its real path.
+    static func fingerprints(of sources: [ComparisonSource]) -> [String: FileFingerprint] {
+        var result: [String: FileFingerprint] = [:]
+        for path in sources.compactMap({ $0.watchedPath }) where result[path] == nil {
+            result[path] = FileFingerprint(of: URL(fileURLWithPath: path))
+        }
+        return result
     }
 }
 
