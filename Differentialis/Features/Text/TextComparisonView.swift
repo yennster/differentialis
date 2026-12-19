@@ -99,6 +99,8 @@ struct TextComparisonView: View {
     @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
     /// The widest line number on either side, for sizing the gutters.
     @State private var maxLineNumber = 0
+    /// Sideways scrolling for the rows while Wrap Lines is off.
+    @State private var horizontalScroll = HorizontalScroll()
     /// Each side as loaded: its text (with any unsaved edits) and whether it can take edits.
     @State private var sides: (a: LoadedTextSide, b: LoadedTextSide)?
     /// The loaded diff's changes as line ranges, in the order of `changeIDs`, for Copy Change.
@@ -563,6 +565,8 @@ struct TextComparisonView: View {
                 }
                 // The ruler takes its width from the right column, so the split still lines up
                 // with the PathBar headings and the column handle, which use the full width.
+                // Before the ruler's inset, so the sideways scroll bar stays under the rows.
+                .horizontalLineScrolling(horizontalScroll, content: [overviewKey.document?.uuidString ?? "", "\(unified)"])
                 .safeAreaInset(edge: .trailing, spacing: 0) {
                     OverviewRulerView(ruler: overview, viewport: overviewViewport) { proxy.overviewScroll($0) }
                 }
@@ -573,7 +577,13 @@ struct TextComparisonView: View {
                              } : nil)
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
+                    revealChangeSideways(id)
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                }
+                // The match itself, not its index: a new query can keep the index and move the match.
+                .onChange(of: currentFindMatch) { _, match in
+                    guard let match else { return }
+                    revealFindMatchSideways(match)
                 }
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
@@ -670,6 +680,38 @@ struct TextComparisonView: View {
         }
         .id(row.id)
         .overviewItem(row.id, in: overviewViewport)
+    }
+
+    // MARK: - Sideways scrolling (Wrap Lines off)
+
+    /// The `codeLineLayout` column a side's lines are drawn in.
+    private func lineColumn(_ side: DiffSide) -> String {
+        unified ? "lines" : side == .left ? "left" : "right"
+    }
+
+    private var currentFindMatch: DiffSearchMatch? {
+        guard let findIndex, findIndex < findMatches.count else { return nil }
+        return findMatches[findIndex]
+    }
+
+    /// Scrolls sideways to a Find match past the edge of its column.
+    private func revealFindMatchSideways(_ match: DiffSearchMatch) {
+        guard !Theme.wrapLines, let row = document?.allRows.first(where: { $0.id == match.rowID }),
+              let text = match.side == .left ? row.leftText : row.rightText else { return }
+        horizontalScroll.reveal(match.range, in: text, column: lineColumn(match.side))
+    }
+
+    /// Scrolls sideways to the first changed characters of the change Next/Previous moved to, or
+    /// back to the start of the lines when it has none (an added or removed line).
+    private func revealChangeSideways(_ rowID: UUID) {
+        guard !Theme.wrapLines, let row = document?.allRows.first(where: { $0.id == rowID }) else { return }
+        if let range = row.rightHighlights.min(by: { $0.lowerBound < $1.lowerBound }), let text = row.rightText {
+            horizontalScroll.reveal(range, in: text, column: lineColumn(.right))
+        } else if let range = row.leftHighlights.min(by: { $0.lowerBound < $1.lowerBound }), let text = row.leftText {
+            horizontalScroll.reveal(range, in: text, column: lineColumn(.left))
+        } else {
+            horizontalScroll.scroll(to: 0)
+        }
     }
 
     /// A 1-based line's ending, if that line has one.
@@ -1182,6 +1224,7 @@ struct TextComparisonView: View {
               let id = TextSearch.row(forLine: line, side: goToLineSide, in: rows) else { return }
         lineTargetID = id
         findAnchor = nil
+        if !Theme.wrapLines { horizontalScroll.scroll(to: 0) }
         reveal(id)
     }
 
@@ -1616,8 +1659,8 @@ struct UnifiedRowView: View {
     private func line(marker: String, old: Int?, new: Int?, text: String?, kind: DiffRow.Kind, highlights: [Range<Int>],
                       tokens: [SyntaxToken], find: LineFindHighlights, ending: String?) -> some View {
         let accent = Theme.color(for: kind)
-        HStack(spacing: 0) {
-            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        // On the first baseline, so a wrapped line shows its numbers once, at its top.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             // A's (old) and B's (new) line numbers, each sized to the file's widest number.
             Text(old.map(String.init) ?? "")
                 .font(Theme.gutterFont).foregroundStyle(.secondary.opacity(0.7))
@@ -1638,7 +1681,11 @@ struct UnifiedRowView: View {
                                                      tokens: tokens, palette: Theme.syntax, find: find),
                          ending: ending)
         }
+        .padding(.leading, 2.5)  // the change bar
         .padding(.vertical, 1.5)
+        .background(alignment: .leading) {
+            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        }
         .background(Theme.fill(for: kind))
     }
 }

@@ -228,6 +228,12 @@ final class ThemeManager {
         didSet { defaults.set(showInvisibles, forKey: "showInvisibles") }
     }
 
+    /// Breaks long lines to fit the pane in text diffs, merge Review, and the code editors (View ▸
+    /// Wrap Lines). Off, each line stays on one row and the views scroll sideways.
+    var wrapLines: Bool {
+        didSet { defaults.set(wrapLines, forKey: "wrapLines") }
+    }
+
     /// Installed fixed-pitch font families, for the Settings font picker.
     static let monospaceFontFamilies: [String] = {
         NSFontManager.shared.availableFontFamilies.filter { family in
@@ -316,6 +322,7 @@ final class ThemeManager {
         let storedTabWidth = defaults.integer(forKey: "tabWidth")
         tabWidth = DisplayLine.tabWidths.contains(storedTabWidth) ? storedTabWidth : DisplayLine.defaultTabWidth
         showInvisibles = defaults.bool(forKey: "showInvisibles")
+        wrapLines = defaults.object(forKey: "wrapLines") as? Bool ?? true
         let storedLightGradient = defaults.object(forKey: "lightCanvasGradient") as? Double ?? 1
         lightCanvasGradient = storedLightGradient.isFinite
             ? min(max(storedLightGradient, 0), Self.maxCanvasGradient) : 1

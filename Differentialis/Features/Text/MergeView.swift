@@ -24,6 +24,8 @@ struct MergeView: View {
     @State private var lineStyleStopID = UUID()
     /// Which Review cards are on screen, for the change overview ruler.
     @State private var overviewViewport = OverviewViewport()
+    /// Sideways scrolling for Review's lines while Wrap Lines is off.
+    @State private var horizontalScroll = HorizontalScroll()
     /// View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
     @AppStorage(MergeNavigation.autoAdvanceKey) private var autoAdvance = false
 
@@ -167,6 +169,8 @@ struct MergeView: View {
                 }
                 .padding(.vertical, 6)
             }
+            // Before the ruler's inset, so the sideways scroll bar stays under the lines.
+            .horizontalLineScrolling(horizontalScroll, content: session.hunks.first?.id)
             .safeAreaInset(edge: .trailing, spacing: 0) {
                 OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
                                                 lineStyleID: lineStyleStopID),
@@ -185,6 +189,7 @@ struct MergeView: View {
                 overviewViewport.cancelPendingScroll()
                 guard let findIndex, findIndex < findMatches.count else { return }
                 let match = findMatches[findIndex]
+                revealSideways(match)
                 // Bring the hunk into the lazy stack, then centre the matching line: an unchanged
                 // hunk can be thousands of lines long.
                 proxy.scrollTo(match.hunkID, anchor: .center)
@@ -206,6 +211,20 @@ struct MergeView: View {
                 Task { @MainActor in scrollRequest &+= 1 }
             }
         }
+    }
+
+    /// With Wrap Lines off, scrolls sideways to a Find match past the edge of its line's column.
+    private func revealSideways(_ match: MergeSearchMatch) {
+        guard let hunk = session.hunks.first(where: { $0.id == match.hunkID }) else { return }
+        let lines: [String]
+        let column: String
+        switch match.part {
+        case .left: lines = hunk.leftLines; column = "conflict"
+        case .right: lines = hunk.rightLines; column = "conflict"
+        case .chosen: lines = hunk.chosen; column = hunk.resolution == .unchanged ? "unchanged" : "resolved"
+        }
+        guard match.line < lines.count else { return }
+        horizontalScroll.reveal(match.range, in: lines[match.line], column: column, invisibles: false)
     }
 
     // MARK: - Find and Go to Line
@@ -629,7 +648,8 @@ struct MergeView: View {
                 tabWidth: Theme.tabWidth,
                 accessibilityLabel: "Merged result",
                 handle: resultEditorHandle,
-                showsLineNumbers: true)
+                showsLineNumbers: true,
+                wrapsLines: Theme.wrapLines)
                 .padding(8)
                 .background(Theme.well)
         }
@@ -827,7 +847,7 @@ private struct HunkBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
                 lineText(line, color: .secondary.opacity(0.7), find: find[.chosen]?[index],
-                         number: numbers.map { $0.start + index })
+                         number: numbers.map { $0.start + index }, column: "unchanged")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -847,7 +867,7 @@ private struct HunkBlock: View {
             .padding(.bottom, 3)
             ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
                 lineText(line, color: .primary, find: find[.chosen]?[index],
-                         number: numbers.map { $0.start + index })
+                         number: numbers.map { $0.start + index }, column: "resolved")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -918,10 +938,13 @@ private struct HunkBlock: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     lineText(line, color: .primary, find: find[index], number: firstNumber.map { $0 + index },
-                             differences: differences[index] ?? [], differenceColor: differenceColor)
+                             differences: differences[index] ?? [], differenceColor: differenceColor,
+                             column: "conflict")
                         .id(MergeLineID(hunk: hunk.id, part: part, line: index))
                 }
-                if lines.isEmpty { lineText("(empty)", color: .secondary, number: nil, numbered: firstNumber != nil) }
+                if lines.isEmpty {
+                    lineText("(empty)", color: .secondary, number: nil, numbered: firstNumber != nil, column: "conflict")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(6)
@@ -947,10 +970,14 @@ private struct HunkBlock: View {
 
     /// One line of a hunk. `number` is its Result line number; `numbered` reserves the gutter for
     /// a line without one, so it stays aligned with numbered lines.
+    /// `column` groups lines for sideways scrolling with Wrap Lines off (`codeLineLayout`): the
+    /// narrower conflict columns overflow sooner than the full-width lines.
     private func lineText(_ text: String, color: Color, find: LineFindHighlights? = nil,
                           number: Int?, numbered: Bool? = nil,
-                          differences: [Range<Int>] = [], differenceColor: Color = .clear) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                          differences: [Range<Int>] = [], differenceColor: Color = .clear,
+                          column: String = "merge") -> some View {
+        let wraps = Theme.wrapLines
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if numbered ?? (number != nil) {
                 Text(number.map(String.init) ?? "")
                     .font(Theme.gutterFont)
@@ -973,7 +1000,8 @@ private struct HunkBlock: View {
             .font(Theme.codeFont)
             .foregroundStyle(color)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: !wraps, vertical: true)
+            .codeLineLayout(wraps: wraps, column: column)
         }
         .fixedSize(horizontal: false, vertical: true)
     }

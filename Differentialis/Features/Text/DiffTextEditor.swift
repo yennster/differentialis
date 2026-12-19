@@ -18,6 +18,8 @@ struct DiffEditorStyle: Equatable {
     var tabWidth: Int
     /// Draw spaces, tabs, and line endings as dim marks (View ▸ Show Invisibles).
     var showInvisibles: Bool
+    /// Break long lines at the pane's width; off, scroll sideways (View ▸ Wrap Lines).
+    var wrapsLines: Bool = true
     var invisibleMark: NSColor
     var trailingWhitespaceMark: NSColor
 
@@ -37,6 +39,7 @@ struct DiffEditorStyle: Equatable {
             currentMarker: NSColor(Theme.brand),
             tabWidth: Theme.tabWidth,
             showInvisibles: Theme.showInvisibles,
+            wrapsLines: Theme.wrapLines,
             invisibleMark: NSColor(Theme.invisibleMark),
             trailingWhitespaceMark: NSColor(Theme.trailingWhitespaceMark))
     }
@@ -51,6 +54,29 @@ struct DiffEditorStyle: Equatable {
 }
 
 extension NSTextView {
+    /// Breaks lines at the view's width, or (off) lays each line out at its full length with a
+    /// horizontal scroller, as Wrap Lines says. Does nothing when the view is already set that way.
+    func setWrapsLines(_ wraps: Bool) {
+        guard let container = textContainer, let scrollView = enclosingScrollView,
+              container.widthTracksTextView != wraps else { return }
+        scrollView.hasHorizontalScroller = !wraps
+        isHorizontallyResizable = !wraps
+        container.widthTracksTextView = wraps
+        if wraps {
+            let width = scrollView.contentSize.width
+            container.containerSize = NSSize(width: max(0, width - 2 * textContainerInset.width),
+                                             height: CGFloat.greatestFiniteMagnitude)
+            setFrameSize(NSSize(width: width, height: frame.height))
+            // Back at the left edge: there's nothing to the side any more.
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: scrollView.contentView.bounds.minY))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        } else {
+            container.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                             height: CGFloat.greatestFiniteMagnitude)
+        }
+        sizeToFit()
+    }
+
     /// Plain text with every automatic substitution, correction, and smart edit turned off, so
     /// what the user types is exactly what ends up in the text — no curly quotes, em dashes, or
     /// autocorrected identifiers, whatever the system text settings say.
@@ -138,6 +164,7 @@ final class DiffTextView: NSTextView {
             if style.font != oldValue?.font || style.tabWidth != oldValue?.tabWidth {
                 applyTabWidth(style.tabWidth, font: style.font)
             }
+            setWrapsLines(style.wrapsLines)
             applyCharacterHighlights()
             lineNumberRuler?.updateThickness()
             refreshDecorations()
@@ -278,6 +305,16 @@ final class DiffTextView: NSTextView {
 
     override func scrollToVisible(_ rect: NSRect) -> Bool {
         isFollowingSuperview ? false : super.scrollToVisible(rect)
+    }
+
+    /// Unwrapped, the view sizes itself to its longest line, which can be narrower than the pane;
+    /// it's kept at least as wide, so line fills, change bars, and clicks reach the right edge.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if isHorizontallyResizable, let visible = enclosingScrollView?.contentSize.width {
+            size.width = max(size.width, visible)
+        }
+        super.setFrameSize(size)
     }
 
     private func refreshDecorations() {
@@ -468,6 +505,10 @@ final class DiffTextView: NSTextView {
         guard let layoutManager, let textContainer else { return NSRange(location: 0, length: 0) }
         var containerRect = rect
         containerRect.origin.y -= textContainerOrigin.y
+        // Every line in the band, however far it's scrolled sideways: with Wrap Lines off a short
+        // line can lie wholly left of the visible rect, and still needs its number and fill.
+        containerRect.origin.x = 0
+        containerRect.size.width = textContainer.size.width
         let glyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
         let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         // Include the boundary so the insertion marker / extra line fragment at the very end draws.
@@ -534,11 +575,14 @@ final class DiffTextView: NSTextView {
         return first.minY...last.maxY
     }
 
-    func scrollToY(_ y: CGFloat) {
+    /// Scrolls to `y`, and sideways to `x` when given (else it stays where it is).
+    func scrollToY(_ y: CGFloat, x: CGFloat? = nil) {
         guard let scrollView = enclosingScrollView else { return }
         let clip = scrollView.contentView
         let maxY = max(0, frame.height - clip.bounds.height)
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(0, y), maxY)))
+        let maxX = max(0, frame.width - clip.bounds.width)
+        let newX = x.map { min(max(0, $0), maxX) } ?? clip.bounds.minX
+        clip.scroll(to: NSPoint(x: newX, y: min(max(0, y), maxY)))
         scrollView.reflectScrolledClipView(clip)
     }
 }
@@ -703,7 +747,8 @@ final class PastedTextEditorController {
         }
         isSyncingScroll = true
         defer { isSyncingScroll = false }
-        target.scrollToY(y)
+        // Unwrapped, the panes also scroll sideways together, like the diff's rows.
+        target.scrollToY(y, x: source.visibleRect.minX)
     }
 }
 
@@ -759,6 +804,7 @@ struct DiffTextEditor: NSViewRepresentable {
 
         scrollView.documentView = textView
         textView.frame = NSRect(origin: .zero, size: scrollView.contentSize)
+        textView.setWrapsLines(style.wrapsLines)
         // Open at the top. Left at the end of the loaded text, the caret would scroll a pane that
         // overflows to its bottom while the other pane stays put.
         textView.setSelectedRange(NSRange(location: 0, length: 0))
@@ -787,6 +833,7 @@ struct DiffTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? DiffTextView else { return }
         controller.attach(textView, side: side)
         textView.style = style
+        textView.setWrapsLines(style.wrapsLines)
         if textView.isEditable != isEditable { textView.isEditable = isEditable }
         textView.typedLineEnding = typedLineEnding
         if textView.fileDrop != fileDrop { textView.fileDrop = fileDrop }

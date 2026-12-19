@@ -300,6 +300,9 @@ struct AppMenuCommands: Commands {
             // App-wide, like the Tab Width setting: it applies to every text diff and paste editor.
             Toggle("Show Invisibles", isOn: Bindable(ThemeManager.shared).showInvisibles)
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+            // ⌥⌘L, not ⌥⌘W: that is macOS's Close All.
+            Toggle("Wrap Lines", isOn: Bindable(ThemeManager.shared).wrapLines)
+                .keyboardShortcut("l", modifiers: [.command, .option])
             Button("Expand All Unchanged Lines") { diff?.expandAllGaps?() }
                 .disabled(diff?.expandAllGaps == nil)
             Button("Collapse All Unchanged Lines") { diff?.collapseAllGaps?() }
