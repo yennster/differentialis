@@ -110,7 +110,9 @@ struct OverviewScrollRequest {
     let anchor: UnitPoint
     /// A click glides there; a drag follows the pointer.
     let animated: Bool
-    /// The item is laid out, so lines inside it already have ids to scroll to.
+    /// The item is laid out, so lines inside it already have ids to scroll to. Merge Review
+    /// checks the target line's own row instead (`MergeReviewLayout`), since a long card is
+    /// several rows.
     let isLaidOut: Bool
 }
 

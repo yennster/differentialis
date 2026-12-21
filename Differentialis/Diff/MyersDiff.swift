@@ -60,6 +60,13 @@ func myersDiff<T: Equatable>(_ a: [T], _ b: [T]) -> [Edit] {
     return edits
 }
 
+/// Entries in the search's `v` array for ranges of `n` and `m` elements. Step d only reads and
+/// writes diagonals -d...d, so the array spans the edit budget, not n + m: a 500k-line pair
+/// needs ~8k entries instead of a million.
+func myersWorkingSize(_ n: Int, _ m: Int) -> Int {
+    2 * min(n + m, myersMaxEditDistance) + 1
+}
+
 /// Runs the Myers middle-snake search over the sub-ranges `a[aLo..<aHi]` / `b[bLo..<bHi]`,
 /// appending edits (in original-index space) to `edits`.
 private func myersCore<T: Equatable>(_ a: [T], _ b: [T],
@@ -72,10 +79,8 @@ private func myersCore<T: Equatable>(_ a: [T], _ b: [T],
     if m == 0 { for i in 0..<n { edits.append(.delete(aLo + i)) }; return }
 
     let budget = min(n + m, myersMaxEditDistance)
-    // Step d only reads and writes diagonals -d...d, so the array needs to span the budget, not
-    // n + m: a 500k-line pair needs 8k entries here instead of a million.
     let offset = budget
-    var v = [Int](repeating: 0, count: 2 * budget + 1)
+    var v = [Int](repeating: 0, count: myersWorkingSize(n, m))
     // Store only the active diagonal band [-d, d] per step, not the whole `v` — bounds memory to
     // ~budget² instead of O((n+m)·budget).
     var trace: [[Int]] = []

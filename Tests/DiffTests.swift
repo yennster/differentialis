@@ -103,6 +103,29 @@ extension MyersDiffTests {
         let edits = myersDiff(a, b)
         #expect(edits.filter { if case .equal = $0 { return false } else { return true } }.count == 3)
         #expect(edits.count == 500_002)
+        // The search's working array spans the edit budget, not the inputs' length.
+        #expect(myersWorkingSize(500_000, 500_001) == 2 * 4_096 + 1)
+        #expect(myersWorkingSize(3, 2) == 11)
+    }
+
+    @Test("cancelling an offMainCancellable caller stops its diff; offMain work still finishes")
+    func offMainCancellation() async {
+        let a = Array(1...1_501)
+        let b = a.map { $0.isMultiple(of: 2) ? $0 : -$0 }
+        let cancellable = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return await offMainCancellable { myersDiff(a, b) }
+        }
+        cancellable.cancel()
+        #expect(isBlockReplacement(await cancellable.value, a.count, b.count))
+
+        // A merge load runs on plain offMain: its diff must finish even if its caller is gone.
+        let plain = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return await offMain { myersDiff(a, b) }
+        }
+        plain.cancel()
+        #expect(await plain.value == myersDiff(a, b))
     }
 
     @Test("a cancelled diff that opted in stops and degrades to a valid block replacement")
