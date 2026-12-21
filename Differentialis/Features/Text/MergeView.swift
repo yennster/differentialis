@@ -232,7 +232,7 @@ struct MergeView: View {
         switch match.part {
         case .left: lines = hunk.leftLines; column = "conflict"
         case .right: lines = hunk.rightLines; column = "conflict"
-        case .base: lines = hunk.baseLines; column = "conflict"
+        case .base: lines = hunk.baseLines; column = "conflictBase"
         case .chosen: lines = hunk.chosen; column = hunk.resolution == .unchanged ? "unchanged" : "resolved"
         }
         guard match.line < lines.count else { return }
@@ -936,11 +936,13 @@ private struct HunkBlock: View {
                     choose(.takeLeft)
                 }
                 if showBase {
-                    // Base isn't in the Result, so it has no line numbers and no gutter.
+                    // Base isn't in the Result, so it has no line numbers and no gutter, which
+                    // makes its lines wider than the sides': it scrolls sideways as a column of
+                    // its own.
                     conflictColumn(title: "Base", part: .base, lines: hunk.baseLines, color: .secondary,
                                    find: find[.base] ?? [:], firstNumber: nil,
                                    differences: againstBase ? differences?.base ?? [:] : [:],
-                                   differenceColor: Theme.baseHighlight) {
+                                   differenceColor: Theme.baseHighlight, column: "conflictBase") {
                         choose(.takeBase)
                     }
                 }
@@ -985,6 +987,7 @@ private struct HunkBlock: View {
     private func conflictColumn(title: String, part: MergeSearchPart, lines: [String], color: Color,
                                 find: [Int: LineFindHighlights], firstNumber: Int?,
                                 differences: [Int: [Range<Int>]], differenceColor: Color,
+                                column: String = "conflict",
                                 choose: @escaping () -> Void) -> some View {
         let shortcut = switch part {
         case .left: 1
@@ -1004,11 +1007,11 @@ private struct HunkBlock: View {
                     lineText(line, color: .primary, find: find[index], number: firstNumber.map { $0 + index },
                              numbered: isNumbered,
                              differences: differences[index] ?? [], differenceColor: differenceColor,
-                             column: "conflict")
+                             column: column)
                         .id(MergeLineID(hunk: hunk.id, part: part, line: index))
                 }
                 if lines.isEmpty {
-                    lineText("(empty)", color: .secondary, number: nil, numbered: isNumbered, column: "conflict")
+                    lineText("(empty)", color: .secondary, number: nil, numbered: isNumbered, column: column)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

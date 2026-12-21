@@ -103,9 +103,10 @@ final class MergeSession {
         return "merged.txt"
     }
 
-    /// Reads the three sources and runs the merge, replacing every choice and edit.
+    /// Reads the three sources and runs the merge, replacing every choice and edit. `againstBase`
+    /// computes the Show Base highlights too; nil reads the setting (`MergeNavigation.showBaseKey`).
     @MainActor
-    func load() async {
+    func load(againstBase: Bool? = nil) async {
         let token = UUID()
         loadToken = token
         // Undo steps describe the merge being replaced. Drop them now, not only on success: a
@@ -117,7 +118,7 @@ final class MergeSession {
         // the session claiming unsaved changes it can no longer show or save.
         hasUnsavedChanges = false
         let base = base, left = left, right = right
-        let againstBase = UserDefaults.standard.bool(forKey: MergeNavigation.showBaseKey)
+        let againstBase = againstBase ?? UserDefaults.standard.bool(forKey: MergeNavigation.showBaseKey)
         if outputFingerprint == nil { outputFingerprint = output.map(FileFingerprint.init(of:)) }
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
@@ -190,7 +191,7 @@ final class MergeSession {
         let highlights = await offMain {
             ThreeWayMerge.conflictHighlights(forConflicts: conflicts, againstBase: true)
         }
-        guard generation == installGeneration, loadToken == nil, !baseHighlightsReady else { return }
+        guard generation == installGeneration, loaded, loadToken == nil, !baseHighlightsReady else { return }
         conflictHighlights = highlights
         baseHighlightsReady = true
     }
