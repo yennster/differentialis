@@ -143,11 +143,13 @@ struct DiffRowView: View {
     var body: some View {
         HStack(spacing: 0) {
             half(number: row.leftNumber, text: row.leftText, highlights: row.leftHighlights,
-                 tokens: leftTokens, kind: leftKind, side: .left, find: find.left, ending: leftEnding?.rawValue)
+                 tokens: leftTokens, kind: leftKind, side: .left, find: find.left, ending: leftEnding?.rawValue,
+                 move: row.kind == .deleted ? row.move : nil)
                 .frame(width: leftWidth)
             Rectangle().fill(.primary.opacity(0.06)).frame(width: 1)
             half(number: row.rightNumber, text: row.rightText, highlights: row.rightHighlights,
-                 tokens: rightTokens, kind: rightKind, side: .right, find: find.right, ending: rightEnding?.rawValue)
+                 tokens: rightTokens, kind: rightKind, side: .right, find: find.right, ending: rightEnding?.rawValue,
+                 move: row.kind == .inserted ? row.move : nil)
         }
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
@@ -183,8 +185,9 @@ struct DiffRowView: View {
 
     @ViewBuilder
     private func half(number: Int?, text: String?, highlights: [Range<Int>], tokens: [SyntaxToken],
-                      kind: DiffRow.Kind, side: Side, find: LineFindHighlights, ending: String?) -> some View {
-        let accent = Theme.color(for: kind)
+                      kind: DiffRow.Kind, side: Side, find: LineFindHighlights, ending: String?,
+                      move: DiffRow.Move?) -> some View {
+        let accent = Theme.color(for: kind, moved: move != nil)
         // The number sits on the line's first baseline, so a wrapped line shows it once, at its top.
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             // line number gutter
@@ -198,6 +201,12 @@ struct DiffRowView: View {
             lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending)
                 .padding(.leading, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Beside the line rather than over it, so it never hides the end of a long line.
+            if let move, move.startsBlock {
+                MovedBlockBadge(move: move, movedTo: side == .left)
+                    .padding(.horizontal, 6)
+            }
         }
         .padding(.vertical, 1.5)
         // Fill the row's height, so the shorter half of a row whose other half wraps further
@@ -208,7 +217,7 @@ struct DiffRowView: View {
             Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
                 .padding(.leading, max(0, gutter.splitWidth - 2.5))
         }
-        .background(Theme.fill(for: kind))
+        .background(Theme.fill(for: kind, moved: move != nil))
     }
 
     @ViewBuilder
@@ -226,6 +235,41 @@ struct DiffRowView: View {
             Color.clear.frame(height: Theme.codeEmptyLineHeight)
                 .frame(maxWidth: .infinity)
         }
+    }
+}
+
+/// The label on the first line of a moved block on each side: where its lines went (a deleted
+/// block, "Moved to B") or came from (an inserted one, "Moved from A"). Clicking it goes there.
+struct MovedBlockBadge: View {
+    let move: DiffRow.Move
+    /// A deleted block, whose lines moved to B; otherwise an inserted one, moved from A.
+    let movedTo: Bool
+    @Environment(\.revealMovedLines) private var reveal
+
+    var body: some View {
+        let lines = move.otherLines
+        let numbers = lines.count == 1 ? "\(lines.lowerBound)" : "\(lines.lowerBound)–\(lines.upperBound)"
+        let span = (lines.count == 1 ? "line " : "lines ") + numbers
+        let label = movedTo ? "Moved to B" : "Moved from A"
+        Button {
+            reveal?(movedTo ? .right : .left, lines.lowerBound)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: movedTo ? "arrow.right" : "arrow.left")
+                    .font(.system(size: 8, weight: .bold))
+                Text(verbatim: "\(label) \(numbers)")
+            }
+            .font(.system(size: max(9, Theme.codeFontSize * 0.78), weight: .semibold, design: .rounded))
+            .foregroundStyle(Theme.badgeForeground)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Theme.moved, in: Capsule())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .disabled(reveal == nil)
+        .help(movedTo ? "These lines moved to B, \(span). Click to go there."
+              : "These lines moved here from A, \(span). Click to go there.")
+        .accessibilityLabel("\(label), \(span)")
     }
 }
 
@@ -334,6 +378,8 @@ extension EnvironmentValues {
     /// Copies the change holding a row's lines to the other side; set by the text diff when a
     /// side is an editable file.
     @Entry var copyDiffChange: ((HunkLines, TwoWayMerge.Direction) -> Void)? = nil
+    /// Scrolls to a line on one side; set by the text diff for the moved-block labels.
+    @Entry var revealMovedLines: ((DiffSide, Int) -> Void)? = nil
 }
 
 /// Line-number column widths for one diff, sized to its widest line number in the gutter font.

@@ -333,11 +333,14 @@ enum LineDiff {
         document(aText, bText, options: LineMatchOptions(whitespace: whitespace))
     }
 
-    /// Build a full diff document, matching lines as `options` describes.
+    /// Build a full diff document, matching lines as `options` describes. With `detectMoves`,
+    /// deleted and inserted lines that are really one moved block are annotated (`MovedLines`).
     static func document(_ aText: String, _ bText: String, options: LineMatchOptions,
-                         leftAbsent: Bool = false, rightAbsent: Bool = false) -> DiffDocument {
-        let rows = rows(aText, bText, options: options,
+                         leftAbsent: Bool = false, rightAbsent: Bool = false,
+                         detectMoves: Bool = false) -> DiffDocument {
+        var rows = rows(aText, bText, options: options,
                         leftAbsent: leftAbsent, rightAbsent: rightAbsent)
+        if detectMoves { rows = MovedLines.annotate(rows, options: options) }
         let stats = stats(for: rows)
 
         // Group into sections, collapsing long equal runs.

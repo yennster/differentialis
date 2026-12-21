@@ -1,0 +1,288 @@
+import Foundation
+
+extension DiffRow {
+    /// Where a deleted or inserted line went: it belongs to a block of lines that moved rather
+    /// than being removed in one place and written anew in another. The row keeps its `.deleted`
+    /// or `.inserted` kind, so stats, hunks, Copy Change, and patches are unchanged; views tint it
+    /// and its character highlights show only what changed against `counterpart`.
+    struct Move: Hashable, Sendable {
+        /// Which moved block, numbered from 0 in A's line order. Both ends share the number.
+        var block: Int
+        /// The paired line on the other side (B's for a deleted row, A's for an inserted one).
+        var counterpart: Int
+        /// The whole block's line span on the other side, for the "moved to / from" label.
+        var otherLines: ClosedRange<Int>
+        /// The first moved row of its block on this side, which carries the label.
+        var startsBlock: Bool
+    }
+}
+
+/// Finds code that moved: a run of deleted lines that reappears, perhaps edited, as a run of
+/// inserted lines somewhere else. A pure pass over `LineDiff.rows` output that only annotates
+/// rows (`DiffRow.move` and the character highlights of the paired lines); it never changes a
+/// row's kind, order, or line numbers.
+///
+/// Lines match by their comparison key with edge whitespace ignored, so a re-indented block still
+/// counts as moved; a pair whose text differs then gets character highlights against its partner,
+/// as a modified row would. A block must have at least `minimumLines` non-blank paired lines, at
+/// least half of them (and two or more) unchanged, and `minimumAlphanumerics` letters and digits
+/// among its unchanged lines, so runs of braces or `end` don't count as a move.
+enum MovedLines {
+    /// The `UserDefaults` key of Highlight Moved Lines (default on).
+    static let storageKey = "textDetectMoves"
+    static let minimumLines = 3
+    static let minimumAlphanumerics = 20
+    /// Two changed lines pair inside a moved block when they are at least this alike.
+    static let pairSimilarity = 0.5
+    /// Unpaired lines allowed between two paired ones before a block splits (per side).
+    static let maximumGap = 2
+    /// Past this many deleted plus inserted lines the pass is skipped: it is a convenience, and
+    /// such diffs are mostly wholesale rewrites anyway.
+    static let maximumLines = 20_000
+    /// Block pairs diffed at most; the rest are left unmatched.
+    static let maximumCandidates = 2_000
+    /// Search rounds at most (see `annotate`).
+    static let maximumRounds = 4
+
+    /// One deleted or inserted line taking part in the search.
+    private struct Line {
+        var row: Int
+        var number: Int
+        var text: String
+        /// The match key (edge whitespace ignored); empty for a blank line.
+        var key: String
+        var isBlank: Bool { key.isEmpty }
+    }
+
+    /// A paired line inside a candidate move: indices into the two blocks.
+    private struct Pair {
+        var left: Int
+        var right: Int
+        var exact: Bool
+    }
+
+    private struct Candidate {
+        var leftBlock: Int
+        var rightBlock: Int
+        var pairs: [Pair]
+        var score: Int
+        var exact: Int
+    }
+
+    /// `rows` with moved lines annotated. Rows are returned unchanged when nothing moved.
+    static func annotate(_ rows: [DiffRow], options: LineMatchOptions = .exact) -> [DiffRow] {
+        var keyOptions = options
+        if keyOptions.whitespace == .significant { keyOptions.whitespace = .trimEdges }
+        // Each round finds the best moves among the lines still free. A pair of blocks only
+        // yields moves in the same order on both sides, so blocks that swapped places as they
+        // moved are found one per round, the lines taken earlier splitting the blocks.
+        var usedRows = Set<Int>()
+        var moves: [(left: [Line], right: [Line], pairs: [Pair])] = []
+        for _ in 0..<maximumRounds {
+            let (leftBlocks, rightBlocks) = blocks(in: rows, keyOptions: keyOptions, excluding: usedRows)
+            let total = leftBlocks.reduce(0) { $0 + $1.count } + rightBlocks.reduce(0) { $0 + $1.count }
+            guard !leftBlocks.isEmpty, !rightBlocks.isEmpty, total <= maximumLines else { break }
+            let found = round(leftBlocks, rightBlocks, usedRows: &usedRows)
+            guard !found.isEmpty else { break }
+            moves += found.map { (leftBlocks[$0.leftBlock], rightBlocks[$0.rightBlock], $0.pairs) }
+        }
+        guard !moves.isEmpty else { return rows }
+        moves.sort { $0.left[$0.pairs[0].left].number < $1.left[$1.pairs[0].left].number }
+
+        var result = rows
+        for (blockNumber, move) in moves.enumerated() {
+            let left = move.left, right = move.right
+            let leftSpan = left[move.pairs.first!.left].number...left[move.pairs.last!.left].number
+            let rightSpan = right[move.pairs.first!.right].number...right[move.pairs.last!.right].number
+            for (offset, pair) in move.pairs.enumerated() {
+                let a = left[pair.left], b = right[pair.right]
+                let highlights = highlights(a.text, b.text, options: options)
+                result[a.row].move = DiffRow.Move(block: blockNumber, counterpart: b.number,
+                                                  otherLines: rightSpan, startsBlock: offset == 0)
+                result[a.row].leftHighlights = highlights.left
+                result[b.row].move = DiffRow.Move(block: blockNumber, counterpart: a.number,
+                                                  otherLines: leftSpan, startsBlock: offset == 0)
+                result[b.row].rightHighlights = highlights.right
+            }
+        }
+        return result
+    }
+
+    /// One round of the search: the best non-overlapping moves between these blocks, best first.
+    /// Each accepted move claims its span on both sides, gaps included, in `usedRows`, so two
+    /// moves never interleave on one side.
+    private static func round(_ leftBlocks: [[Line]], _ rightBlocks: [[Line]],
+                              usedRows: inout Set<Int>) -> [Candidate] {
+        // Which inserted blocks share a non-blank key with each deleted block: only those pairs
+        // are worth diffing. `ExactText` keys, so NFC and NFD spellings stay different.
+        var rightBlocksByKey: [ExactText: Set<Int>] = [:]
+        for (index, block) in rightBlocks.enumerated() {
+            for line in block where !line.isBlank {
+                rightBlocksByKey[ExactText(line.key), default: []].insert(index)
+            }
+        }
+        var candidates: [Candidate] = []
+        var diffed = 0
+        for (leftIndex, leftBlock) in leftBlocks.enumerated() {
+            var shared: [Int: Int] = [:]
+            var seen = Set<ExactText>()
+            for line in leftBlock where !line.isBlank {
+                let key = ExactText(line.key)
+                guard seen.insert(key).inserted else { continue }
+                for rightIndex in rightBlocksByKey[key] ?? [] { shared[rightIndex, default: 0] += 1 }
+            }
+            for (rightIndex, count) in shared.sorted(by: { $0.key < $1.key }) where count >= 2 {
+                guard diffed < maximumCandidates else { break }
+                diffed += 1
+                candidates += segments(leftBlock, rightBlocks[rightIndex], leftBlock: leftIndex,
+                                       rightBlock: rightIndex)
+            }
+        }
+
+        func start(_ candidate: Candidate) -> (Int, Int) {
+            (leftBlocks[candidate.leftBlock][candidate.pairs[0].left].number,
+             rightBlocks[candidate.rightBlock][candidate.pairs[0].right].number)
+        }
+        candidates.sort {
+            ($0.score, $0.exact) != ($1.score, $1.exact) ? ($0.score, $0.exact) > ($1.score, $1.exact)
+                : start($0) < start($1)
+        }
+        var accepted: [Candidate] = []
+        for candidate in candidates {
+            let left = leftBlocks[candidate.leftBlock], right = rightBlocks[candidate.rightBlock]
+            let span = left[candidate.pairs.first!.left...candidate.pairs.last!.left].map(\.row)
+                + right[candidate.pairs.first!.right...candidate.pairs.last!.right].map(\.row)
+            guard span.allSatisfy({ !usedRows.contains($0) }) else { continue }
+            usedRows.formUnion(span)
+            accepted.append(candidate)
+        }
+        return accepted
+    }
+
+    /// Runs of deleted and of inserted lines. A run of one side's changes continues across the
+    /// other side's change rows (an unrelated pair is emitted as a deletion then an insertion) and
+    /// across ignored one-sided rows; any row with both sides, or one already in a move, ends it.
+    private static func blocks(in rows: [DiffRow], keyOptions: LineMatchOptions,
+                               excluding used: Set<Int>) -> ([[Line]], [[Line]]) {
+        var left: [[Line]] = [], right: [[Line]] = []
+        var currentLeft: [Line] = [], currentRight: [Line] = []
+        func line(_ index: Int, _ number: Int?, _ text: String?) -> Line? {
+            guard let number, let text else { return nil }
+            let key = keyOptions.ignoresLine(text) ? "" : keyOptions.comparisonKey(for: text)
+            return Line(row: index, number: number, text: text,
+                        key: LineMatchOptions.isBlank(key) ? "" : key)
+        }
+        func flush() {
+            if !currentLeft.isEmpty { left.append(currentLeft); currentLeft = [] }
+            if !currentRight.isEmpty { right.append(currentRight); currentRight = [] }
+        }
+        for (index, row) in rows.enumerated() {
+            if used.contains(index) {
+                if row.kind == .deleted, !currentLeft.isEmpty { left.append(currentLeft); currentLeft = [] }
+                if row.kind == .inserted, !currentRight.isEmpty { right.append(currentRight); currentRight = [] }
+                continue
+            }
+            switch row.kind {
+            case .deleted:
+                if let line = line(index, row.leftNumber, row.leftText) { currentLeft.append(line) }
+            case .inserted:
+                if let line = line(index, row.rightNumber, row.rightText) { currentRight.append(line) }
+            case .equal where row.leftText == nil || row.rightText == nil:
+                continue
+            case .equal, .modified:
+                flush()
+            }
+        }
+        flush()
+        return (left, right)
+    }
+
+    /// The qualifying moves between one deleted and one inserted block.
+    private static func segments(_ left: [Line], _ right: [Line], leftBlock: Int, rightBlock: Int) -> [Candidate] {
+        let edits = myersDiff(left.map { ExactText($0.key) }, right.map { ExactText($0.key) })
+        var pairs: [Pair] = []
+        var deletes: [Int] = [], inserts: [Int] = []
+        // Changed lines between two unchanged ones pair up in order when alike enough.
+        func pairChanged() {
+            var next = 0
+            for d in deletes where !left[d].isBlank {
+                while next < inserts.count {
+                    let i = inserts[next]
+                    next += 1
+                    if !right[i].isBlank && charDiff(left[d].key, right[i].key).similarity >= pairSimilarity {
+                        pairs.append(Pair(left: d, right: i, exact: false))
+                        break
+                    }
+                }
+            }
+            deletes.removeAll(); inserts.removeAll()
+        }
+        for edit in edits {
+            switch edit {
+            case let .equal(i, j):
+                pairChanged()
+                pairs.append(Pair(left: i, right: j, exact: true))
+            case let .delete(i): deletes.append(i)
+            case let .insert(j): inserts.append(j)
+            }
+        }
+        pairChanged()
+        // A line repeated in a row (a closing brace) can pair with either copy, and Myers's suffix
+        // trimming takes the last. Slide such a pair up onto the earlier copy, so a block's span
+        // doesn't stretch over a line that isn't part of it.
+        for index in pairs.indices where pairs[index].exact {
+            let previous = index > 0 ? pairs[index - 1] : nil
+            while pairs[index].right - 1 > (previous?.right ?? -1),
+                  right[pairs[index].right - 1].key.hasSameBytes(as: right[pairs[index].right].key) {
+                pairs[index].right -= 1
+            }
+            while pairs[index].left - 1 > (previous?.left ?? -1),
+                  left[pairs[index].left - 1].key.hasSameBytes(as: left[pairs[index].left].key) {
+                pairs[index].left -= 1
+            }
+        }
+
+        // Split where too many unpaired lines come between two pairs; trim blank pairs off the
+        // ends; keep what's big and unchanged enough to be a real move.
+        var result: [Candidate] = []
+        var segment: [Pair] = []
+        func finish() {
+            defer { segment = [] }
+            while let first = segment.first, left[first.left].isBlank { segment.removeFirst() }
+            while let last = segment.last, left[last.left].isBlank { segment.removeLast() }
+            let content = segment.filter { !left[$0.left].isBlank }
+            let unchanged = content.filter(\.exact)
+            let alphanumerics = unchanged.reduce(0) {
+                $0 + left[$1.left].key.unicodeScalars.filter(CharacterSet.alphanumerics.contains).count
+            }
+            guard content.count >= minimumLines, unchanged.count >= 2, unchanged.count * 2 >= content.count,
+                  alphanumerics >= minimumAlphanumerics else { return }
+            result.append(Candidate(leftBlock: leftBlock, rightBlock: rightBlock, pairs: segment,
+                                    score: content.count, exact: unchanged.count))
+        }
+        for pair in pairs {
+            if let last = segment.last,
+               pair.left - last.left - 1 > maximumGap || pair.right - last.right - 1 > maximumGap {
+                finish()
+            }
+            segment.append(pair)
+        }
+        finish()
+        return result
+    }
+
+    /// What changed between a moved line and its partner. Nothing when they match under the
+    /// line-matching options; otherwise the character diff, less any text-filter matches.
+    private static func highlights(_ a: String, _ b: String,
+                                   options: LineMatchOptions) -> (left: [Range<Int>], right: [Range<Int>]) {
+        if a.hasSameBytes(as: b) || options.comparisonKey(for: a).hasSameBytes(as: options.comparisonKey(for: b)) {
+            return ([], [])
+        }
+        var result = charDiff(a, b)
+        if !options.filters.isEmpty {
+            result.left = TextFilterSet.subtracting(options.filters.characterRanges(in: a), from: result.left)
+            result.right = TextFilterSet.subtracting(options.filters.characterRanges(in: b), from: result.right)
+        }
+        return (result.left, result.right)
+    }
+}
