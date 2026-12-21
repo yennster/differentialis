@@ -106,10 +106,11 @@ extension ScrollViewProxy {
 
     /// Scrolls merge Review to the card, and into it to the line `fraction` of the way down, so a
     /// drag through a long unchanged stretch moves line by line instead of a card at a time.
-    @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk], viewport: OverviewViewport) {
+    @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk], showBase: Bool = false,
+                                   viewport: OverviewViewport) {
         let generation = viewport.beginScroll(to: request.id)
         guard let hunk = hunks.first(where: { $0.id == request.id }),
-              let target = OverviewRuler.mergeLine(in: hunk, fraction: request.fraction) else {
+              let target = OverviewRuler.mergeLine(in: hunk, fraction: request.fraction, showBase: showBase) else {
             overviewScroll(request)
             return
         }

@@ -164,6 +164,53 @@ struct TextSearchTests {
         #expect(resolved[0].hunkID == hunks[conflictIndex].id)
     }
 
+    @Test("with Show Base, Find searches a conflict's Base column between Left and Right")
+    func mergeMatchesWithBase() throws {
+        let base = "keep\nvalue = 0\ntail\n"
+        let left = "keep\nvalue = 1\ntail\n"
+        let right = "keep\nvalue = 2\ntail\n"
+        var hunks = ThreeWayMerge.merge(base: base, left: left, right: right)
+        let conflictIndex = try #require(hunks.firstIndex { $0.isConflict })
+
+        let hidden = TextSearch.matches(of: "value", in: hunks, options: .init())
+        #expect(hidden.map(\.part) == [.left, .right])
+        let shown = TextSearch.matches(of: "value", in: hunks, options: .init(), showBase: true)
+        #expect(shown.map(\.part) == [.left, .base, .right])
+        // Positions count Base's line too, in the order the card draws the columns.
+        #expect(shown.map(\.position) == [1, 2, 3])
+        #expect(TextSearch.matches(of: "= 0", in: hunks, options: .init()).isEmpty)
+
+        // The hunk after the conflict starts one line later with Base shown.
+        let tail = hunks[conflictIndex + 1].id
+        #expect(TextSearch.reviewLinePositions(of: hunks)[tail] == 3)
+        #expect(TextSearch.reviewLinePositions(of: hunks, showBase: true)[tail] == 4)
+
+        hunks[conflictIndex].choose(.takeBase)
+        #expect(TextSearch.matches(of: "value", in: hunks, options: .init(), showBase: true).map(\.part) == [.chosen])
+    }
+
+    @Test("a Find match in Base follows its line when Base is taken, else goes to the hunk's top")
+    func baseAnchorAfterResolve() throws {
+        let base = "keep\nb1\nb2 value\ntail\n"
+        let left = "keep\nl1\ntail\n"
+        let right = "keep\nr1\nr2\ntail\n"
+        var hunks = ThreeWayMerge.merge(base: base, left: left, right: right)
+        let conflictIndex = try #require(hunks.firstIndex { $0.isConflict })
+        let match = try #require(TextSearch.matches(of: "value", in: hunks, options: .init(), showBase: true).first)
+        #expect(match.part == .base)
+        #expect(match.line == 1)
+        // keep · l1 · b1 · b2 value: the match is Review's fourth line.
+        #expect(match.position == 3)
+        let anchor = TextSearch.reviewAnchor(for: match)
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 3)
+
+        hunks[conflictIndex].choose(.takeBase)
+        // keep · b1 · b2 value: the line it was on, not the hunk's first.
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 2)
+        hunks[conflictIndex].choose(.takeRight)
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 1)
+    }
+
     @Test("matches stop at the limit, so a one-letter search on a huge file stays bounded")
     func limit() {
         let rows = LineDiff.document(String(repeating: "aaaa\n", count: 10), "b").allRows

@@ -303,7 +303,9 @@ extension OverviewRuler {
     /// A merge Review's items: the line-style choice (when there is one) above the hunks, each
     /// hunk weighted by the lines its card draws. Unresolved conflicts are marked `.conflict`;
     /// other changes, resolved conflicts included, `.merged`.
-    static func merge(hunks: [MergeHunk], lineStyleConflict: Bool, lineStyleID: UUID) -> OverviewRuler {
+    /// `showBase` counts an unresolved conflict's Base column, which can be its tallest.
+    static func merge(hunks: [MergeHunk], lineStyleConflict: Bool, lineStyleID: UUID,
+                      showBase: Bool = false) -> OverviewRuler {
         var items: [Item] = []
         if lineStyleConflict {
             // Title, three choices, and padding: about three lines.
@@ -315,7 +317,9 @@ extension OverviewRuler {
             } else if hunk.isConflict && !hunk.resolved {
                 items.append(Item(id: hunk.id,
                                   // An empty side still draws an "(empty)" line.
-                                  weight: mergeConflictHeaderLines + max(1, hunk.leftLines.count, hunk.rightLines.count)
+                                  weight: mergeConflictHeaderLines
+                                      + max(1, hunk.leftLines.count, hunk.rightLines.count,
+                                            showBase ? hunk.baseLines.count : 0)
                                       + mergeConflictFooterLines,
                                   mark: .conflict))
             } else {
@@ -328,16 +332,18 @@ extension OverviewRuler {
     /// The line of a merge card to scroll to for `fraction` of the way into it, so a drag through
     /// a long unchanged stretch moves line by line instead of jumping a whole card. Nil means the
     /// card's top (its header, or a card with no lines).
-    static func mergeLine(in hunk: MergeHunk, fraction: Double) -> (part: MergeSearchPart, line: Int)? {
+    static func mergeLine(in hunk: MergeHunk, fraction: Double,
+                          showBase: Bool = false) -> (part: MergeSearchPart, line: Int)? {
         let lines: [String], part: MergeSearchPart, header: Int, weight: Int
         if hunk.resolution == .unchanged {
             (lines, part, header) = (hunk.chosen, .chosen, 0)
             weight = max(1, hunk.chosen.count)
         } else if hunk.isConflict && !hunk.resolved {
-            // The taller column, so every line of the card has a target.
-            let left = hunk.leftLines.count >= hunk.rightLines.count
-            (lines, part, header) = (left ? hunk.leftLines : hunk.rightLines, left ? .left : .right,
-                                     mergeConflictHeaderLines)
+            // The tallest column, so every line of the card has a target.
+            var columns: [(MergeSearchPart, [String])] = [(.left, hunk.leftLines), (.right, hunk.rightLines)]
+            if showBase { columns.insert((.base, hunk.baseLines), at: 1) }
+            let tallest = columns.max { $0.1.count < $1.1.count }!
+            (lines, part, header) = (tallest.1, tallest.0, mergeConflictHeaderLines)
             weight = header + lines.count + mergeConflictFooterLines
         } else {
             (lines, part, header) = (hunk.chosen, .chosen, mergeChangeHeaderLines)

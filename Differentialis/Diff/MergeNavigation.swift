@@ -8,6 +8,9 @@ import Foundation
 enum MergeNavigation {
     /// The defaults key of View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
     static let autoAdvanceKey = "mergeAutoAdvance"
+    /// The defaults key of Show Base (merge Review's header, View ▸ Resolve Conflict): conflict
+    /// cards add the common ancestor between Left and Right. Off by default.
+    static let showBaseKey = "mergeShowBase"
 
     /// One navigable region of the Review list, in display order.
     struct Stop: Equatable {

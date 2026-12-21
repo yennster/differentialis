@@ -38,6 +38,13 @@ final class MergeSession {
     /// What differs between Left and Right in each conflict card, by hunk id. Computed once per
     /// load, so it still applies when undo brings a resolved conflict back.
     private(set) var conflictHighlights: [UUID: MergeConflictHighlights] = [:]
+    /// `conflictHighlights` include each side against Base (Show Base). Computed at load only while
+    /// Show Base is on, else by `loadBaseHighlights()` when it's turned on.
+    private(set) var baseHighlightsReady = false
+    /// The hunks that were conflicts when the merge loaded, resolved since or not.
+    private(set) var conflictIDs: Set<UUID> = []
+    /// Bumped by every install, so highlights computed for an earlier merge are dropped.
+    @ObservationIgnored private var installGeneration = 0
     /// Where Review hunk choices and line-ending choices register their undo (Edit ▸ Undo, ⌘Z).
     /// `MergeView` sets the window's undo manager here while the merge is on screen (Review or
     /// Result). The Result editor keeps its own undo stack for typing. Nil means choices aren't
@@ -96,9 +103,10 @@ final class MergeSession {
         return "merged.txt"
     }
 
-    /// Reads the three sources and runs the merge, replacing every choice and edit.
+    /// Reads the three sources and runs the merge, replacing every choice and edit. `againstBase`
+    /// computes the Show Base highlights too; nil reads the setting (`MergeNavigation.showBaseKey`).
     @MainActor
-    func load() async {
+    func load(againstBase: Bool? = nil) async {
         let token = UUID()
         loadToken = token
         // Undo steps describe the merge being replaced. Drop them now, not only on success: a
@@ -110,6 +118,7 @@ final class MergeSession {
         // the session claiming unsaved changes it can no longer show or save.
         hasUnsavedChanges = false
         let base = base, left = left, right = right
+        let againstBase = againstBase ?? UserDefaults.standard.bool(forKey: MergeNavigation.showBaseKey)
         if outputFingerprint == nil { outputFingerprint = output.map(FileFingerprint.init(of:)) }
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
@@ -126,7 +135,7 @@ final class MergeSession {
                 let style = ThreeWayMerge.lineStyleDecision(base: baseText,
                                                             left: leftText,
                                                             right: rightText)
-                let highlights = ThreeWayMerge.conflictHighlights(for: hunks)
+                let highlights = ThreeWayMerge.conflictHighlights(for: hunks, againstBase: againstBase)
                 return ((hunks, style, highlights), nil, fingerprints)
             } catch {
                 return (nil, error.localizedDescription, fingerprints)
@@ -138,21 +147,26 @@ final class MergeSession {
         loadToken = nil
         sourceFingerprints = outcome.2
         if let result = outcome.0 {
-            install(hunks: result.0, style: result.1, highlights: result.2)
+            install(hunks: result.0, style: result.1, highlights: result.2, highlightsAgainstBase: againstBase)
         } else {
             loadError = outcome.1
         }
     }
 
     /// Replaces the merge with freshly computed hunks. `highlights` defaults to computing them here;
-    /// `load()` passes the ones it computed off the main actor.
+    /// `load()` passes the ones it computed off the main actor. `highlightsAgainstBase` says whether
+    /// they include each side against Base.
     @MainActor
     func install(hunks: [MergeHunk], style: MergeLineStyleDecision,
-                 highlights: [UUID: MergeConflictHighlights]? = nil) {
+                 highlights: [UUID: MergeConflictHighlights]? = nil, highlightsAgainstBase: Bool = false) {
         // Undo steps describe the merge being replaced; they must not apply to the new one.
         undoManager?.removeAllActions(withTarget: self)
         self.hunks = hunks
-        conflictHighlights = highlights ?? ThreeWayMerge.conflictHighlights(for: hunks)
+        conflictHighlights = highlights
+            ?? ThreeWayMerge.conflictHighlights(for: hunks, againstBase: highlightsAgainstBase)
+        baseHighlightsReady = highlightsAgainstBase
+        conflictIDs = Set(hunks.filter(\.isConflict).map(\.id))
+        installGeneration &+= 1
         lineEnding = style.selected.ending
         finalNewline = style.selected.finalNewline
         baseLineStyle = style.base
@@ -165,6 +179,21 @@ final class MergeSession {
         stateID = nextStateID; nextStateID += 1
         savedStateID = stateID
         loaded = true
+    }
+
+    /// Adds each side against Base to the conflict highlights, off the main actor, for Show Base
+    /// turned on after the merge loaded. Does nothing once they're there; a reload meanwhile wins.
+    @MainActor
+    func loadBaseHighlights() async {
+        guard loaded, !baseHighlightsReady, loadToken == nil else { return }
+        let generation = installGeneration
+        let conflicts = hunks.filter { conflictIDs.contains($0.id) }
+        let highlights = await offMain {
+            ThreeWayMerge.conflictHighlights(forConflicts: conflicts, againstBase: true)
+        }
+        guard generation == installGeneration, loaded, loadToken == nil, !baseHighlightsReady else { return }
+        conflictHighlights = highlights
+        baseHighlightsReady = true
     }
 
     @MainActor
