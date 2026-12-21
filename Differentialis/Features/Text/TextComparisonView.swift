@@ -1698,10 +1698,6 @@ struct UnifiedRowView: View {
                                                      color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
                                                      tokens: tokens, palette: Theme.syntax, find: find),
                          ending: ending)
-            if let move, move.startsBlock {
-                MovedBlockBadge(move: move, movedTo: kind == .deleted)
-                    .padding(.horizontal, 6)
-            }
         }
         .padding(.leading, 2.5)  // the change bar
         .padding(.vertical, 1.5)
@@ -1709,5 +1705,12 @@ struct UnifiedRowView: View {
             Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
         }
         .background(Theme.fill(for: kind, moved: move != nil))
+        // Over the line's end, as in the split layout, so the code column keeps its width.
+        .overlay(alignment: .topTrailing) {
+            if let move, move.startsBlock {
+                MovedBlockBadge(move: move, movedTo: kind == .deleted)
+                    .padding(.trailing, 6).padding(.top, 2)
+            }
+        }
     }
 }

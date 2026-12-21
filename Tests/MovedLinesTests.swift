@@ -104,7 +104,7 @@ struct MovedLinesTests {
         #expect(result.allSatisfy { $0.move == nil })
     }
 
-    @Test("annotating keeps every row's kind, numbers, text, and the stats")
+    @Test("a pure move keeps every row's kind, numbers, text, and the stats")
     func rowsUnchanged() {
         let a = helper + "\n" + other + "\n", b = other + "\n" + helper + "\n"
         let plain = LineDiff.document(a, b, options: .exact)
@@ -174,6 +174,112 @@ struct MovedLinesTests {
         #expect(moved(result, .inserted).count == 4)
     }
 
+    @Test("a move with new code written in its old place splits the paired row")
+    func movedAndReplaced() {
+        let replacement = """
+            func greetAll(names: [String]) -> String {
+                names.map { greet(name: $0) }.joined()
+            }
+            """
+        let a = helper + "\n" + other + "\n", b = replacement + "\n" + other + "\n" + helper + "\n"
+        let plain = LineDiff.rows(a, b, options: .exact)
+        #expect(plain.contains { $0.kind == .modified })   // greet ~ greetAll, before the pass
+        let result = rows(a, b)
+        // greet's closing brace stays aligned with greetAll's, as an unchanged line.
+        #expect(moved(result, .deleted).map(\.leftNumber) == [1, 2, 3])
+        #expect(moved(result, .inserted).map(\.rightNumber) == [10, 11, 12])
+        #expect(!result.contains { $0.kind == .modified })
+        // greetAll is a plain insertion where greet was, with nothing highlighted.
+        let added = result.filter { $0.kind == .inserted && $0.move == nil }
+        #expect(added.map(\.rightNumber) == [1, 2, 13])
+        #expect(added.allSatisfy { $0.rightHighlights.isEmpty })
+        let stats = LineDiff.document(a, b, options: .exact, detectMoves: true).stats
+        #expect(stats.modifications == 0)
+        #expect(stats.deletions == 3 && stats.insertions == 6)
+    }
+
+    @Test("a line removed from moved code doesn't stop the next edited line pairing")
+    func removedThenEdited() {
+        let original = """
+            func average(of values: [Int]) -> Int {
+                let total = values.reduce(0, +)
+                print("debugging the average function")
+                let average = total / values.count
+                return average
+            }
+            """
+        let edited = """
+            func average(of values: [Int]) -> Int {
+                let total = values.reduce(0, +)
+                let average = total / max(1, values.count)
+                return average
+            }
+            """
+        let result = rows(original + "\n" + other + "\n", other + "\n" + edited + "\n")
+        let average = result.first { $0.leftText?.contains("let average") == true }
+        #expect(average?.move?.counterpart == 9)
+        // Only text was added to the line, so the highlight is on B's side.
+        let averageB = result.first { $0.rightText?.contains("max(1") == true }
+        #expect(averageB?.move?.counterpart == 4)
+        #expect(averageB?.rightHighlights.isEmpty == false)
+        let debug = result.first { $0.leftText?.contains("print") == true }
+        #expect(debug?.kind == .deleted)
+        #expect(debug?.move == nil)
+        #expect(moved(result, .deleted).count == 5)
+    }
+
+    @Test("lines rewritten in place are edits, not moves")
+    func inPlace() {
+        let renamed = helper.replacingOccurrences(of: "greeting", with: "message")
+        let result = rows("// top\n" + helper + "\n// bottom\n", "// top\n" + renamed + "\n// bottom\n")
+        #expect(result.allSatisfy { $0.move == nil })
+    }
+
+    @Test("with case ignored, a moved line's case-only differences aren't highlighted")
+    func ignoreCase() {
+        let edited = helper.replacingOccurrences(of: "let greeting = \"Hello, \" + name",
+                                                 with: "LET greeting = \"Hi, \" + name")
+        let a = helper + "\n" + other + "\n", b = other + "\n" + edited + "\n"
+        let exact = rows(a, b).first { $0.rightText?.hasPrefix("    LET") == true }
+        let relaxed = rows(a, b, options: LineMatchOptions(ignoreCase: true))
+            .first { $0.rightText?.hasPrefix("    LET") == true }
+        #expect(exact?.move != nil && relaxed?.move != nil)
+        #expect(exact?.rightHighlights.contains { $0.contains(4) } == true)      // "L" of LET
+        #expect(relaxed?.rightHighlights.contains { $0.contains(4) } == false)
+        #expect(relaxed?.rightHighlights.isEmpty == false)                         // Hi vs Hello
+    }
+
+    @Test("text-filter matches inside moved lines aren't highlighted")
+    func filters() {
+        let filters = TextFilterSet([TextFilter(name: "IDs", pattern: "id-[0-9]+")])
+        let block = """
+            let first = lookup("id-111", in: store)
+            let second = lookup("id-222", in: store)
+            let third = lookup("id-333", in: store)
+            """
+        let a = block + "\n" + other + "\n"
+        let b = other + "\n" + block.replacingOccurrences(of: "id-222", with: "id-999") + "\n"
+        let result = rows(a, b, options: LineMatchOptions(filters: filters))
+        #expect(moved(result, .deleted).count == 3)
+        #expect(moved(result, .inserted).allSatisfy { $0.rightHighlights.isEmpty })
+    }
+
+    @Test("many small blocks sharing lines with one big one stay fast")
+    func boundedWork() {
+        // A big deleted block, and inserted pairs of its lines in reverse order between unchanged
+        // anchors: every pair shares lines with the big block, but none is a move.
+        let big = (0..<2_500).map { "let unique\($0) = source.value(at: \($0))" }
+        let anchors = (0..<600).map { "anchor line \($0)" }
+        let a = (big + anchors).joined(separator: "\n")
+        let b = anchors.indices.flatMap { [anchors[$0], big[big.count - 1 - 2 * $0], big[big.count - 2 - 2 * $0]] }
+            .joined(separator: "\n")
+        let rows = LineDiff.rows(a, b, options: .exact)
+        let start = Date()
+        _ = MovedLines.annotate(rows)
+        // About 0.1 s in a debug build; it took 10 s before the work was bounded.
+        #expect(Date().timeIntervalSince(start) < 2)
+    }
+
     @Test("huge change runs skip the pass")
     func tooLarge() {
         // The same block deleted and inserted, padded past the limit with more of the same.
@@ -200,6 +306,7 @@ struct MovedLinesTests {
         }
         let vocabulary = ["}", "", "return value", "let total = items.count", "print(total)",
                           "if flag { run() }", "case .some(let x): handle(x)", "guard ok else { return }"]
+        var movesFound = 0
         for _ in 0..<200 {
             let a = (0..<(5 + next(30))).map { _ in vocabulary[next(vocabulary.count)] + (next(3) == 0 ? " // \(next(5))" : "") }
             var b = a
@@ -215,9 +322,14 @@ struct MovedLinesTests {
             let left = a.joined(separator: "\n"), right = b.joined(separator: "\n")
             let plain = LineDiff.rows(left, right, options: .exact)
             let annotated = MovedLines.annotate(plain)
-            #expect(plain.map(\.kind) == annotated.map(\.kind))
-            #expect(plain.map(\.leftNumber) == annotated.map(\.leftNumber))
-            #expect(plain.map(\.rightNumber) == annotated.map(\.rightNumber))
+            // Every line keeps its place and text on its side; only a modified row may split.
+            #expect(plain.compactMap(\.leftNumber) == annotated.compactMap(\.leftNumber))
+            #expect(plain.compactMap(\.rightNumber) == annotated.compactMap(\.rightNumber))
+            #expect(plain.compactMap(\.leftText) == annotated.compactMap(\.leftText))
+            #expect(plain.compactMap(\.rightText) == annotated.compactMap(\.rightText))
+            #expect(plain.filter { $0.kind == .equal }.count == annotated.filter { $0.kind == .equal }.count)
+            #expect(annotated.filter { $0.kind == .modified }.allSatisfy { $0.move == nil })
+            movesFound += annotated.filter { $0.move != nil }.count
             let deletedByLine = Dictionary(uniqueKeysWithValues: annotated.compactMap { row in
                 row.kind == .deleted ? row.leftNumber.map { ($0, row) } : nil })
             let insertedByLine = Dictionary(uniqueKeysWithValues: annotated.compactMap { row in
@@ -231,5 +343,7 @@ struct MovedLinesTests {
                 #expect(move.otherLines.contains(move.counterpart))
             }
         }
+        // The edits above move whole runs of lines often enough that some must be found.
+        #expect(movesFound > 50)
     }
 }

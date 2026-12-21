@@ -201,12 +201,6 @@ struct DiffRowView: View {
             lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending)
                 .padding(.leading, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Beside the line rather than over it, so it never hides the end of a long line.
-            if let move, move.startsBlock {
-                MovedBlockBadge(move: move, movedTo: side == .left)
-                    .padding(.horizontal, 6)
-            }
         }
         .padding(.vertical, 1.5)
         // Fill the row's height, so the shorter half of a row whose other half wraps further
@@ -218,6 +212,14 @@ struct DiffRowView: View {
                 .padding(.leading, max(0, gutter.splitWidth - 2.5))
         }
         .background(Theme.fill(for: kind, moved: move != nil))
+        // Over the line's trailing end rather than beside it: beside it, this one row's code
+        // column would be narrower than its block's, wrapping or scrolling sideways differently.
+        .overlay(alignment: .topTrailing) {
+            if let move, move.startsBlock {
+                MovedBlockBadge(move: move, movedTo: side == .left)
+                    .padding(.trailing, 6).padding(.top, 2)
+            }
+        }
     }
 
     @ViewBuilder
