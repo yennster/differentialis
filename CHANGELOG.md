@@ -11,6 +11,14 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Show Base in merge conflicts.** The **Show Base** button in merge Review's header (also
+  **View ▸ Resolve Conflict ▸ Show Base**) adds the common ancestor as a column between Left and
+  Right in every conflict card. With it on, Left and Right each highlight what they changed from
+  Base rather than from each other, and Base marks the characters either side replaced or deleted,
+  so you can see each side's own edit. An add/add conflict, which has no Base, keeps the Left
+  against Right highlights. The Base column's **Use** button takes the place of Use Base, and Find
+  searches Base while it's shown. Off by default; the choice is remembered
+  ([#58](https://github.com/yennster/differentialis/issues/58)).
 - **Moved code is highlighted.** When a block of lines moves (a function moved further down, a
   paragraph moved up), the text diff no longer shows it only as an unrelated deletion and
   insertion: both ends are tinted violet, the first line of each carries a **Moved to B** /

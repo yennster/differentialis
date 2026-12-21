@@ -1113,6 +1113,43 @@ struct MergeReviewDisplayTests {
         #expect(!(nfd.left[0] ?? []).isEmpty)
     }
 
+    @Test("Show Base highlights each side against Base, and Base where either side changed it")
+    func conflictHighlightsAgainstBase() {
+        let highlights = ThreeWayMerge.conflictHighlights(
+            base: ["let value = 1 + 2", "shared"],
+            left: ["let total = 1 + 2", "shared"],
+            right: ["let value = 1 + 3", "shared", "added"])
+        // Left vs Right is unchanged by the new fields.
+        #expect(highlights.left == ThreeWayMerge.conflictHighlights(
+            left: ["let total = 1 + 2", "shared"], right: ["let value = 1 + 3", "shared", "added"]).left)
+        // Each side shows only its own edit.
+        #expect(highlights.leftFromBase[0] == [4..<7])
+        #expect(highlights.rightFromBase[0] == [16..<17])
+        #expect(highlights.rightFromBase[2] == [0..<5])
+        #expect(highlights.leftFromBase[1] == nil)
+        // Base marks what both sides changed, merged and in order.
+        #expect(highlights.base[0] == [4..<5, 7..<9, 16..<17])
+        #expect(highlights.base[1] == nil)
+
+        // An add/add conflict has no Base, so it gets none against it: Left vs Right says more.
+        let added = ThreeWayMerge.conflictHighlights(base: [], left: ["x = 1"], right: ["x = 2"])
+        #expect(added.base.isEmpty)
+        #expect(added.leftFromBase.isEmpty)
+        #expect(added.rightFromBase.isEmpty)
+        #expect(added.left[0] == [4..<5])
+        // A side that deleted Base's lines marks them in Base.
+        let deleted = ThreeWayMerge.conflictHighlights(base: ["gone"], left: [], right: ["gone!"])
+        #expect(deleted.base[0] == [0..<4])
+        #expect(deleted.leftFromBase.isEmpty)
+        #expect(deleted.rightFromBase[0] == [4..<5])
+    }
+
+    @Test("overlapping and touching ranges coalesce")
+    func coalescedRanges() {
+        #expect(ThreeWayMerge.coalesced([5..<7, 0..<2, 1..<3, 7..<8, 2..<2]) == [0..<3, 5..<8])
+        #expect(ThreeWayMerge.coalesced([]) == [])
+    }
+
     @Test("highlights are computed for conflicts only, keyed by hunk id")
     func highlightsForHunks() {
         let hunks = ThreeWayMerge.merge(base: "a\nvalue = 1\nz", left: "a2\nvalue = 2\nz",
@@ -1121,5 +1158,12 @@ struct MergeReviewDisplayTests {
         let conflicts = hunks.filter(\.isConflict)
         #expect(conflicts.count == 1)
         #expect(Set(map.keys) == Set(conflicts.map(\.id)))
+        // Against Base only when asked: it costs two more diffs per conflict.
+        #expect(map[conflicts[0].id]?.leftFromBase.isEmpty == true)
+        let conflict = ThreeWayMerge.conflictHighlights(for: hunks, againstBase: true)[conflicts[0].id]
+        #expect(conflict?.left == map[conflicts[0].id]?.left)
+        #expect(conflict?.leftFromBase[1] == [8..<9])
+        #expect(conflict?.rightFromBase[1] == [8..<9])
+        #expect(conflict?.base[1] == [8..<9])
     }
 }

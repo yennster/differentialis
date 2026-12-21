@@ -21,6 +21,9 @@ enum Theme {
     static var addedHighlight: Color { added.opacity(palette.highlightOpacity) }
     static var removedHighlight: Color { removed.opacity(palette.highlightOpacity) }
     static var modifiedHighlight: Color { modified.opacity(palette.highlightOpacity) }
+    /// Characters of a conflict's Base that Left or Right changed (merge Review's Show Base). A
+    /// neutral wash, since the card around it is already tinted with the conflict color.
+    static var baseHighlight: Color { Color.primary.opacity(palette.isDark ? 0.28 : 0.16) }
 
     /// Moved lines (`DiffRow.move`): one violet for every theme, a hue apart from the added,
     /// removed, and modified colors, a little deeper on light canvases.

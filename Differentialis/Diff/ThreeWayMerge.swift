@@ -631,8 +631,16 @@ struct MergeResultLines: Hashable {
 struct MergeConflictHighlights: Hashable {
     var left: [Int: [Range<Int>]] = [:]
     var right: [Int: [Range<Int>]] = [:]
+    /// With Show Base on, each side's own edit: Left's lines against Base's, Right's against
+    /// Base's, and the Base characters either side changed. Empty when Base is (add/add): every
+    /// line would be new, so Left against Right says more.
+    var leftFromBase: [Int: [Range<Int>]] = [:]
+    var rightFromBase: [Int: [Range<Int>]] = [:]
+    var base: [Int: [Range<Int>]] = [:]
 
-    var isEmpty: Bool { left.isEmpty && right.isEmpty }
+    var isEmpty: Bool {
+        left.isEmpty && right.isEmpty && leftFromBase.isEmpty && rightFromBase.isEmpty && base.isEmpty
+    }
 }
 
 extension ThreeWayMerge {
@@ -658,34 +666,67 @@ extension ThreeWayMerge {
     /// aligns them: a similar pair highlights only its changed characters, and a line with no
     /// counterpart on the other side is highlighted whole.
     static func conflictHighlights(left: [String], right: [String]) -> MergeConflictHighlights {
-        var result = MergeConflictHighlights()
-        guard !left.isEmpty || !right.isEmpty else { return result }
+        let (left, right) = changedCharacters(left, right)
+        return MergeConflictHighlights(left: left, right: right)
+    }
+
+    /// What differs between a conflict's sides, Left and Right each against Base as well as
+    /// against each other. Base's highlights are the characters either side changed, merged.
+    static func conflictHighlights(base: [String], left: [String], right: [String]) -> MergeConflictHighlights {
+        var result = conflictHighlights(left: left, right: right)
+        guard !base.isEmpty else { return result }
+        let (baseByLeft, leftFromBase) = changedCharacters(base, left)
+        let (baseByRight, rightFromBase) = changedCharacters(base, right)
+        result.leftFromBase = leftFromBase
+        result.rightFromBase = rightFromBase
+        result.base = baseByLeft.merging(baseByRight) { coalesced($0 + $1) }
+        return result
+    }
+
+    /// Changed characters between two runs of lines, by 0-based line index within each.
+    private static func changedCharacters(_ a: [String], _ b: [String])
+        -> (a: [Int: [Range<Int>]], b: [Int: [Range<Int>]]) {
+        var resultA: [Int: [Range<Int>]] = [:], resultB: [Int: [Range<Int>]] = [:]
+        guard !a.isEmpty || !b.isEmpty else { return (resultA, resultB) }
         // Lines from `LineDiff.split` never hold a terminator, so joining with LF and splitting
         // again gives back the same lines, except that one trailing blank line is dropped. That
         // is harmless: a blank line has nothing to highlight and every earlier line keeps its
         // index. An empty side is absent, not one blank line.
-        let rows = LineDiff.rows(left.joined(separator: "\n"), right.joined(separator: "\n"),
+        let rows = LineDiff.rows(a.joined(separator: "\n"), b.joined(separator: "\n"),
                                  options: LineMatchOptions(),
-                                 leftAbsent: left.isEmpty, rightAbsent: right.isEmpty)
+                                 leftAbsent: a.isEmpty, rightAbsent: b.isEmpty)
         for row in rows {
             switch row.kind {
             case .equal:
                 continue
             case .modified:
                 if let number = row.leftNumber, !row.leftHighlights.isEmpty {
-                    result.left[number - 1] = row.leftHighlights
+                    resultA[number - 1] = row.leftHighlights
                 }
                 if let number = row.rightNumber, !row.rightHighlights.isEmpty {
-                    result.right[number - 1] = row.rightHighlights
+                    resultB[number - 1] = row.rightHighlights
                 }
             case .deleted:
                 if let number = row.leftNumber, let text = row.leftText, !text.isEmpty {
-                    result.left[number - 1] = [0..<text.count]
+                    resultA[number - 1] = [0..<text.count]
                 }
             case .inserted:
                 if let number = row.rightNumber, let text = row.rightText, !text.isEmpty {
-                    result.right[number - 1] = [0..<text.count]
+                    resultB[number - 1] = [0..<text.count]
                 }
+            }
+        }
+        return (resultA, resultB)
+    }
+
+    /// Ranges sorted and merged where they overlap or touch.
+    static func coalesced(_ ranges: [Range<Int>]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) where !range.isEmpty {
+            if let last = result.last, range.lowerBound <= last.upperBound {
+                result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                result.append(range)
             }
         }
         return result
@@ -693,11 +734,22 @@ extension ThreeWayMerge {
 
     /// Highlights for every conflict in a freshly merged `hunks`, by hunk id. Call it before any
     /// choice is made: a resolved conflict no longer says it was one, and undo can bring its card
-    /// back. Hunks that merged cleanly have no Left/Right card and get none.
-    static func conflictHighlights(for hunks: [MergeHunk]) -> [UUID: MergeConflictHighlights] {
+    /// back. Hunks that merged cleanly have no Left/Right card and get none. `againstBase` adds each
+    /// side against Base (Show Base), which costs two more diffs per conflict, so it's only asked for
+    /// while Show Base is on.
+    static func conflictHighlights(for hunks: [MergeHunk], againstBase: Bool = false) -> [UUID: MergeConflictHighlights] {
+        conflictHighlights(forConflicts: hunks.filter(\.isConflict), againstBase: againstBase)
+    }
+
+    /// Highlights for hunks that were conflicts when the merge loaded, whether or not they have been
+    /// resolved since (undo can bring the card back), by hunk id.
+    static func conflictHighlights(forConflicts hunks: [MergeHunk],
+                                   againstBase: Bool) -> [UUID: MergeConflictHighlights] {
         var result: [UUID: MergeConflictHighlights] = [:]
-        for hunk in hunks where hunk.isConflict {
-            let highlights = conflictHighlights(left: hunk.leftLines, right: hunk.rightLines)
+        for hunk in hunks {
+            let highlights = againstBase
+                ? conflictHighlights(base: hunk.baseLines, left: hunk.leftLines, right: hunk.rightLines)
+                : conflictHighlights(left: hunk.leftLines, right: hunk.rightLines)
             if !highlights.isEmpty { result[hunk.id] = highlights }
         }
         return result
