@@ -23,9 +23,10 @@ struct DiffSearchMatch: Hashable, Sendable {
 }
 
 /// Which lines of a merge hunk a match is in. Mirrors what merge Review shows for the hunk:
-/// the chosen lines, or the Left and Right columns of an unresolved conflict.
+/// the chosen lines, or the Left and Right columns of an unresolved conflict, with Base between
+/// them when Show Base is on.
 enum MergeSearchPart: Hashable, Sendable {
-    case chosen, left, right
+    case chosen, left, base, right
 }
 
 /// One Find match in merge Review.
@@ -111,22 +112,25 @@ enum TextSearch {
         return Array(result.prefix(limit))
     }
 
-    /// The lines merge Review shows for a hunk, with the part each belongs to.
-    static func reviewParts(of hunk: MergeHunk) -> [(part: MergeSearchPart, lines: [String])] {
+    /// The lines merge Review shows for a hunk, with the part each belongs to, in the order the
+    /// card draws them. `showBase` adds an unresolved conflict's Base column between its sides.
+    static func reviewParts(of hunk: MergeHunk, showBase: Bool = false)
+        -> [(part: MergeSearchPart, lines: [String])] {
         if hunk.isConflict && !hunk.resolved {
-            return [(.left, hunk.leftLines), (.right, hunk.rightLines)]
+            return showBase ? [(.left, hunk.leftLines), (.base, hunk.baseLines), (.right, hunk.rightLines)]
+                            : [(.left, hunk.leftLines), (.right, hunk.rightLines)]
         }
         return [(.chosen, hunk.chosen)]
     }
 
     /// Where each hunk's first line falls among every line merge Review draws, by hunk ID: the
     /// positions `MergeSearchMatch.position` counts in.
-    static func reviewLinePositions(of hunks: [MergeHunk]) -> [UUID: Int] {
+    static func reviewLinePositions(of hunks: [MergeHunk], showBase: Bool = false) -> [UUID: Int] {
         var result: [UUID: Int] = [:]
         var position = 0
         for hunk in hunks {
             result[hunk.id] = position
-            position += reviewParts(of: hunk).reduce(0) { $0 + $1.lines.count }
+            position += reviewParts(of: hunk, showBase: showBase).reduce(0) { $0 + $1.lines.count }
         }
         return result
     }
@@ -147,10 +151,10 @@ enum TextSearch {
     /// Where an anchor now falls among Review's lines; nil when its hunk is gone. A line from a
     /// conflict column follows its text into the resolved hunk when the choice kept it (Take Left,
     /// Take Right, either Take Both), and otherwise falls back to the hunk's first line.
-    static func reviewPosition(of anchor: ReviewAnchor, in hunks: [MergeHunk]) -> Int? {
+    static func reviewPosition(of anchor: ReviewAnchor, in hunks: [MergeHunk], showBase: Bool = false) -> Int? {
         var position = 0
         for hunk in hunks {
-            let parts = reviewParts(of: hunk)
+            let parts = reviewParts(of: hunk, showBase: showBase)
             let count = parts.reduce(0) { $0 + $1.lines.count }
             guard hunk.id == anchor.hunk else {
                 position += count
@@ -163,7 +167,7 @@ enum TextSearch {
                 switch (hunk.resolution, anchor.part) {
                 case (.takeLeft, .left), (.takeRight, .right), (.takeBoth, .left), (.takeBothRightFirst, .right),
                      // An auto-merge has as many lines as each side, line for line.
-                     (.autoMerged, .left), (.autoMerged, .right):
+                     (.autoMerged, .left), (.autoMerged, .right), (.takeBase, .base):
                     offset = anchor.line
                 case (.takeBoth, .right):
                     // Identical sides are taken once.
@@ -180,14 +184,15 @@ enum TextSearch {
     }
 
     /// Every match in merge Review, in display order. "Changed lines only" skips unchanged context.
+    /// `showBase` searches the Base column of unresolved conflicts too, as Review then draws it.
     static func matches(of query: String, in hunks: [MergeHunk], options: TextSearchOptions,
-                        limit: Int = matchLimit) -> [MergeSearchMatch] {
+                        showBase: Bool = false, limit: Int = matchLimit) -> [MergeSearchMatch] {
         guard !query.isEmpty else { return [] }
         var result: [MergeSearchMatch] = []
         var position = 0
         for hunk in hunks {
             if result.count >= limit { break }
-            let parts = reviewParts(of: hunk)
+            let parts = reviewParts(of: hunk, showBase: showBase)
             if options.changedLinesOnly && !hunk.isChange {
                 position += parts.reduce(0) { $0 + $1.lines.count }
                 continue

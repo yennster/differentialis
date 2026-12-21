@@ -12,6 +12,10 @@ func containsConflictMarkers(_ text: String) -> Bool {
 }
 
 struct MergeView: View {
+    /// Show Base: conflict cards add the common ancestor between Left and Right, and highlight
+    /// each side against it. Off by default; remembered for every merge.
+    static let showBaseKey = "mergeShowBase"
+
     @Bindable var session: MergeSession
     @Environment(AppModel.self) private var model
     /// The window's undo manager: Review choices register here so Edit ▸ Undo (⌘Z) reverts them.
@@ -28,6 +32,7 @@ struct MergeView: View {
     @State private var horizontalScroll = HorizontalScroll()
     /// View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
     @AppStorage(MergeNavigation.autoAdvanceKey) private var autoAdvance = false
+    @AppStorage(MergeView.showBaseKey) private var showBase = false
 
     // Find (⌘F) in Review, and Go to Line (⌘L) in Result. In Result, Find is the editor's own.
     @State private var findVisible = false
@@ -160,7 +165,8 @@ struct MergeView: View {
                         HunkBlock(hunk: hunk, isCurrent: hunk.id == currentStopID,
                                   find: findHighlights(for: hunk.id),
                                   numbers: resultLines?[index], gutterWidth: gutterWidth ?? 0,
-                                  differences: session.conflictHighlights[hunk.id]) { source in
+                                  differences: session.conflictHighlights[hunk.id],
+                                  showBase: showBase) { source in
                             choose(source, at: hunk.id)
                         }
                         .id(hunk.id)
@@ -171,11 +177,13 @@ struct MergeView: View {
             }
             // Before the ruler's inset, so the sideways scroll bar stays under the lines.
             .horizontalLineScrolling(horizontalScroll, content: session.hunks.first?.id)
+            // A Base column changes the conflict columns' width, so their lines measure again.
+            .onChange(of: showBase) { _, _ in horizontalScroll.reset() }
             .safeAreaInset(edge: .trailing, spacing: 0) {
                 OverviewRulerView(ruler: .merge(hunks: session.hunks, lineStyleConflict: session.lineStyleConflict,
-                                                lineStyleID: lineStyleStopID),
+                                                lineStyleID: lineStyleStopID, showBase: showBase),
                                   viewport: overviewViewport) {
-                    proxy.overviewScroll($0, hunks: session.hunks, viewport: overviewViewport)
+                    proxy.overviewScroll($0, hunks: session.hunks, showBase: showBase, viewport: overviewViewport)
                 }
             }
             .background(Theme.well)
@@ -221,6 +229,7 @@ struct MergeView: View {
         switch match.part {
         case .left: lines = hunk.leftLines; column = "conflict"
         case .right: lines = hunk.rightLines; column = "conflict"
+        case .base: lines = hunk.baseLines; column = "conflict"
         case .chosen: lines = hunk.chosen; column = hunk.resolution == .unchanged ? "unchanged" : "resolved"
         }
         guard match.line < lines.count else { return }
@@ -239,11 +248,13 @@ struct MergeView: View {
         let options: TextSearchOptions
         let hunks: [UUID]
         let resolutions: [MergeResolution]
+        let showBase: Bool
     }
 
     private var findKey: FindKey {
         FindKey(visible: findVisible && canFindInReview, query: findQuery, options: findOptions,
-                hunks: session.hunks.map(\.id), resolutions: session.hunks.map(\.resolution))
+                hunks: session.hunks.map(\.id), resolutions: session.hunks.map(\.resolution),
+                showBase: showBase)
     }
 
     private func showFind() {
@@ -292,7 +303,7 @@ struct MergeView: View {
         // The line-ending stop sits above every hunk.
         if findAnchor == nil, let currentStopID,
            let anchor = currentStopID == lineStyleStopID
-               ? 0 : TextSearch.reviewLinePositions(of: session.hunks)[currentStopID] {
+               ? 0 : TextSearch.reviewLinePositions(of: session.hunks, showBase: showBase)[currentStopID] {
             let atOrAfter = TextSearch.startIndex(of: findMatches, at: anchor) { $0.position } ?? 0
             next = delta > 0 ? atOrAfter : (atOrAfter - 1 + findMatches.count) % findMatches.count
         }
@@ -322,9 +333,10 @@ struct MergeView: View {
         }
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
-        let query = findQuery, options = findOptions, hunks = session.hunks
+        let query = findQuery, options = findOptions, hunks = session.hunks, showBase = showBase
         let (found, hasMore) = TextSearch.truncated(await offMain {
-            TextSearch.matches(of: query, in: hunks, options: options, limit: TextSearch.matchLimit + 1)
+            TextSearch.matches(of: query, in: hunks, options: options, showBase: showBase,
+                               limit: TextSearch.matchLimit + 1)
         })
         guard !Task.isCancelled else { return }
         var byHunk: [UUID: HunkFindHighlights] = [:]
@@ -337,8 +349,8 @@ struct MergeView: View {
         findByHunk = byHunk
         // Carry on from the match the user was on (resolving a hunk re-runs the search), else from
         // the hunk Next/Previous Change last moved to.
-        let anchor = findAnchor.flatMap { TextSearch.reviewPosition(of: $0, in: hunks) }
-            ?? currentStopID.flatMap { TextSearch.reviewLinePositions(of: hunks)[$0] }
+        let anchor = findAnchor.flatMap { TextSearch.reviewPosition(of: $0, in: hunks, showBase: showBase) }
+            ?? currentStopID.flatMap { TextSearch.reviewLinePositions(of: hunks, showBase: showBase)[$0] }
         let previousLine = findCurrentLine
         if let delta = pendingFindStep {
             // The ⌘G / ⇧⌘G that reopened Find: step from where the user is, in its direction.
@@ -474,6 +486,7 @@ struct MergeView: View {
                 // Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text
                 // wouldn't change to match.
                 if session.presentation == .review {
+                    if session.hunks.contains(where: \.isConflict) { showBaseToggle }
                     if session.simpleConflicts > 0 { resolveSimpleButton }
                     if session.unresolvedConflicts > 0 { resolveAllMenu }
                 }
@@ -487,6 +500,19 @@ struct MergeView: View {
             .disabled(!session.loaded)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// Show Base: adds the common ancestor to each conflict card. Shown in Review while a conflict
+    /// card is open; the choice is kept for every merge (also View ▸ Resolve Conflict).
+    private var showBaseToggle: some View {
+        Toggle(isOn: $showBase) {
+            Label("Show Base", systemImage: "rectangle.split.3x1")
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help(showBase ? "Hide the common ancestor in conflicts"
+                       : "Show the common ancestor between Left and Right in each conflict, with each side’s changes from it highlighted")
     }
 
     /// Takes the word-level merge of every conflict whose sides change different parts of the same
@@ -829,8 +855,10 @@ private struct HunkBlock: View {
     /// Where this hunk's lines are in the generated Result, or nil to show no line numbers.
     var numbers: MergeResultLines? = nil
     var gutterWidth: CGFloat = 0
-    /// What differs between Left and Right, for a conflict card.
+    /// What differs between Left and Right (or each against Base), for a conflict card.
     var differences: MergeConflictHighlights? = nil
+    /// Show Base: a Base column between Left and Right, with each side highlighted against it.
+    var showBase = false
     let choose: (MergeResolution) -> Void
 
     var body: some View {
@@ -888,12 +916,23 @@ private struct HunkBlock: View {
             HStack(alignment: .top, spacing: 8) {
                 conflictColumn(title: "Left", part: .left, lines: hunk.leftLines, color: Theme.removed,
                                find: find[.left] ?? [:], firstNumber: numbers?.left,
-                               differences: differences?.left ?? [:], differenceColor: Theme.removedHighlight) {
+                               differences: (showBase ? differences?.leftFromBase : differences?.left) ?? [:],
+                               differenceColor: Theme.removedHighlight) {
                     choose(.takeLeft)
+                }
+                if showBase {
+                    // Base isn't in the Result, so it has no line numbers; the gutter stays for
+                    // alignment with the sides.
+                    conflictColumn(title: "Base", part: .base, lines: hunk.baseLines, color: .secondary,
+                                   find: find[.base] ?? [:], firstNumber: nil, numbered: numbers != nil,
+                                   differences: differences?.base ?? [:], differenceColor: Theme.conflictHighlight) {
+                        choose(.takeBase)
+                    }
                 }
                 conflictColumn(title: "Right", part: .right, lines: hunk.rightLines, color: Theme.modified,
                                find: find[.right] ?? [:], firstNumber: numbers?.right,
-                               differences: differences?.right ?? [:], differenceColor: Theme.modifiedHighlight) {
+                               differences: (showBase ? differences?.rightFromBase : differences?.right) ?? [:],
+                               differenceColor: Theme.modifiedHighlight) {
                     choose(.takeRight)
                 }
             }
@@ -924,26 +963,35 @@ private struct HunkBlock: View {
         .padding(.horizontal, 12).padding(.vertical, 4)
     }
 
+    /// One column of a conflict card. `numbered` reserves the gutter when the column has no
+    /// Result line numbers of its own (Base) but the others do.
     private func conflictColumn(title: String, part: MergeSearchPart, lines: [String], color: Color,
-                                find: [Int: LineFindHighlights], firstNumber: Int?,
+                                find: [Int: LineFindHighlights], firstNumber: Int?, numbered: Bool? = nil,
                                 differences: [Int: [Range<Int>]], differenceColor: Color,
                                 choose: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let shortcut = switch part {
+        case .left: 1
+        case .right: 2
+        default: 5
+        }
+        let isNumbered = numbered ?? (firstNumber != nil)
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.system(size: 10.5, weight: .bold)).foregroundStyle(color)
                 Spacer()
                 Button("Use") { choose() }.buttonStyle(.borderless).controlSize(.small).foregroundStyle(color)
-                    .help("Use \(title)’s lines (⌃⌘\(part == .left ? 1 : 2) when selected)")
+                    .help("Use \(title)’s lines (⌃⌘\(shortcut) when selected)")
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     lineText(line, color: .primary, find: find[index], number: firstNumber.map { $0 + index },
+                             numbered: isNumbered,
                              differences: differences[index] ?? [], differenceColor: differenceColor,
                              column: "conflict")
                         .id(MergeLineID(hunk: hunk.id, part: part, line: index))
                 }
                 if lines.isEmpty {
-                    lineText("(empty)", color: .secondary, number: nil, numbered: firstNumber != nil, column: "conflict")
+                    lineText("(empty)", color: .secondary, number: nil, numbered: isNumbered, column: "conflict")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

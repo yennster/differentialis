@@ -11,6 +11,13 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Show Base in merge conflicts.** A **Show Base** button in merge Review (also **View ▸ Resolve
+  Conflict ▸ Show Base in Conflicts**) adds the common ancestor as a column between Left and Right
+  in every conflict card. With it on, Left and Right each highlight what they changed from Base
+  rather than from each other, and Base marks the characters either side changed, so you can see
+  each side's own edit. Base has its own **Use** button, and Find searches it while it's shown. Off
+  by default; the choice is remembered
+  ([#58](https://github.com/yennster/differentialis/issues/58)).
 - **Wrap Lines on or off.** Text diffs, merge Review and Result, and pasted-text editors have
   always wrapped long lines; **View ▸ Wrap Lines** (`⌥⌘L`, also in Settings) now turns that off
   for one row per line. Unwrapped, the split diff's two halves and every row scroll sideways

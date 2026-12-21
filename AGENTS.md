@@ -377,7 +377,12 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   out, so they match Result and Go to Line; Review hides them while `resultDirty`.
   `ThreeWayMerge.conflictHighlights` aligns a conflict's Left and Right with `LineDiff.rows` and is
   computed once per load (off-main, by hunk id), since a resolved hunk no longer says it was a
-  conflict but undo can bring the card back.
+  conflict but undo can bring the card back. Each also carries Left and Right against Base and the
+  Base characters either side changed (`leftFromBase`/`rightFromBase`/`base`), for Show Base
+  (`MergeView.showBaseKey`, default off; the Review header and View ▸ Resolve Conflict): a Base
+  column between Left and Right whose sides then highlight against it. Review's Find, line
+  positions, and overview ruler take the same `showBase` (`MergeSearchPart.base`), so they count
+  the lines the cards actually draw.
   A conflict whose three sides have the same number of lines carries `MergeHunk.autoMerged` when
   `ThreeWayMerge.simpleMerge` can merge every line by words (`tokens`: word runs, whitespace runs,
   single punctuation): each side's unsplit token edits must be separated from the other side's by

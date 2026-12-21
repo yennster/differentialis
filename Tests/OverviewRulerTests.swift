@@ -365,3 +365,29 @@ extension OverviewRulerTests {
         #expect(ruler.totalUnits == OverviewRuler.mergeConflictHeaderLines + 1 + OverviewRuler.mergeConflictFooterLines)
     }
 }
+
+extension OverviewRulerTests {
+    @Test("with Show Base, a conflict card is as tall as its tallest column, Base included")
+    func mergeWithBase() {
+        let conflict = MergeHunk(resolution: .conflict, baseLines: (0..<9).map { "b\($0)" },
+                                 leftLines: ["l1", "l2"], rightLines: (0..<7).map { "r\($0)" },
+                                 chosen: [], resolved: false)
+        let id = UUID()
+        let header = OverviewRuler.mergeConflictHeaderLines, footer = OverviewRuler.mergeConflictFooterLines
+        #expect(OverviewRuler.merge(hunks: [conflict], lineStyleConflict: false, lineStyleID: id).totalUnits
+                    == header + 7 + footer)
+        #expect(OverviewRuler.merge(hunks: [conflict], lineStyleConflict: false, lineStyleID: id,
+                                    showBase: true).totalUnits == header + 9 + footer)
+
+        // Weight 2 + 9 + 1 = 12: the middle of the card is a Base line.
+        let mid = OverviewRuler.mergeLine(in: conflict, fraction: 0.5, showBase: true)
+        #expect(mid?.part == .base)
+        #expect(mid?.line == 4)
+        #expect(OverviewRuler.mergeLine(in: conflict, fraction: 0.5)?.part == .right)
+
+        // A shorter Base leaves the taller side as the target.
+        var shortBase = conflict
+        shortBase.baseLines = ["b"]
+        #expect(OverviewRuler.mergeLine(in: shortBase, fraction: 0.5, showBase: true)?.part == .right)
+    }
+}
