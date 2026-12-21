@@ -207,7 +207,7 @@ struct PastedTextComparisonView: View {
         .disabled(analysis?.hunks.isEmpty ?? true)
 
         LineMatchingMenu(whitespace: $whitespacePolicy, ignoreCase: $ignoreCase,
-                         ignoreBlankLines: $ignoreBlankLines)
+                         ignoreBlankLines: $ignoreBlankLines, offersMovedLines: false)
 
         ShowInvisiblesButton()
 

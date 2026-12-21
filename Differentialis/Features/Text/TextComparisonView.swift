@@ -83,6 +83,7 @@ struct TextComparisonView: View {
     @AppStorage("textIgnoreCase") private var ignoreCase = false
     @AppStorage("textIgnoreBlankLines") private var ignoreBlankLines = false
     @AppStorage(TextFilter.storageKey) private var textFilters = ""
+    @AppStorage(MovedLines.storageKey) private var detectMoves = true
     @State private var expandedGaps: Set<String> = []
     @State private var changeIDs: [UUID] = []
     @State private var currentChange = -1
@@ -270,6 +271,8 @@ struct TextComparisonView: View {
         let a: ComparisonSource
         let b: ComparisonSource
         let options: LineMatchOptions
+        /// Highlight Moved Lines.
+        let detectMoves: Bool
         let revision: Int
         /// Unsaved file edits (`FileEditStore.revision`): a change here reloads in place.
         let edits: Int
@@ -283,12 +286,12 @@ struct TextComparisonView: View {
 
         /// The same files and options, at most refreshed (`revision`) or edited.
         func sameFiles(as other: LoadKey) -> Bool {
-            a == other.a && b == other.b && options == other.options
+            a == other.a && b == other.b && options == other.options && detectMoves == other.detectMoves
         }
     }
 
     private var taskKey: LoadKey {
-        LoadKey(a: a, b: b, options: matchOptions, revision: changesetRevision,
+        LoadKey(a: a, b: b, options: matchOptions, detectMoves: detectMoves, revision: changesetRevision,
                 edits: model.fileEdits.revision, editing: editing)
     }
 
@@ -498,7 +501,7 @@ struct TextComparisonView: View {
         .disabled(changeIDs.isEmpty)
 
         LineMatchingMenu(whitespace: $whitespacePolicy, ignoreCase: $ignoreCase,
-                         ignoreBlankLines: $ignoreBlankLines)
+                         ignoreBlankLines: $ignoreBlankLines, offersMovedLines: !editing)
 
         ShowInvisiblesButton()
 
@@ -575,6 +578,7 @@ struct TextComparisonView: View {
                              ? { (lines: HunkLines, direction: TwoWayMerge.Direction) in
                                  copyChange(direction, covering: lines)
                              } : nil)
+                .environment(\.revealMovedLines, { side, line in goToLine(line, side: side) })
                 .onChange(of: currentChangeID) { _, id in
                     guard let id else { return }
                     revealChangeSideways(id)
@@ -1220,8 +1224,12 @@ struct TextComparisonView: View {
     }
 
     private func goToLine(_ line: Int) {
+        goToLine(line, side: goToLineSide)
+    }
+
+    private func goToLine(_ line: Int, side: DiffSide) {
         guard let rows = document?.allRows,
-              let id = TextSearch.row(forLine: line, side: goToLineSide, in: rows) else { return }
+              let id = TextSearch.row(forLine: line, side: side, in: rows) else { return }
         lineTargetID = id
         findAnchor = nil
         if !Theme.wrapLines { horizontalScroll.scroll(to: 0) }
@@ -1314,6 +1322,9 @@ struct TextComparisonView: View {
             return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
         }()
         let options = matchOptions
+        // The editors' analysis is made from the same rows and can't show a move, so Edit's
+        // diff has none (a move's highlights there would point at lines it never shows).
+        let detectMoves = key.detectMoves && !key.editing
         // Switching between Diff and Edit needs what the other presentation computes (syntax
         // tokens, or the editors' analysis), and new line-matching options a new diff, even over
         // the same bytes.
@@ -1381,7 +1392,8 @@ struct TextComparisonView: View {
                 // change, and String == calls canonically equivalent texts equal.
                 let identical = ComparisonPatch.isEmpty(aData: aSide.data, bData: bSide.data, a: a, b: b)
                 let document = LineDiff.document(aText, bText, options: options,
-                                                 leftAbsent: aAbsent, rightAbsent: bAbsent)
+                                                 leftAbsent: aAbsent, rightAbsent: bAbsent,
+                                                 detectMoves: detectMoves)
                 let loaded = Loaded(document: document,
                               formatDifferences: textFormatDifferences(aText, bText,
                                                                        leftAbsent: aAbsent, rightAbsent: bAbsent),
@@ -1532,7 +1544,10 @@ struct LineMatchingMenu: View {
     @Binding var whitespace: WhitespacePolicy
     @Binding var ignoreCase: Bool
     @Binding var ignoreBlankLines: Bool
+    /// Offers Highlight Moved Lines: the editors' own diff doesn't show moves.
+    var offersMovedLines = true
     @AppStorage(TextFilter.storageKey) private var storedFilters = ""
+    @AppStorage(MovedLines.storageKey) private var detectMoves = true
 
     private var options: LineMatchOptions {
         LineMatchOptions(whitespace: whitespace, ignoreCase: ignoreCase,
@@ -1571,6 +1586,10 @@ struct LineMatchingMenu: View {
             Toggle("Ignore Case", isOn: $ignoreCase)
             Toggle("Ignore Blank Lines", isOn: $ignoreBlankLines)
             Divider()
+            if offersMovedLines {
+                Toggle("Highlight Moved Lines", isOn: $detectMoves)
+                Divider()
+            }
             Section("Text Filters") {
                 // A filter still being written (no pattern yet) isn't offered. An invalid pattern
                 // is skipped, but it can still be turned off here.
@@ -1638,10 +1657,10 @@ struct UnifiedRowView: View {
                 }
             case .inserted:
                 line(marker: "+", old: nil, new: row.rightNumber, text: row.rightText, kind: .inserted, highlights: row.rightHighlights,
-                     tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue)
+                     tokens: rightTokens, find: find.right, ending: rightEnding?.rawValue, move: row.move)
             case .deleted:
                 line(marker: "−", old: row.leftNumber, new: nil, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
-                     tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
+                     tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue, move: row.move)
             case .modified:
                 line(marker: "−", old: row.leftNumber, new: nil, text: row.leftText, kind: .deleted, highlights: row.leftHighlights,
                      tokens: leftTokens, find: find.left, ending: leftEnding?.rawValue)
@@ -1659,8 +1678,31 @@ struct UnifiedRowView: View {
 
     @ViewBuilder
     private func line(marker: String, old: Int?, new: Int?, text: String?, kind: DiffRow.Kind, highlights: [Range<Int>],
-                      tokens: [SyntaxToken], find: LineFindHighlights, ending: String?) -> some View {
-        let accent = Theme.color(for: kind)
+                      tokens: [SyntaxToken], find: LineFindHighlights, ending: String?,
+                      move: DiffRow.Move? = nil) -> some View {
+        let accent = Theme.color(for: kind, moved: move != nil)
+        VStack(alignment: .leading, spacing: 0) {
+            // On a strip of its own above the block's first line, past the gutter, so it covers
+            // no code and the code column keeps its width.
+            if let move, move.startsBlock {
+                MovedBlockBadge(move: move, movedTo: kind == .deleted)
+                    .padding(.leading, 2.5 + 4 + gutter.numberWidth * 2 + 12 + 14)
+                    .padding(.top, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            unifiedLine(marker: marker, old: old, new: new, text: text, kind: kind, highlights: highlights,
+                        tokens: tokens, find: find, ending: ending, accent: accent)
+        }
+        .background(alignment: .leading) {
+            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        }
+        .background(Theme.fill(for: kind, moved: move != nil))
+    }
+
+    @ViewBuilder
+    private func unifiedLine(marker: String, old: Int?, new: Int?, text: String?, kind: DiffRow.Kind,
+                             highlights: [Range<Int>], tokens: [SyntaxToken], find: LineFindHighlights,
+                             ending: String?, accent: Color) -> some View {
         // On the first baseline, so a wrapped line shows its numbers once, at its top.
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             // A's (old) and B's (new) line numbers, each sized to the file's widest number.
@@ -1685,9 +1727,5 @@ struct UnifiedRowView: View {
         }
         .padding(.leading, 2.5)  // the change bar
         .padding(.vertical, 1.5)
-        .background(alignment: .leading) {
-            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
-        }
-        .background(Theme.fill(for: kind))
     }
 }
