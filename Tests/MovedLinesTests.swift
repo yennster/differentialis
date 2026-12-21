@@ -271,8 +271,12 @@ struct MovedLinesTests {
         let big = (0..<2_500).map { "let unique\($0) = source.value(at: \($0))" }
         let anchors = (0..<600).map { "anchor line \($0)" }
         let a = (big + anchors).joined(separator: "\n")
-        let b = anchors.indices.flatMap { [anchors[$0], big[big.count - 1 - 2 * $0], big[big.count - 2 - 2 * $0]] }
-            .joined(separator: "\n")
+        var bLines: [String] = []
+        for index in anchors.indices {
+            let last = big.count - 1 - 2 * index
+            bLines += [anchors[index], big[last], big[last - 1]]
+        }
+        let b = bLines.joined(separator: "\n")
         let rows = LineDiff.rows(a, b, options: .exact)
         let start = Date()
         _ = MovedLines.annotate(rows)
@@ -294,8 +298,17 @@ struct MovedLinesTests {
         let head = ["let header = makeHeader(for: document)", "let body = makeBody(for: document)"]
         let tail = ["let footer = makeFooter(for: document)", "return render(header, body, footer)"]
         let separators = (0..<10).map { "separator line number \($0)" }
-        let a = (head + (0..<600).map { _ in line() } + tail + separators).joined(separator: "\n")
-        let b = (separators + head + (0..<600).map { _ in line() } + tail).joined(separator: "\n")
+        let oldMiddle: [String] = (0..<600).map { _ in line() }
+        let newMiddle: [String] = (0..<600).map { _ in line() }
+        var aLines: [String] = head
+        aLines += oldMiddle
+        aLines += tail
+        aLines += separators
+        var bLines: [String] = separators
+        bLines += head
+        bLines += newMiddle
+        bLines += tail
+        let a = aLines.joined(separator: "\n"), b = bLines.joined(separator: "\n")
         let rows = LineDiff.rows(a, b, options: .exact)
         let start = Date()
         _ = MovedLines.annotate(rows)
