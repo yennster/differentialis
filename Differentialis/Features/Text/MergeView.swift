@@ -156,15 +156,18 @@ struct MergeView: View {
                             .id(lineStyleStopID)
                             .overviewItem(lineStyleStopID, in: overviewViewport)
                     }
-                    ForEach(Array(session.hunks.enumerated()), id: \.element.id) { index, hunk in
-                        HunkBlock(hunk: hunk, isCurrent: hunk.id == currentStopID,
+                    // Long hunks are split into rows of a few dozen lines, so the lazy stack
+                    // only lays out the lines near the viewport (#102).
+                    ForEach(MergeReviewLayout.rows(session.hunks)) { row in
+                        let hunk = session.hunks[row.hunkIndex]
+                        HunkBlock(hunk: hunk, row: row, isCurrent: hunk.id == currentStopID,
                                   find: findHighlights(for: hunk.id),
-                                  numbers: resultLines?[index], gutterWidth: gutterWidth ?? 0,
+                                  numbers: resultLines?[row.hunkIndex], gutterWidth: gutterWidth ?? 0,
                                   differences: session.conflictHighlights[hunk.id]) { source in
                             choose(source, at: hunk.id)
                         }
-                        .id(hunk.id)
-                        .overviewItem(hunk.id, in: overviewViewport)
+                        .id(row.id)
+                        .overviewItem(row.id, item: hunk.id, units: row.units, in: overviewViewport)
                     }
                 }
                 .padding(.vertical, 6)
@@ -190,9 +193,10 @@ struct MergeView: View {
                 guard let findIndex, findIndex < findMatches.count else { return }
                 let match = findMatches[findIndex]
                 revealSideways(match)
-                // Bring the hunk into the lazy stack, then centre the matching line: an unchanged
-                // hunk can be thousands of lines long.
-                proxy.scrollTo(match.hunkID, anchor: .center)
+                // Bring the line's row into the lazy stack, then centre the matching line: a long
+                // hunk is several rows (`MergeReviewLayout`).
+                proxy.scrollTo(MergeReviewLayout.rowID(hunk: match.hunkID, part: match.part, line: match.line),
+                               anchor: .center)
                 Task { @MainActor in
                     // Give the lazy stack a moment to lay the hunk out, so its lines have ids.
                     try? await Task.sleep(for: .milliseconds(30))
@@ -791,7 +795,7 @@ private struct LineStyleConflictBlock: View {
         .padding(12)
         .background(Theme.conflict.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.conflict.opacity(0.4)))
-        .currentMergeStop(isCurrent, cornerRadius: 10)
+        .currentMergeStop(isCurrent, shape: MergeCardShape(cornerRadius: 10, isFirst: true, isLast: true))
         .padding(.horizontal, 12).padding(.vertical, 4)
     }
 
@@ -824,6 +828,9 @@ struct MergeLineID: Hashable {
 
 private struct HunkBlock: View {
     let hunk: MergeHunk
+    /// The part of the hunk this block draws: a long unchanged stretch or resolved card is split
+    /// into several rows of the lazy list, each drawing some of its lines.
+    let row: MergeReviewRow
     var isCurrent = false
     var find: HunkFindHighlights = [:]
     /// Where this hunk's lines are in the generated Result, or nil to show no line numbers.
@@ -843,10 +850,13 @@ private struct HunkBlock: View {
         }
     }
 
+    /// This row's lines of `chosen`, clamped in case the hunk changed under a stale row.
+    private var rowLines: Range<Int> { row.lines.clamped(to: hunk.chosen.indices) }
+
     private var unchangedView: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
-                lineText(line, color: .secondary.opacity(0.7), find: find[.chosen]?[index],
+            ForEach(rowLines, id: \.self) { index in
+                lineText(hunk.chosen[index], color: .secondary.opacity(0.7), find: find[.chosen]?[index],
                          number: numbers.map { $0.start + index }, column: "unchanged")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
@@ -854,28 +864,38 @@ private struct HunkBlock: View {
         .padding(.horizontal, 14)
     }
 
+    /// A resolved card, or the part of one this row draws. The rows of a split card join into
+    /// one card: only the first has the header and rounded top, only the last the rounded bottom,
+    /// and the border is open where rows meet.
     private var resolvedView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Circle().fill(hunk.resolution.tint).frame(width: 7, height: 7)
-                Text(hunk.resolution == .autoMerged ? "Auto-merged" : "Took \(hunk.resolution.label)")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(hunk.resolution.tint)
-                Spacer()
-                sourceMenu
+        let shape = MergeCardShape(cornerRadius: 8, isFirst: row.isFirst, isLast: row.isLast)
+        return VStack(alignment: .leading, spacing: 0) {
+            if row.isFirst {
+                HStack(spacing: 8) {
+                    Circle().fill(hunk.resolution.tint).frame(width: 7, height: 7)
+                    Text(hunk.resolution == .autoMerged ? "Auto-merged" : "Took \(hunk.resolution.label)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(hunk.resolution.tint)
+                    Spacer()
+                    sourceMenu
+                }
+                .padding(.bottom, 3)
             }
-            .padding(.bottom, 3)
-            ForEach(Array(hunk.chosen.enumerated()), id: \.offset) { index, line in
-                lineText(line, color: .primary, find: find[.chosen]?[index],
+            ForEach(rowLines, id: \.self) { index in
+                lineText(hunk.chosen[index], color: .primary, find: find[.chosen]?[index],
                          number: numbers.map { $0.start + index }, column: "resolved")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
-        .padding(10)
-        .background(hunk.resolution.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(hunk.resolution.tint.opacity(0.25)))
-        .currentMergeStop(isCurrent, cornerRadius: 8)
-        .padding(.horizontal, 12).padding(.vertical, 3)
+        .padding(.horizontal, 10)
+        .padding(.top, row.isFirst ? 10 : 0)
+        .padding(.bottom, row.isLast ? 10 : 0)
+        .background(hunk.resolution.tint.opacity(0.08), in: shape.fill)
+        .overlay { shape.border(hunk.resolution.tint.opacity(0.25)) }
+        .currentMergeStop(isCurrent, shape: shape)
+        .padding(.horizontal, 12)
+        .padding(.top, row.isFirst ? 3 : 0)
+        .padding(.bottom, row.isLast ? 3 : 0)
     }
 
     private var conflictView: some View {
@@ -920,7 +940,7 @@ private struct HunkBlock: View {
         .padding(12)
         .background(Theme.conflict.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.conflict.opacity(0.4)))
-        .currentMergeStop(isCurrent, cornerRadius: 10)
+        .currentMergeStop(isCurrent, shape: MergeCardShape(cornerRadius: 10, isFirst: true, isLast: true))
         .padding(.horizontal, 12).padding(.vertical, 4)
     }
 
@@ -1007,16 +1027,38 @@ private struct HunkBlock: View {
     }
 }
 
+/// A merge card's outline, or one row's slice of it when a long card is split into rows: rounded
+/// only at the card's real top and bottom, and with no border line where two rows meet.
+private struct MergeCardShape {
+    let cornerRadius: CGFloat
+    let isFirst: Bool
+    let isLast: Bool
+
+    var fill: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: isFirst ? cornerRadius : 0,
+                               bottomLeadingRadius: isLast ? cornerRadius : 0,
+                               bottomTrailingRadius: isLast ? cornerRadius : 0,
+                               topTrailingRadius: isFirst ? cornerRadius : 0)
+    }
+
+    /// The border, stretched past an open edge and clipped there, so only the sides show.
+    func border(_ color: Color, lineWidth: CGFloat = 1) -> some View {
+        fill.strokeBorder(color, lineWidth: lineWidth)
+            .padding(.top, isFirst ? 0 : -(lineWidth + 1))
+            .padding(.bottom, isLast ? 0 : -(lineWidth + 1))
+            .clipped()
+    }
+}
+
 private extension View {
     /// Marks the region Next/Previous Change moved to, with the same brand tint the text diff
     /// uses for its current change.
-    func currentMergeStop(_ isCurrent: Bool, cornerRadius: CGFloat) -> some View {
+    func currentMergeStop(_ isCurrent: Bool, shape: MergeCardShape) -> some View {
         overlay {
             if isCurrent {
                 ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius).fill(Theme.brand.opacity(0.12))
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .strokeBorder(Theme.brand.opacity(0.6), lineWidth: 1.5)
+                    shape.fill.fill(Theme.brand.opacity(0.12))
+                    shape.border(Theme.brand.opacity(0.6), lineWidth: 1.5)
                 }
                 .allowsHitTesting(false)
             }

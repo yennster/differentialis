@@ -83,11 +83,11 @@ includes `Tests/` automatically through XcodeGen.
 
 | Test file | Coverage |
 | --- | --- |
-| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
+| `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, huge inputs, opt-in cancellation, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
 | `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji and partial-character matches, the similarity gate and masking with case ignored, invalid/disabled/empty-match filters skipped, built-in patterns and what they must not match, linear time on whitespace runs and the long-line limit, stored-list decoding (built-ins added later, unreadable entries dropped alone) and the compiled-set cache, randomized line-order invariants |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, conflict-marker labels, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
-| `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items |
+| `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card) items, merge Review's row split and per-row viewport parts |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
 | `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, typing into a file (no undo step, continuing after a save, stale clean buffers, unencodable text, typed line endings), row-to-hunk lookup and hunk alignment under every line-matching option |
@@ -291,7 +291,8 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
 ### Concurrency rules
 
 `App/Concurrency.swift` provides `await offMain { ... }`, backed by
-`Task.detached(priority: .userInitiated)`. Capture inputs, do blocking work there,
+`Task.detached(priority: .userInitiated)`, and `offMainCancellable`, which forwards the caller's
+cancellation and lets diffs inside stop early (for work whose result is dropped on cancel). Capture inputs, do blocking work there,
 then assign view/model state back on the caller's actor. Merely wrapping synchronous
 git or diff work in `Task { ... }` does **not** move it off the main actor.
 
@@ -312,7 +313,10 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 - `MyersDiff.swift`: generic `myersDiff` emits indexed equal/delete/insert edits.
   Common prefix/suffix trimming and a bounded edit-distance search prevent runaway
   memory on unrelated inputs. Over-budget inputs yield a valid, non-minimal block
-  replacement; do not remove this safety fallback for prettier diffs.
+  replacement; do not remove this safety fallback for prettier diffs. Inside
+  `DiffCancellation.$enabled.withValue(true)` (what `offMainCancellable` sets up) a cancelled task
+  makes it stop the same way; that result is unreliable and must be discarded. It is opt-in
+  because most diffs (a merge load) must finish even when the view that started them goes away.
 - `CharDiff.swift` computes similarity and intra-line highlights together, with a
   long-line guard. `LineDiff.swift` builds aligned `DiffRow`s, stats, and collapsible
   `DiffDocument` sections. Similar delete/insert pairs become modified rows;
@@ -393,7 +397,11 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   view through `overviewItem`, so the viewport box covers just the on-screen part of a tall item.
   A grown (minimum-height) box is placed by scroll progress, and `dragTarget` is its exact inverse,
   so a drag reaches both ends of the list. Clicks and drags scroll with `ScrollViewProxy`; in merge
-  Review they scroll to a `MergeLineID` inside a long card. `OverviewViewport` folds the frame
+  Review they scroll to a `MergeLineID` inside a long card. Merge Review splits a long unchanged
+  stretch or resolved card into rows of `MergeReviewLayout.chunkLines` lines (conflict cards stay
+  one row), so the lazy stack lays out only nearby lines; each row reports the units of its hunk's
+  ruler item it covers, and Find and the ruler scroll to the line's row
+  (`MergeReviewLayout.rowID`) before the line. `OverviewViewport` folds the frame
   reports into `visible` once per main-loop turn, and only the ruler reads it, so scrolling doesn't
   re-render the list. The diff's ruler is rebuilt off-main on each load, gap toggle, and layout switch.
 

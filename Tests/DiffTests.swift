@@ -87,6 +87,68 @@ struct MyersDiffTests {
     }
 }
 
+extension MyersDiffTests {
+    private func isBlockReplacement(_ edits: [Edit], _ aCount: Int, _ bCount: Int) -> Bool {
+        edits.filter { if case .delete = $0 { return true } else { return false } }.count == aCount
+            && edits.filter { if case .insert = $0 { return true } else { return false } }.count == bCount
+    }
+
+    @Test("a small edit in a 500k-line pair is found exactly")
+    func hugeInputSmallEdit() {
+        // `v` used to be sized by n + m (millions of entries here); it now spans the edit budget.
+        var a = (0..<500_000).map { $0 }
+        var b = a
+        a[250_000] = -1
+        b.insert(-2, at: 400_000)
+        let edits = myersDiff(a, b)
+        #expect(edits.filter { if case .equal = $0 { return false } else { return true } }.count == 3)
+        #expect(edits.count == 500_002)
+    }
+
+    @Test("a cancelled diff that opted in stops and degrades to a valid block replacement")
+    func cancelledDiffStops() async {
+        // Within the edit budget, so only the cancel can make it give up: uncancelled, every
+        // other element matches.
+        // The first and last elements differ, so prefix/suffix trimming leaves the whole range.
+        let a = Array(1...1_501)
+        let b = a.map { $0.isMultiple(of: 2) ? $0 : -$0 }
+        #expect(!isBlockReplacement(myersDiff(a, b), a.count, b.count))
+        let task = Task.detached {
+            // Wait for the cancel so the diff starts cancelled.
+            while !Task.isCancelled { await Task.yield() }
+            return DiffCancellation.$enabled.withValue(true) { myersDiff(a, b) }
+        }
+        task.cancel()
+        let edits = await task.value
+        #expect(isBlockReplacement(edits, a.count, b.count))
+        #expect(edits.count == a.count + b.count)
+    }
+
+    @Test("a cancelled diff that didn't opt in still runs to the minimal result")
+    func cancelledDiffWithoutOptInFinishes() async {
+        // A merge load keeps its result even when the view that started it goes away.
+        let a = ["x", "a", "b", "c", "y"]
+        let b = ["a", "b", "z", "c"]
+        let task = Task.detached {
+            while !Task.isCancelled { await Task.yield() }
+            return myersDiff(a, b)
+        }
+        task.cancel()
+        let edits = await task.value
+        #expect(edits.filter { if case .equal = $0 { return true } else { return false } }.count == 3)
+        #expect(edits == myersDiff(a, b))
+    }
+
+    @Test("an uncancelled diff inside the opt-in is unchanged")
+    func optInWithoutCancel() {
+        let a = (0..<200).map { $0 % 7 }
+        let b = (0..<180).map { ($0 * 3) % 7 }
+        let plain = myersDiff(a, b)
+        let optedIn = DiffCancellation.$enabled.withValue(true) { myersDiff(a, b) }
+        #expect(plain == optedIn)
+    }
+}
+
 @Suite("Character diff")
 struct CharDiffTests {
     @Test("combined result gives highlights and similarity in one pass")
