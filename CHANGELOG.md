@@ -11,6 +11,14 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Moved code is highlighted.** When a block of lines moves (a function moved further down, a
+  paragraph moved up), the text diff no longer shows it only as an unrelated deletion and
+  insertion: both ends are tinted violet, the first line of each carries a **Moved to B** /
+  **Moved from A** label that jumps to the other end, and edits made inside the moved code are
+  still highlighted character by character. Re-indented moves count, and a line added inside a
+  moved block stays a plain insertion. Turn it off with **Highlight Moved Lines** in the
+  line-matching menu or Settings
+  ([#60](https://github.com/yennster/differentialis/issues/60)).
 - **Wrap Lines on or off.** Text diffs, merge Review and Result, and pasted-text editors have
   always wrapped long lines; **View ▸ Wrap Lines** (`⌥⌘L`, also in Settings) now turns that off
   for one row per line. Unwrapped, the split diff's two halves and every row scroll sideways

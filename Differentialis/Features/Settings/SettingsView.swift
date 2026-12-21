@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(FolderScanOptions.honorGitignoreKey)
     private var honorGitignore = FolderScanOptions.defaultHonorGitignore
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
+    @AppStorage(MovedLines.storageKey) private var detectMoves = true
 
     var body: some View {
         @Bindable var theme = theme
@@ -142,6 +143,13 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Syntax highlighting", isOn: $theme.syntaxHighlighting)
                         Text("Colors code in text comparisons for Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files. Colors come from the theme.")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Highlight moved lines", isOn: $detectMoves)
+                        Text("In text diffs, code that was moved rather than deleted and written anew is tinted violet, with a label linking where it went and where it came from. Edits made inside the moved code are still highlighted. Also in the line-matching menu.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

@@ -84,6 +84,7 @@ includes `Tests/` automatically through XcodeGen.
 | Test file | Coverage |
 | --- | --- |
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights |
+| `Tests/MovedLinesTests.swift` | Moved-block detection: unchanged and edited moves (highlights against the original line), re-indented moves and the whitespace option, lines added inside a move, a line removed before an edited one, new code written where a block left (modified row split), in-place rewrites not moves, Ignore Case and text-filter highlights, bounded work on many sharing blocks, randomized invariants, minimum size and trivial lines, unrelated changes left alone, rows/stats/sections unchanged, blocks that swap places, duplicated destinations, NFC vs NFD, ignored blank lines, the size limit |
 | `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji and partial-character matches, the similarity gate and masking with case ignored, invalid/disabled/empty-match filters skipped, built-in patterns and what they must not match, linear time on whitespace runs and the long-line limit, stored-list decoding (built-ins added later, unreadable entries dropped alone) and the compiled-set cache, randomized line-order invariants |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, conflict-marker labels, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts), match stepping, Go to Line rows and UTF-16 line ranges |
@@ -339,6 +340,24 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   (Paste Text's analysis key, Copy Change, editor text adoption) must use the same rule, or a
   change the diff shows can't be copied or redrawn. `DiffDocument` gaps keep three context lines
   only next to a change: none above a gap at the start of the file or below one at the end.
+- `MovedLines.swift` is a pass over `LineDiff.rows` output (`LineDiff.document(detectMoves:)`,
+  the Highlight Moved Lines setting `MovedLines.storageKey`, default on) that finds runs of changed
+  lines reappearing in another change (a run between two unchanged rows; both ends in one run are an
+  in-place edit, never a move). Rows keep their order and line numbers, and deleted/inserted rows
+  their kind, gaining `DiffRow.move` plus character highlights against the paired line (case-folded
+  with Ignore Case, filter matches subtracted). A `.modified` row whose side moved is split into the
+  deletion and insertion it really is, so stats can shift from ~ to −/+; hunks and patches don't
+  change. Lines match by key with edge whitespace ignored; a move needs 3+ non-blank paired lines,
+  at least half (and 2+) unchanged, and 20+ letters/digits in its unchanged lines. Changed lines pair
+  only when alike (`pairSimilarity`), up to `maximumGap` unpaired lines sit inside a move, and a few
+  rounds find blocks that swapped places. Work is bounded (`maximumLines`; `workBudget` for Myers,
+  with block pairs cut to the stretch their shared lines span; `pairingWindow`, and only the ends
+  of a long rewritten stretch, for edited-line pairing), since the load runs in a detached task that
+  isn't cancelled with the view. It depends on `LineDiff`'s anchors: a line both ends share (a
+  closing brace) stays an unchanged row. Views tint moved lines `Theme.moved` and label each end's
+  first line (`MovedBlockBadge`, which jumps through `revealMovedLines`): in the split layout on
+  the row's empty half, in unified on a strip above the line, so it never covers code. Edit's diff
+  and Paste Text's editors are made without moves (their editors can't show one).
 - `LineDiff.split` recognizes LF/CRLF/CR, drops the phantom segment after a final
   newline, and represents empty input as one empty line. Content equality therefore
   does not imply byte equality: `textFormatDifferences` in `TextComparisonView.swift`

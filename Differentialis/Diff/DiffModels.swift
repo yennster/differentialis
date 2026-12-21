@@ -22,6 +22,8 @@ struct DiffRow: Identifiable, Hashable {
     /// options (case or whitespace differs), or a blank line present on only one side. Its `kind`
     /// is `.equal`, so it never counts as a change; views draw it dimmed.
     var isIgnored = false
+    /// Set on a deleted or inserted line that belongs to a moved block (`MovedLines`).
+    var move: Move? = nil
 
     static func == (lhs: DiffRow, rhs: DiffRow) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
