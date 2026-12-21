@@ -12,7 +12,9 @@ final class OverviewViewport {
     private(set) var visible: Range<Double>?
 
     @ObservationIgnored private var ruler = OverviewRuler(items: [])
-    @ObservationIgnored private var frames: [UUID: (minY: Double, maxY: Double)] = [:]
+    /// By the reporting row's id: the ruler item it belongs to, the part of it the row draws
+    /// (nil for all of it), and its frame.
+    @ObservationIgnored private var frames: [UUID: (item: UUID, units: Range<Double>?, minY: Double, maxY: Double)] = [:]
     @ObservationIgnored private var viewportHeight = 0.0
     @ObservationIgnored private var updateScheduled = false
 
@@ -29,8 +31,10 @@ final class OverviewViewport {
         scheduleUpdate()
     }
 
-    func setFrame(_ frame: CGRect, for id: UUID) {
-        frames[id] = (Double(frame.minY), Double(frame.maxY))
+    /// Records the frame of the row `id`. A row that draws only part of a ruler item (a long
+    /// merge card split into rows) names that `item` and the `units` of it the row covers.
+    func setFrame(_ frame: CGRect, for id: UUID, item: UUID? = nil, units: Range<Double>? = nil) {
+        frames[id] = (item ?? id, units, Double(frame.minY), Double(frame.maxY))
         scheduleUpdate()
     }
 
@@ -49,6 +53,7 @@ final class OverviewViewport {
     @ObservationIgnored private var lastScrollTarget: UUID?
 
     /// Starts a ruler scroll to `id`; returns its generation.
+    @discardableResult
     func beginScroll(to id: UUID) -> Int {
         scrollGeneration &+= 1
         lastScrollTarget = id
@@ -69,7 +74,9 @@ final class OverviewViewport {
 
     private func update() {
         updateScheduled = false
-        let items = frames.map { OverviewRuler.ItemFrame(id: $0.key, minY: $0.value.minY, maxY: $0.value.maxY) }
+        let items = frames.values.map {
+            OverviewRuler.ItemFrame(id: $0.item, minY: $0.minY, maxY: $0.maxY, units: $0.units)
+        }
         let units = ruler.visibleUnits(frames: items, viewportHeight: viewportHeight)
         // Assigning the same value would still invalidate the ruler.
         if units != visible { visible = units }
@@ -84,6 +91,15 @@ extension View {
         }
         .onDisappear { viewport.removeFrame(for: id) }
     }
+
+    /// Reports the frame of a row that draws `units` of the ruler item `item` (a long merge card
+    /// split into rows), or all of it when `units` is nil.
+    func overviewItem(_ id: UUID, item: UUID, units: Range<Double>?, in viewport: OverviewViewport) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
+            viewport.setFrame(frame, for: id, item: item, units: units)
+        }
+        .onDisappear { viewport.removeFrame(for: id) }
+    }
 }
 
 /// A scroll the ruler asks for.
@@ -94,7 +110,9 @@ struct OverviewScrollRequest {
     let anchor: UnitPoint
     /// A click glides there; a drag follows the pointer.
     let animated: Bool
-    /// The item is laid out, so lines inside it already have ids to scroll to.
+    /// The item is laid out, so lines inside it already have ids to scroll to. Merge Review
+    /// checks the target line's own row instead (`MergeReviewLayout`), since a long card is
+    /// several rows.
     let isLaidOut: Bool
 }
 
@@ -108,18 +126,23 @@ extension ScrollViewProxy {
     /// drag through a long unchanged stretch moves line by line instead of a card at a time.
     @MainActor func overviewScroll(_ request: OverviewScrollRequest, hunks: [MergeHunk], showBase: Bool = false,
                                    viewport: OverviewViewport) {
-        let generation = viewport.beginScroll(to: request.id)
         guard let hunk = hunks.first(where: { $0.id == request.id }),
               let target = OverviewRuler.mergeLine(in: hunk, fraction: request.fraction, showBase: showBase) else {
+            viewport.beginScroll(to: request.id)
             overviewScroll(request)
             return
         }
         let lineID = MergeLineID(hunk: hunk.id, part: target.part, line: target.line)
-        if request.isLaidOut {
+        // A long card is several rows of the lazy list (`MergeReviewLayout`): the line's own row
+        // must be laid out, not just the card's first one.
+        let rowID = MergeReviewLayout.rowID(hunk: hunk.id, part: target.part, line: target.line)
+        let laidOut = viewport.isLaidOut(rowID)
+        let generation = viewport.beginScroll(to: rowID)
+        if laidOut {
             scroll(request.animated) { scrollTo(lineID, anchor: request.anchor) }
         } else {
-            // Bring the card into the lazy stack first, so its lines have ids (as Find does).
-            scrollTo(hunk.id, anchor: request.anchor)
+            // Bring the line's row into the lazy stack first, so its lines have ids (as Find does).
+            scrollTo(rowID, anchor: request.anchor)
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(30))
                 // A newer click or drag step owns the scroll now.

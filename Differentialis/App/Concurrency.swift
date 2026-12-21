@@ -11,6 +11,16 @@ func offMain<T: Sendable>(_ work: @Sendable @escaping () -> T) async -> T {
     await Task.detached(priority: .userInitiated, operation: work).value
 }
 
+/// `offMain` for work whose result the caller drops once it is cancelled: cancelling the caller
+/// cancels the work too, and diffs inside it stop early (`DiffCancellation`). A cancelled call's
+/// result is unreliable, so check `Task.isCancelled` after the await and discard it.
+func offMainCancellable<T: Sendable>(_ work: @Sendable @escaping () -> T) async -> T {
+    let task = Task.detached(priority: .userInitiated) {
+        DiffCancellation.$enabled.withValue(true) { work() }
+    }
+    return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+}
+
 /// Carries a value that isn't `Sendable` (e.g. AppKit `NSImage`) across an actor hop. Safe only
 /// when the value isn't mutated concurrently — here we just hand a freshly-decoded image back.
 struct Unchecked<Value>: @unchecked Sendable {

@@ -1360,8 +1360,10 @@ struct TextComparisonView: View {
         // Reading the bytes (possibly a git blob) and the Myers + character-level diff are heavy
         // for large files — run them off the main actor so the UI never freezes mid-diff.
         // Tokenizing is linear but still real work on big files, so it rides along off-main too.
-        // `loaded` is nil when both sides' bytes are the ones already shown.
-        let outcome = await offMain {
+        // `loaded` is nil when both sides' bytes are the ones already shown. Cancellable: a newer
+        // load (an option toggled, another file picked) stops this diff instead of waiting on it,
+        // and the result of a cancelled one is dropped below.
+        let outcome = await offMainCancellable {
             () -> Result<(loaded: Loaded?, a: LoadedTextSide, b: LoadedTextSide, content: Int,
                           changedUnderEdits: [ChangedUnderEdits]), Error> in
             Result {

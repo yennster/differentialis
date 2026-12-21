@@ -64,6 +64,9 @@ struct OverviewRuler: Equatable {
         let id: UUID
         let minY: Double
         let maxY: Double
+        /// The part of the item this frame draws, in the item's own units, when the list draws
+        /// the item as several rows (a long merge card, `MergeReviewLayout`); nil for all of it.
+        var units: Range<Double>? = nil
     }
 
     /// Where a click or drag should scroll: an item, and how far into it (0 = its top, in units of
@@ -176,11 +179,15 @@ struct OverviewRuler: Equatable {
             let height = frame.maxY - frame.minY
             guard height > 0, frame.maxY > 0, frame.minY < viewportHeight,
                   let index = indexByID[frame.id] else { continue }
-            let weight = Double(weights[index])
+            let itemWeight = Double(weights[index])
+            // A row of a split item spans only its part, clamped to the item.
+            let part = frame.units.map { min(max($0.lowerBound, 0), itemWeight)..<min(max($0.upperBound, 0), itemWeight) }
+            let start = Double(starts[index]) + (part?.lowerBound ?? 0)
+            let weight = part.map { $0.upperBound - $0.lowerBound } ?? itemWeight
             let top = min(max(-frame.minY / height, 0), 1)
             let bottom = min(max((viewportHeight - frame.minY) / height, 0), 1)
-            lower = min(lower, Double(starts[index]) + weight * top)
-            upper = max(upper, Double(starts[index]) + weight * bottom)
+            lower = min(lower, start + weight * top)
+            upper = max(upper, start + weight * bottom)
         }
         guard lower < upper else { return nil }
         return lower..<upper

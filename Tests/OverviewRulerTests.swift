@@ -367,6 +367,85 @@ extension OverviewRulerTests {
 }
 
 extension OverviewRulerTests {
+    @Test("a row that draws part of an item counts only that part toward the viewport")
+    func viewportFromSplitItem() throws {
+        let before = Item(id: UUID(), weight: 10, mark: nil)
+        let card = Item(id: UUID(), weight: 1_000, mark: .merged)
+        let ruler = OverviewRuler(items: [before, card])
+        // Rows of the card covering its units 100..<150 and 150..<200, 10 points a unit, the
+        // first one half scrolled off the top.
+        let frames = [OverviewRuler.ItemFrame(id: card.id, minY: -250, maxY: 250, units: 100..<150),
+                      OverviewRuler.ItemFrame(id: card.id, minY: 250, maxY: 750, units: 150..<200)]
+        let units = try #require(ruler.visibleUnits(frames: frames, viewportHeight: 600))
+        #expect(abs(units.lowerBound - 135) < 1e-9)   // 10 + 100 + 25
+        #expect(abs(units.upperBound - 195) < 1e-9)   // 10 + 150 + 35
+    }
+
+    @Test("merge Review splits long hunks into rows that cover the ruler's units exactly")
+    func mergeReviewRows() {
+        let unchanged = MergeHunk(resolution: .unchanged, baseLines: [], leftLines: [], rightLines: [],
+                                  chosen: (0..<120).map { "u\($0)" }, resolved: false)
+        let conflict = MergeHunk(resolution: .conflict, baseLines: ["b"], leftLines: (0..<90).map { "l\($0)" },
+                                 rightLines: ["r"], chosen: [], resolved: false)
+        let resolved = MergeHunk(resolution: .takeLeft, baseLines: [], leftLines: [], rightLines: [],
+                                 chosen: (0..<101).map { "t\($0)" }, resolved: true)
+        let short = MergeHunk(resolution: .takeRight, baseLines: ["x"], leftLines: [], rightLines: [],
+                              chosen: [], resolved: true)
+        let hunks = [unchanged, conflict, resolved, short]
+        let rows = MergeReviewLayout.rows(hunks, chunkLines: 50)
+
+        #expect(rows.map(\.hunkIndex) == [0, 0, 0, 1, 2, 2, 2, 3])
+        #expect(Set(rows.map(\.id)).count == rows.count)
+        // Each hunk's first row is the hunk's own id, so scrolling to a hunk finds its top.
+        for (index, hunk) in hunks.enumerated() {
+            #expect(rows.first { $0.hunkIndex == index }?.id == hunk.id)
+        }
+        // Lines tile `chosen`; a conflict draws its columns whole.
+        #expect(rows.filter { $0.hunkIndex == 0 }.map(\.lines) == [0..<50, 50..<100, 100..<120])
+        #expect(rows.filter { $0.hunkIndex == 2 }.map(\.lines) == [0..<50, 50..<100, 100..<101])
+        #expect(rows[3].units == nil && rows[3].isFirst && rows[3].isLast)
+        #expect(rows[7].units == nil && rows[7].lines == 0..<0)
+        #expect(rows.filter { $0.hunkIndex == 2 }.map(\.isFirst) == [true, false, false])
+        #expect(rows.filter { $0.hunkIndex == 2 }.map(\.isLast) == [false, false, true])
+
+        // A split hunk's rows tile its ruler item, the header counted in the first.
+        let ruler = OverviewRuler.merge(hunks: hunks, lineStyleConflict: false, lineStyleID: UUID())
+        for index in [0, 2] {
+            let parts = rows.filter { $0.hunkIndex == index }.compactMap(\.units)
+            #expect(parts.first?.lowerBound == 0)
+            #expect(parts.last?.upperBound == Double(ruler.weights[index]))
+            #expect(zip(parts, parts.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
+        }
+
+        // A line's row, for scrolling it into the lazy list.
+        #expect(MergeReviewLayout.rowID(hunk: unchanged.id, part: .chosen, line: 0, chunkLines: 50) == unchanged.id)
+        #expect(MergeReviewLayout.rowID(hunk: unchanged.id, part: .chosen, line: 49, chunkLines: 50) == unchanged.id)
+        #expect(MergeReviewLayout.rowID(hunk: unchanged.id, part: .chosen, line: 50, chunkLines: 50) == rows[1].id)
+        #expect(MergeReviewLayout.rowID(hunk: unchanged.id, part: .chosen, line: 119, chunkLines: 50) == rows[2].id)
+        #expect(MergeReviewLayout.rowID(hunk: conflict.id, part: .left, line: 80, chunkLines: 50) == conflict.id)
+        // Stable across calls, so a row keeps its identity from one render to the next.
+        #expect(MergeReviewLayout.rows(hunks, chunkLines: 50) == rows)
+    }
+
+    @Test("a 10,000-line merge with one conflict is a few hundred rows, none longer than a chunk")
+    func largeMergeRows() {
+        var base = (0..<10_000).map { "line \($0)" }
+        var left = base, right = base
+        left[5_000] = "left"
+        right[5_000] = "right"
+        base.append("")
+        left.append("")
+        right.append("")
+        let hunks = ThreeWayMerge.merge(base: base.joined(separator: "\n"), left: left.joined(separator: "\n"),
+                                        right: right.joined(separator: "\n"))
+        #expect(hunks.contains { $0.isConflict })
+        let rows = MergeReviewLayout.rows(hunks)
+        #expect(rows.allSatisfy { $0.lines.count <= MergeReviewLayout.chunkLines })
+        #expect(rows.count <= 10_000 / MergeReviewLayout.chunkLines + 2 * hunks.count)
+        #expect(rows.reduce(0) { $0 + $1.lines.count } == hunks.filter { !($0.isConflict && !$0.resolved) }
+                    .reduce(0) { $0 + $1.chosen.count })
+    }
+
     @Test("with Show Base, a conflict card is as tall as its tallest column, Base included")
     func mergeWithBase() {
         let conflict = MergeHunk(resolution: .conflict, baseLines: (0..<9).map { "b\($0)" },
