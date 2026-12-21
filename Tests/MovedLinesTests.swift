@@ -280,6 +280,42 @@ struct MovedLinesTests {
         #expect(Date().timeIntervalSince(start) < 2)
     }
 
+    @Test("a long rewritten stretch between shared lines stays fast")
+    func boundedPairing() {
+        // Shared head and tail lines around 600 unrelated lines on each side, in different
+        // changes: every changed line looks for an edited partner, but only among the next few.
+        var state: UInt64 = 42
+        func line() -> String {
+            String((0..<60).map { _ -> Character in
+                state = state &* 6_364_136_223_846_793_005 &+ 1
+                return Character(UnicodeScalar(UInt8(97 + (state >> 33) % 26)))
+            })
+        }
+        let head = ["let header = makeHeader(for: document)", "let body = makeBody(for: document)"]
+        let tail = ["let footer = makeFooter(for: document)", "return render(header, body, footer)"]
+        let separators = (0..<10).map { "separator line number \($0)" }
+        let a = (head + (0..<600).map { _ in line() } + tail + separators).joined(separator: "\n")
+        let b = (separators + head + (0..<600).map { _ in line() } + tail).joined(separator: "\n")
+        let rows = LineDiff.rows(a, b, options: .exact)
+        let start = Date()
+        _ = MovedLines.annotate(rows)
+        // Half a minute (release build) before the pairing window; a fraction of a second now.
+        #expect(Date().timeIntervalSince(start) < 2)
+    }
+
+    @Test("split rows read as a run of deletions, then insertions")
+    func splitOrder() {
+        let replacement = """
+            func greetAll(names: [String]) -> String {
+                let greetings = names.map { greet(name: $0) }
+                return greetings.joined()
+            }
+            """
+        let result = rows(helper + "\n" + other + "\n", replacement + "\n" + other + "\n" + helper + "\n")
+        let head = result.prefix { $0.kind != .equal }.map(\.kind)
+        #expect(head == [.deleted, .deleted, .deleted, .inserted, .inserted, .inserted])
+    }
+
     @Test("huge change runs skip the pass")
     func tooLarge() {
         // The same block deleted and inserted, padded past the limit with more of the same.

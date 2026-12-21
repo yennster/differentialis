@@ -39,6 +39,9 @@ enum MovedLines {
     static let pairSimilarity = 0.5
     /// Unpaired lines allowed between two paired ones before a block splits (per side).
     static let maximumGap = 2
+    /// How many of the following inserted lines a changed line is compared with, looking for its
+    /// edited partner. A partner further away would split the move anyway (`maximumGap`).
+    static let pairingWindow = maximumGap + 3
     /// Past this many changed lines the pass is skipped: it is a convenience, and such diffs are
     /// mostly wholesale rewrites anyway.
     static let maximumLines = 20_000
@@ -83,7 +86,8 @@ enum MovedLines {
     }
 
     /// `rows` with moved lines annotated. Rows are returned unchanged when nothing moved, and
-    /// when the task running the pass is cancelled.
+    /// when the task running the pass is cancelled (a detached task isn't cancelled with the
+    /// task that awaits it, so the work bounds are what keep the pass short).
     static func annotate(_ rows: [DiffRow], options: LineMatchOptions = .exact) -> [DiffRow] {
         var keyOptions = options
         if keyOptions.whitespace == .significant { keyOptions.whitespace = .trimEdges }
@@ -127,8 +131,18 @@ enum MovedLines {
 
         var result: [DiffRow] = []
         result.reserveCapacity(rows.count + leftAnnotations.count)
+        // Consecutive split rows give all their deletions, then all their insertions, as a run of
+        // changes reads (not −,+,−,+).
+        var splitDeletions: [DiffRow] = [], splitInsertions: [DiffRow] = []
+        func flushSplits() {
+            result += splitDeletions
+            result += splitInsertions
+            splitDeletions.removeAll()
+            splitInsertions.removeAll()
+        }
         for (index, row) in rows.enumerated() {
             let left = leftAnnotations[index], right = rightAnnotations[index]
+            if row.kind != .modified || (left == nil && right == nil) { flushSplits() }
             switch row.kind {
             case .deleted where left != nil:
                 var row = row
@@ -143,16 +157,17 @@ enum MovedLines {
             case .modified where left != nil || right != nil:
                 // Its sides were paired for being alike, but one of them moved: a deletion and an
                 // insertion, in the order `LineDiff` gives an unrelated pair.
-                result.append(DiffRow(kind: .deleted, leftNumber: row.leftNumber, rightNumber: nil,
-                                      leftText: row.leftText, rightText: nil,
-                                      leftHighlights: left?.highlights ?? [], move: left?.move))
-                result.append(DiffRow(kind: .inserted, leftNumber: nil, rightNumber: row.rightNumber,
-                                      leftText: nil, rightText: row.rightText,
-                                      rightHighlights: right?.highlights ?? [], move: right?.move))
+                splitDeletions.append(DiffRow(kind: .deleted, leftNumber: row.leftNumber, rightNumber: nil,
+                                              leftText: row.leftText, rightText: nil,
+                                              leftHighlights: left?.highlights ?? [], move: left?.move))
+                splitInsertions.append(DiffRow(kind: .inserted, leftNumber: nil, rightNumber: row.rightNumber,
+                                               leftText: nil, rightText: row.rightText,
+                                               rightHighlights: right?.highlights ?? [], move: right?.move))
             default:
                 result.append(row)
             }
         }
+        flushSplits()
         return result
     }
 
@@ -289,16 +304,29 @@ enum MovedLines {
         var pairs: [Pair] = []
         var deletes: [Int] = [], inserts: [Int] = []
         // Changed lines between two unchanged ones pair up in order when alike enough. A line with
-        // no partner (removed from the moved code) is skipped without using up the others.
+        // no partner (removed from the moved code) is skipped without using up the others. Each
+        // line is compared with the next few only (`pairingWindow`). In a long stretch only the
+        // lines near its ends are tried: a pair deeper in would be more than `maximumGap` lines
+        // from the unchanged ones, so it could only start a run of edited pairs, never a move.
         func pairChanged() {
-            var next = 0
-            for d in deletes where !left[d].isBlank {
-                guard let found = inserts[next...].firstIndex(where: {
-                    !right[$0].isBlank && charDiff(left[d].key, right[$0].key).similarity >= pairSimilarity
-                }) else { continue }
-                pairs.append(Pair(left: d, right: inserts[found], exact: false))
-                next = found + 1
-                if next == inserts.count { break }
+            let reach = maximumGap + pairingWindow
+            func pair(_ deleteRange: Range<Int>, insertsFrom start: Int) -> Int {
+                var next = start
+                for d in deletes[deleteRange] where !left[d].isBlank {
+                    let window = inserts[next..<min(inserts.count, next + pairingWindow)]
+                    guard let found = window.firstIndex(where: { alike(left[d].key, right[$0].key) }) else { continue }
+                    pairs.append(Pair(left: d, right: inserts[found], exact: false))
+                    next = found + 1
+                    if next == inserts.count { break }
+                }
+                return next
+            }
+            if deletes.count <= 2 * reach && inserts.count <= 2 * reach {
+                _ = pair(deletes.indices, insertsFrom: 0)
+            } else {
+                let next = pair(0..<min(deletes.count, reach), insertsFrom: 0)
+                let tail = max(min(deletes.count, reach), deletes.count - reach)
+                _ = pair(tail..<deletes.count, insertsFrom: max(next, inserts.count - reach - pairingWindow))
             }
             deletes.removeAll(); inserts.removeAll()
         }
@@ -354,6 +382,15 @@ enum MovedLines {
         }
         finish()
         return result
+    }
+
+    /// Whether two changed lines are alike enough to pair. Lines whose lengths differ by more than
+    /// the similarity threshold allows can't be, which skips most character diffs.
+    private static func alike(_ a: String, _ b: String) -> Bool {
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        let (shorter, longer) = (min(a.count, b.count), max(a.count, b.count))
+        guard Double(shorter) >= Double(longer) * pairSimilarity else { return false }
+        return charDiff(a, b).similarity >= pairSimilarity
     }
 
     /// What changed between a moved line and its partner. Nothing when they match under the

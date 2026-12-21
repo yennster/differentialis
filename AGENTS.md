@@ -350,11 +350,14 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   change. Lines match by key with edge whitespace ignored; a move needs 3+ non-blank paired lines,
   at least half (and 2+) unchanged, and 20+ letters/digits in its unchanged lines. Changed lines pair
   only when alike (`pairSimilarity`), up to `maximumGap` unpaired lines sit inside a move, and a few
-  rounds find blocks that swapped places. Work is bounded (`maximumLines`, `workBudget`, block pairs
-  cut to the stretch their shared lines span) and the pass stops when its task is cancelled. It
-  depends on `LineDiff`'s anchors: a line both ends share (a closing brace) stays an unchanged row.
-  Views tint moved lines `Theme.moved` and overlay a label on each end's first line
-  (`MovedBlockBadge`, which jumps through `revealMovedLines`). Paste Text's editors don't show moves.
+  rounds find blocks that swapped places. Work is bounded (`maximumLines`; `workBudget` for Myers,
+  with block pairs cut to the stretch their shared lines span; `pairingWindow`, and only the ends
+  of a long rewritten stretch, for edited-line pairing), since the load runs in a detached task that
+  isn't cancelled with the view. It depends on `LineDiff`'s anchors: a line both ends share (a
+  closing brace) stays an unchanged row. Views tint moved lines `Theme.moved` and label each end's
+  first line (`MovedBlockBadge`, which jumps through `revealMovedLines`): in the split layout on
+  the row's empty half, in unified on a strip above the line, so it never covers code. Edit's diff
+  and Paste Text's editors are made without moves (their editors can't show one).
 - `LineDiff.split` recognizes LF/CRLF/CR, drops the phantom segment after a final
   newline, and represents empty input as one empty line. Content equality therefore
   does not imply byte equality: `textFormatDifferences` in `TextComparisonView.swift`

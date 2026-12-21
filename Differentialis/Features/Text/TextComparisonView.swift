@@ -1322,7 +1322,9 @@ struct TextComparisonView: View {
             return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
         }()
         let options = matchOptions
-        let detectMoves = key.detectMoves
+        // The editors' analysis is made from the same rows and can't show a move, so Edit's
+        // diff has none (a move's highlights there would point at lines it never shows).
+        let detectMoves = key.detectMoves && !key.editing
         // Switching between Diff and Edit needs what the other presentation computes (syntax
         // tokens, or the editors' analysis), and new line-matching options a new diff, even over
         // the same bytes.
@@ -1677,6 +1679,28 @@ struct UnifiedRowView: View {
                       tokens: [SyntaxToken], find: LineFindHighlights, ending: String?,
                       move: DiffRow.Move? = nil) -> some View {
         let accent = Theme.color(for: kind, moved: move != nil)
+        VStack(alignment: .leading, spacing: 0) {
+            // On a strip of its own above the block's first line, past the gutter, so it covers
+            // no code and the code column keeps its width.
+            if let move, move.startsBlock {
+                MovedBlockBadge(move: move, movedTo: kind == .deleted)
+                    .padding(.leading, 2.5 + 4 + gutter.numberWidth * 2 + 12 + 14)
+                    .padding(.top, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            unifiedLine(marker: marker, old: old, new: new, text: text, kind: kind, highlights: highlights,
+                        tokens: tokens, find: find, ending: ending, accent: accent)
+        }
+        .background(alignment: .leading) {
+            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
+        }
+        .background(Theme.fill(for: kind, moved: move != nil))
+    }
+
+    @ViewBuilder
+    private func unifiedLine(marker: String, old: Int?, new: Int?, text: String?, kind: DiffRow.Kind,
+                             highlights: [Range<Int>], tokens: [SyntaxToken], find: LineFindHighlights,
+                             ending: String?, accent: Color) -> some View {
         // On the first baseline, so a wrapped line shows its numbers once, at its top.
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             // A's (old) and B's (new) line numbers, each sized to the file's widest number.
@@ -1701,16 +1725,5 @@ struct UnifiedRowView: View {
         }
         .padding(.leading, 2.5)  // the change bar
         .padding(.vertical, 1.5)
-        .background(alignment: .leading) {
-            Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
-        }
-        .background(Theme.fill(for: kind, moved: move != nil))
-        // Over the line's end, as in the split layout, so the code column keeps its width.
-        .overlay(alignment: .topTrailing) {
-            if let move, move.startsBlock {
-                MovedBlockBadge(move: move, movedTo: kind == .deleted)
-                    .padding(.trailing, 6).padding(.top, 2)
-            }
-        }
     }
 }

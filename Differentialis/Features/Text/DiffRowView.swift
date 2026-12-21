@@ -144,12 +144,14 @@ struct DiffRowView: View {
         HStack(spacing: 0) {
             half(number: row.leftNumber, text: row.leftText, highlights: row.leftHighlights,
                  tokens: leftTokens, kind: leftKind, side: .left, find: find.left, ending: leftEnding?.rawValue,
-                 move: row.kind == .deleted ? row.move : nil)
+                 move: row.kind == .deleted ? row.move : nil,
+                 badge: row.kind == .inserted && row.move?.startsBlock == true ? row.move : nil)
                 .frame(width: leftWidth)
             Rectangle().fill(.primary.opacity(0.06)).frame(width: 1)
             half(number: row.rightNumber, text: row.rightText, highlights: row.rightHighlights,
                  tokens: rightTokens, kind: rightKind, side: .right, find: find.right, ending: rightEnding?.rawValue,
-                 move: row.kind == .inserted ? row.move : nil)
+                 move: row.kind == .inserted ? row.move : nil,
+                 badge: row.kind == .deleted && row.move?.startsBlock == true ? row.move : nil)
         }
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
@@ -186,7 +188,7 @@ struct DiffRowView: View {
     @ViewBuilder
     private func half(number: Int?, text: String?, highlights: [Range<Int>], tokens: [SyntaxToken],
                       kind: DiffRow.Kind, side: Side, find: LineFindHighlights, ending: String?,
-                      move: DiffRow.Move?) -> some View {
+                      move: DiffRow.Move?, badge: DiffRow.Move?) -> some View {
         let accent = Theme.color(for: kind, moved: move != nil)
         // The number sits on the line's first baseline, so a wrapped line shows it once, at its top.
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -198,7 +200,8 @@ struct DiffRowView: View {
                 .frame(width: gutter.splitWidth, alignment: .trailing)
 
             // line content
-            lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending)
+            lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending,
+                     badge: badge)
                 .padding(.leading, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -212,19 +215,11 @@ struct DiffRowView: View {
                 .padding(.leading, max(0, gutter.splitWidth - 2.5))
         }
         .background(Theme.fill(for: kind, moved: move != nil))
-        // Over the line's trailing end rather than beside it: beside it, this one row's code
-        // column would be narrower than its block's, wrapping or scrolling sideways differently.
-        .overlay(alignment: .topTrailing) {
-            if let move, move.startsBlock {
-                MovedBlockBadge(move: move, movedTo: side == .left)
-                    .padding(.trailing, 6).padding(.top, 2)
-            }
-        }
     }
 
     @ViewBuilder
     private func lineText(_ text: String?, highlights: [Range<Int>], tokens: [SyntaxToken], side: Side,
-                          find: LineFindHighlights, ending: String?) -> some View {
+                          find: LineFindHighlights, ending: String?, badge: DiffRow.Move?) -> some View {
         if let text {
             let highlightColor = side == .left ? Theme.removedHighlight : Theme.addedHighlight
             CodeLineText(text: text,
@@ -233,9 +228,13 @@ struct DiffRowView: View {
                          ending: ending, column: side == .left ? "left" : "right")
                 .foregroundStyle(.primary)
         } else {
-            // empty placeholder for the absent side
+            // empty placeholder for the absent side, which carries a moved block's label: the left
+            // of a block's first inserted line ("Moved from A"), the right of its first deleted one
             Color.clear.frame(height: Theme.codeEmptyLineHeight)
                 .frame(maxWidth: .infinity)
+                .overlay(alignment: .leading) {
+                    if let badge { MovedBlockBadge(move: badge, movedTo: side == .right) }
+                }
         }
     }
 }
