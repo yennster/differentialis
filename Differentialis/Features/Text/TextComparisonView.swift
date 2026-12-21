@@ -501,7 +501,7 @@ struct TextComparisonView: View {
         .disabled(changeIDs.isEmpty)
 
         LineMatchingMenu(whitespace: $whitespacePolicy, ignoreCase: $ignoreCase,
-                         ignoreBlankLines: $ignoreBlankLines)
+                         ignoreBlankLines: $ignoreBlankLines, offersMovedLines: !editing)
 
         ShowInvisiblesButton()
 

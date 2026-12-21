@@ -280,7 +280,7 @@ struct MovedLinesTests {
         let rows = LineDiff.rows(a, b, options: .exact)
         let start = Date()
         _ = MovedLines.annotate(rows)
-        // About 0.1 s in a debug build; it took 10 s before the work was bounded.
+        // About 0.1 s in a debug build; about 10 s before the work was bounded.
         #expect(Date().timeIntervalSince(start) < 2)
     }
 
@@ -312,8 +312,35 @@ struct MovedLinesTests {
         let rows = LineDiff.rows(a, b, options: .exact)
         let start = Date()
         _ = MovedLines.annotate(rows)
-        // Half a minute (release build) before the pairing window; a fraction of a second now.
+        // Several seconds before the pairing window was bounded; a fraction of a second now.
         #expect(Date().timeIntervalSince(start) < 2)
+    }
+
+    @Test("an edited line beside a move's end pairs even across a long insertion")
+    func shortDeletesLongInserts() {
+        let start = ["let scaleFactorForWidth = layout.width * 2", "let scaleFactorForHeight = layout.height * 2",
+                     "let offsetFromOrigin = layout.origin.offset"]
+        let end = ["let renderedImage = renderer.draw(in: canvas)", "let compressedImage = compressor.pack(renderedImage)",
+                   "let uploadedImage = uploader.send(compressedImage)", "return uploadedImage.identifier"]
+        let removed = ["log(\"rendering started\")", "log(\"canvas ready\")", "let image = draw(scale: 2)"]
+        let added = (0..<30).map { "registry.register(handlerNumber\($0), priority: \($0 % 3))" } + ["let image = draw(scale: 3)"]
+        // More unchanged code than the block holds, so the block is what moved.
+        let stay: [String] = (1...12).map { "let option\($0) = configuration.value(named: \"option\($0)\")" }
+        var aLines = start
+        aLines += removed
+        aLines += end
+        aLines += stay
+        var bLines = stay
+        bLines += start
+        bLines += added
+        bLines += end
+        let result = rows(aLines.joined(separator: "\n"), bLines.joined(separator: "\n"))
+        let edited = result.first { $0.leftText == "let image = draw(scale: 2)" }
+        #expect(edited?.move?.counterpart == 12 + 3 + 31)
+        // 30 new lines split the move in two; the edited line joins the part after them.
+        let renderBlock = result.first { $0.leftText == end[0] }?.move?.block
+        #expect(edited?.move?.block == renderBlock)
+        #expect(edited?.move?.startsBlock == true)
     }
 
     @Test("split rows read as a run of deletions, then insertions")

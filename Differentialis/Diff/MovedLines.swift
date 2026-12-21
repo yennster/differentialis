@@ -310,23 +310,38 @@ enum MovedLines {
         // from the unchanged ones, so it could only start a run of edited pairs, never a move.
         func pairChanged() {
             let reach = maximumGap + pairingWindow
-            func pair(_ deleteRange: Range<Int>, insertsFrom start: Int) -> Int {
-                var next = start
-                for d in deletes[deleteRange] where !left[d].isBlank {
+            /// Pairs `deletes[range]` in order; returns the next free insert and the position in
+            /// `deletes` after the last one paired, so a later pass keeps the pairs in order.
+            func pair(_ range: Range<Int>, insertsFrom start: Int) -> (next: Int, after: Int) {
+                var next = start, after = range.lowerBound
+                for position in range where !left[deletes[position]].isBlank && next < inserts.count {
+                    let d = deletes[position]
                     let window = inserts[next..<min(inserts.count, next + pairingWindow)]
                     guard let found = window.firstIndex(where: { alike(left[d].key, right[$0].key) }) else { continue }
                     pairs.append(Pair(left: d, right: inserts[found], exact: false))
                     next = found + 1
-                    if next == inserts.count { break }
+                    after = position + 1
                 }
-                return next
+                return (next, after)
             }
             if deletes.count <= 2 * reach && inserts.count <= 2 * reach {
                 _ = pair(deletes.indices, insertsFrom: 0)
             } else {
-                let next = pair(0..<min(deletes.count, reach), insertsFrom: 0)
-                let tail = max(min(deletes.count, reach), deletes.count - reach)
-                _ = pair(tail..<deletes.count, insertsFrom: max(next, inserts.count - reach - pairingWindow))
+                // The start of the stretch against its first inserts, then its end against its
+                // last ones (either side may be the long one), never pairing a line twice.
+                let head = pair(0..<min(deletes.count, reach), insertsFrom: 0)
+                // The end works backwards from the last lines, as the head works forwards.
+                var tail: [Pair] = []
+                var previous = inserts.count
+                for position in (max(head.after, deletes.count - reach)..<deletes.count).reversed()
+                where !left[deletes[position]].isBlank && previous > head.next {
+                    let d = deletes[position]
+                    let window = inserts[max(head.next, previous - pairingWindow)..<previous]
+                    guard let found = window.lastIndex(where: { alike(left[d].key, right[$0].key) }) else { continue }
+                    tail.append(Pair(left: d, right: inserts[found], exact: false))
+                    previous = found
+                }
+                pairs += tail.reversed()
             }
             deletes.removeAll(); inserts.removeAll()
         }
