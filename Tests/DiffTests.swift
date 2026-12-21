@@ -1046,11 +1046,12 @@ struct MergeReviewDisplayTests {
         #expect(highlights.base[0] == [4..<5, 7..<9, 16..<17])
         #expect(highlights.base[1] == nil)
 
-        // An add/add conflict has no Base: every side line is new.
-        let added = ThreeWayMerge.conflictHighlights(base: [], left: ["x"], right: ["y"])
+        // An add/add conflict has no Base, so it gets none against it: Left vs Right says more.
+        let added = ThreeWayMerge.conflictHighlights(base: [], left: ["x = 1"], right: ["x = 2"])
         #expect(added.base.isEmpty)
-        #expect(added.leftFromBase[0] == [0..<1])
-        #expect(added.rightFromBase[0] == [0..<1])
+        #expect(added.leftFromBase.isEmpty)
+        #expect(added.rightFromBase.isEmpty)
+        #expect(added.left[0] == [4..<5])
         // A side that deleted Base's lines marks them in Base.
         let deleted = ThreeWayMerge.conflictHighlights(base: ["gone"], left: [], right: ["gone!"])
         #expect(deleted.base[0] == [0..<4])
@@ -1072,8 +1073,10 @@ struct MergeReviewDisplayTests {
         let conflicts = hunks.filter(\.isConflict)
         #expect(conflicts.count == 1)
         #expect(Set(map.keys) == Set(conflicts.map(\.id)))
-        // Each comes with its sides against Base, so Show Base needs no recomputing.
-        let conflict = map[conflicts[0].id]
+        // Against Base only when asked: it costs two more diffs per conflict.
+        #expect(map[conflicts[0].id]?.leftFromBase.isEmpty == true)
+        let conflict = ThreeWayMerge.conflictHighlights(for: hunks, againstBase: true)[conflicts[0].id]
+        #expect(conflict?.left == map[conflicts[0].id]?.left)
         #expect(conflict?.leftFromBase[1] == [8..<9])
         #expect(conflict?.rightFromBase[1] == [8..<9])
         #expect(conflict?.base[1] == [8..<9])

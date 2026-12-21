@@ -12,10 +12,6 @@ func containsConflictMarkers(_ text: String) -> Bool {
 }
 
 struct MergeView: View {
-    /// Show Base: conflict cards add the common ancestor between Left and Right, and highlight
-    /// each side against it. Off by default; remembered for every merge.
-    static let showBaseKey = "mergeShowBase"
-
     @Bindable var session: MergeSession
     @Environment(AppModel.self) private var model
     /// The window's undo manager: Review choices register here so Edit ▸ Undo (⌘Z) reverts them.
@@ -32,7 +28,9 @@ struct MergeView: View {
     @State private var horizontalScroll = HorizontalScroll()
     /// View ▸ Resolve Conflict ▸ Advance to Next Conflict After Choosing.
     @AppStorage(MergeNavigation.autoAdvanceKey) private var autoAdvance = false
-    @AppStorage(MergeView.showBaseKey) private var showBase = false
+    /// Show Base: conflict cards add the common ancestor between Left and Right, and highlight
+    /// each side against it. Off by default; remembered for every merge.
+    @AppStorage(MergeNavigation.showBaseKey) private var showBase = false
 
     // Find (⌘F) in Review, and Go to Line (⌘L) in Result. In Result, Find is the editor's own.
     @State private var findVisible = false
@@ -120,6 +118,10 @@ struct MergeView: View {
             session.undoManager = nil
         }
         .task(id: findKey) { await search() }
+        // Show Base turned on after the merge loaded: compute each side against Base, off-main.
+        .task(id: showBase && session.loaded && !session.baseHighlightsReady) {
+            if showBase { await session.loadBaseHighlights() }
+        }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
             nextChange: canNavigate ? { navigate(1) } : nil,
             prevChange: canNavigate ? { navigate(-1) } : nil,
@@ -166,7 +168,8 @@ struct MergeView: View {
                                   find: findHighlights(for: hunk.id),
                                   numbers: resultLines?[index], gutterWidth: gutterWidth ?? 0,
                                   differences: session.conflictHighlights[hunk.id],
-                                  showBase: showBase) { source in
+                                  showBase: showBase,
+                                  highlightsAgainstBase: session.baseHighlightsReady) { source in
                             choose(source, at: hunk.id)
                         }
                         .id(hunk.id)
@@ -486,7 +489,9 @@ struct MergeView: View {
                 // Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text
                 // wouldn't change to match.
                 if session.presentation == .review {
-                    if session.hunks.contains(where: \.isConflict) { showBaseToggle }
+                    // Kept while any card that was a conflict could come back (undo), so the
+                    // header doesn't shift as the last conflict is resolved.
+                    if !session.conflictIDs.isEmpty { showBaseToggle }
                     if session.simpleConflicts > 0 { resolveSimpleButton }
                     if session.unresolvedConflicts > 0 { resolveAllMenu }
                 }
@@ -502,17 +507,20 @@ struct MergeView: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
-    /// Show Base: adds the common ancestor to each conflict card. Shown in Review while a conflict
-    /// card is open; the choice is kept for every merge (also View ▸ Resolve Conflict).
+    /// Show Base: adds the common ancestor to each conflict card. Shown in Review when the merge
+    /// has conflicts; the choice is kept for every merge (also View ▸ Resolve Conflict). Icon-only,
+    /// since the header is already full; a button-style toggle shows its on state.
     private var showBaseToggle: some View {
         Toggle(isOn: $showBase) {
             Label("Show Base", systemImage: "rectangle.split.3x1")
+                .labelStyle(.iconOnly)
         }
         .toggleStyle(.button)
-        .buttonStyle(.borderless)
+        .controlSize(.small)
         .fixedSize()
-        .help(showBase ? "Hide the common ancestor in conflicts"
-                       : "Show the common ancestor between Left and Right in each conflict, with each side’s changes from it highlighted")
+        .help(showBase ? "Hide Base: show conflicts as Left and Right only"
+                       : "Show Base: put the common ancestor between Left and Right in each conflict, with each side’s changes from it highlighted")
+        .accessibilityLabel("Show Base")
     }
 
     /// Takes the word-level merge of every conflict whose sides change different parts of the same
@@ -859,6 +867,8 @@ private struct HunkBlock: View {
     var differences: MergeConflictHighlights? = nil
     /// Show Base: a Base column between Left and Right, with each side highlighted against it.
     var showBase = false
+    /// `differences` include each side against Base; until they do, the sides keep Left vs Right.
+    var highlightsAgainstBase = false
     let choose: (MergeResolution) -> Void
 
     var body: some View {
@@ -906,6 +916,11 @@ private struct HunkBlock: View {
         .padding(.horizontal, 12).padding(.vertical, 3)
     }
 
+    /// Highlight the sides against Base, and Base itself, only when Base is shown, its highlights
+    /// are ready, and there is a Base: in an add/add conflict every line is new, and Left against
+    /// Right says more.
+    private var againstBase: Bool { showBase && highlightsAgainstBase && !hunk.baseLines.isEmpty }
+
     private var conflictView: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -916,22 +931,22 @@ private struct HunkBlock: View {
             HStack(alignment: .top, spacing: 8) {
                 conflictColumn(title: "Left", part: .left, lines: hunk.leftLines, color: Theme.removed,
                                find: find[.left] ?? [:], firstNumber: numbers?.left,
-                               differences: (showBase ? differences?.leftFromBase : differences?.left) ?? [:],
+                               differences: (againstBase ? differences?.leftFromBase : differences?.left) ?? [:],
                                differenceColor: Theme.removedHighlight) {
                     choose(.takeLeft)
                 }
                 if showBase {
-                    // Base isn't in the Result, so it has no line numbers; the gutter stays for
-                    // alignment with the sides.
+                    // Base isn't in the Result, so it has no line numbers and no gutter.
                     conflictColumn(title: "Base", part: .base, lines: hunk.baseLines, color: .secondary,
-                                   find: find[.base] ?? [:], firstNumber: nil, numbered: numbers != nil,
-                                   differences: differences?.base ?? [:], differenceColor: Theme.conflictHighlight) {
+                                   find: find[.base] ?? [:], firstNumber: nil,
+                                   differences: againstBase ? differences?.base ?? [:] : [:],
+                                   differenceColor: Theme.baseHighlight) {
                         choose(.takeBase)
                     }
                 }
                 conflictColumn(title: "Right", part: .right, lines: hunk.rightLines, color: Theme.modified,
                                find: find[.right] ?? [:], firstNumber: numbers?.right,
-                               differences: (showBase ? differences?.rightFromBase : differences?.right) ?? [:],
+                               differences: (againstBase ? differences?.rightFromBase : differences?.right) ?? [:],
                                differenceColor: Theme.modifiedHighlight) {
                     choose(.takeRight)
                 }
@@ -943,9 +958,12 @@ private struct HunkBlock: View {
                 Button("Use Both, Right First") { choose(.takeBothRightFirst) }
                     .buttonStyle(.bordered)
                     .help("Right’s lines, then Left’s (⌃⌘4 when selected)")
-                Button("Use Base") { choose(.takeBase) }
-                    .buttonStyle(.bordered)
-                    .help("The common ancestor’s lines (⌃⌘5 when selected)")
+                // The Base column has its own Use button while it's shown.
+                if !showBase {
+                    Button("Use Base") { choose(.takeBase) }
+                        .buttonStyle(.bordered)
+                        .help("The common ancestor’s lines (⌃⌘5 when selected)")
+                }
                 if hunk.autoMerged != nil {
                     Button { choose(.autoMerged) } label: {
                         Label("Auto-Merge", systemImage: "wand.and.stars")
@@ -963,10 +981,9 @@ private struct HunkBlock: View {
         .padding(.horizontal, 12).padding(.vertical, 4)
     }
 
-    /// One column of a conflict card. `numbered` reserves the gutter when the column has no
-    /// Result line numbers of its own (Base) but the others do.
+    /// One column of a conflict card.
     private func conflictColumn(title: String, part: MergeSearchPart, lines: [String], color: Color,
-                                find: [Int: LineFindHighlights], firstNumber: Int?, numbered: Bool? = nil,
+                                find: [Int: LineFindHighlights], firstNumber: Int?,
                                 differences: [Int: [Range<Int>]], differenceColor: Color,
                                 choose: @escaping () -> Void) -> some View {
         let shortcut = switch part {
@@ -974,7 +991,7 @@ private struct HunkBlock: View {
         case .right: 2
         default: 5
         }
-        let isNumbered = numbered ?? (firstNumber != nil)
+        let isNumbered = firstNumber != nil
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.system(size: 10.5, weight: .bold)).foregroundStyle(color)

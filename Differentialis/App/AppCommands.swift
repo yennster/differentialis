@@ -201,7 +201,7 @@ struct AppMenuCommands: Commands {
     @FocusedValue(\.diffCommands) private var diff
     @FocusedValue(\.mainWindowFocused) private var mainWindowFocused
     @AppStorage(MergeNavigation.autoAdvanceKey) private var mergeAutoAdvance = false
-    @AppStorage(MergeView.showBaseKey) private var mergeShowBase = false
+    @AppStorage(MergeNavigation.showBaseKey) private var mergeShowBase = false
 
     private var textFinderItemsEnabled: Bool { DiffCommandActions.textFinderItemsEnabled(diff) }
     private var findEnabled: Bool { DiffCommandActions.findEnabled(diff) }
@@ -288,7 +288,7 @@ struct AppMenuCommands: Commands {
                 }
                 Divider()
                 Toggle("Advance to Next Conflict After Choosing", isOn: $mergeAutoAdvance)
-                Toggle("Show Base in Conflicts", isOn: $mergeShowBase)
+                Toggle("Show Base", isOn: $mergeShowBase)
             }
             Button("Copy Change to B") { diff?.copyChangeToB?() }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])

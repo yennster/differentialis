@@ -185,13 +185,29 @@ struct TextSearchTests {
         #expect(TextSearch.reviewLinePositions(of: hunks)[tail] == 3)
         #expect(TextSearch.reviewLinePositions(of: hunks, showBase: true)[tail] == 4)
 
-        // A match in Base follows its line into the hunk when Base is taken, else goes to its top.
-        let anchor = TextSearch.reviewAnchor(for: shown[1])
-        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 2)
         hunks[conflictIndex].choose(.takeBase)
-        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 1)
         #expect(TextSearch.matches(of: "value", in: hunks, options: .init(), showBase: true).map(\.part) == [.chosen])
-        hunks[conflictIndex].choose(.takeLeft)
+    }
+
+    @Test("a Find match in Base follows its line when Base is taken, else goes to the hunk's top")
+    func baseAnchorAfterResolve() throws {
+        let base = "keep\nb1\nb2 value\ntail\n"
+        let left = "keep\nl1\ntail\n"
+        let right = "keep\nr1\nr2\ntail\n"
+        var hunks = ThreeWayMerge.merge(base: base, left: left, right: right)
+        let conflictIndex = try #require(hunks.firstIndex { $0.isConflict })
+        let match = try #require(TextSearch.matches(of: "value", in: hunks, options: .init(), showBase: true).first)
+        #expect(match.part == .base)
+        #expect(match.line == 1)
+        // keep · l1 · b1 · b2 value: the match is Review's fourth line.
+        #expect(match.position == 3)
+        let anchor = TextSearch.reviewAnchor(for: match)
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 3)
+
+        hunks[conflictIndex].choose(.takeBase)
+        // keep · b1 · b2 value: the line it was on, not the hunk's first.
+        #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 2)
+        hunks[conflictIndex].choose(.takeRight)
         #expect(TextSearch.reviewPosition(of: anchor, in: hunks, showBase: true) == 1)
     }
 

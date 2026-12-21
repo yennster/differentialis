@@ -21,8 +21,9 @@ enum Theme {
     static var addedHighlight: Color { added.opacity(palette.highlightOpacity) }
     static var removedHighlight: Color { removed.opacity(palette.highlightOpacity) }
     static var modifiedHighlight: Color { modified.opacity(palette.highlightOpacity) }
-    /// Characters of a conflict's Base that Left or Right changed (merge Review's Show Base).
-    static var conflictHighlight: Color { conflict.opacity(palette.highlightOpacity) }
+    /// Characters of a conflict's Base that Left or Right changed (merge Review's Show Base). A
+    /// neutral wash, since the card around it is already tinted with the conflict color.
+    static var baseHighlight: Color { Color.primary.opacity(palette.isDark ? 0.28 : 0.16) }
 
     /// Find matches, painted over the change tints and character highlights so they stay visible
     /// on any row. The current match is stronger than the rest.

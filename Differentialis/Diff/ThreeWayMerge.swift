@@ -632,7 +632,8 @@ struct MergeConflictHighlights: Hashable {
     var left: [Int: [Range<Int>]] = [:]
     var right: [Int: [Range<Int>]] = [:]
     /// With Show Base on, each side's own edit: Left's lines against Base's, Right's against
-    /// Base's, and the Base characters either side changed.
+    /// Base's, and the Base characters either side changed. Empty when Base is (add/add): every
+    /// line would be new, so Left against Right says more.
     var leftFromBase: [Int: [Range<Int>]] = [:]
     var rightFromBase: [Int: [Range<Int>]] = [:]
     var base: [Int: [Range<Int>]] = [:]
@@ -673,6 +674,7 @@ extension ThreeWayMerge {
     /// against each other. Base's highlights are the characters either side changed, merged.
     static func conflictHighlights(base: [String], left: [String], right: [String]) -> MergeConflictHighlights {
         var result = conflictHighlights(left: left, right: right)
+        guard !base.isEmpty else { return result }
         let (baseByLeft, leftFromBase) = changedCharacters(base, left)
         let (baseByRight, rightFromBase) = changedCharacters(base, right)
         result.leftFromBase = leftFromBase
@@ -732,12 +734,22 @@ extension ThreeWayMerge {
 
     /// Highlights for every conflict in a freshly merged `hunks`, by hunk id. Call it before any
     /// choice is made: a resolved conflict no longer says it was one, and undo can bring its card
-    /// back. Hunks that merged cleanly have no Left/Right card and get none. Each conflict also gets
-    /// its sides against Base, so turning Show Base on needs no recomputing.
-    static func conflictHighlights(for hunks: [MergeHunk]) -> [UUID: MergeConflictHighlights] {
+    /// back. Hunks that merged cleanly have no Left/Right card and get none. `againstBase` adds each
+    /// side against Base (Show Base), which costs two more diffs per conflict, so it's only asked for
+    /// while Show Base is on.
+    static func conflictHighlights(for hunks: [MergeHunk], againstBase: Bool = false) -> [UUID: MergeConflictHighlights] {
+        conflictHighlights(forConflicts: hunks.filter(\.isConflict), againstBase: againstBase)
+    }
+
+    /// Highlights for hunks that were conflicts when the merge loaded, whether or not they have been
+    /// resolved since (undo can bring the card back), by hunk id.
+    static func conflictHighlights(forConflicts hunks: [MergeHunk],
+                                   againstBase: Bool) -> [UUID: MergeConflictHighlights] {
         var result: [UUID: MergeConflictHighlights] = [:]
-        for hunk in hunks where hunk.isConflict {
-            let highlights = conflictHighlights(base: hunk.baseLines, left: hunk.leftLines, right: hunk.rightLines)
+        for hunk in hunks {
+            let highlights = againstBase
+                ? conflictHighlights(base: hunk.baseLines, left: hunk.leftLines, right: hunk.rightLines)
+                : conflictHighlights(left: hunk.leftLines, right: hunk.rightLines)
             if !highlights.isEmpty { result[hunk.id] = highlights }
         }
         return result

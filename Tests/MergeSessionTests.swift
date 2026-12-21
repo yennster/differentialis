@@ -548,6 +548,32 @@ struct MergeSessionTests {
         #expect(session.conflictHighlights[conflict.id] != nil)
     }
 
+    @Test("Show Base turned on after a load adds each side against Base, resolved conflicts included")
+    func baseHighlightsAfterLoad() async throws {
+        let session = await loadedSession(base: "value = 1\nshared\nx = 1",
+                                          left: "value = 2\nshared\nx = 2",
+                                          right: "value = 3\nshared\nx = 3")
+        let conflicts = session.hunks.filter(\.isConflict)
+        #expect(conflicts.count == 2)
+        #expect(session.conflictIDs == Set(conflicts.map(\.id)))
+        // A card resolved before Show Base is turned on can come back with undo, so it gets them too.
+        session.resolve(hunk: conflicts[0].id, as: .takeLeft)
+        await session.loadBaseHighlights()
+        #expect(session.baseHighlightsReady)
+        for (conflict, changed) in zip(conflicts, [8..<9, 4..<5]) {
+            #expect(session.conflictHighlights[conflict.id]?.leftFromBase[0] == [changed])
+            #expect(session.conflictHighlights[conflict.id]?.base[0] == [changed])
+            #expect(session.conflictHighlights[conflict.id]?.left[0] == [changed])
+        }
+        // Resolving the last conflict keeps the toggle's reason to show (undo can bring it back).
+        session.resolve(hunk: conflicts[1].id, as: .takeRight)
+        #expect(!session.conflictIDs.isEmpty)
+
+        // A reload starts over: what it computes depends on the setting, and the IDs are new.
+        await session.load()
+        #expect(session.conflictIDs.isDisjoint(with: conflicts.map(\.id)))
+    }
+
     @Test("Resolve Simple Conflicts takes every simple conflict's auto-merge, as one undo step")
     func resolveSimpleConflicts() async throws {
         let session = await loadedSession(base: "let a = b + c\nshared\nx = 1",
