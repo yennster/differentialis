@@ -172,7 +172,12 @@ final class FileEditStore {
     /// be told without reading the file or running git. Blocking (a few file-system calls).
     nonisolated static func isCurrent(_ side: LoadedTextSide, for source: ComparisonSource,
                                       unsaved: (file: EditableFile, text: String)? = nil) -> Bool {
-        if let unsaved { return side.isUnsaved && side.text.hasSameBytes(as: unsaved.text) }
+        if let unsaved {
+            // The file changing under the edits doesn't change this side, but the other may have
+            // changed with it (a checkout).
+            return side.isUnsaved && side.text.hasSameBytes(as: unsaved.text)
+                && FileFingerprint(of: unsaved.file.url) == unsaved.file.fingerprint
+        }
         guard let stamp = side.stamp else { return false }
         return stamp == SideStamp(of: source)
     }

@@ -145,6 +145,9 @@ struct FileEditStoreTests {
         #expect(!FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed more\n")))
         #expect(!FileEditStore.isCurrent(unsaved, for: source))
         #expect(!FileEditStore.isCurrent(read, for: source, unsaved: (file, "typed\n")))
+        // Changed on disk under the edits: a checkout may have changed the other side too.
+        try Data("changed on disk\n".utf8).write(to: file.url)
+        #expect(!FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed\n")))
     }
 
     @Test("an earlier load through a link isn't current once the link points elsewhere")
