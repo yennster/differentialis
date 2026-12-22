@@ -40,6 +40,50 @@ struct LoadedTextSide: Sendable {
     var textIsUncertain = false
     /// The text is a buffer's unsaved edits, not the file's.
     var isUnsaved = false
+    /// What the side was read from, so a later load can tell it needn't read it again. Nil when
+    /// that can't be told cheaply.
+    var stamp: SideStamp?
+}
+
+/// What one side of a comparison was read from, cheap enough to compare instead of reading it
+/// again: a file by its fingerprint. Git snapshots and in-memory text go by the source alone, so
+/// a ref or the index moving isn't noticed; Refresh and a changeset's revision cover that.
+struct SideStamp: Sendable, Equatable {
+    private struct File: Sendable, Equatable {
+        /// With links resolved, so a link pointed elsewhere doesn't match.
+        var url: URL
+        var fingerprint: FileFingerprint
+        /// Whether a save could replace it, which decides whether the side can be edited.
+        var isWritable: Bool
+    }
+
+    private let source: ComparisonSource
+    private let file: File?
+
+    /// Nil for a submodule's folder, whose text comes from git rather than from a file.
+    init?(of source: ComparisonSource) {
+        let url: URL
+        switch source {
+        case .text, .gitBlob, .empty:
+            self.source = source
+            file = nil
+            return
+        case .symlink(let link):
+            url = link
+        case .file, .workingCopy:
+            if let target = FileEditStore.editTarget(for: source) {
+                url = target
+            } else if case .workingCopy(let repo, let path) = source {
+                let fullPath = ComparisonSource.workingCopyPath(repo: repo, path: path)
+                guard ComparisonSource.itemType(atPath: fullPath) == .typeSymbolicLink else { return nil }
+                url = URL(fileURLWithPath: fullPath, isDirectory: false)
+            } else {
+                return nil
+            }
+        }
+        self.source = source
+        file = File(url: url, fingerprint: FileFingerprint(of: url), isWritable: FileEditStore.canReplace(url))
+    }
 }
 
 /// A file's unsaved text, kept while the comparison showing it is torn down and rebuilt.
@@ -117,19 +161,31 @@ final class FileEditStore {
         }
     }
 
-    /// Reads one side of a comparison, or takes `unsaved` text in place of the file's. Blocking
-    /// file and git I/O: call it off the main actor.
+    /// A save replaces the file, which takes write access to its folder as well.
+    nonisolated static func canReplace(_ url: URL) -> Bool {
+        let manager = FileManager.default
+        return manager.isWritableFile(atPath: url.path)
+            && manager.isWritableFile(atPath: url.deletingLastPathComponent().path)
+    }
+
+    /// Reads one side of a comparison, or takes `unsaved` text in place of the file's. `earlier`,
+    /// a previous load, is returned as it is when its stamp still matches, without reading the
+    /// file or running git. Blocking file and git I/O: call it off the main actor.
     nonisolated static func load(_ source: ComparisonSource,
-                                 unsaved: (file: EditableFile, text: String)? = nil) throws -> LoadedTextSide {
+                                 unsaved: (file: EditableFile, text: String)? = nil,
+                                 reusing earlier: LoadedTextSide? = nil) throws -> LoadedTextSide {
         if let unsaved {
             let data = unsaved.file.encoding.encode(unsaved.text) ?? Data(unsaved.text.utf8)
             return LoadedTextSide(data: data, text: unsaved.text, editing: .editable(unsaved.file), isUnsaved: true)
         }
+        // Before reading, so a write landing mid-read still counts as a change since the load.
+        let stamp = SideStamp(of: source)
+        if let earlier, let stamp, earlier.stamp == stamp { return earlier }
         if source.isAbsent {
             return LoadedTextSide(data: Data(), text: "",
-                                  editing: .readOnly("This side is absent: the file doesn’t exist there."))
+                                  editing: .readOnly("This side is absent: the file doesn’t exist there."),
+                                  stamp: stamp)
         }
-        // Before reading, so a write landing mid-read still counts as a change since the load.
         let target = editTarget(for: source)
         let fingerprint = target.map(FileFingerprint.init(of:))
         let data = try source.loadData()
@@ -137,7 +193,8 @@ final class FileEditStore {
         return LoadedTextSide(data: data, text: decoded.text,
                               editing: editing(for: source, data: data, target: target, fingerprint: fingerprint),
                               textIsUncertain: TextFileEncoding.isUncertain(data, decodedAs: decoded.encoding,
-                                                                           text: decoded.text))
+                                                                           text: decoded.text),
+                              stamp: stamp)
     }
 
     nonisolated static func editing(for source: ComparisonSource, data: Data, target: URL?,
@@ -159,10 +216,7 @@ final class FileEditStore {
             guard ComparisonSource.itemType(atPath: target.path) == .typeRegular else {
                 return .readOnly("This side isn’t a regular file.")
             }
-            let manager = FileManager.default
-            // A save replaces the file, which takes write access to its folder as well.
-            guard manager.isWritableFile(atPath: target.path),
-                  manager.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
+            guard canReplace(target) else {
                 return .readOnly("You don’t have permission to change this file.")
             }
             guard let decoded = TextFileEncoding.roundTripping(data) else {

@@ -83,6 +83,10 @@ When cutting a release, add a section here and use it as the release notes:
   When a text diff is superseded (a toggled option, another file picked), its line-matching
   step now stops early instead of running to the end in the background, and the diff engine no longer sizes a working buffer by the
   whole file's length ([#102](https://github.com/yennster/differentialis/issues/102)).
+- **Diff options apply faster.** Changing Ignore Whitespace, Ignore Case, or another line-matching
+  option no longer reads both files (or runs git) again when they haven't changed, and syntax
+  colors aren't worked out while syntax highlighting is off
+  ([#102](https://github.com/yennster/differentialis/issues/102)).
 - **Drop files on any screen, not just Welcome.** Dragging files or folders onto the sidebar, a
   comparison, a repository, or a text editor now opens them like the command line does
   (one repository, two items to compare, three files to merge), with the dashed drop highlight

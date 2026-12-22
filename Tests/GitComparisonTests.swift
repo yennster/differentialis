@@ -19,6 +19,24 @@ struct GitComparisonTests {
         #expect(Set(files.map(\.path)).count == codes.count)
     }
 
+    @Test("reloading a git snapshot already read doesn't run git again")
+    func reusesLoadedSnapshot() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("committed\n", to: "file.txt")
+        try fixture.commitAll("base")
+        let sources: [ComparisonSource] = [
+            .gitBlob(repo: fixture.directory, ref: "HEAD", path: "file.txt", label: "HEAD"),
+            .gitIndex(repo: fixture.directory, path: "file.txt"),
+        ]
+        let earlier = try sources.map { try FileEditStore.load($0) }
+        // Without its repository, any git run fails.
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent(".git"))
+        for (source, side) in zip(sources, earlier) {
+            #expect(try FileEditStore.load(source, reusing: side).text == "committed\n")
+            #expect(throws: (any Error).self) { try FileEditStore.load(source) }
+        }
+    }
+
     @Test("staged and unstaged comparisons load their actual snapshots")
     func indexAndWorkingTreeSnapshots() throws {
         let fixture = try TemporaryGitRepository()

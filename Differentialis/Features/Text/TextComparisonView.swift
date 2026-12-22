@@ -94,7 +94,8 @@ struct TextComparisonView: View {
     /// or renamed file (whose patch is just its header).
     @State private var textsIdentical = false
     @State private var loadRequest: UUID?
-    /// Per-line syntax tokens for both sides; nil for unrecognized languages.
+    /// Per-line syntax tokens for both sides; nil for unrecognized languages, and until needed
+    /// (`needsSyntax`) while syntax highlighting is off.
     @State private var syntax: SyntaxLines?
     /// Each side's line endings, indexed by line number − 1, for the Show Invisibles badges.
     @State private var lineEndings: (left: [LineEnding?], right: [LineEnding?]) = ([], [])
@@ -104,6 +105,9 @@ struct TextComparisonView: View {
     @State private var horizontalScroll = HorizontalScroll()
     /// Each side as loaded: its text (with any unsaved edits) and whether it can take edits.
     @State private var sides: (a: LoadedTextSide, b: LoadedTextSide)?
+    /// The latest sides read, kept while an option change clears the diff, so diffing them again
+    /// neither reads the files nor runs git.
+    @State private var readSides: ReadSides?
     /// The loaded diff's changes as line ranges, in the order of `changeIDs`, for Copy Change.
     @State private var hunks: [TextHunk] = []
     /// The first row of each change, which carries the copy arrows.
@@ -220,6 +224,7 @@ struct TextComparisonView: View {
             }
             content
                 .codeFontZoomGesture()
+                .task(id: syntaxKey) { await tokenizeIfNeeded() }
         }
         .task(id: taskKey) { await load() }
         // An edit saved in another app reloads the diff, as ⌘R would, but never over unsaved edits.
@@ -288,6 +293,40 @@ struct TextComparisonView: View {
         func sameFiles(as other: LoadKey) -> Bool {
             a == other.a && b == other.b && options == other.options && detectMoves == other.detectMoves
         }
+
+        /// The same files, refreshed and edited no further: only options or the presentation
+        /// differ, which don't change what the sides hold.
+        func sameSides(as other: LoadKey) -> Bool {
+            a == other.a && b == other.b && revision == other.revision && edits == other.edits
+        }
+    }
+
+    /// Both sides as a load read them, and their syntax tokens if it made any.
+    private struct ReadSides: Sendable {
+        var key: LoadKey
+        var a: LoadedTextSide
+        var b: LoadedTextSide
+        var syntax: SyntaxLines?
+    }
+
+    /// Syntax highlighting is on for a shown diff that was loaded without tokens.
+    private var needsSyntax: Bool {
+        Theme.syntaxHighlighting && document != nil && syntax == nil && loadedKey?.editing == false
+            && syntaxLanguages.a != nil && syntaxLanguages.b != nil
+    }
+
+    /// Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
+    private var syntaxLanguages: (a: SyntaxLanguage?, b: SyntaxLanguage?) {
+        (a.syntaxLanguage ?? b.syntaxLanguage, b.syntaxLanguage ?? a.syntaxLanguage)
+    }
+
+    private struct SyntaxKey: Equatable {
+        let document: UUID?
+        let needed: Bool
+    }
+
+    private var syntaxKey: SyntaxKey {
+        SyntaxKey(document: document?.allRows.first?.id, needed: needsSyntax)
     }
 
     private var taskKey: LoadKey {
@@ -374,14 +413,14 @@ struct TextComparisonView: View {
         guard model.fileEdits.confirmDiscarding(edited, before: .reload) else { return }
         // Saved or discarded: either way the copies are no longer this diff's to undo.
         if !edited.isEmpty { undoManager?.removeAllActions(withTarget: model.fileEdits) }
-        if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
+        if let changesetRefresh { changesetRefresh() } else { Task { await load(rereading: true) } }
     }
 
     /// A side's file changed on disk. A side with unsaved edits keeps showing them (the load reads
     /// its buffer, not the file), so only the other side really reloads, and the load raises the
     /// banner. Inside an open changeset its file list refreshes too.
     private func reloadAfterDiskChange() async {
-        if let changesetRefresh { changesetRefresh() } else { await load() }
+        if let changesetRefresh { changesetRefresh() } else { await load(rereading: true) }
     }
 
     private var changedUnderEditsBanner: some View {
@@ -1256,10 +1295,15 @@ struct TextComparisonView: View {
 
     // MARK: - Loading
 
-    private func load() async {
+    /// Diffs the two sides. They're only read when they aren't the ones last read (`readSides`),
+    /// or always with `rereading` (a refresh, a change on disk).
+    private func load(rereading: Bool = false) async {
         let request = UUID()
         loadRequest = request
         let key = taskKey
+        // Loading what's already shown (the view came back on screen) reads it again too.
+        if rereading || loadedKey == key || readSides?.key.sameSides(as: key) != true { readSides = nil }
+        let earlier = readSides
         // An edit (Copy Change, undo, save), a refresh, or a change on disk reloads in place: the
         // diff stays up while the new one is computed, and the change that took the copied one's
         // place becomes current. While editing, a change of line-matching options does too, so the
@@ -1334,9 +1378,9 @@ struct TextComparisonView: View {
         // changed on disk underneath (checked off the main actor with the load).
         let edited = editedBuffers.map { (url: $0.url, read: $0.file.fingerprint) }
         let keptEdits = keptEdits
-        // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
-        let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
-        let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
+        let languages = syntaxLanguages
+        // The editors aren't highlighted, so typing doesn't tokenize.
+        let highlights = Theme.syntaxHighlighting && !editing
         let aAbsent = a.isAbsent
         let bAbsent = b.isAbsent
         // A file with unsaved edits shows them instead of what's on disk.
@@ -1372,8 +1416,8 @@ struct TextComparisonView: View {
                     guard onDisk != file.read, keptEdits[file.url] != onDisk else { return nil }
                     return ChangedUnderEdits(url: file.url, onDisk: onDisk)
                 }
-                let aSide = try keptSides.a ?? FileEditStore.load(a, unsaved: aUnsaved)
-                let bSide = try keptSides.b ?? FileEditStore.load(b, unsaved: bUnsaved)
+                let aSide = try keptSides.a ?? FileEditStore.load(a, unsaved: aUnsaved, reusing: earlier?.a)
+                let bSide = try keptSides.b ?? FileEditStore.load(b, unsaved: bUnsaved, reusing: earlier?.b)
                 var hasher = Hasher()
                 hasher.combine(aSide.data.count)
                 aSide.data.withUnsafeBytes { hasher.combine(bytes: $0) }
@@ -1382,11 +1426,11 @@ struct TextComparisonView: View {
                 if content == shownContent { return (nil, aSide, bSide, content, changedUnderEdits) }
                 let aText = aSide.text, bText = bSide.text
                 var syntax: SyntaxLines?
-                // The editors aren't highlighted, so typing doesn't tokenize.
-                if !editing, let leftLanguage, let rightLanguage {
-                    syntax = SyntaxLines(
-                        left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
-                        right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
+                if let earlier, let tokens = earlier.syntax,
+                   earlier.a.data == aSide.data, earlier.b.data == bSide.data {
+                    syntax = tokens
+                } else if highlights {
+                    syntax = SyntaxLines(left: aText, languages.a, right: bText, languages.b)
                 }
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.
@@ -1416,6 +1460,7 @@ struct TextComparisonView: View {
             // Same bytes as shown: keep the diff, scroll, folds, and current change as they are.
             changedUnderEdits = result.changedUnderEdits
             sides = (result.a, result.b)
+            readSides = ReadSides(key: key, a: result.a, b: result.b, syntax: syntax)
             loadedKey = key
             pendingChangeIndex = nil
             // The editors' analysis still describes these bytes, at the store's new revision.
@@ -1432,6 +1477,7 @@ struct TextComparisonView: View {
             textsIdentical = loaded.identical
             lineEndings = (loaded.leftEndings, loaded.rightEndings)
             sides = (loaded.a, loaded.b)
+            readSides = ReadSides(key: key, a: loaded.a, b: loaded.b, syntax: loaded.syntax)
             loadedKey = key
             maxLineNumber = LineNumberGutter.maxLineNumber(in: doc.allRows)
             changeIDs = hunkStartIDs(doc.allRows)
@@ -1468,6 +1514,7 @@ struct TextComparisonView: View {
         case .failure(let error):
             document = nil
             sides = nil
+            readSides = nil
             editAnalysis = nil
             hunks = []
             changeIDs = []
@@ -1480,6 +1527,21 @@ struct TextComparisonView: View {
             currentChangeID = nil
             loadError = error.localizedDescription
         }
+    }
+
+    /// Makes the tokens a load skipped because syntax highlighting was off, once it's turned on.
+    private func tokenizeIfNeeded() async {
+        guard needsSyntax, let sides else { return }
+        let shown = syntaxKey.document
+        let languages = syntaxLanguages
+        let left = sides.a.text, right = sides.b.text
+        let tokens = await offMain {
+            SyntaxLines(left: left, languages.a, right: right, languages.b)
+        }
+        // Another diff landed meanwhile: its own key change starts this again if it needs tokens.
+        guard !Task.isCancelled, needsSyntax, syntaxKey.document == shown else { return }
+        syntax = tokens
+        readSides?.syntax = tokens
     }
 
     /// IDs of the first row of each contiguous run of changed rows, so Next/Previous jumps

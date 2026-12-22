@@ -79,6 +79,18 @@ struct SyntaxLines: Sendable {
     var left: [[SyntaxToken]]
     var right: [[SyntaxToken]]
 
+    init(left: [[SyntaxToken]], right: [[SyntaxToken]]) {
+        self.left = left
+        self.right = right
+    }
+
+    /// Tokenizes both sides; nil when either has no recognized language.
+    init?(left: String, _ leftLanguage: SyntaxLanguage?, right: String, _ rightLanguage: SyntaxLanguage?) {
+        guard let leftLanguage, let rightLanguage else { return nil }
+        self.left = SyntaxHighlighter.tokenize(text: left, language: leftLanguage)
+        self.right = SyntaxHighlighter.tokenize(text: right, language: rightLanguage)
+    }
+
     func left(_ number: Int?) -> [SyntaxToken] { Self.tokens(left, number) }
     func right(_ number: Int?) -> [SyntaxToken] { Self.tokens(right, number) }
 
