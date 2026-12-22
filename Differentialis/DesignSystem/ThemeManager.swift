@@ -47,6 +47,17 @@ struct ColorTheme: Identifiable, Hashable {
     var isCustom: Bool = false
     /// Code colors; nil uses `SyntaxPalette.defaultPalette(isDark:)`.
     var syntax: SyntaxPalette? = nil
+    /// Moved-line color; nil uses `defaultMoved(isDark:)`. For themes where that violet would be
+    /// hard to tell from another change color.
+    var moved: Color? = nil
+
+    var resolvedMoved: Color { moved ?? Self.defaultMoved(isDark: isDark) }
+
+    /// One violet for every theme that doesn't set its own: a hue apart from the usual added,
+    /// removed, and modified colors, a little deeper on light canvases.
+    static func defaultMoved(isDark: Bool) -> Color {
+        isDark ? Color(red: 0.72, green: 0.56, blue: 1.00) : Color(red: 0.50, green: 0.30, blue: 0.86)
+    }
 
     var resolvedSyntax: SyntaxPalette { syntax ?? .defaultPalette(isDark: isDark) }
 
@@ -77,6 +88,44 @@ struct ColorTheme: Identifiable, Hashable {
         brand: Color(red: 0.46, green: 0.30, blue: 0.85),
         brandAlt: Color(red: 0.02, green: 0.52, blue: 0.76),
         badgeForeground: Color(red: 0.99, green: 0.99, blue: 1.00))
+
+    // The Colorblind pair avoids red vs. green: added is blue, removed vermilion, modified pink or
+    // purple, conflicts yellow. People with red-green color blindness see little hue beyond blue
+    // vs. yellow, so modified and moved lines (removed and moved on light) also differ in lightness.
+    // Moved is near-white (navy on light) because violet looks like the added blue to them.
+    // `ColorblindThemeTests` holds the change colors apart from each other, and the accents apart
+    // from added and from plain and dimmed text, under simulated color blindness; run it after
+    // changing a value.
+    static let colorblindDark = ColorTheme(
+        id: "colorblind-dark", name: "Colorblind", isDark: true,
+        canvasTop: hex("#0F121C"),
+        canvasBottom: hex("#06070B"),
+        added: hex("#5B93FF"),
+        removed: hex("#FA5A0F"),
+        modified: hex("#F7A8CF"),
+        conflict: hex("#F5E663"),
+        brand: hex("#CB65D0"),
+        brandAlt: hex("#A4C870"),
+        badgeForeground: hex("#090910"),
+        moved: hex("#E6EAF2"))
+
+    static let colorblindLight = ColorTheme(
+        id: "colorblind-light", name: "Colorblind", isDark: false,
+        canvasTop: hex("#FEFEFF"),
+        canvasBottom: hex("#F8F8FC"),
+        added: hex("#0D4FE8"),
+        removed: hex("#7F2800"),
+        modified: hex("#AE2A8C"),
+        conflict: hex("#736100"),
+        brand: hex("#3D2F8F"),
+        brandAlt: hex("#5A1471"),
+        badgeForeground: hex("#FFFFFF"),
+        moved: hex("#182040"))
+
+    /// A color from a `#RRGGBB` literal, for the built-in tables (gray if mistyped).
+    private static func hex(_ value: String) -> Color {
+        (RGB(hex: value) ?? RGB(r: 0.5, g: 0.5, b: 0.5)).color
+    }
 
     static let darkThemes: [ColorTheme] = [
         .defaultDark,
@@ -128,6 +177,7 @@ struct ColorTheme: Identifiable, Hashable {
             brandAlt: Color(red: 0.16, green: 0.63, blue: 0.60),
             badgeForeground: Color(red: 0.00, green: 0.10, blue: 0.12),
             syntax: .solarizedDark),
+        .colorblindDark,
     ]
 
     static let lightThemes: [ColorTheme] = [
@@ -156,6 +206,7 @@ struct ColorTheme: Identifiable, Hashable {
             brandAlt: Color(red: 0.04, green: 0.41, blue: 0.85),
             badgeForeground: Color(red: 1.00, green: 1.00, blue: 1.00),
             syntax: .gitHubLight),
+        .colorblindLight,
     ]
 
 }
