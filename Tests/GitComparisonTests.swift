@@ -19,6 +19,25 @@ struct GitComparisonTests {
         #expect(Set(files.map(\.path)).count == codes.count)
     }
 
+    @Test("telling that a git snapshot is already loaded doesn't run git")
+    func loadedSnapshotIsCurrent() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("committed\n", to: "file.txt")
+        try fixture.commitAll("base")
+        let sources: [ComparisonSource] = [
+            .gitBlob(repo: fixture.directory, ref: "HEAD", path: "file.txt", label: "HEAD"),
+            .gitIndex(repo: fixture.directory, path: "file.txt"),
+        ]
+        let earlier = try sources.map { try FileEditStore.load($0) }
+        // Without its repository, any git run fails.
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent(".git"))
+        for (source, side) in zip(sources, earlier) {
+            #expect(side.text == "committed\n")
+            #expect(FileEditStore.isCurrent(side, for: source))
+            #expect(throws: (any Error).self) { try FileEditStore.load(source) }
+        }
+    }
+
     @Test("staged and unstaged comparisons load their actual snapshots")
     func indexAndWorkingTreeSnapshots() throws {
         let fixture = try TemporaryGitRepository()

@@ -91,7 +91,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card, a taller Base column with Show Base) items, merge Review's row split and per-row viewport parts |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice |
 | `Tests/PastedTextTests.swift` | Two-way hunk copying, line correspondence, terminator preservation, UTF-16 ranges, editor decorations |
-| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, typing into a file (no undo step, continuing after a save, stale clean buffers, unencodable text, typed line endings), row-to-hunk lookup and hunk alignment under every line-matching option |
+| `Tests/FileEditTests.swift` | Text file encodings that write back byte-for-byte (BOMs, UTF-16/32, Latin-1, lossy decodes refused), which sources are editable, uncertain decodes, Copy Change into a file and Save (encoding, CRLF, permissions, picked links), undo/redo and undo after discard, unwritable folders, unencodable text, changed-on-disk detection, finding unsaved files by comparison and folder, typing into a file (no undo step, continuing after a save, stale clean buffers, unencodable text, typed line endings), row-to-hunk lookup and hunk alignment under every line-matching option, telling whether an earlier load is still current (file, permissions, link targets, unsaved edits) |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, `%D` decoration labels and lazily read message bodies, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
@@ -462,7 +462,8 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
 language there plus an extension in `SyntaxLanguage`. Tokens are **Character** offsets, the same
 coordinates as `DiffRow` highlights, and lines are split by `LineDiff.split` so token arrays index
-by row line number. `TextComparisonView` tokenizes both sides inside its off-main load; texts over
+by row line number. `TextComparisonView` tokenizes both sides inside its off-main load (skipped while highlighting is
+off; `tokenizeIfNeeded` makes them if it's turned on over a shown diff); texts over
 `maxTextLength` and lines over `maxLineLength` stay plain. Colors come from
 `ColorTheme.resolvedSyntax` (`DesignSystem/SyntaxPalette.swift`), and the Settings toggle is
 `ThemeManager.syntaxHighlighting`. The merge Result editor and Paste Text editors are not
@@ -525,7 +526,10 @@ Important feature invariants:
   files, and encodings that don't round-trip are read-only with a reason, and `.text` (Paste Text's
   Diff) has no editing at all. `TextComparisonView` copies a hunk with `TwoWayMerge.apply` into the
   store (undo on the window's undo manager, cleared on disappear or when the sources change), and
-  `LoadKey.edits` reloads the diff in place. Save (`FileEditStore.save`) re-encodes in the file's
+  `LoadKey.edits` reloads the diff in place. A load that differs only in options or presentation
+  reuses the sides last read (`ReadSides`) while both are still current (`FileEditStore.isCurrent`,
+  by `SideStamp`), without reading files or running git; otherwise it reads both, so a new file is
+  never diffed against an old git side. Refresh and disk changes pass `load(rereading: true)`. Save (`FileEditStore.save`) re-encodes in the file's
   `TextFileEncoding` and swaps the file in with `replaceItemAt` (permissions kept; it's a new
   inode, so hard links aren't), and asks first if its fingerprint changed (`saveInteractively` in
   `FileEditPrompts.swift`). A side whose decode was a guess (`TextFileEncoding.isUncertain`: the
