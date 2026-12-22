@@ -101,7 +101,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/PixelDifferenceTests.swift` | Changed-pixel counting over RGBA16 buffers: identical, one pixel per channel, tolerance suppression and threshold mapping, info-bar summary text |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch |
-| `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` colors, hex colors, observable settings clamping |
+| `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` and `moved` colors, hex colors, observable settings clamping |
+| `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection, per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences), Character offsets, size limits |

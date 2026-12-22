@@ -27,8 +27,10 @@ struct ThemeEditorView: View {
     @State private var brandAlt: Color
     @State private var badgeForeground: Color
     @State private var saveError: String?
-    /// The seed's code colors aren't editable here; they carry over unless the appearance flips.
+    /// The seed's code and moved-line colors aren't editable here; they carry over unless the
+    /// appearance flips.
     private let seedSyntax: SyntaxPalette?
+    private let seedMoved: Color?
     private let seedIsDark: Bool
 
     init(seed: ColorTheme, editingID: String?) {
@@ -45,6 +47,7 @@ struct ThemeEditorView: View {
         _brandAlt = State(initialValue: seed.brandAlt)
         _badgeForeground = State(initialValue: seed.badgeForeground)
         seedSyntax = seed.syntax
+        seedMoved = seed.moved
         seedIsDark = seed.isDark
     }
 
@@ -56,7 +59,8 @@ struct ThemeEditorView: View {
             added: added, removed: removed, modified: modified, conflict: conflict,
             brand: brand, brandAlt: brandAlt, badgeForeground: badgeForeground,
             isCustom: true,
-            syntax: isDark == seedIsDark ? seedSyntax : nil)
+            syntax: isDark == seedIsDark ? seedSyntax : nil,
+            moved: isDark == seedIsDark ? seedMoved : nil)
     }
 
     var body: some View {

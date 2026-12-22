@@ -25,11 +25,8 @@ enum Theme {
     /// neutral wash, since the card around it is already tinted with the conflict color.
     static var baseHighlight: Color { Color.primary.opacity(palette.isDark ? 0.28 : 0.16) }
 
-    /// Moved lines (`DiffRow.move`): one violet for every theme, a hue apart from the added,
-    /// removed, and modified colors, a little deeper on light canvases.
-    static var moved: Color {
-        palette.isDark ? Color(red: 0.72, green: 0.56, blue: 1.00) : Color(red: 0.50, green: 0.30, blue: 0.86)
-    }
+    /// Moved lines (`DiffRow.move`): violet unless the theme sets its own.
+    static var moved: Color { palette.resolvedMoved }
     static var movedFill: Color { moved.opacity(palette.fillOpacity) }
 
     /// Find matches, painted over the change tints and character highlights so they stay visible
@@ -102,12 +99,12 @@ enum Theme {
         }
     }
 
-    /// A line's change bar color: violet when it belongs to a moved block.
+    /// A line's change bar color: `moved` when it belongs to a moved block.
     static func color(for kind: DiffRow.Kind, moved: Bool) -> Color {
         moved && kind.isChange ? Theme.moved : color(for: kind)
     }
 
-    /// A line's background: violet when it belongs to a moved block.
+    /// A line's background: `movedFill` when it belongs to a moved block.
     static func fill(for kind: DiffRow.Kind, moved: Bool) -> Color {
         moved && kind.isChange ? movedFill : fill(for: kind)
     }
