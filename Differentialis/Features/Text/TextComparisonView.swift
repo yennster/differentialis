@@ -1334,9 +1334,6 @@ struct TextComparisonView: View {
         // changed on disk underneath (checked off the main actor with the load).
         let edited = editedBuffers.map { (url: $0.url, read: $0.file.fingerprint) }
         let keptEdits = keptEdits
-        // Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
-        let leftLanguage = a.syntaxLanguage ?? b.syntaxLanguage
-        let rightLanguage = b.syntaxLanguage ?? a.syntaxLanguage
         let aAbsent = a.isAbsent
         let bAbsent = b.isAbsent
         // A file with unsaved edits shows them instead of what's on disk.
@@ -1383,10 +1380,12 @@ struct TextComparisonView: View {
                 let aText = aSide.text, bText = bSide.text
                 var syntax: SyntaxLines?
                 // The editors aren't highlighted, so typing doesn't tokenize.
-                if !editing, let leftLanguage, let rightLanguage {
+                if !editing, let languages = SyntaxLanguage.forSides(
+                    left: (a.syntaxLanguage, a.allowsShebangDetection ? aText : nil),
+                    right: (b.syntaxLanguage, b.allowsShebangDetection ? bText : nil)) {
                     syntax = SyntaxLines(
-                        left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: leftLanguage),
-                        right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: rightLanguage))
+                        left: aAbsent ? [] : SyntaxHighlighter.tokenize(text: aText, language: languages.left),
+                        right: bAbsent ? [] : SyntaxHighlighter.tokenize(text: bText, language: languages.right))
                 }
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.

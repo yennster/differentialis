@@ -112,6 +112,15 @@ enum ComparisonSource: Hashable {
         }
     }
 
+    /// Whether a `#!` line in this source's content may pick its language: only for files, not a
+    /// link's destination or pasted text.
+    var allowsShebangDetection: Bool {
+        switch self {
+        case .file, .gitBlob, .workingCopy: return true
+        case .symlink, .text, .empty: return false
+        }
+    }
+
     var isDirectory: Bool {
         if case .file(let url) = self {
             var isDir: ObjCBool = false

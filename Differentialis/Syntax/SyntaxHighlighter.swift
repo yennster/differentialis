@@ -12,9 +12,10 @@ enum SyntaxTokenKind: String, CaseIterable, Sendable {
     case literal
     /// Attributes, decorators, and preprocessor directives: `@MainActor`, `#if`, `#include`.
     case attribute
-    /// Object keys and variables: JSON/YAML keys, shell `$VAR`, Markdown link targets.
+    /// Object keys and variables: JSON/YAML/TOML keys, shell `$VAR`, CSS properties, Ruby `@ivar`,
+    /// Markdown link targets.
     case property
-    /// Markdown headings.
+    /// Markdown headings and TOML table headers.
     case heading
 }
 
@@ -25,7 +26,7 @@ struct SyntaxToken: Hashable, Sendable {
     var kind: SyntaxTokenKind
 }
 
-/// The languages the highlighter knows, picked by file name.
+/// The languages the highlighter knows, picked by file name or a script's `#!` line.
 enum SyntaxLanguage: String, CaseIterable, Sendable {
     case swift
     case javaScript
@@ -37,9 +38,25 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
     case shell
     /// C, C++, and Objective-C share one grammar.
     case cFamily
+    case rust
+    case go
+    case java
+    case kotlin
+    case ruby
+    case sql
+    case html
+    /// XML, SVG, and property lists. Unlike HTML, `<script>` and `<style>` hold ordinary markup.
+    case xml
+    case css
+    /// SCSS and Less: CSS plus `//` comments, which plain CSS doesn't have.
+    case scss
+    case toml
+    case dockerfile
+    case makefile
 
-    /// The language for a file name or path, from its extension (or, for extensionless shell
-    /// dotfiles, its whole name). Nil for anything unrecognized, which stays plain text.
+    /// The language for a file name or path, from its whole name (`Gemfile`, `.zshrc`), its
+    /// extension, or a name with a suffix (`Dockerfile.dev`). Nil for anything unrecognized,
+    /// which stays plain text unless it starts with a `#!` line (`init(shebangOf:)`).
     init?(fileName: String) {
         let name = (fileName.split(separator: "/").last.map(String.init) ?? fileName).lowercased()
         if let language = Self.byName[name] {
@@ -47,9 +64,58 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
             return
         }
         // A leading dot is a hidden file's name, not an extension.
-        guard let dot = name.lastIndex(of: "."), dot != name.startIndex,
-              let language = Self.byExtension[String(name[name.index(after: dot)...])] else { return nil }
+        if let dot = name.lastIndex(of: "."), dot != name.startIndex,
+           let language = Self.byExtension[String(name[name.index(after: dot)...])] {
+            self = language
+        } else if name.hasPrefix("dockerfile.") || name.hasPrefix("containerfile.") {
+            self = .dockerfile
+        } else if name.hasPrefix("makefile.") {
+            self = .makefile
+        } else {
+            return nil
+        }
+    }
+
+    /// The language a script's first line names: `#!/bin/bash`, `#!/usr/bin/env -S python3 -u`.
+    /// Nil when `text` doesn't start with `#!` or names an interpreter with no grammar here.
+    init?(shebangOf text: String) {
+        guard text.hasPrefix("#!") else { return nil }
+        // Kernels read a few hundred bytes at most; a longer "line" isn't a script's.
+        let line = text.dropFirst(2).prefix(512).prefix { !$0.isNewline }
+        var words = line.split(whereSeparator: \.isWhitespace)[...]
+        func command(_ word: Substring) -> String {
+            (word.split(separator: "/").last.map(String.init) ?? "").lowercased()
+        }
+        guard let first = words.popFirst() else { return nil }
+        var name = command(first)
+        if name == "env" {
+            // Skip env's own options and `NAME=value` assignments. `-u` and `-C` take an argument.
+            while let word = words.first, word.hasPrefix("-") || word.contains("=") {
+                words.removeFirst()
+                if word == "-u" || word == "-C" { words = words.dropFirst() }
+                // `-Spython3` runs the option and its command together.
+                if word.hasPrefix("-S"), word.count > 2 {
+                    words = [word.dropFirst(2)] + words
+                }
+            }
+            guard let word = words.first else { return nil }
+            name = command(word)
+        }
+        // `python3.12`, `ruby2.7`, `bash-5.2` → the bare name.
+        while let last = name.last, last.isNumber || last == "." || last == "-" { name.removeLast() }
+        guard let language = Self.byInterpreter[name] else { return nil }
         self = language
+    }
+
+    /// The languages for the two sides of a comparison. Each side uses its own file name, then
+    /// its own `#!` line; a side with neither (absent, renamed) borrows the other's. `text` is nil
+    /// for a side whose content shouldn't be inspected.
+    static func forSides(left: (named: SyntaxLanguage?, text: String?),
+                         right: (named: SyntaxLanguage?, text: String?))
+        -> (left: SyntaxLanguage, right: SyntaxLanguage)? {
+        let own = [left, right].map { $0.named ?? $0.text.flatMap(SyntaxLanguage.init(shebangOf:)) }
+        guard let leftLanguage = own[0] ?? own[1], let rightLanguage = own[1] ?? own[0] else { return nil }
+        return (leftLanguage, rightLanguage)
     }
 
     private static let byExtension: [String: SyntaxLanguage] = [
@@ -64,12 +130,37 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         "c": .cFamily, "h": .cFamily, "cc": .cFamily, "cpp": .cFamily, "cxx": .cFamily,
         "c++": .cFamily, "hpp": .cFamily, "hh": .cFamily, "hxx": .cFamily, "h++": .cFamily,
         "m": .cFamily, "mm": .cFamily,
+        "rs": .rust, "go": .go, "java": .java, "kt": .kotlin, "kts": .kotlin,
+        "rb": .ruby, "rake": .ruby, "gemspec": .ruby, "podspec": .ruby, "ru": .ruby,
+        "sql": .sql,
+        "html": .html, "htm": .html, "xhtml": .html,
+        "xml": .xml, "svg": .xml, "plist": .xml, "entitlements": .xml, "xsd": .xml, "xsl": .xml,
+        "xslt": .xml, "xib": .xml, "storyboard": .xml, "xcscheme": .xml, "xcworkspacedata": .xml,
+        "rss": .xml, "atom": .xml, "csproj": .xml, "resx": .xml, "xaml": .xml,
+        "css": .css, "scss": .scss, "less": .scss,
+        "toml": .toml, "dockerfile": .dockerfile, "mk": .makefile, "mak": .makefile,
     ]
 
     private static let byName: [String: SyntaxLanguage] = [
         ".bashrc": .shell, ".bash_profile": .shell, ".bash_login": .shell, ".bash_logout": .shell,
         ".profile": .shell, ".zshrc": .shell, ".zshenv": .shell, ".zprofile": .shell,
         ".zlogin": .shell, ".zlogout": .shell,
+        "gemfile": .ruby, "podfile": .ruby, "rakefile": .ruby, "brewfile": .ruby,
+        "fastfile": .ruby, "appfile": .ruby, "matchfile": .ruby, "vagrantfile": .ruby,
+        "guardfile": .ruby, "dangerfile": .ruby,
+        "cargo.lock": .toml, "poetry.lock": .toml, "uv.lock": .toml, "pipfile": .toml,
+        "dockerfile": .dockerfile, "containerfile": .dockerfile,
+        "makefile": .makefile, "gnumakefile": .makefile, "bsdmakefile": .makefile,
+    ]
+
+    /// Interpreter names in `#!` lines, without version suffixes.
+    private static let byInterpreter: [String: SyntaxLanguage] = [
+        "sh": .shell, "bash": .shell, "zsh": .shell, "ksh": .shell, "dash": .shell, "ash": .shell,
+        "python": .python, "pypy": .python, "ruby": .ruby, "jruby": .ruby, "rake": .ruby,
+        "node": .javaScript, "nodejs": .javaScript, "bun": .javaScript,
+        "deno": .typeScript, "ts-node": .typeScript, "tsx": .typeScript,
+        "swift": .swift, "make": .makefile, "gmake": .makefile, "kotlin": .kotlin, "java": .java,
+        "rust-script": .rust,
     ]
 }
 
@@ -115,9 +206,16 @@ enum SyntaxHighlighter {
         var state = SyntaxLineState.normal
         var result: [[SyntaxToken]] = []
         result.reserveCapacity(lines.count)
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             if line.utf8.count > maxLineLength {
                 result.append([])
+                continue
+            }
+            // A script's `#!` line is a comment in any language, including those where `#` isn't.
+            // The path tells it from Rust's `#![attribute]`.
+            if index == 0, line.hasPrefix("#!"),
+               line.dropFirst(2).first(where: { !$0.isWhitespace }) == "/" {
+                result.append([SyntaxToken(range: 0..<line.count, kind: .comment)])
                 continue
             }
             result.append(grammar.tokenizeLine(Array(line), state: &state))
@@ -138,9 +236,25 @@ enum SyntaxLineState: Hashable, Sendable {
     case yamlBlockScalar(indent: Int, content: Int?)
     /// Inside a Markdown fenced code block opened by `fence` (e.g. "```").
     case fencedCode(fence: String)
-    /// Inside a shell here-document, until a line that is exactly `terminator` (after leading
-    /// tabs, for `<<-`).
-    case heredoc(terminator: String, stripTabs: Bool)
+    /// Inside a here-document, until a line that is exactly `terminator` after the leading
+    /// whitespace `indent` allows.
+    case heredoc(terminator: String, indent: HeredocIndent)
+    /// Inside an HTML/XML tag; `quote` is the open attribute value's quote, if any, and `rawText`
+    /// the element whose raw text (`<script>`) starts when the tag ends.
+    case markupTag(quote: Character?, rawText: String?)
+    /// Inside an HTML element whose content isn't markup (`script`, `style`), until its end tag.
+    case rawText(element: String)
+    /// Inside an XML `<![CDATA[` section.
+    case cdata
+
+    /// What may precede a here-document's terminator.
+    enum HeredocIndent: Hashable, Sendable {
+        case none
+        /// Tabs (shell `<<-`).
+        case tabs
+        /// Any whitespace (Ruby `<<-` and `<<~`).
+        case whitespace
+    }
 }
 
 /// The data that drives `SyntaxHighlighter` for one language.
@@ -153,6 +267,8 @@ struct SyntaxGrammar: Sendable {
         /// Opens embedded code (Swift `\(`, JS `${`) that runs to the bracket matching its last
         /// character; quotes inside it start nested strings instead of closing this one.
         var interpolation: [Character]? = nil
+        /// Quotes right before the closer belong to the string (Kotlin `"""say "hi""""`).
+        var quotesBeforeClose = false
     }
 
     enum HashWords: Sendable {
@@ -179,6 +295,8 @@ struct SyntaxGrammar: Sendable {
     var types: Set<String> = []
     var literals: Set<String> = []
     var caseInsensitiveLiterals = false
+    /// Keywords and types match in any case, and are listed in lowercase (SQL).
+    var caseInsensitiveWords = false
     /// Words like `String` / `URLSession` (uppercase first, some lowercase) read as types.
     var capitalizedAreTypes = false
     /// What `@word` is: Swift attributes, Python/TS decorators, Objective-C keywords.
@@ -195,13 +313,22 @@ struct SyntaxGrammar: Sendable {
     var regexLiterals = false
     /// C++14 digit separators (`1'000'000`).
     var quoteDigitSeparators = false
+    /// Quotes a name that may hold any characters (Kotlin and SQL backticks); it stays plain.
+    var identifierQuote: Character? = nil
+    /// `<<WORD` starts a here-document.
+    var heredocs = false
     var identifierStart: Set<Character> = ["_"]
     var identifierContinue: Set<Character> = ["_"]
 
     // MARK: - Line lexer
 
     func tokenizeLine(_ c: [Character], state: inout SyntaxLineState) -> [SyntaxToken] {
-        if language == .markdown { return markdownLine(c, state: &state) }
+        switch language {
+        case .markdown: return markdownLine(c, state: &state)
+        case .html, .xml: return markupLine(c, state: &state)
+        case .css, .scss: return cssLine(c, state: &state)
+        default: break
+        }
 
         var tokens: [SyntaxToken] = []
         let n = c.count
@@ -216,8 +343,12 @@ struct SyntaxGrammar: Sendable {
             }
         }
 
-        if case .heredoc(let terminator, let stripTabs) = state {
-            let body = stripTabs ? String(c.drop { $0 == "\t" }) : String(c)
+        if case .heredoc(let terminator, let indent) = state {
+            let body = switch indent {
+            case .none: String(c)
+            case .tabs: String(c.drop { $0 == "\t" })
+            case .whitespace: String(c.drop(while: \.isWhitespace))
+            }
             if body == terminator { state = .normal }
             emit(0, n, .string)
             return tokens
@@ -235,12 +366,37 @@ struct SyntaxGrammar: Sendable {
             }
             state = .normal
         }
+        // Ruby's `=begin` … `=end` comments are whole lines, marked at the left margin.
+        if language == .ruby {
+            if case .blockComment = state {
+                if Self.isRubyCommentMarker(c, "=end") { state = .normal }
+                emit(0, n, .comment)
+                return tokens
+            }
+            if state == .normal, Self.isRubyCommentMarker(c, "=begin") {
+                state = .blockComment(depth: 1)
+                emit(0, n, .comment)
+                return tokens
+            }
+        }
         // Where a YAML block scalar's owner (key or `- ` item) starts, when this line has one.
         var yamlOwner: Int?
         if language == .yaml, state == .normal {
             (i, yamlOwner) = yamlKey(c, emit: emit)
         }
         let yamlValueStart = i
+        if state == .normal {
+            if language == .toml, let end = Self.tomlHeaderEnd(c) {
+                emit(c.firstIndex(of: "[") ?? 0, end, .heading)
+                i = end
+            } else if language == .makefile {
+                i = makefileLineStart(c, emit: emit)
+            } else if language == .dockerfile {
+                i = dockerfileInstruction(c, emit: emit)
+            }
+        }
+        // TOML text before this offset was already looked at and isn't a key.
+        var tomlValueEnd = 0
         // A here-document starts on the line after its `<<WORD`, once this line is done.
         var pendingHeredoc: SyntaxLineState?
         // Cleared once an interpolation on this line gives up (see `scanInterpolation`), so
@@ -276,7 +432,7 @@ struct SyntaxGrammar: Sendable {
                 emit(start, i, .string)
                 state = closed || !rule.multiline ? .normal : .string(rule: index, depth: depth)
                 continue
-            case .fencedCode, .heredoc, .yamlBlockScalar:
+            case .fencedCode, .heredoc, .yamlBlockScalar, .markupTag, .rawText, .cdata:
                 state = .normal   // Handled before the loop; never reached here.
             case .normal:
                 break
@@ -315,11 +471,40 @@ struct SyntaxGrammar: Sendable {
                 i += 2
                 continue
             }
-            if language == .shell, ch == "<", arithmeticDepth == 0,
-               let (end, heredoc) = Self.heredocStart(c, at: i) {
+            if heredocs, ch == "<", arithmeticDepth == 0,
+               let (end, heredoc) = language == .ruby ? Self.rubyHeredocStart(c, at: i)
+                                                      : Self.heredocStart(c, at: i) {
                 emit(i, end, .attribute)
                 pendingHeredoc = heredoc
                 i = end
+                continue
+            }
+            if language == .toml, i >= tomlValueEnd {
+                let (end, isKey) = Self.tomlKey(c, from: i)
+                if isKey {
+                    emit(i, end, .property)
+                    i = end
+                    continue
+                }
+                tomlValueEnd = end
+            }
+            if language == .rust, let (end, kind) = rustQuoteOrAttribute(c, at: i) {
+                if let kind { emit(i, end, kind) }
+                i = end
+                continue
+            }
+            if language == .ruby, let (end, kind) = rubyToken(c, at: i) {
+                emit(i, end, kind)
+                i = end
+                continue
+            }
+            if language == .makefile, ch == "$", let (end, kind) = Self.makefileReference(c, at: i) {
+                if let kind { emit(i, end, kind) }
+                i = end
+                continue
+            }
+            if ch == identifierQuote {
+                i = (c[(i + 1)...].firstIndex(of: ch) ?? i) + 1
                 continue
             }
             if let index = stringRule(at: i, in: c) {
@@ -331,7 +516,8 @@ struct SyntaxGrammar: Sendable {
             if Self.isDigit(ch) || (ch == "." && i + 1 < n && Self.isDigit(c[i + 1])
                                     && (i == 0 || (c[i - 1] != "." && !isIdentifierContinue(c[i - 1])))) {
                 let start = i
-                i = Self.scanNumber(c, from: i, quoteSeparators: quoteDigitSeparators)
+                i = language == .toml ? Self.scanTOMLNumber(c, from: i)
+                    : Self.scanNumber(c, from: i, quoteSeparators: quoteDigitSeparators)
                 emit(start, i, .number)
                 continue
             }
@@ -434,7 +620,7 @@ struct SyntaxGrammar: Sendable {
 
     /// Whether a `/` at `i` can open a regex rather than divide: at the start of the line, after
     /// an operator or opening punctuation, or after a keyword such as `return`.
-    private func regexCanStart(_ c: [Character], at i: Int) -> Bool {
+    func regexCanStart(_ c: [Character], at i: Int) -> Bool {
         guard let before = c[..<i].lastIndex(where: { !$0.isWhitespace }) else { return true }
         let p = c[before]
         // `i++ / 2` divides; `</p>` closes a JSX tag.
@@ -445,12 +631,22 @@ struct SyntaxGrammar: Sendable {
         guard isIdentifierContinue(p) else { return false }
         var start = before
         while start > 0 && isIdentifierContinue(c[start - 1]) { start -= 1 }
-        return Self.regexPrecedingWords.contains(String(c[start...before]))
+        let word = String(c[start...before])
+        if language == .ruby {
+            // Ruby's own rule for a name before a slash: `split /,/` passes a regex, `a / b` divides.
+            let spaced = before < i - 1 && i + 1 < c.count && !c[i + 1].isWhitespace
+            return Self.rubyRegexPrecedingWords.contains(word) || (spaced && isIdentifierStart(c[start]))
+        }
+        return Self.regexPrecedingWords.contains(word)
     }
 
     private static let regexPrecedingWords: Set<String> = [
         "return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw",
         "yield", "await",
+    ]
+
+    private static let rubyRegexPrecedingWords: Set<String> = [
+        "and", "elsif", "if", "in", "not", "or", "return", "then", "unless", "until", "when", "while",
     ]
 
     /// The end of a `/…/flags` regex starting at `i`, or nil when it doesn't close on this line
@@ -506,7 +702,7 @@ struct SyntaxGrammar: Sendable {
             guard j > wordStart, c[wordStart].isLetter || c[wordStart] == "_" else { return nil }
             word = String(c[wordStart..<j])
         }
-        return (j, .heredoc(terminator: word, stripTabs: stripTabs))
+        return (j, .heredoc(terminator: word, indent: stripTabs ? .tabs : .none))
     }
 
     private func lexString(_ c: [Character], from start: Int, rule index: Int, i: inout Int,
@@ -532,8 +728,11 @@ struct SyntaxGrammar: Sendable {
         // The tail of a longer word the lexer split (shell `--done`, YAML `x-if`).
         if let previous, identifierContinue.contains(previous) { return nil }
         if literals.contains(caseInsensitiveLiterals ? word.lowercased() : word) { return .literal }
-        if keywords.contains(word) { return .keyword }
-        if types.contains(word) { return .type }
+        // Rust's `r#type` is an ordinary name.
+        if language == .rust, previous == "#" { return nil }
+        let listed = caseInsensitiveWords ? word.lowercased() : word
+        if keywords.contains(listed) { return .keyword }
+        if types.contains(listed) { return .type }
         if capitalizedAreTypes, let first = word.first, first.isUppercase,
            word.contains(where: \.isLowercase) {
             return .type
@@ -553,11 +752,11 @@ struct SyntaxGrammar: Sendable {
         strings.firstIndex { Self.matches(c, i, $0.open) }
     }
 
-    private func isIdentifierStart(_ ch: Character) -> Bool {
+    func isIdentifierStart(_ ch: Character) -> Bool {
         ch.isLetter || identifierStart.contains(ch)
     }
 
-    private func isIdentifierContinue(_ ch: Character) -> Bool {
+    func isIdentifierContinue(_ ch: Character) -> Bool {
         ch.isLetter || Self.isDigit(ch) || identifierContinue.contains(ch)
     }
 
@@ -744,7 +943,7 @@ struct SyntaxGrammar: Sendable {
 
     // MARK: - Scanning helpers
 
-    private static func matches(_ c: [Character], _ i: Int, _ pattern: [Character]) -> Bool {
+    static func matches(_ c: [Character], _ i: Int, _ pattern: [Character]) -> Bool {
         guard i >= 0, i + pattern.count <= c.count else { return false }
         for (offset, ch) in pattern.enumerated() where c[i + offset] != ch { return false }
         return true
@@ -807,6 +1006,7 @@ struct SyntaxGrammar: Sendable {
             }
             if Self.matches(c, i, rule.close) {
                 i += rule.close.count
+                while rule.quotesBeforeClose, i < c.count, c[i] == rule.close.last { i += 1 }
                 return true
             }
             i += 1
@@ -846,10 +1046,10 @@ struct SyntaxGrammar: Sendable {
         return true
     }
 
-    private static let htmlCommentOpen = Array("<!--")
-    private static let htmlCommentClose = Array("-->")
+    static let htmlCommentOpen = Array("<!--")
+    static let htmlCommentClose = Array("-->")
 
-    private static func scanNumber(_ c: [Character], from start: Int, quoteSeparators: Bool) -> Int {
+    static func scanNumber(_ c: [Character], from start: Int, quoteSeparators: Bool) -> Int {
         let n = c.count
         let isHex = start + 1 < n && c[start] == "0" && (c[start + 1] == "x" || c[start + 1] == "X")
         var i = start + 1
@@ -870,11 +1070,11 @@ struct SyntaxGrammar: Sendable {
         return i
     }
 
-    private static func nextNonBlank(_ c: [Character], from i: Int) -> Character? {
+    static func nextNonBlank(_ c: [Character], from i: Int) -> Character? {
         c[i...].first { !$0.isWhitespace }
     }
 
-    private static func isDigit(_ ch: Character) -> Bool {
+    static func isDigit(_ ch: Character) -> Bool {
         ch.isASCII && ch.isNumber
     }
 

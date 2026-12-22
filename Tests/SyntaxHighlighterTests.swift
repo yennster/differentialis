@@ -41,8 +41,74 @@ struct SyntaxHighlighterTests {
         #expect(SyntaxLanguage(fileName: "main.cpp") == .cFamily)
         #expect(SyntaxLanguage(fileName: "View.m") == .cFamily)
         #expect(SyntaxLanguage(fileName: "notes.txt") == nil)
-        #expect(SyntaxLanguage(fileName: "Makefile") == nil)
         #expect(SyntaxLanguage(fileName: ".gitignore") == nil)
+    }
+
+    @Test(arguments: [
+        ("src/main.rs", SyntaxLanguage.rust), ("cmd/main.go", .go), ("App.java", .java),
+        ("Main.kt", .kotlin), ("build.gradle.kts", .kotlin), ("user.rb", .ruby), ("Gemfile", .ruby),
+        ("ios/Podfile", .ruby), ("schema.SQL", .sql), ("index.html", .html), ("icon.svg", .xml),
+        ("Info.plist", .xml), ("site.css", .css), ("site.scss", .scss), ("Cargo.toml", .toml),
+        ("Cargo.lock", .toml), ("Dockerfile", .dockerfile), ("Dockerfile.dev", .dockerfile),
+        ("api.dockerfile", .dockerfile), ("Makefile", .makefile), ("rules.mk", .makefile),
+    ])
+    func detectsAddedLanguages(name: String, language: SyntaxLanguage) {
+        #expect(SyntaxLanguage(fileName: name) == language)
+    }
+
+    @Test func nameSuffixesDontOverrideExtensions() {
+        #expect(SyntaxLanguage(fileName: "Dockerfile.md") == .markdown)
+        #expect(SyntaxLanguage(fileName: "Makefile.am") == .makefile)
+        #expect(SyntaxLanguage(fileName: "Gemfile.lock") == nil)
+        #expect(SyntaxLanguage(fileName: "dockerfiles") == nil)
+    }
+
+    @Test(arguments: [
+        ("#!/bin/bash", SyntaxLanguage.shell), ("#! /bin/sh -e", .shell),
+        ("#!/usr/bin/env python3", .python), ("#!/usr/bin/python3.12", .python),
+        ("#!/usr/bin/env -S node --no-warnings", .javaScript), ("#!/usr/bin/env -Sruby -w", .ruby),
+        ("#!/usr/bin/env -i PATH=/bin zsh", .shell), ("#!/usr/bin/env -u HOME bash", .shell),
+        ("#!/usr/bin/swift", .swift), ("#!/usr/bin/make -f", .makefile),
+    ])
+    func detectsShebangs(line: String, language: SyntaxLanguage) {
+        #expect(SyntaxLanguage(shebangOf: line) == language)
+        #expect(SyntaxLanguage(shebangOf: line + "\r\necho hi") == language)
+    }
+
+    @Test(arguments: [
+        "", "#!", "#!\n/bin/bash", "#!/usr/bin/env", "#!/usr/bin/env -S", "#!/usr/bin/env -u",
+        "#!/usr/bin/perl", "#!/usr/bin/", "# !/bin/sh", "\n#!/bin/sh", "#![allow(dead_code)]", "echo",
+    ])
+    func otherFirstLinesNameNoLanguage(text: String) {
+        #expect(SyntaxLanguage(shebangOf: text) == nil)
+    }
+
+    @Test func sidesPreferTheirOwnNameThenTheirShebang() {
+        let bash = "#!/bin/bash\n"
+        let both = SyntaxLanguage.forSides(left: (nil, bash), right: (.python, bash))
+        #expect(both?.left == .shell)
+        #expect(both?.right == .python)
+        // An absent or unrecognized side borrows the other's.
+        let added = SyntaxLanguage.forSides(left: (nil, nil), right: (nil, bash))
+        #expect(added?.left == .shell)
+        #expect(added?.right == .shell)
+        #expect(SyntaxLanguage.forSides(left: (nil, "hi"), right: (nil, nil)) == nil)
+    }
+
+    @Test func onlyFilesAreCheckedForAShebang() {
+        let url = URL(fileURLWithPath: "/tmp/tool")
+        #expect(ComparisonSource.file(url).allowsShebangDetection)
+        #expect(!ComparisonSource.symlink(url).allowsShebangDetection)
+        #expect(!ComparisonSource.empty(name: "x").allowsShebangDetection)
+    }
+
+    @Test func shebangLineIsAComment() {
+        // Its slashes would otherwise read as a regex.
+        let node = lines("#!/usr/bin/env node\nlet a", .javaScript)
+        #expect(node[0] == ["#!/usr/bin/env node": .comment])
+        #expect(node[1]["let"] == .keyword)
+        #expect(lines("#![allow(x)]", .rust)[0]["#![allow"] == .attribute)
+        #expect(lines("let a\n#!/bin/x", .swift)[1]["#!/bin/x"] == nil)   // only on line 1
     }
 
     // MARK: - Per-language basics
@@ -295,6 +361,393 @@ struct SyntaxHighlighterTests {
         #expect(inline[1]["# Next"] == .heading)
     }
 
+    // MARK: - Rust, Go, Java, Kotlin
+
+    @Test func rustQuotesAndAttributes() {
+        let s = spans(#"fn f<'a>(x: &'a str) -> Option<char> { Some('"') } // 'c"#, .rust)
+        #expect(s["fn"] == .keyword)
+        #expect(s["'a"] == .attribute)
+        #expect(s["str"] == .type)
+        #expect(s["Option"] == .type)
+        #expect(s[#"'"'"#] == .string)
+        #expect(s["// 'c"] == .comment)
+        let chars = spans(#"['\'', '\\', '\u{1F600}', 'é', '/'] 'outer: loop"#, .rust)
+        #expect(chars[#"'\''"#] == .string)
+        #expect(chars[#"'\\'"#] == .string)
+        #expect(chars[#"'\u{1F600}'"#] == .string)
+        #expect(chars["'é'"] == .string)
+        #expect(chars["'outer"] == .attribute)
+        #expect(chars["loop"] == .keyword)
+        let attribute = spans(#"#[serde(rename = "id")] pub r#type: u8,"#, .rust)
+        #expect(attribute["#[serde"] == .attribute)
+        #expect(attribute[#""id""#] == .string)
+        #expect(attribute["pub"] == .keyword)
+        #expect(attribute["type"] == nil)
+        #expect(attribute["u8"] == .type)
+    }
+
+    @Test func rustStringsAndNestedComments() {
+        let result = lines(##"""
+        let a = r#"C:\"x" // no"# + br"\";
+        let b = "one
+        let two"; let c = 1_000u32;
+        /* a /* b */ c */ let d = 0..5;
+        """##, .rust)
+        #expect(result[0][##"r#"C:\"x" // no"#"##] == .string)
+        #expect(result[0][#"br"\""#] == .string)
+        #expect(result[1][#""one"#] == .string)
+        #expect(result[2][#"let two""#] == .string)
+        #expect(result[2]["1_000u32"] == .number)
+        #expect(result[3]["/* a /* b */ c */"] == .comment)
+        #expect(result[3]["let"] == .keyword)
+        #expect(result[3]["5"] == .number)
+    }
+
+    @Test func goLines() {
+        let result = lines(#"""
+        func (s *Server) Run(ctx context.Context) error { return nil } // go
+        var q = `raw \
+        func` + "a\"b" + string('"')
+        case 0x1F: x := iota
+        """#, .go)
+        #expect(result[0]["func"] == .keyword)
+        #expect(result[0]["error"] == .type)
+        #expect(result[0]["nil"] == .literal)
+        #expect(result[0]["Server"] == nil)
+        #expect(result[0]["// go"] == .comment)
+        #expect(result[1][#"`raw \"#] == .string)
+        #expect(result[2]["func`"] == .string)
+        #expect(result[2][#""a\"b""#] == .string)
+        #expect(result[2][#"'"'"#] == .string)
+        #expect(result[3]["0x1F"] == .number)
+        #expect(result[3]["iota"] == .literal)
+    }
+
+    @Test func javaLines() {
+        let result = lines(#"""
+        @Override public String name() { return null; }
+        String s = """
+          class "x"
+          """; char c = '"'; int n = 10L;
+        """#, .java)
+        #expect(result[0]["@Override"] == .attribute)
+        #expect(result[0]["public"] == .keyword)
+        #expect(result[0]["String"] == .type)
+        #expect(result[0]["null"] == .literal)
+        #expect(result[2][#"  class "x""#] == .string)
+        #expect(result[3][#"'"'"#] == .string)
+        #expect(result[3]["int"] == .type)
+        #expect(result[3]["10L"] == .number)
+    }
+
+    @Test func kotlinLines() {
+        let result = lines(#"""
+        @Test fun `it's a "name"`() = assertEquals("a ${m["k"]} b", x) // ok
+        val r = """say "hi""""; val y = 1
+        val m = """
+          fun \"""
+        return y
+        """#, .kotlin)
+        #expect(result[0]["@Test"] == .attribute)
+        #expect(result[0]["fun"] == .keyword)
+        #expect(result[0][#""a ${m["k"]} b""#] == .string)
+        #expect(result[0]["// ok"] == .comment)
+        #expect(result[0].count == 4)   // nothing inside the backticked name
+        #expect(result[1][#""""say "hi"""""#] == .string)
+        #expect(result[1]["1"] == .number)
+        #expect(result[3][#"  fun \""""#] == .string)   // backslashes are literal in raw strings
+        #expect(result[4]["return"] == .keyword)
+    }
+
+    // MARK: - Ruby
+
+    @Test func rubySymbolsVariablesAndKeys() {
+        let s = spans(#"validates :name, if: :ok?, on: "a#{b["c"]}" unless @x || @@y == $z # end"#, .ruby)
+        #expect(s[":name"] == .literal)
+        #expect(s["if"] == .property)
+        #expect(s[":ok?"] == .literal)
+        #expect(s[#""a#{b["c"]}""#] == .string)
+        #expect(s["unless"] == .keyword)
+        #expect(s["@x"] == .property)
+        #expect(s["@@y"] == .property)
+        #expect(s["$z"] == .property)
+        #expect(s["# end"] == .comment)
+        let scope = spans("class Foo::Bar < x.class", .ruby)
+        #expect(scope["Foo"] == .type)
+        #expect(scope["Bar"] == .type)
+        #expect(spans("y = x.class", .ruby).isEmpty)
+        #expect(spans("a ? nil : true", .ruby) == ["nil": .literal, "true": .literal])
+    }
+
+    @Test func rubyRegexesAndPercentLiterals() {
+        let s = spans(#"x.split /"/ if y =~ /[/#]'/i"#, .ruby)
+        #expect(s[#"/"/"#] == .string)
+        #expect(s["/[/#]'/i"] == .string)
+        #expect(s["if"] == .keyword)
+        #expect(spans("a / b / c", .ruby).isEmpty)
+        #expect(spans("(a) /b/ 2", .ruby) == ["2": .number])
+        let percent = spans("a = %w[if (x) [y]] + %q(it's) + %r{/}; b % 2", .ruby)
+        #expect(percent["%w[if (x) [y]]"] == .string)
+        #expect(percent["%q(it's)"] == .string)
+        #expect(percent["%r{/}"] == .string)
+        #expect(percent["2"] == .number)
+        #expect(spans("10 %(3)", .ruby)["%(3)"] == nil)
+    }
+
+    @Test func rubyHeredocsAndBlockComments() {
+        let result = lines("""
+        x = <<~SQL.squish
+          SELECT 'it
+          SQL
+        list << item; class << self
+        y = [<<-A, <<'B']
+        end
+        A
+        B
+        =begin
+        def no
+        =end
+        end
+        """, .ruby)
+        #expect(result[0]["<<~SQL"] == .attribute)
+        #expect(result[1]["  SELECT 'it"] == .string)
+        #expect(result[2]["  SQL"] == .string)
+        #expect(result[3] == ["class": .keyword, "self": .keyword])
+        #expect(result[4]["<<-A"] == .attribute)
+        #expect(result[5]["end"] == .string)
+        #expect(result[6]["A"] == .string)
+        #expect(result[7]["B"] == .string)
+        #expect(result[9]["def no"] == .comment)
+        #expect(result[10]["=end"] == .comment)
+        #expect(result[11]["end"] == .keyword)
+        #expect(lines("a = 1<<N\nend", .ruby)[1]["end"] == .keyword)
+    }
+
+    // MARK: - SQL, TOML
+
+    @Test func sqlIgnoresCase() {
+        let s = spans("Select id, 'it''s' FROM `order` where n > 1.5 AND x IS null -- 'c", .sql)
+        #expect(s["Select"] == .keyword)
+        #expect(s["FROM"] == .keyword)
+        #expect(s["'it''s'"] == .string)
+        #expect(s["order"] == nil)
+        #expect(s["1.5"] == .number)
+        #expect(s["null"] == .literal)
+        #expect(s["-- 'c"] == .comment)
+        #expect(spans("created_at TIMESTAMP, u.order", .sql) == ["TIMESTAMP": .type])
+        // A backslash doesn't escape in standard SQL, so the string can't run on.
+        #expect(lines("SELECT 'C:\\'\nFROM t", .sql)[1]["FROM"] == .keyword)
+        #expect(lines("/* a\nselect */ select", .sql)[1]["select"] == .keyword)
+    }
+
+    @Test func tomlKeysHeadersAndValues() {
+        let result = lines(#"""
+        [target.'cfg(unix)'.dependencies] # t
+        serde = { version = "1", default-features = false }
+        a."b = c".d=1979-05-27T07:32:00-08:00
+        [[bin]]
+        path = 'C:\' # x = 1
+        nested = [
+          [1, 2],
+        ]
+        text = """
+        key = "x"
+        """"
+        n = -1.5e3
+        """#, .toml)
+        #expect(result[0]["[target.'cfg(unix)'.dependencies]"] == .heading)
+        #expect(result[0]["# t"] == .comment)
+        #expect(result[1]["serde"] == .property)
+        #expect(result[1]["version"] == .property)
+        #expect(result[1]["default-features"] == .property)
+        #expect(result[1][#""1""#] == .string)
+        #expect(result[1]["false"] == .literal)
+        #expect(result[2][#"a."b = c".d"#] == .property)
+        #expect(result[2]["1979-05-27T07:32:00-08:00"] == .number)
+        #expect(result[3]["[[bin]]"] == .heading)
+        #expect(result[4][#"'C:\'"#] == .string)
+        #expect(result[4]["# x = 1"] == .comment)
+        #expect(result[6] == ["1": .number, "2": .number])
+        #expect(result[9][#"key = "x""#] == .string)
+        #expect(result[11]["n"] == .property)
+        #expect(result[11]["1.5e3"] == .number)
+    }
+
+    // MARK: - HTML and XML
+
+    @Test func htmlTagsAttributesAndText() {
+        let s = spans(#"<!DOCTYPE html><a href="x>y" id=z @click='go' disabled>don't &amp; a < b & c</a>"#, .html)
+        #expect(s["DOCTYPE"] == .attribute)
+        #expect(s["a"] == .keyword)
+        #expect(s["href"] == .attribute)
+        #expect(s[#""x>y""#] == .string)
+        #expect(s["z"] == .string)
+        #expect(s["@click"] == .attribute)
+        #expect(s["disabled"] == .attribute)
+        #expect(s["&amp;"] == .literal)
+        #expect(s["b"] == nil)
+        // An apostrophe in text opens nothing.
+        #expect(spans("<p>don't</p>", .html) == ["p": .keyword])
+    }
+
+    @Test func htmlStateSpansLines() {
+        let result = lines("""
+        <!-- a
+        <b> --> <img
+          alt="one
+          two" src=x>
+        <script type="module">
+        if (a < b) { "</p>" }
+        </script><p>
+        <br
+        <i>
+        """, .html)
+        #expect(result[1]["<b> -->"] == .comment)
+        #expect(result[1]["img"] == .keyword)
+        #expect(result[2]["alt"] == .attribute)
+        #expect(result[2]["\"one"] == .string)
+        #expect(result[3]["  two\""] == .string)
+        #expect(result[3]["src"] == .attribute)
+        #expect(result[5].isEmpty)
+        #expect(result[6]["script"] == .keyword)
+        #expect(result[6]["p"] == .keyword)
+        #expect(result[8]["i"] == .keyword)   // an unclosed tag doesn't swallow the next
+        #expect(lines("<script src='a'/>\n<p>", .html)[1]["p"] == .keyword)
+    }
+
+    @Test func xmlDeclarationsAndCdata() {
+        let result = lines("""
+        <?xml version="1.0"?>
+        <!DOCTYPE note [
+        <!ENTITY w "x">
+        ]>
+        <style name="App"><item name="a:b">1</item>
+        <![CDATA[ <no>
+        </no> ]]></style>
+        """, .xml)
+        #expect(result[0] == ["xml": .attribute, "version": .attribute, "\"1.0\"": .string])
+        #expect(result[2]["ENTITY"] == .attribute)
+        #expect(result[2]["\"x\""] == .string)
+        #expect(result[3].isEmpty)
+        #expect(result[4]["item"] == .keyword)   // <style> isn't raw text outside HTML
+        #expect(result[5]["<![CDATA["] == .attribute)
+        #expect(result[5][" <no>"] == .string)
+        #expect(result[6]["</no> ]]>"] == .string)
+        #expect(result[6]["style"] == .keyword)
+    }
+
+    // MARK: - CSS
+
+    @Test func cssSelectorsPropertiesAndColors() {
+        let result = lines("""
+        #add a:hover, a:not(.b):focus { color:#fff; margin: -1px 50% !important }
+        a:hover,
+        transition: color .3s; /* c
+        d */ background: url(http://x.y/a;b) #12345678;
+        @media (min-width: 600px) and (max-width:9em) {
+        --gap: var(--big, 2px); content: "a;}b"; top: 0;
+        @page :first { }
+        """, .css)
+        #expect(result[0] == ["color": .property, "#fff": .number, "margin": .property,
+                              "1px": .number, "50%": .number, "!important": .keyword])
+        #expect(result[1].isEmpty)
+        #expect(result[2]["transition"] == .property)
+        #expect(result[2][".3s"] == .number)
+        #expect(result[2]["/* c"] == .comment)
+        #expect(result[3]["d */"] == .comment)
+        #expect(result[3]["background"] == .property)
+        #expect(result[3]["http://x.y/a;b"] == .string)
+        #expect(result[3]["#12345678"] == .number)
+        #expect(result[4]["@media"] == .keyword)
+        #expect(result[4]["min-width"] == .property)
+        #expect(result[4]["max-width"] == .property)
+        #expect(result[4]["600px"] == .number)
+        #expect(result[5]["--gap"] == .property)
+        #expect(result[5]["--big"] == .property)
+        #expect(result[5][#""a;}b""#] == .string)
+        #expect(result[5]["top"] == .property)
+        #expect(result[6] == ["@page": .keyword])
+        #expect(spans(":is(a:hover, b) { }", .css).isEmpty)
+    }
+
+    @Test func scssCommentsVariablesAndNesting() {
+        let result = lines("""
+        $accent : #abc; // don't
+        &:hover { color: $accent; @include box($w: 2px); }
+        width: #{$a}px #fff; height: 1px;
+        @brand: #fff;
+        """, .scss)
+        #expect(result[0] == ["$accent": .property, "#abc": .number, "// don't": .comment])
+        #expect(result[1]["color"] == .property)
+        #expect(result[1]["$accent"] == .property)
+        #expect(result[1]["@include"] == .keyword)
+        #expect(result[1]["$w"] == .property)
+        #expect(result[2]["width"] == .property)
+        #expect(result[2]["$a"] == .property)
+        #expect(result[2]["#fff"] == .number)
+        #expect(result[2]["height"] == .property)
+        #expect(result[3]["@brand"] == .property)
+        // `//` isn't a comment in plain CSS.
+        #expect(spans("a // b", .css).isEmpty)
+    }
+
+    // MARK: - Dockerfile, Makefile
+
+    @Test func dockerfileInstructions() {
+        let result = lines("""
+        FROM --platform=$ARCH node:20 as build # b
+        ONBUILD COPY --from=build /a ${DIR}
+        RUN echo "x" && \\
+            add RUN
+        RUN <<EOF
+        FROM don't
+        EOF
+        ENV USER me
+        """, .dockerfile)
+        #expect(result[0]["FROM"] == .keyword)
+        #expect(result[0]["$ARCH"] == .property)
+        #expect(result[0]["as"] == .keyword)
+        #expect(result[0]["# b"] == .comment)
+        #expect(result[1]["ONBUILD"] == .keyword)
+        #expect(result[1]["COPY"] == .keyword)
+        #expect(result[1]["${DIR}"] == .property)
+        #expect(result[2][#""x""#] == .string)
+        #expect(result[3].isEmpty)
+        #expect(result[4]["<<EOF"] == .attribute)
+        #expect(result[5]["FROM don't"] == .string)
+        #expect(result[7] == ["ENV": .keyword])
+    }
+
+    @Test func makefileRulesVariablesAndRecipes() {
+        let result = lines("""
+        CFLAGS ?= -O2 $(EXTRA) # opt
+        export PATH := a:b
+        ifeq "$(OS)" "a=b"
+        .PHONY: all
+        $(OBJ:.c=.o): %.o
+        \t@cc $< -o $@ $$HOME "$(shell uname -s)"
+        \tX=1 run
+          https://x.y \\
+        endif
+        """, .makefile)
+        #expect(result[0]["CFLAGS"] == .property)
+        #expect(result[0]["$(EXTRA)"] == .property)
+        #expect(result[0]["# opt"] == .comment)
+        #expect(result[1] == ["export": .keyword, "PATH": .property])
+        #expect(result[2]["ifeq"] == .keyword)
+        #expect(result[2][#""a=b""#] == .string)
+        #expect(result[3] == [".PHONY": .property])
+        #expect(result[4]["$(OBJ:.c=.o)"] == .property)
+        #expect(result[5]["$<"] == .property)
+        #expect(result[5]["$@"] == .property)
+        #expect(result[5]["$$HOME"] == .property)
+        #expect(result[6]["X"] == nil)
+        #expect(result[7].isEmpty)
+        #expect(result[8]["endif"] == .keyword)
+        #expect(spans("X = $(shell git log)", .makefile)["$(shell"] == .keyword)
+        #expect(spans("\tfor f in $$(ls -a); do", .makefile).isEmpty)   // the shell's, not make's
+    }
+
     // MARK: - Multi-line state edge cases
 
     @Test func swiftInterpolationKeepsInnerQuotesInside() {
@@ -507,18 +960,26 @@ struct SyntaxHighlighterTests {
             "", "\"", "'", "`", "\\", "/*", "*/", "#", "$", "${", "@", "<!--", "]((", "```",
             "\"\"\"", "'''", "0x", "1e", ".5", "- ", ": :", "\u{301}", "a\\", "\"\\",
             "#\"", "##\"\"\"", "\\(", "\"\\(", "`${", "`${`", "k: |", "- |", "a;#'",
+            "<", "</", "<a", "<a b='", "<!", "<?", "<![CDATA[", "]]>", "<script>", "&", "&#", "&;",
+            "'\\", "'\\'", "'a", "#[", "#![", "r#\"", "\"#", "%w[", "%", ":", "::", "<<~A", "A", "<<-",
+            "=begin", "=end", "[", "[[a", "[a]", "a.\"", "= =", "1-", "FROM", "FROM as", "ONBUILD",
+            "$(", "$(a", "$$", "${a:", "export", "\t", ":=", "?=", "url(", "#{", "}", "a:", "--", "!",
+            "-", "-.", "$ :", "\"\"\"\"",
         ]
         for language in SyntaxLanguage.allCases {
             let result = SyntaxHighlighter.tokenize(lines: hostile, language: language)
             #expect(result.count == hostile.count)
             // Deeply nested interpolations stay within the line length limit and don't recurse
             // without bound.
-            for opener in ["\"\\(", "`${", "#\"\\#("] {
+            for opener in ["\"\\(", "`${", "#\"\\#(", "\"#{", "%w[", "a/ /", "$(a ", "<a ", "a:(", "'\\", "a."] {
                 let deep = String(repeating: opener, count: SyntaxHighlighter.maxLineLength / 4)
                 #expect(SyntaxHighlighter.tokenize(lines: [deep, "x"], language: language).count == 2)
             }
             for (line, tokens) in zip(hostile, result) {
                 #expect(tokens.allSatisfy { $0.range.lowerBound >= 0 && $0.range.upperBound <= line.count })
+                for (a, b) in zip(tokens, tokens.dropFirst()) {
+                    #expect(a.range.upperBound <= b.range.lowerBound, "\(language) \(line)")
+                }
             }
         }
     }

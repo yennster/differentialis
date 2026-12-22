@@ -11,6 +11,11 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Syntax highlighting for more languages.** Text diffs now color Rust, Go, Java, Kotlin, Ruby
+  (including `Gemfile`, `Podfile`, and `Rakefile`), SQL, HTML, XML (including SVG and property
+  lists), CSS, SCSS and Less, TOML, Dockerfiles, and makefiles. Files whose name says nothing about
+  their language, such as extensionless scripts, are recognized by their `#!` line
+  ([#107](https://github.com/yennster/differentialis/issues/107)).
 - **Show Base in merge conflicts.** The **Show Base** button in merge Review's header (also
   **View ▸ Resolve Conflict ▸ Show Base**) adds the common ancestor as a column between Left and
   Right in every conflict card. With it on, Left and Right each highlight what they changed from

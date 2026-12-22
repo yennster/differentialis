@@ -14,6 +14,16 @@ extension SyntaxGrammar {
         case .markdown: return SyntaxGrammar(language: .markdown)
         case .shell: return shell
         case .cFamily: return cFamily
+        case .rust: return rust
+        case .go: return go
+        case .java: return java
+        case .kotlin: return kotlin
+        case .ruby: return ruby
+        case .sql: return sql
+        case .html, .xml, .css, .scss: return SyntaxGrammar(language: language)
+        case .toml: return toml
+        case .dockerfile: return dockerfile
+        case .makefile: return makefile
         }
     }
 
@@ -169,6 +179,7 @@ extension SyntaxGrammar {
             "until", "while",
         ]
         g.shellVariables = true
+        g.heredocs = true
         // Flags, paths, and file names (`--done`, `bin/if.sh`) are one word, never keywords.
         g.identifierContinue = ["_", "-", ".", "/"]
         return g
@@ -210,6 +221,226 @@ extension SyntaxGrammar {
         g.quoteDigitSeparators = true
         g.atWords = .keyword   // @interface, @property, @end
         g.hashWords = .lineStart
+        return g
+    }()
+
+    static let rust: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .rust)
+        g.lineComments = cStyleComments.line
+        g.blockCommentOpen = cStyleComments.open
+        g.blockCommentClose = cStyleComments.close
+        g.nestedBlockComments = true
+        // Raw strings: `r"…"`, `r#"…"#`, `br##"…"##`. Characters and lifetimes, which share the
+        // single quote, are told apart in `rustQuoteOrAttribute`.
+        let rawStrings = (0...6).reversed().flatMap { count -> [StringRule] in
+            let hashes = [Character](repeating: "#", count: count)
+            return ["r", "br", "cr"].map { prefix in
+                StringRule(open: Array(prefix) + hashes + ["\""], close: ["\""] + hashes, escape: nil,
+                           multiline: true)
+            }
+        }
+        g.strings = rawStrings + ["b\"", "c\"", "\""].map {
+            StringRule(open: Array($0), close: ["\""], multiline: true)
+        }
+        g.keywords = [
+            "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
+            "extern", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
+            "pub", "ref", "return", "self", "static", "struct", "super", "trait", "type", "unsafe",
+            "use", "where", "while", "yield",
+        ]
+        g.types = [
+            "Self", "bool", "char", "str", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize",
+            "u8", "u16", "u32", "u64", "u128", "usize",
+        ]
+        g.literals = ["true", "false"]
+        g.capitalizedAreTypes = true
+        return g
+    }()
+
+    static let go: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .go)
+        g.lineComments = cStyleComments.line
+        g.blockCommentOpen = cStyleComments.open
+        g.blockCommentClose = cStyleComments.close
+        g.strings = [
+            StringRule(open: ["`"], close: ["`"], escape: nil, multiline: true),
+            StringRule(open: ["\""], close: ["\""]),
+            StringRule(open: ["'"], close: ["'"]),
+        ]
+        g.keywords = [
+            "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough",
+            "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range",
+            "return", "select", "struct", "switch", "type", "var",
+        ]
+        // Capitalized names are just exported in Go, so only the predeclared types are colored.
+        g.types = [
+            "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32",
+            "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8",
+            "uint16", "uint32", "uint64", "uintptr",
+        ]
+        g.literals = ["true", "false", "nil", "iota"]
+        return g
+    }()
+
+    static let java: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .java)
+        g.lineComments = cStyleComments.line
+        g.blockCommentOpen = cStyleComments.open
+        g.blockCommentClose = cStyleComments.close
+        g.strings = [
+            StringRule(open: Array("\"\"\""), close: Array("\"\"\""), multiline: true),
+            StringRule(open: ["\""], close: ["\""]),
+            StringRule(open: ["'"], close: ["'"]),
+        ]
+        g.keywords = [
+            "abstract", "assert", "break", "case", "catch", "class", "const", "continue", "default",
+            "do", "else", "enum", "extends", "final", "finally", "for", "goto", "if", "implements",
+            "import", "instanceof", "interface", "native", "new", "package", "permits", "private",
+            "protected", "public", "return", "sealed", "static", "strictfp", "super", "switch",
+            "synchronized", "this", "throw", "throws", "transient", "try", "var", "volatile",
+            "while", "yield",
+        ]
+        g.types = ["boolean", "byte", "char", "double", "float", "int", "long", "short", "void"]
+        g.literals = ["true", "false", "null"]
+        g.capitalizedAreTypes = true
+        g.atWords = .attribute
+        g.identifierStart = ["_", "$"]
+        g.identifierContinue = ["_", "$"]
+        return g
+    }()
+
+    static let kotlin: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .kotlin)
+        g.lineComments = cStyleComments.line
+        g.blockCommentOpen = cStyleComments.open
+        g.blockCommentClose = cStyleComments.close
+        g.nestedBlockComments = true
+        g.strings = [
+            StringRule(open: Array("\"\"\""), close: Array("\"\"\""), escape: nil, multiline: true,
+                       interpolation: Array("${"), quotesBeforeClose: true),
+            StringRule(open: ["\""], close: ["\""], interpolation: Array("${")),
+            StringRule(open: ["'"], close: ["'"]),
+        ]
+        g.keywords = [
+            "abstract", "as", "break", "by", "catch", "class", "companion", "const", "constructor",
+            "continue", "crossinline", "do", "else", "enum", "final", "finally", "for",
+            "fun", "if", "import", "in", "infix", "init", "inline", "interface", "internal", "is",
+            "lateinit", "noinline", "object", "open", "operator", "override", "package", "private",
+            "protected", "public", "reified", "return", "sealed", "super", "suspend", "tailrec",
+            "this", "throw", "try", "typealias", "val", "var", "vararg", "when", "where", "while",
+        ]
+        g.literals = ["true", "false", "null"]
+        g.capitalizedAreTypes = true
+        g.atWords = .attribute
+        g.identifierQuote = "`"   // fun `it's a test name`()
+        return g
+    }()
+
+    static let ruby: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .ruby)
+        g.lineComments = [["#"]]
+        // Quoted strings may span lines, but a stray quote (`?"`, `$'`) is likelier than one that
+        // does, so they stay on their line. `%w[…]` and friends are read in `rubyToken`.
+        g.strings = [
+            StringRule(open: ["\""], close: ["\""], interpolation: Array("#{")),
+            StringRule(open: ["`"], close: ["`"], interpolation: Array("#{")),
+            StringRule(open: ["'"], close: ["'"]),
+        ]
+        g.keywords = [
+            "alias", "and", "attr_accessor", "attr_reader", "attr_writer", "begin", "break", "case",
+            "class", "def", "defined", "do", "else", "elsif", "end", "ensure", "extend", "for", "if",
+            "in", "include", "module", "next", "not", "or", "private", "protected", "public", "raise",
+            "redo", "require", "require_relative", "rescue", "retry", "return", "self", "super",
+            "then", "undef", "unless", "until", "when", "while", "yield",
+        ]
+        g.literals = ["true", "false", "nil"]
+        g.capitalizedAreTypes = true
+        g.atWords = .property   // @instance and @@class variables
+        g.regexLiterals = true
+        g.heredocs = true
+        return g
+    }()
+
+    static let sql: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .sql)
+        g.lineComments = [Array("--")]
+        g.blockCommentOpen = cStyleComments.open
+        g.blockCommentClose = cStyleComments.close
+        g.strings = [
+            // '' closes and reopens, which lexes the same. Dialects disagree on backslashes, so
+            // strings stay on their line rather than risk running on from `'C:\'` or `'it\'s'`.
+            StringRule(open: ["'"], close: ["'"], escape: nil),
+            StringRule(open: ["\""], close: ["\""], escape: nil),
+        ]
+        g.keywords = [
+            "add", "all", "alter", "analyze", "and", "any", "as", "asc", "begin", "between", "by",
+            "cascade", "case", "check", "collate", "column", "commit", "conflict", "constraint",
+            "create", "cross", "database", "declare", "default", "delete", "desc", "distinct", "do",
+            "drop", "else", "end", "except", "exec", "execute", "exists", "explain", "fetch", "for",
+            "foreign", "from", "full", "function", "grant", "group", "having", "if", "ilike", "in",
+            "index", "inner", "insert", "intersect", "into", "is", "join", "key", "language",
+            "lateral", "left", "like", "limit", "materialized", "natural", "not", "nothing",
+            "offset", "on", "or", "order", "outer", "over", "partition", "primary", "procedure",
+            "recursive", "references", "replace", "restrict", "returning", "returns", "revoke",
+            "right", "rollback", "schema", "select", "sequence", "set", "table", "temporary", "then",
+            "to", "transaction", "trigger", "truncate", "union", "unique", "update", "using",
+            "values", "view", "when", "where", "window", "with",
+        ]
+        g.types = [
+            "bigint", "bigserial", "binary", "bit", "blob", "boolean", "bytea", "char", "date",
+            "datetime", "decimal", "double", "float", "int", "integer", "interval", "json", "jsonb",
+            "nchar", "numeric", "nvarchar", "real", "serial", "smallint", "text", "time",
+            "timestamp", "timestamptz", "tinyint", "uuid", "varbinary", "varchar",
+        ]
+        g.literals = ["true", "false", "null"]
+        g.caseInsensitiveLiterals = true
+        g.caseInsensitiveWords = true
+        g.atWords = .property   // T-SQL and MySQL variables
+        g.identifierQuote = "`"
+        return g
+    }()
+
+    static let toml: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .toml)
+        g.lineComments = [["#"]]
+        g.strings = [
+            StringRule(open: Array("\"\"\""), close: Array("\"\"\""), multiline: true,
+                       quotesBeforeClose: true),
+            StringRule(open: Array("'''"), close: Array("'''"), escape: nil, multiline: true,
+                       quotesBeforeClose: true),
+            StringRule(open: ["\""], close: ["\""]),
+            StringRule(open: ["'"], close: ["'"], escape: nil),
+        ]
+        g.literals = ["true", "false", "inf", "nan"]
+        g.identifierContinue = ["_", "-"]
+        return g
+    }()
+
+    /// Instructions are read in `dockerfileInstruction`; the rest of the line is mostly shell.
+    static let dockerfile: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .dockerfile)
+        g.lineComments = [["#"]]
+        g.commentNeedsWordStart = true
+        g.strings = [
+            StringRule(open: ["\""], close: ["\""]),
+            StringRule(open: ["'"], close: ["'"], escape: nil),
+        ]
+        g.shellVariables = true
+        g.heredocs = true
+        g.identifierContinue = ["_", "-", ".", "/"]
+        return g
+    }()
+
+    /// Targets, assignments, and directives are read in `makefileLineStart`.
+    static let makefile: SyntaxGrammar = {
+        var g = SyntaxGrammar(language: .makefile)
+        g.lineComments = [["#"]]
+        g.commentNeedsWordStart = true
+        g.strings = [
+            StringRule(open: ["\""], close: ["\""]),
+            StringRule(open: ["'"], close: ["'"], escape: nil),
+        ]
+        g.identifierContinue = ["_", "-", ".", "/"]
         return g
     }()
 }
