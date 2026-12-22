@@ -207,10 +207,9 @@ extension ColorTheme {
             conflict: adapt(conflict), brand: adapt(brand), brandAlt: adapt(brandAlt),
             badgeForeground: toDark ? RGB(r: 0.05, g: 0.05, b: 0.07).color
                                     : RGB(r: 0.99, g: 0.99, b: 1.00).color,
-            // Code colors were picked for the old canvas; the target appearance's defaults
-            // read better than rescaled ones.
-            isCustom: true, syntax: nil,
-            moved: moved.map(adapt))
+            // Code and moved-line colors were picked for the old canvas; the target appearance's
+            // defaults read better than rescaled ones.
+            isCustom: true, syntax: nil, moved: nil)
     }
 }
 

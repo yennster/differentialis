@@ -14,9 +14,9 @@ When cutting a release, add a section here and use it as the release notes:
 - **Colorblind themes.** Settings ▸ Theme has a new **Colorblind** theme for Dark and one for
   Light that don't rely on red vs. green: added lines are blue, removed ones orange (rust in
   Light), modified ones pink (purple in Light), and conflicts yellow (olive in Light). Moved
-  lines are near-white (navy in Light) instead of violet, which can look the same as blue. The
-  colors also differ in lightness, and badges and counts meet the WCAG AA contrast ratio (4.5:1).
-  The other themes are unchanged. Theme files accept an optional `moved` color
+  lines are near-white (navy in Light) instead of violet, which can look the same as blue. Change
+  badges and counts meet the WCAG AA contrast ratio (4.5:1). The other themes are unchanged.
+  Theme files accept an optional `moved` color
   ([#103](https://github.com/yennster/differentialis/issues/103)).
 - **Show Base in merge conflicts.** The **Show Base** button in merge Review's header (also
   **View ▸ Resolve Conflict ▸ Show Base**) adds the common ancestor as a column between Left and

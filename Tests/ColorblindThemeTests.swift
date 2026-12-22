@@ -115,6 +115,7 @@ struct ColorblindThemeTests {
                     #expect(gap >= 0.10, "\(theme.id), \(vision): \(a.name) vs \(b.name) is \(gap)")
                 }
             }
+            // Moved is left out: merge views, the only place conflicts appear, never draw moved lines.
             // Conflict cards also carry an icon and a title, so a little less is enough.
             for change in changes.dropLast() {
                 let gap = distance(theme.conflict, change.color, vision)
@@ -124,6 +125,38 @@ struct ColorblindThemeTests {
             // the default themes keep it for typical vision.
             let main = distance(theme.added, theme.removed, vision)
             #expect(main >= 0.25, "\(theme.id), \(vision): added vs removed is \(main)")
+        }
+    }
+
+    /// Accents mark enabled buttons, active toggles, the current change, and differing values, often
+    /// against the same symbol in gray or the same text in the plain color.
+    @Test(arguments: Vision.allCases)
+    func accentsStayApartFromTextAndAdded(vision: Vision) {
+        for theme in Self.presets {
+            let ink: Color = theme.isDark ? .white : .black
+            // Approximations of the system's primary, secondary, and gray over the canvas.
+            let primary = blend(ink, over: theme.canvasTop, opacity: 0.85)
+            let secondary = blend(ink, over: theme.canvasTop, opacity: theme.isDark ? 0.55 : 0.5)
+            let gray = RGB(hex: theme.isDark ? "#98989D" : "#8E8E93")!.color
+            let accents: [(name: String, color: Color)] = [("brand", theme.brand), ("brandAlt", theme.brandAlt)]
+            let others: [(name: String, color: Color)] = [
+                ("primary", primary), ("secondary", secondary), ("gray", gray), ("added", theme.added),
+            ]
+            for accent in accents {
+                for other in others {
+                    let gap = distance(accent.color, other.color, vision)
+                    #expect(gap >= 0.08, "\(theme.id), \(vision): \(accent.name) vs \(other.name) is \(gap)")
+                }
+            }
+        }
+    }
+
+    /// A moved color rescaled for the other canvas could land on another change color.
+    @Test func convertingAppearanceDropsTheMovedColor() {
+        for theme in Self.presets {
+            let converted = theme.converted(toDark: !theme.isDark)
+            #expect(converted.moved == nil)
+            #expect(converted.resolvedMoved == ColorTheme.defaultMoved(isDark: !theme.isDark))
         }
     }
 

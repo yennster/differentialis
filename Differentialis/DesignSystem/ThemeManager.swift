@@ -91,9 +91,11 @@ struct ColorTheme: Identifiable, Hashable {
 
     // The Colorblind pair avoids red vs. green: added is blue, removed vermilion, modified pink or
     // purple, conflicts yellow. People with red-green color blindness see little hue beyond blue
-    // vs. yellow, so the colors also step in lightness, and moved lines are near-white (navy on
-    // light) because violet looks like the added blue to them. `ColorblindThemeTests` holds every
-    // pair apart under simulated color blindness; run it after changing a value.
+    // vs. yellow, so modified and moved lines (removed and moved on light) also differ in lightness.
+    // Moved is near-white (navy on light) because violet looks like the added blue to them.
+    // `ColorblindThemeTests` holds the change colors apart from each other, and the accents apart
+    // from added and from plain and dimmed text, under simulated color blindness; run it after
+    // changing a value.
     static let colorblindDark = ColorTheme(
         id: "colorblind-dark", name: "Colorblind", isDark: true,
         canvasTop: hex("#0F121C"),
@@ -102,8 +104,8 @@ struct ColorTheme: Identifiable, Hashable {
         removed: hex("#FA5A0F"),
         modified: hex("#F7A8CF"),
         conflict: hex("#F5E663"),
-        brand: hex("#7488C0"),
-        brandAlt: hex("#E6EAF2"),
+        brand: hex("#CB65D0"),
+        brandAlt: hex("#A4C870"),
         badgeForeground: hex("#090910"),
         moved: hex("#E6EAF2"))
 
@@ -116,7 +118,7 @@ struct ColorTheme: Identifiable, Hashable {
         modified: hex("#AE2A8C"),
         conflict: hex("#736100"),
         brand: hex("#3D2F8F"),
-        brandAlt: hex("#182040"),
+        brandAlt: hex("#5A1471"),
         badgeForeground: hex("#FFFFFF"),
         moved: hex("#182040"))
 

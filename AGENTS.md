@@ -704,6 +704,9 @@ session-only.
 - `ThemeFile.swift` defines/validates the JSON schema and custom identity;
   `TmThemeImport.swift` converts plist color schemes. Both import paths store the
   app's JSON format. Settings/editor UI lives in `Features/Settings/`.
+- Moved lines use one violet unless a theme sets `ColorTheme.moved` (the Colorblind presets do, since
+  violet reads as blue with red-green color blindness). Converting a theme's appearance drops it,
+  like `syntax`.
 - Corrective assignments inside `@Observable` `didSet` must be conditional:
   assigning the same property unconditionally re-enters the generated accessor
   and can overflow the stack. Preserve the clamp-and-return pattern.
