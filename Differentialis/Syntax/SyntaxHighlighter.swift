@@ -224,12 +224,9 @@ enum SyntaxHighlighter {
             if line.utf8.count > maxLineLength {
                 result.append([])
                 // Inlined minified code often ends on its own long line: `…</style>`.
-                if case .rawText(let element) = state,
-                   let end = line.range(of: "</" + element, options: [.caseInsensitive, .backwards]) {
-                    let reopened = SyntaxGrammar.rawTextElements.first {
-                        line.range(of: "<" + $0, options: .caseInsensitive, range: end.upperBound..<line.endIndex) != nil
-                    }
-                    state = reopened.map { .rawText(element: $0) } ?? .normal
+                if case .rawText(let element) = state {
+                    state = SyntaxGrammar.rawTextElement(after: line, startingIn: element)
+                        .map { .rawText(element: $0) } ?? .normal
                 }
                 continue
             }

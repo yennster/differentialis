@@ -120,7 +120,23 @@ extension SyntaxGrammar {
 
     private static let cdataOpen = Array("<![CDATA[")
     private static let cdataClose = Array("]]>")
-    static let rawTextElements: Set<String> = ["script", "style"]
+    private static let rawTextElements: Set<String> = ["script", "style"]
+
+    /// The raw-text element still open after `line`, which starts inside `element` and is too long
+    /// to lex: follows each end tag to the next `<script` or `<style`, in one pass.
+    static func rawTextElement(after line: String, startingIn element: String) -> String? {
+        var open: String? = element
+        for piece in line.split(separator: "<", omittingEmptySubsequences: false).dropFirst() {
+            let word = piece.prefix(12).lowercased()
+            if let element = open {
+                if word.hasPrefix("/" + element) { open = nil }
+            } else {
+                let name = String(word.prefix { $0.isLetter || isDigit($0) || "_-.:".contains($0) })
+                if rawTextElements.contains(name) { open = name }
+            }
+        }
+        return open
+    }
 
     private static func isEndTag(_ c: [Character], at i: Int, of element: String) -> Bool {
         guard matches(c, i, ["<", "/"]), i + 2 + element.count <= c.count else { return false }
@@ -307,9 +323,10 @@ extension SyntaxGrammar {
         return tokens
     }
 
-    /// Pseudo-classes and pseudo-elements whose arguments are selectors.
+    /// Pseudo-classes and pseudo-elements (CSS, Less, and CSS modules) whose arguments are selectors.
     private static let cssSelectorFunctions: Set<String> = [
-        "has", "host", "host-context", "is", "matches", "not", "slotted", "where", "-webkit-any",
+        "deep", "extend", "global", "has", "host", "host-context", "is", "local", "matches", "not",
+        "nth-child", "nth-last-child", "slotted", "v-deep", "where", "-moz-any", "-webkit-any",
     ]
 
     /// Where the statement at `i` ends on this line (at `;`, `}`, or its `{`; else the line's

@@ -627,6 +627,10 @@ struct SyntaxHighlighterTests {
         // An end tag counts even on a line too long to color.
         let minified = String(repeating: "a", count: SyntaxHighlighter.maxLineLength) + "</STYLE>"
         #expect(lines("<style>\n\(minified)\n<p>", .html)[2]["p"] == .keyword)
+        for closed in ["<script>1</script>", "<style-guide>", "<style>b{}</style><script>a<b</script>"] {
+            #expect(lines("<style>\n\(minified)\(closed)\n<p>", .html)[2]["p"] == .keyword, "\(closed)")
+        }
+        #expect(lines("<style>\n\(minified)<script>\"<style>\"\n<p>\n</script><p>", .html)[3]["p"] == .keyword)
         #expect(lines("<style>\n\(minified)<script>\n<p>\n</script><p>", .html)[2].isEmpty)
         #expect(lines("<style>\n\(minified)<script>\n<p>\n</script><p>", .html)[3]["p"] == .keyword)
     }
@@ -684,6 +688,7 @@ struct SyntaxHighlighterTests {
         #expect(result[5]["top"] == .property)
         #expect(result[6] == ["@page": .keyword])
         #expect(spans(":is(a:hover, #abc) { }", .css).isEmpty)
+        #expect(spans(":global(#fade) { }", .css).isEmpty)
         #expect(spans("@supports (color:rgb(#abc)) {", .css)["#abc"] == .number)
         #expect(spans(":not(:is(b), #abc) { color: rgb(#abc) }", .css) == ["color": .property, "#abc": .number])
     }
