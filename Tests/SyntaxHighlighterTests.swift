@@ -60,6 +60,8 @@ struct SyntaxHighlighterTests {
         #expect(SyntaxLanguage(fileName: "Dockerfile.md") == .markdown)
         #expect(SyntaxLanguage(fileName: "Makefile.am") == .makefile)
         #expect(SyntaxLanguage(fileName: "Gemfile.lock") == nil)
+        #expect(SyntaxLanguage(fileName: "Makefile.PL") == nil)   // Perl
+        #expect(SyntaxLanguage(fileName: "Dockerfile.dockerignore") == nil)
         #expect(SyntaxLanguage(fileName: "dockerfiles") == nil)
     }
 
@@ -613,6 +615,11 @@ struct SyntaxHighlighterTests {
         #expect(result[6]["p"] == .keyword)
         #expect(result[8]["i"] == .keyword)   // an unclosed tag doesn't swallow the next
         #expect(lines("<script src='a'/>\n<p>", .html)[1]["p"] == .keyword)
+        // Here the slash belongs to the value, so the script is still open.
+        #expect(lines("<script src=/x/>\n<p>", .html)[1].isEmpty)
+        // An end tag counts even on a line too long to color.
+        let minified = String(repeating: "a", count: SyntaxHighlighter.maxLineLength) + "</STYLE>"
+        #expect(lines("<style>\n\(minified)\n<p>", .html)[2]["p"] == .keyword)
     }
 
     @Test func xmlDeclarationsAndCdata() {
@@ -667,7 +674,8 @@ struct SyntaxHighlighterTests {
         #expect(result[5][#""a;}b""#] == .string)
         #expect(result[5]["top"] == .property)
         #expect(result[6] == ["@page": .keyword])
-        #expect(spans(":is(a:hover, b) { }", .css).isEmpty)
+        #expect(spans(":is(a:hover, #abc) { }", .css).isEmpty)
+        #expect(spans(":not(:is(b), #abc) { color: rgb(#abc) }", .css) == ["color": .property, "#abc": .number])
     }
 
     @Test func scssCommentsVariablesAndNesting() {
@@ -716,6 +724,9 @@ struct SyntaxHighlighterTests {
         #expect(result[4]["<<EOF"] == .attribute)
         #expect(result[5]["FROM don't"] == .string)
         #expect(result[7] == ["ENV": .keyword])
+        // A shift isn't a here-document.
+        #expect(lines("RUN x=$((a<<b))\nRUN y", .dockerfile)[1]["RUN"] == .keyword)
+        #expect(lines("RUN echo $((1 << N))\nRUN y", .dockerfile)[1]["RUN"] == .keyword)
     }
 
     @Test func makefileRulesVariablesAndRecipes() {
@@ -744,6 +755,7 @@ struct SyntaxHighlighterTests {
         #expect(result[6]["X"] == nil)
         #expect(result[7].isEmpty)
         #expect(result[8]["endif"] == .keyword)
+        #expect(spans("else ifeq ($(A),b)", .makefile)["ifeq"] == .keyword)
         #expect(spans("X = $(shell git log)", .makefile)["$(shell"] == .keyword)
         #expect(spans("\tfor f in $$(ls -a); do", .makefile).isEmpty)   // the shell's, not make's
     }
@@ -955,7 +967,9 @@ struct SyntaxHighlighterTests {
         #expect(SyntaxHighlighter.tokenize(text: huge, language: .swift).isEmpty)
     }
 
-    @Test func everyLanguageSurvivesHostileInput() {
+    /// One case per language, so they run in parallel.
+    @Test(arguments: SyntaxLanguage.allCases)
+    func everyLanguageSurvivesHostileInput(language: SyntaxLanguage) {
         let hostile = [
             "", "\"", "'", "`", "\\", "/*", "*/", "#", "$", "${", "@", "<!--", "]((", "```",
             "\"\"\"", "'''", "0x", "1e", ".5", "- ", ": :", "\u{301}", "a\\", "\"\\",
@@ -966,21 +980,31 @@ struct SyntaxHighlighterTests {
             "$(", "$(a", "$$", "${a:", "export", "\t", ":=", "?=", "url(", "#{", "}", "a:", "--", "!",
             "-", "-.", "$ :", "\"\"\"\"",
         ]
-        for language in SyntaxLanguage.allCases {
-            let result = SyntaxHighlighter.tokenize(lines: hostile, language: language)
-            #expect(result.count == hostile.count)
-            // Deeply nested interpolations stay within the line length limit and don't recurse
-            // without bound.
-            for opener in ["\"\\(", "`${", "#\"\\#(", "\"#{", "%w[", "a/ /", "$(a ", "<a ", "a:(", "'\\", "a."] {
-                let deep = String(repeating: opener, count: SyntaxHighlighter.maxLineLength / 4)
-                #expect(SyntaxHighlighter.tokenize(lines: [deep, "x"], language: language).count == 2)
-            }
-            for (line, tokens) in zip(hostile, result) {
-                #expect(tokens.allSatisfy { $0.range.lowerBound >= 0 && $0.range.upperBound <= line.count })
-                for (a, b) in zip(tokens, tokens.dropFirst()) {
-                    #expect(a.range.upperBound <= b.range.lowerBound, "\(language) \(line)")
+        func check(_ input: [String]) {
+            let result = SyntaxHighlighter.tokenize(lines: input, language: language)
+            #expect(result.count == input.count)
+            for (line, tokens) in zip(input, result) {
+                let inBounds = tokens.allSatisfy {
+                    $0.range.lowerBound >= 0 && $0.range.upperBound <= line.count && !$0.range.isEmpty
                 }
+                #expect(inBounds, "\(language) \(line.prefix(40))")
+                let ordered = zip(tokens, tokens.dropFirst()).allSatisfy {
+                    $0.range.upperBound <= $1.range.lowerBound
+                }
+                #expect(ordered, "\(language) \(line.prefix(40))")
             }
+        }
+        check(hostile)
+        // On its own, repeated on one line, and before each other piece: as one document, an
+        // early opener (`<!--`) would hide everything after it.
+        for piece in hostile {
+            check([piece, piece + piece, "x " + piece + " y"])
+            for next in hostile { check([piece + next, next]) }
+        }
+        // Deeply nested interpolations stay within the line length limit and don't recurse
+        // without bound.
+        for opener in ["\"\\(", "`${", "#\"\\#(", "\"#{", "%w[", "a/ /", "$(a ", "<a ", "a:(", "'\\", "a."] {
+            check([String(repeating: opener, count: SyntaxHighlighter.maxLineLength / 4), "x"])
         }
     }
 }

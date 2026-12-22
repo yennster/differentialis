@@ -67,6 +67,8 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         if let dot = name.lastIndex(of: "."), dot != name.startIndex,
            let language = Self.byExtension[String(name[name.index(after: dot)...])] {
             self = language
+        } else if name == "makefile.pl" || name.hasSuffix(".dockerignore") {
+            return nil   // A Perl script, and a list of patterns.
         } else if name.hasPrefix("dockerfile.") || name.hasPrefix("containerfile.") {
             self = .dockerfile
         } else if name.hasPrefix("makefile.") {
@@ -209,6 +211,11 @@ enum SyntaxHighlighter {
         for (index, line) in lines.enumerated() {
             if line.utf8.count > maxLineLength {
                 result.append([])
+                // Inlined minified code often ends on its own long line: `…</style>`.
+                if case .rawText(let element) = state,
+                   line.range(of: "</" + element, options: .caseInsensitive) != nil {
+                    state = .normal
+                }
                 continue
             }
             // A script's `#!` line is a comment in any language, including those where `#` isn't.
@@ -404,6 +411,10 @@ struct SyntaxGrammar: Sendable {
         var interpolating = true
         // Open shell `((` arithmetic on this line, counted in code only (not strings or comments).
         var arithmeticDepth = 0
+        let hasArithmetic = language == .shell || language == .dockerfile
+        // Brackets that opened a Ruby `%w[` with no end on this line, so that a line full of them
+        // isn't rescanned for each.
+        var unclosedPercents: Set<Character> = []
 
         while i < n {
             switch state {
@@ -461,12 +472,12 @@ struct SyntaxGrammar: Sendable {
                 i = end
                 continue
             }
-            if language == .shell, Self.matches(c, i, ["(", "("]) {
+            if hasArithmetic, Self.matches(c, i, ["(", "("]) {
                 arithmeticDepth += 1
                 i += 2
                 continue
             }
-            if language == .shell, arithmeticDepth > 0, Self.matches(c, i, [")", ")"]) {
+            if hasArithmetic, arithmeticDepth > 0, Self.matches(c, i, [")", ")"]) {
                 arithmeticDepth -= 1
                 i += 2
                 continue
@@ -493,7 +504,7 @@ struct SyntaxGrammar: Sendable {
                 i = end
                 continue
             }
-            if language == .ruby, let (end, kind) = rubyToken(c, at: i) {
+            if language == .ruby, let (end, kind) = rubyToken(c, at: i, unclosed: &unclosedPercents) {
                 emit(i, end, kind)
                 i = end
                 continue

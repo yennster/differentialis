@@ -22,6 +22,9 @@ extension SyntaxGrammar {
             return closed
         }
 
+        // The last `/` on this line that wasn't part of an attribute's value.
+        var slash: Int?
+
         while i < n {
             switch state {
             case .blockComment:
@@ -38,7 +41,7 @@ extension SyntaxGrammar {
                 let ch = c[i]
                 if ch == ">" {
                     // `<script src="…"/>` holds nothing in XHTML.
-                    let selfClosed = i > 0 && c[i - 1] == "/"
+                    let selfClosed = slash == i - 1
                     i += 1
                     state = rawText.flatMap { selfClosed ? nil : .rawText(element: $0) } ?? .normal
                 } else if ch == "<" {
@@ -58,6 +61,7 @@ extension SyntaxGrammar {
                         emit(start, i, .string)
                     }
                 } else if ch.isWhitespace || ch == "/" || ch == "?" || ch == "[" || ch == "]" {
+                    if ch == "/" { slash = i }
                     i += 1
                     // A DOCTYPE's internal subset holds declarations of its own.
                     if ch == "[" { state = .normal }
@@ -145,6 +149,8 @@ extension SyntaxGrammar {
         var inValue = false
         // Open on this line: `(min-width: 1px)` and SCSS maps hold properties too.
         var parens = 0
+        // The value of `parens` outside a pseudo-class's arguments, `:is(#id)`, while in them.
+        var selectorParens: Int?
         // Open SCSS `#{…}`, whose braces aren't blocks.
         var interpolations = 0
         // Whether the next word starts a statement, so it can be a property name.
@@ -195,7 +201,10 @@ extension SyntaxGrammar {
                 inValue = false
                 atStart = true
                 statement = nil
-                if ch != ";" { parens = 0 }
+                if ch != ";" {
+                    parens = 0
+                    selectorParens = nil
+                }
             case "(":
                 i += 1
                 parens += 1
@@ -203,6 +212,7 @@ extension SyntaxGrammar {
             case ")":
                 i += 1
                 parens = max(0, parens - 1)
+                if let outside = selectorParens, parens <= outside { selectorParens = nil }
             case ",":
                 i += 1
                 atStart = parens > 0
@@ -224,7 +234,7 @@ extension SyntaxGrammar {
                 }
                 while i < n && isName(c[i]) { i += 1 }
                 let digits = c[(start + 1)..<i]
-                if inValue || parens > 0, [3, 4, 6, 8].contains(digits.count),
+                if inValue || (parens > 0 && selectorParens == nil), [3, 4, 6, 8].contains(digits.count),
                    digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
                     emit(start, i, .number)
                 }
@@ -285,6 +295,9 @@ extension SyntaxGrammar {
                 // `.class`, `:pseudo`, `&-suffix`, `%placeholder`: the name isn't a number or property.
                 i += 1
                 while i < n && isName(c[i]) { i += 1 }
+                if ch == ":", !inValue, selectorParens == nil, i < n, c[i] == "(", c[i - 1] != ":" {
+                    selectorParens = parens
+                }
             default:
                 i += 1
             }
@@ -354,7 +367,9 @@ extension SyntaxGrammar {
     }
 
     /// `:symbol`, `key:`, `$global`, `@@class_variable`, and `%w[…]`-style literals at `i`.
-    func rubyToken(_ c: [Character], at i: Int) -> (Int, SyntaxTokenKind)? {
+    /// `unclosed` collects the brackets of percent literals that don't end on this line.
+    func rubyToken(_ c: [Character], at i: Int,
+                   unclosed: inout Set<Character>) -> (Int, SyntaxTokenKind)? {
         let n = c.count
         let ch = c[i]
         let previous = i > 0 ? c[i - 1] : nil
@@ -377,7 +392,7 @@ extension SyntaxGrammar {
             guard start < n, isIdentifierStart(c[start]) else { return nil }
             return (nameEnd(start), .property)
         case "%":
-            return rubyPercentLiteral(c, at: i).map { ($0, .string) }
+            return rubyPercentLiteral(c, at: i, unclosed: &unclosed).map { ($0, .string) }
         default:
             guard isIdentifierStart(ch), previous != "." else { return nil }
             let end = nameEnd(i)
@@ -389,14 +404,15 @@ extension SyntaxGrammar {
 
     /// The end of `%w[a b]`, `%q(…)`, `%r{…}`, or `%(…)` at `i`, when one can start there and it
     /// closes on this line.
-    private func rubyPercentLiteral(_ c: [Character], at i: Int) -> Int? {
+    private func rubyPercentLiteral(_ c: [Character], at i: Int,
+                                    unclosed: inout Set<Character>) -> Int? {
         var j = i + 1
         var typed = false
         if j < c.count, "wWiIqQrsx".contains(c[j]) {
             j += 1
             typed = true
         }
-        guard j < c.count, "([{<|!/".contains(c[j]), regexCanStart(c, at: i),
+        guard j < c.count, "([{<|!/".contains(c[j]), !unclosed.contains(c[j]), regexCanStart(c, at: i),
               typed || "([{".contains(c[j]) else { return nil }
         let open = c[j]
         let close: Character = switch open {
@@ -421,6 +437,7 @@ extension SyntaxGrammar {
             }
             j += 1
         }
+        unclosed.insert(open)
         return nil
     }
 
@@ -570,7 +587,7 @@ extension SyntaxGrammar {
     func makefileLineStart(_ c: [Character], emit: (Int, Int, SyntaxTokenKind) -> Void) -> Int {
         let n = c.count
         guard n > 0, c[0] != "\t", var i = c.firstIndex(where: { !$0.isWhitespace }) else { return 0 }
-        // `export NAME = value`, `override define NAME`.
+        // `export NAME = value`, `override define NAME`, `else ifeq (…)`.
         while true {
             var end = i
             while end < n && !c[end].isWhitespace && !"(:=\"'".contains(c[end]) { end += 1 }
@@ -613,7 +630,7 @@ extension SyntaxGrammar {
         return end
     }
 
-    private static let makeAssignmentPrefixes: Set<String> = ["export", "override", "private"]
+    private static let makeAssignmentPrefixes: Set<String> = ["else", "export", "override", "private"]
 
     private static let makeDirectives: Set<String> = [
         "-include", "define", "else", "endef", "endif", "export", "ifdef", "ifeq", "ifndef",
