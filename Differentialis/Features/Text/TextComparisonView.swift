@@ -314,12 +314,9 @@ struct TextComparisonView: View {
     /// Syntax highlighting is on for a shown diff that was loaded without tokens.
     private var needsSyntax: Bool {
         Theme.syntaxHighlighting && document != nil && syntax == nil && loadedKey?.editing == false
-            && syntaxLanguages.a != nil && syntaxLanguages.b != nil
-    }
-
-    /// Each side uses its own file name; a side without one (absent, pasted) borrows the other's.
-    private var syntaxLanguages: (a: SyntaxLanguage?, b: SyntaxLanguage?) {
-        (a.syntaxLanguage ?? b.syntaxLanguage, b.syntaxLanguage ?? a.syntaxLanguage)
+            && sides.flatMap {
+                ComparisonSource.syntaxLanguages(a, text: $0.a.text, b, text: $0.b.text)
+            } != nil
     }
 
     private struct SyntaxKey: Equatable {
@@ -1383,7 +1380,6 @@ struct TextComparisonView: View {
         // changed on disk underneath (checked off the main actor with the load).
         let edited = editedBuffers.map { (url: $0.url, read: $0.file.fingerprint) }
         let keptEdits = keptEdits
-        let languages = syntaxLanguages
         // The editors aren't highlighted, so typing doesn't tokenize.
         let highlights = Theme.syntaxHighlighting && !editing
         let aAbsent = a.isAbsent
@@ -1443,7 +1439,8 @@ struct TextComparisonView: View {
                    earlier.a.data == aSide.data, earlier.b.data == bSide.data {
                     syntax = tokens
                 } else if highlights {
-                    syntax = SyntaxLines(left: aText, languages.a, right: bText, languages.b)
+                    let languages = ComparisonSource.syntaxLanguages(a, text: aText, b, text: bText)
+                    syntax = SyntaxLines(left: aText, languages?.left, right: bText, languages?.right)
                 }
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
                 // change, and String == calls canonically equivalent texts equal.
@@ -1546,10 +1543,10 @@ struct TextComparisonView: View {
     private func tokenizeIfNeeded() async {
         guard needsSyntax, let sides else { return }
         let shown = syntaxKey.document
-        let languages = syntaxLanguages
+        let languages = ComparisonSource.syntaxLanguages(a, text: sides.a.text, b, text: sides.b.text)
         let left = sides.a.text, right = sides.b.text
         let tokens = await offMain {
-            SyntaxLines(left: left, languages.a, right: right, languages.b)
+            SyntaxLines(left: left, languages?.left, right: right, languages?.right)
         }
         // Another diff landed meanwhile: its own key change starts this again if it needs tokens.
         guard !Task.isCancelled, needsSyntax, syntaxKey.document == shown else { return }
