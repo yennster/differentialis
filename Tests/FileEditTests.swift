@@ -103,46 +103,52 @@ struct FileEditStoreTests {
         try #require(try FileEditStore.load(source).editing?.file)
     }
 
-    @Test("an unchanged file's earlier load is reused; a changed one is read again")
-    func reusesUnchangedFile() throws {
+    @Test("an earlier load is current until the file's contents or permissions change")
+    func earlierLoadIsCurrent() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = try write(Data("one\n".utf8), "a.txt", in: directory)
-        // Marked, so a reused load can be told from a fresh read of the same bytes.
-        func marked(_ source: ComparisonSource) throws -> LoadedTextSide {
-            var side = try FileEditStore.load(source)
-            side.text = "reused"
-            return side
-        }
 
         for source in [ComparisonSource.file(url), .workingCopy(repo: directory, path: "a.txt")] {
-            try Data("one\n".utf8).write(to: url)
-            let earlier = try marked(source)
-            #expect(try FileEditStore.load(source, reusing: earlier).text == "reused")
+            let earlier = try FileEditStore.load(source)
+            #expect(FileEditStore.isCurrent(earlier, for: source))
             // Same size, but a new modification date.
             try Data("two\n".utf8).write(to: url)
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)],
                                                   ofItemAtPath: url.path)
-            #expect(try FileEditStore.load(source, reusing: earlier).text == "two\n")
+            #expect(!FileEditStore.isCurrent(earlier, for: source))
         }
 
         // Losing write permission changes whether the side can be edited.
-        let writable = try marked(.file(url))
+        let writable = try FileEditStore.load(.file(url))
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
-        #expect(try FileEditStore.load(.file(url), reusing: writable).editing?.file == nil)
+        #expect(!FileEditStore.isCurrent(writable, for: .file(url)))
 
-        // Another file's load is never reused, nor is one that held unsaved edits.
-        let other = try write(Data("other\n".utf8), "b.txt", in: directory)
-        #expect(try FileEditStore.load(.file(other), reusing: writable).text == "other\n")
-        let file = try editableFile(.file(other))
-        let unsaved = try FileEditStore.load(.file(other), unsaved: (file, "typed\n"))
-        #expect(try FileEditStore.load(.file(other), reusing: unsaved).text == "other\n")
-        let read = try marked(.file(other))
-        #expect(try FileEditStore.load(.file(other), unsaved: (file, "typed\n"), reusing: read).text == "typed\n")
+        let gone = try FileEditStore.load(.file(url))
+        #expect(FileEditStore.isCurrent(gone, for: .file(url)))
+        try FileManager.default.removeItem(at: url)
+        #expect(!FileEditStore.isCurrent(gone, for: .file(url)))
     }
 
-    @Test("a link pointed at another file is read again, and a deleted file still fails")
-    func reuseFollowsLinks() throws {
+    @Test("an earlier load isn't current for another source, or once unsaved edits come or go")
+    func earlierLoadAndUnsavedEdits() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = ComparisonSource.file(try write(Data("one\n".utf8), "a.txt", in: directory))
+        let other = ComparisonSource.file(try write(Data("one\n".utf8), "b.txt", in: directory))
+        let read = try FileEditStore.load(source)
+        #expect(!FileEditStore.isCurrent(read, for: other))
+
+        let file = try editableFile(source)
+        let unsaved = try FileEditStore.load(source, unsaved: (file, "typed\n"))
+        #expect(FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed\n")))
+        #expect(!FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed more\n")))
+        #expect(!FileEditStore.isCurrent(unsaved, for: source))
+        #expect(!FileEditStore.isCurrent(read, for: source, unsaved: (file, "typed\n")))
+    }
+
+    @Test("an earlier load through a link isn't current once the link points elsewhere")
+    func earlierLoadThroughLink() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let manager = FileManager.default
@@ -150,18 +156,17 @@ struct FileEditStoreTests {
         let two = try write(Data("two\n".utf8), "two.txt", in: directory)
         let link = directory.appendingPathComponent("link.txt")
         try manager.createSymbolicLink(at: link, withDestinationURL: one)
-        let followed = try FileEditStore.load(.file(link))
-        let entry = try FileEditStore.load(.symlink(link))
-        #expect(followed.text == "one\n")
+        let sources: [ComparisonSource] = [.file(link), .symlink(link), .workingCopy(repo: directory, path: "link.txt")]
+        let earlier = try sources.map { try FileEditStore.load($0) }
+        for (source, side) in zip(sources, earlier) {
+            #expect(FileEditStore.isCurrent(side, for: source))
+        }
 
         try manager.removeItem(at: link)
         try manager.createSymbolicLink(at: link, withDestinationURL: two)
-        #expect(try FileEditStore.load(.file(link), reusing: followed).text == "two\n")
-        #expect(try FileEditStore.load(.symlink(link), reusing: entry).text.hasSuffix("two.txt"))
-
-        let gone = try FileEditStore.load(.file(one))
-        try manager.removeItem(at: one)
-        #expect(throws: (any Error).self) { try FileEditStore.load(.file(one), reusing: gone) }
+        for (source, side) in zip(sources, earlier) {
+            #expect(!FileEditStore.isCurrent(side, for: source))
+        }
     }
 
     /// Undo steps registered directly need their own groups, as a window's undo manager makes.

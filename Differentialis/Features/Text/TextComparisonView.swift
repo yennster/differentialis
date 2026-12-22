@@ -108,6 +108,8 @@ struct TextComparisonView: View {
     /// The latest sides read, kept while an option change clears the diff, so diffing them again
     /// neither reads the files nor runs git.
     @State private var readSides: ReadSides?
+    /// What the latest load was started for, whether or not it finished.
+    @State private var requestedKey: LoadKey?
     /// The loaded diff's changes as line ranges, in the order of `changeIDs`, for Copy Change.
     @State private var hunks: [TextHunk] = []
     /// The first row of each change, which carries the copy arrows.
@@ -1301,8 +1303,11 @@ struct TextComparisonView: View {
         let request = UUID()
         loadRequest = request
         let key = taskKey
-        // Loading what's already shown (the view came back on screen) reads it again too.
-        if rereading || loadedKey == key || readSides?.key.sameSides(as: key) != true { readSides = nil }
+        // Loading what's already shown (the view came back on screen) reads it again too. An
+        // option switched on and straight off again isn't that: another load came in between.
+        let isRepeat = loadedKey == key && requestedKey == key
+        requestedKey = key
+        if rereading || isRepeat || readSides?.key.sameSides(as: key) != true { readSides = nil }
         let earlier = readSides
         // An edit (Copy Change, undo, save), a refresh, or a change on disk reloads in place: the
         // diff stays up while the new one is computed, and the change that took the copied one's
@@ -1416,8 +1421,16 @@ struct TextComparisonView: View {
                     guard onDisk != file.read, keptEdits[file.url] != onDisk else { return nil }
                     return ChangedUnderEdits(url: file.url, onDisk: onDisk)
                 }
-                let aSide = try keptSides.a ?? FileEditStore.load(a, unsaved: aUnsaved, reusing: earlier?.a)
-                let bSide = try keptSides.b ?? FileEditStore.load(b, unsaved: bUnsaved, reusing: earlier?.b)
+                let aSide: LoadedTextSide, bSide: LoadedTextSide
+                // Both or neither: a checkout changes the file and what HEAD names together, so a
+                // file read again mustn't be diffed against the git side from before.
+                if let earlier, FileEditStore.isCurrent(earlier.a, for: a, unsaved: aUnsaved),
+                   FileEditStore.isCurrent(earlier.b, for: b, unsaved: bUnsaved) {
+                    (aSide, bSide) = (earlier.a, earlier.b)
+                } else {
+                    aSide = try keptSides.a ?? FileEditStore.load(a, unsaved: aUnsaved)
+                    bSide = try keptSides.b ?? FileEditStore.load(b, unsaved: bUnsaved)
+                }
                 var hasher = Hasher()
                 hasher.combine(aSide.data.count)
                 aSide.data.withUnsafeBytes { hasher.combine(bytes: $0) }

@@ -47,7 +47,7 @@ struct LoadedTextSide: Sendable {
 
 /// What one side of a comparison was read from, cheap enough to compare instead of reading it
 /// again: a file by its fingerprint. Git snapshots and in-memory text go by the source alone, so
-/// a ref or the index moving isn't noticed; Refresh and a changeset's revision cover that.
+/// a ref or the index moving isn't noticed until a refresh (or the other side's file changing).
 struct SideStamp: Sendable, Equatable {
     private struct File: Sendable, Equatable {
         /// With links resolved, so a link pointed elsewhere doesn't match.
@@ -168,19 +168,25 @@ final class FileEditStore {
             && manager.isWritableFile(atPath: url.deletingLastPathComponent().path)
     }
 
-    /// Reads one side of a comparison, or takes `unsaved` text in place of the file's. `earlier`,
-    /// a previous load, is returned as it is when its stamp still matches, without reading the
-    /// file or running git. Blocking file and git I/O: call it off the main actor.
+    /// Whether `side`, an earlier load of `source`, is what `load` would return now, as far as can
+    /// be told without reading the file or running git. Blocking (a few file-system calls).
+    nonisolated static func isCurrent(_ side: LoadedTextSide, for source: ComparisonSource,
+                                      unsaved: (file: EditableFile, text: String)? = nil) -> Bool {
+        if let unsaved { return side.isUnsaved && side.text.hasSameBytes(as: unsaved.text) }
+        guard let stamp = side.stamp else { return false }
+        return stamp == SideStamp(of: source)
+    }
+
+    /// Reads one side of a comparison, or takes `unsaved` text in place of the file's. Blocking
+    /// file and git I/O: call it off the main actor.
     nonisolated static func load(_ source: ComparisonSource,
-                                 unsaved: (file: EditableFile, text: String)? = nil,
-                                 reusing earlier: LoadedTextSide? = nil) throws -> LoadedTextSide {
+                                 unsaved: (file: EditableFile, text: String)? = nil) throws -> LoadedTextSide {
         if let unsaved {
             let data = unsaved.file.encoding.encode(unsaved.text) ?? Data(unsaved.text.utf8)
             return LoadedTextSide(data: data, text: unsaved.text, editing: .editable(unsaved.file), isUnsaved: true)
         }
         // Before reading, so a write landing mid-read still counts as a change since the load.
         let stamp = SideStamp(of: source)
-        if let earlier, let stamp, earlier.stamp == stamp { return earlier }
         if source.isAbsent {
             return LoadedTextSide(data: Data(), text: "",
                                   editing: .readOnly("This side is absent: the file doesn’t exist there."),

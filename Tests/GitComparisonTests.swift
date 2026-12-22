@@ -19,8 +19,8 @@ struct GitComparisonTests {
         #expect(Set(files.map(\.path)).count == codes.count)
     }
 
-    @Test("reloading a git snapshot already read doesn't run git again")
-    func reusesLoadedSnapshot() throws {
+    @Test("telling that a git snapshot is already loaded doesn't run git")
+    func loadedSnapshotIsCurrent() throws {
         let fixture = try TemporaryGitRepository()
         try fixture.write("committed\n", to: "file.txt")
         try fixture.commitAll("base")
@@ -32,7 +32,8 @@ struct GitComparisonTests {
         // Without its repository, any git run fails.
         try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent(".git"))
         for (source, side) in zip(sources, earlier) {
-            #expect(try FileEditStore.load(source, reusing: side).text == "committed\n")
+            #expect(side.text == "committed\n")
+            #expect(FileEditStore.isCurrent(side, for: source))
             #expect(throws: (any Error).self) { try FileEditStore.load(source) }
         }
     }
