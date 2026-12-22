@@ -103,6 +103,75 @@ struct FileEditStoreTests {
         try #require(try FileEditStore.load(source).editing?.file)
     }
 
+    @Test("an earlier load is current until the file's contents or permissions change")
+    func earlierLoadIsCurrent() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "a.txt", in: directory)
+
+        for source in [ComparisonSource.file(url), .workingCopy(repo: directory, path: "a.txt")] {
+            let earlier = try FileEditStore.load(source)
+            #expect(FileEditStore.isCurrent(earlier, for: source))
+            // Same size, but a new modification date.
+            try Data("two\n".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)],
+                                                  ofItemAtPath: url.path)
+            #expect(!FileEditStore.isCurrent(earlier, for: source))
+        }
+
+        // Losing write permission changes whether the side can be edited.
+        let writable = try FileEditStore.load(.file(url))
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        #expect(!FileEditStore.isCurrent(writable, for: .file(url)))
+
+        let gone = try FileEditStore.load(.file(url))
+        #expect(FileEditStore.isCurrent(gone, for: .file(url)))
+        try FileManager.default.removeItem(at: url)
+        #expect(!FileEditStore.isCurrent(gone, for: .file(url)))
+    }
+
+    @Test("an earlier load isn't current for another source, or once unsaved edits come or go")
+    func earlierLoadAndUnsavedEdits() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = ComparisonSource.file(try write(Data("one\n".utf8), "a.txt", in: directory))
+        let other = ComparisonSource.file(try write(Data("one\n".utf8), "b.txt", in: directory))
+        let read = try FileEditStore.load(source)
+        #expect(!FileEditStore.isCurrent(read, for: other))
+
+        let file = try editableFile(source)
+        let unsaved = try FileEditStore.load(source, unsaved: (file, "typed\n"))
+        #expect(FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed\n")))
+        #expect(!FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed more\n")))
+        #expect(!FileEditStore.isCurrent(unsaved, for: source))
+        #expect(!FileEditStore.isCurrent(read, for: source, unsaved: (file, "typed\n")))
+        // Changed on disk under the edits: a checkout may have changed the other side too.
+        try Data("changed on disk\n".utf8).write(to: file.url)
+        #expect(!FileEditStore.isCurrent(unsaved, for: source, unsaved: (file, "typed\n")))
+    }
+
+    @Test("an earlier load through a link isn't current once the link points elsewhere")
+    func earlierLoadThroughLink() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = FileManager.default
+        let one = try write(Data("one\n".utf8), "one.txt", in: directory)
+        let two = try write(Data("two\n".utf8), "two.txt", in: directory)
+        let link = directory.appendingPathComponent("link.txt")
+        try manager.createSymbolicLink(at: link, withDestinationURL: one)
+        let sources: [ComparisonSource] = [.file(link), .symlink(link), .workingCopy(repo: directory, path: "link.txt")]
+        let earlier = try sources.map { try FileEditStore.load($0) }
+        for (source, side) in zip(sources, earlier) {
+            #expect(FileEditStore.isCurrent(side, for: source))
+        }
+
+        try manager.removeItem(at: link)
+        try manager.createSymbolicLink(at: link, withDestinationURL: two)
+        for (source, side) in zip(sources, earlier) {
+            #expect(!FileEditStore.isCurrent(side, for: source))
+        }
+    }
+
     /// Undo steps registered directly need their own groups, as a window's undo manager makes.
     private func undoManager() -> UndoManager {
         let manager = UndoManager()

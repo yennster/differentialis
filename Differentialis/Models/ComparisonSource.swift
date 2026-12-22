@@ -112,9 +112,17 @@ enum ComparisonSource: Hashable {
         }
     }
 
+    /// The languages to highlight two loaded sides in (`SyntaxLanguage.forSides`), if any.
+    static func syntaxLanguages(_ a: ComparisonSource, text aText: String,
+                                _ b: ComparisonSource, text bText: String)
+        -> (left: SyntaxLanguage, right: SyntaxLanguage)? {
+        SyntaxLanguage.forSides(left: (a.syntaxLanguage, a.allowsShebangDetection ? aText : nil),
+                                right: (b.syntaxLanguage, b.allowsShebangDetection ? bText : nil))
+    }
+
     /// Whether a `#!` line in this source's content may pick its language: only for files, not a
     /// link's destination or pasted text.
-    var allowsShebangDetection: Bool {
+    private var allowsShebangDetection: Bool {
         switch self {
         case .file, .gitBlob, .workingCopy: return true
         case .symlink, .text, .empty: return false

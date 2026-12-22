@@ -172,6 +172,18 @@ struct SyntaxLines: Sendable {
     var left: [[SyntaxToken]]
     var right: [[SyntaxToken]]
 
+    init(left: [[SyntaxToken]], right: [[SyntaxToken]]) {
+        self.left = left
+        self.right = right
+    }
+
+    /// Tokenizes both sides; nil when either has no recognized language.
+    init?(left: String, _ leftLanguage: SyntaxLanguage?, right: String, _ rightLanguage: SyntaxLanguage?) {
+        guard let leftLanguage, let rightLanguage else { return nil }
+        self.left = SyntaxHighlighter.tokenize(text: left, language: leftLanguage)
+        self.right = SyntaxHighlighter.tokenize(text: right, language: rightLanguage)
+    }
+
     func left(_ number: Int?) -> [SyntaxToken] { Self.tokens(left, number) }
     func right(_ number: Int?) -> [SyntaxToken] { Self.tokens(right, number) }
 
@@ -213,8 +225,11 @@ enum SyntaxHighlighter {
                 result.append([])
                 // Inlined minified code often ends on its own long line: `…</style>`.
                 if case .rawText(let element) = state,
-                   line.range(of: "</" + element, options: .caseInsensitive) != nil {
-                    state = .normal
+                   let end = line.range(of: "</" + element, options: [.caseInsensitive, .backwards]) {
+                    let reopened = SyntaxGrammar.rawTextElements.first {
+                        line.range(of: "<" + $0, options: .caseInsensitive, range: end.upperBound..<line.endIndex) != nil
+                    }
+                    state = reopened.map { .rawText(element: $0) } ?? .normal
                 }
                 continue
             }
@@ -409,7 +424,8 @@ struct SyntaxGrammar: Sendable {
         // Cleared once an interpolation on this line gives up (see `scanInterpolation`), so
         // later strings on it don't each rescan to its end.
         var interpolating = true
-        // Open shell `((` arithmetic on this line, counted in code only (not strings or comments).
+        // Open parentheses since a shell `((` on this line, which starts arithmetic, counted in code
+        // only (not strings or comments).
         var arithmeticDepth = 0
         let hasArithmetic = language == .shell || language == .dockerfile
         // Brackets that opened a Ruby `%w[` with no end on this line, so that a line full of them
@@ -472,14 +488,14 @@ struct SyntaxGrammar: Sendable {
                 i = end
                 continue
             }
-            if hasArithmetic, Self.matches(c, i, ["(", "("]) {
+            if hasArithmetic, ch == "(", arithmeticDepth > 0 || Self.matches(c, i, ["(", "("]) {
                 arithmeticDepth += 1
-                i += 2
+                i += 1
                 continue
             }
-            if hasArithmetic, arithmeticDepth > 0, Self.matches(c, i, [")", ")"]) {
+            if arithmeticDepth > 0, ch == ")" {
                 arithmeticDepth -= 1
-                i += 2
+                i += 1
                 continue
             }
             if heredocs, ch == "<", arithmeticDepth == 0,
@@ -693,8 +709,9 @@ struct SyntaxGrammar: Sendable {
         let n = c.count
         guard matches(c, i, ["<", "<"]), !matches(c, i + 2, ["<"]), i == 0 || c[i - 1] != "<" else { return nil }
         if i > 0, isDigit(c[i - 1]) || c[i - 1] == "=" { return nil }
-        let firstWord = c.drop { $0.isWhitespace }.prefix { !$0.isWhitespace }
-        if String(firstWord) == "let" { return nil }
+        // Only as much of the line as it takes: this runs for every `<<` on it.
+        let start = c.drop(while: \.isWhitespace).prefix(4)
+        if String(start.prefix(3)) == "let", start.count == 3 || start.last?.isWhitespace == true { return nil }
         var j = i + 2
         let stripTabs = j < n && c[j] == "-"
         if stripTabs { j += 1 }

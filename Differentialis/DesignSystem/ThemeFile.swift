@@ -16,6 +16,7 @@ import AppKit
 ///   "brand": "#9E73F5",                // optional — accent for selections and chips
 ///   "brandAlt": "#5CC7FA",             // optional — secondary accent
 ///   "badgeForeground": "#090910",      // optional — text on solid color badges
+///   "moved": "#B88FFF",                // optional — moved lines
 ///   "syntax": {                        // optional — code colors, every key optional
 ///     "keyword": "#D08CF2", "type": "#6FCBE0", "string": "#E3BE7A",
 ///     "number": "#F0997A", "comment": "#7D8595", "literal": "#F0997A",
@@ -40,6 +41,7 @@ struct ThemeFile: Codable {
     var brand: String?
     var brandAlt: String?
     var badgeForeground: String?
+    var moved: String?
     var syntax: SyntaxColorsFile?
 
     enum ThemeFileError: LocalizedError {
@@ -99,7 +101,8 @@ struct ThemeFile: Codable {
             badgeForeground: try badgeForeground.map { try color($0, key: "badgeForeground") }
                 ?? fallback.badgeForeground,
             isCustom: true,
-            syntax: try syntax.map { try $0.palette(fallback: .defaultPalette(isDark: isDark)) })
+            syntax: try syntax.map { try $0.palette(fallback: .defaultPalette(isDark: isDark)) },
+            moved: try moved.map { try color($0, key: "moved") })
     }
 
     /// Stable identifier for an imported theme; also names its file in the themes folder.
@@ -204,9 +207,9 @@ extension ColorTheme {
             conflict: adapt(conflict), brand: adapt(brand), brandAlt: adapt(brandAlt),
             badgeForeground: toDark ? RGB(r: 0.05, g: 0.05, b: 0.07).color
                                     : RGB(r: 0.99, g: 0.99, b: 1.00).color,
-            // Code colors were picked for the old canvas; the target appearance's defaults
-            // read better than rescaled ones.
-            isCustom: true, syntax: nil)
+            // Code and moved-line colors were picked for the old canvas; the target appearance's
+            // defaults read better than rescaled ones.
+            isCustom: true, syntax: nil, moved: nil)
     }
 }
 
@@ -225,6 +228,7 @@ extension ThemeFile {
         brand = RGB(theme.brand).hexString
         brandAlt = RGB(theme.brandAlt).hexString
         badgeForeground = RGB(theme.badgeForeground).hexString
+        moved = theme.moved.map { RGB($0).hexString }
         syntax = theme.syntax.map { SyntaxColorsFile($0) }
     }
 }

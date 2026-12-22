@@ -99,9 +99,16 @@ struct SyntaxHighlighterTests {
 
     @Test func onlyFilesAreCheckedForAShebang() {
         let url = URL(fileURLWithPath: "/tmp/tool")
-        #expect(ComparisonSource.file(url).allowsShebangDetection)
-        #expect(!ComparisonSource.symlink(url).allowsShebangDetection)
-        #expect(!ComparisonSource.empty(name: "x").allowsShebangDetection)
+        let bash = "#!/bin/bash"
+        let empty = ComparisonSource.empty(name: "x")
+        let file = ComparisonSource.syntaxLanguages(.file(url), text: bash, empty, text: "")
+        #expect(file?.left == .shell)
+        #expect(file?.right == .shell)
+        #expect(ComparisonSource.syntaxLanguages(.symlink(url), text: bash, empty, text: bash) == nil)
+        let named = URL(fileURLWithPath: "/tmp/tool.py")
+        let both = ComparisonSource.syntaxLanguages(.file(named), text: bash, .file(url), text: "x")
+        #expect(both?.left == .python)
+        #expect(both?.right == .python)
     }
 
     @Test func shebangLineIsAComment() {
@@ -620,6 +627,8 @@ struct SyntaxHighlighterTests {
         // An end tag counts even on a line too long to color.
         let minified = String(repeating: "a", count: SyntaxHighlighter.maxLineLength) + "</STYLE>"
         #expect(lines("<style>\n\(minified)\n<p>", .html)[2]["p"] == .keyword)
+        #expect(lines("<style>\n\(minified)<script>\n<p>\n</script><p>", .html)[2].isEmpty)
+        #expect(lines("<style>\n\(minified)<script>\n<p>\n</script><p>", .html)[3]["p"] == .keyword)
     }
 
     @Test func xmlDeclarationsAndCdata() {
@@ -675,6 +684,7 @@ struct SyntaxHighlighterTests {
         #expect(result[5]["top"] == .property)
         #expect(result[6] == ["@page": .keyword])
         #expect(spans(":is(a:hover, #abc) { }", .css).isEmpty)
+        #expect(spans("@supports (color:rgb(#abc)) {", .css)["#abc"] == .number)
         #expect(spans(":not(:is(b), #abc) { color: rgb(#abc) }", .css) == ["color": .property, "#abc": .number])
     }
 
@@ -727,6 +737,9 @@ struct SyntaxHighlighterTests {
         // A shift isn't a here-document.
         #expect(lines("RUN x=$((a<<b))\nRUN y", .dockerfile)[1]["RUN"] == .keyword)
         #expect(lines("RUN echo $((1 << N))\nRUN y", .dockerfile)[1]["RUN"] == .keyword)
+        #expect(lines("RUN echo $(( (1+(N)) << S ))\nRUN y", .dockerfile)[1]["RUN"] == .keyword)
+        #expect(lines("echo $(( (1+(N)) << S )); cat <<A\nif\nA\nif", .shell).map(\.count) == [2, 1, 1, 1])
+        #expect(lines("echo $(( (1+(N)) << S ))\nif", .shell)[1]["if"] == .keyword)
     }
 
     @Test func makefileRulesVariablesAndRecipes() {
@@ -756,6 +769,7 @@ struct SyntaxHighlighterTests {
         #expect(result[7].isEmpty)
         #expect(result[8]["endif"] == .keyword)
         #expect(spans("else ifeq ($(A),b)", .makefile)["ifeq"] == .keyword)
+        #expect(spans("  else echo foo a=b; fi", .makefile) == ["else": .keyword])
         #expect(spans("X = $(shell git log)", .makefile)["$(shell"] == .keyword)
         #expect(spans("\tfor f in $$(ls -a); do", .makefile).isEmpty)   // the shell's, not make's
     }

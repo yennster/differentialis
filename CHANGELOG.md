@@ -16,6 +16,13 @@ When cutting a release, add a section here and use it as the release notes:
   lists), CSS, SCSS and Less, TOML, Dockerfiles, and makefiles. Files whose name says nothing about
   their language, such as extensionless scripts, are recognized by their `#!` line
   ([#107](https://github.com/yennster/differentialis/issues/107)).
+- **Colorblind themes.** Settings ▸ Theme has a new **Colorblind** theme for Dark and one for
+  Light that don't rely on red vs. green: added lines are blue, removed ones orange (rust in
+  Light), modified ones pink (purple in Light), and conflicts yellow (olive in Light). Moved
+  lines are near-white (navy in Light) instead of violet, which can look the same as blue. Change
+  badges and counts meet the WCAG AA contrast ratio (4.5:1). The other themes are unchanged.
+  Theme files accept an optional `moved` color
+  ([#103](https://github.com/yennster/differentialis/issues/103)).
 - **Show Base in merge conflicts.** The **Show Base** button in merge Review's header (also
   **View ▸ Resolve Conflict ▸ Show Base**) adds the common ancestor as a column between Left and
   Right in every conflict card. With it on, Left and Right each highlight what they changed from
@@ -88,6 +95,10 @@ When cutting a release, add a section here and use it as the release notes:
   When a text diff is superseded (a toggled option, another file picked), its line-matching
   step now stops early instead of running to the end in the background, and the diff engine no longer sizes a working buffer by the
   whole file's length ([#102](https://github.com/yennster/differentialis/issues/102)).
+- **Diff options apply faster.** Changing Ignore Whitespace, Ignore Case, or another line-matching
+  option no longer reads both files (or runs git) again when they haven't changed, and syntax
+  colors aren't worked out while syntax highlighting is off
+  ([#102](https://github.com/yennster/differentialis/issues/102)).
 - **Drop files on any screen, not just Welcome.** Dragging files or folders onto the sidebar, a
   comparison, a repository, or a text editor now opens them like the command line does
   (one repository, two items to compare, three files to merge), with the dashed drop highlight

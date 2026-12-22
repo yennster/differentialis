@@ -120,7 +120,7 @@ extension SyntaxGrammar {
 
     private static let cdataOpen = Array("<![CDATA[")
     private static let cdataClose = Array("]]>")
-    private static let rawTextElements: Set<String> = ["script", "style"]
+    static let rawTextElements: Set<String> = ["script", "style"]
 
     private static func isEndTag(_ c: [Character], at i: Int, of element: String) -> Bool {
         guard matches(c, i, ["<", "/"]), i + 2 + element.count <= c.count else { return false }
@@ -294,8 +294,10 @@ extension SyntaxGrammar {
             case ".", "&", ":", "%":
                 // `.class`, `:pseudo`, `&-suffix`, `%placeholder`: the name isn't a number or property.
                 i += 1
+                let name = i
                 while i < n && isName(c[i]) { i += 1 }
-                if ch == ":", !inValue, selectorParens == nil, i < n, c[i] == "(", c[i - 1] != ":" {
+                if ch == ":", selectorParens == nil, i < n, c[i] == "(",
+                   Self.cssSelectorFunctions.contains(String(c[name..<i]).lowercased()) {
                     selectorParens = parens
                 }
             default:
@@ -304,6 +306,11 @@ extension SyntaxGrammar {
         }
         return tokens
     }
+
+    /// Pseudo-classes and pseudo-elements whose arguments are selectors.
+    private static let cssSelectorFunctions: Set<String> = [
+        "has", "host", "host-context", "is", "matches", "not", "slotted", "where", "-webkit-any",
+    ]
 
     /// Where the statement at `i` ends on this line (at `;`, `}`, or its `{`; else the line's
     /// end), and whether it opens a block. SCSS `#{…}` interpolation doesn't count as a block.
@@ -597,6 +604,8 @@ extension SyntaxGrammar {
             // The rest of `ifeq "$(A)" "b=c"` or `include $(DEPS:.o=.d)` assigns nothing.
             guard Self.makeAssignmentPrefixes.contains(String(c[i..<end])),
                   let next = c[end...].firstIndex(where: { !$0.isWhitespace }) else { return end }
+            // Only another condition follows make's `else`; anything else is a shell's.
+            if c[end - 1] == "e", c[i] == "e", !Self.matches(c, next, ["i", "f"]) { return end }
             i = next
         }
         // The first `:` or `=` outside `$(…)` decides between a rule and an assignment.
