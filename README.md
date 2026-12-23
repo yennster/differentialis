@@ -6,7 +6,7 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A free, open-source macOS app for comparing and merging text, images, and folders, with three-way
-merge and git built in.
+merge and git built in. Native SwiftUI, designed with Apple's Liquid Glass.
 
 **[differentialis.app](https://www.differentialis.app)** ·
 [Download](https://github.com/yennster/differentialis/releases/latest) ·
@@ -49,14 +49,14 @@ Each heading links to the details in the [feature guide](docs/features.md).
 
 **[Git](docs/features.md#git)**
 - Commit history, file history across renames, and staged and unstaged changes
-- Compare any branch, tag, or commit, and save comparisons for later
+- Compare any branch, tag, commit, or your working copy, and save comparisons for later
 - Resolve conflicts in the app, or use it as your [`git difftool` and `git mergetool`](docs/command-line.md#git-difftool-and-git-mergetool)
 
 **[And the rest](docs/features.md#across-the-app)**
 - Light and dark themes, including a colorblind pair, plus a theme editor and `.tmTheme` import
 - Comparisons refresh when files change on disk
-- View As, to show a file as text, image, or binary when the detected type is wrong
-- [Command-line launcher](docs/command-line.md)
+- **View As** to override the detected file type
+- In-app updates, and a [command-line launcher](docs/command-line.md)
 
 ## Screenshots
 

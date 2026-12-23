@@ -34,7 +34,17 @@ LINK_PATTERNS = [
     re.compile(r"""(?:src|href)=["']([^"']+)"""),  # HTML src/href attributes
 ]
 
+# Fenced blocks (``` or ~~~, possibly indented) and inline code: samples, not links or headings.
+MARKDOWN_FENCE = re.compile(r"^ *(```|~~~).*?^ *\1[`~]* *$", re.S | re.M)
+MARKDOWN_INLINE_CODE = re.compile(r"`[^`\n]+`")
+
 problems = []
+
+
+def read_document(path: Path) -> str:
+    """A document's text; for Markdown, without code."""
+    text = path.read_text(encoding="utf-8")
+    return MARKDOWN_INLINE_CODE.sub("", MARKDOWN_FENCE.sub("", text)) if path.suffix == ".md" else text
 
 
 def is_local(ref: str) -> bool:
@@ -44,7 +54,7 @@ def is_local(ref: str) -> bool:
 # Local links and images.
 checked = 0
 for document, base in DOCUMENTS.items():
-    text = document.read_text(encoding="utf-8")
+    text = read_document(document)
     for pattern in LINK_PATTERNS:
         for ref in pattern.findall(text):
             path = ref.split("#", 1)[0].split("?", 1)[0]
@@ -59,25 +69,28 @@ for document, base in DOCUMENTS.items():
                 problems.append(f"{document.relative_to(ROOT)}: missing file {ref}")
 
 # Heading links in the Markdown documents.
-def heading_ids(markdown: str) -> set:
-    """The anchors GitHub gives a document's headings (without the suffixes it adds to repeats)."""
-    markdown = re.sub(r"^```.*?^```", "", markdown, flags=re.S | re.M)
+def heading_ids(path: Path) -> set:
+    """The anchors GitHub gives a document's `#` headings; repeats get -1, -2, and so on."""
+    markdown = MARKDOWN_FENCE.sub("", path.read_text(encoding="utf-8"))
     ids = set()
+    seen = {}
     for heading in re.findall(r"^#{1,6} +(.+?) *$", markdown, re.M):
         heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
-        ids.add(re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-"))
+        slug = re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+        ids.add(f"{slug}-{seen[slug]}" if slug in seen else slug)
+        seen[slug] = seen.get(slug, 0) + 1
     return ids
 
 
 for document, base in DOCUMENTS.items():
     if document.suffix != ".md":
         continue
-    for ref in LINK_PATTERNS[0].findall(document.read_text(encoding="utf-8")):
+    for ref in LINK_PATTERNS[0].findall(read_document(document)):
         path, _, anchor = ref.partition("#")
         target = base / path if path else document
         if not anchor or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", ref) or target.suffix != ".md" or not target.exists():
             continue
-        if anchor not in heading_ids(target.read_text(encoding="utf-8")):
+        if anchor not in heading_ids(target):
             problems.append(f"{document.relative_to(ROOT)}: no heading for {ref}")
 
 # Structured data, and the FAQ it repeats.

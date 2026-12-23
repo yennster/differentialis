@@ -46,7 +46,7 @@ Key facts:
 ## Docs
 
 - [README](https://raw.githubusercontent.com/yennster/differentialis/main/README.md): overview and feature list
-- [Feature guide](https://raw.githubusercontent.com/yennster/differentialis/main/docs/features.md): every feature in detail
+- [Feature guide](https://raw.githubusercontent.com/yennster/differentialis/main/docs/features.md): features in detail, by comparison type
 - [Keyboard shortcuts](https://raw.githubusercontent.com/yennster/differentialis/main/docs/keyboard-shortcuts.md)
 - [Command line](https://raw.githubusercontent.com/yennster/differentialis/main/docs/command-line.md): the launcher, and git difftool and mergetool setup
 - [Development](https://raw.githubusercontent.com/yennster/differentialis/main/docs/development.md): building from source, tests, and architecture

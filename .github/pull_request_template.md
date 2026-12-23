@@ -14,4 +14,4 @@
 
 - [ ] Tests added/updated for engine or logic changes
 - [ ] `CHANGELOG.md` updated under `[Unreleased]` for user-facing changes
-- [ ] README / `site/` / `docs/ROADMAP.md` status updated if applicable (`python3 scripts/check-site.py`)
+- [ ] README / `docs/` / `site/` / `docs/ROADMAP.md` status updated if applicable (`python3 scripts/check-site.py`)

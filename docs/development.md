@@ -39,7 +39,9 @@ Differentialis/
 └── Resources/   assets and the bundled command-line launcher
 ```
 
-The diff and merge engines have **no dependencies** — `MyersDiff` powers both line- and character-level diffs, and a diff3 algorithm drives the 3-way merge. Git is driven through the system `git` binary, so there is nothing to vendor.
+The diff and merge engines have **no dependencies**: `MyersDiff` powers both
+line- and character-level diffs, and a diff3 algorithm drives the 3-way merge. Git runs through the
+system `git` binary.
 
 ## Tests
 
@@ -47,9 +49,8 @@ The diff and merge engines have **no dependencies** — `MyersDiff` powers both 
 xcodebuild -project Differentialis.xcodeproj -scheme Differentialis test
 ```
 
-Covers Myers and line diff behavior, intra-line highlights, three-way merge, copying changes between
-pasted texts, folder scanning and filtering, git status parsing, and real temporary-repository checks
-for reference/index/working-tree comparisons.
+The suites cover the diff, merge, and syntax engines, patches, file editing, images, folders, themes,
+the `--wait` handshake, and git comparisons against real temporary repositories.
 
 [CI](../.github/workflows/ci.yml) runs the same suite on a macOS 26 runner for every push to `main` and
 every pull request, and checks the README, docs, and website: every local link and image resolves, and the
