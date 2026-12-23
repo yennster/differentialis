@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Checks the README and the website for things that silently break.
+"""Checks the README, the docs, and the website for things that silently break.
 
-- Every local file the README or the site references exists (a renamed or removed screenshot fails).
+- Every local file the README, docs/, or the site references exists (a renamed or removed screenshot fails).
+- Links between headings in the README and docs/ (`file.md#heading`) point at a heading that exists.
 - The site's JSON-LD structured data parses, and its FAQ questions and answers match the visible
   FAQ section.
 - The version the site and llms.txt state matches MARKETING_VERSION in project.yml.
 - sitemap.xml is well-formed, and its lastmod matches the page's dateModified.
 
-External URLs and in-page anchors are skipped. Run from anywhere: `python3 scripts/check-site.py`.
+External URLs and the site's in-page anchors are skipped. Run from anywhere: `python3 scripts/check-site.py`.
 """
 import html as htmllib
 import json
@@ -23,6 +24,7 @@ SITE = ROOT / "site"
 # `site/` as its root, so its paths are relative to that folder.
 DOCUMENTS = {
     ROOT / "README.md": ROOT,
+    **{path: ROOT / "docs" for path in sorted((ROOT / "docs").glob("*.md"))},
     SITE / "index.html": SITE,
     SITE / "404.html": SITE,
 }
@@ -55,6 +57,28 @@ for document, base in DOCUMENTS.items():
             # Root-relative paths ("/styles.css") resolve against the document's site root.
             if not (base / path.lstrip("/")).exists():
                 problems.append(f"{document.relative_to(ROOT)}: missing file {ref}")
+
+# Heading links in the Markdown documents.
+def heading_ids(markdown: str) -> set:
+    """The anchors GitHub gives a document's headings (without the suffixes it adds to repeats)."""
+    markdown = re.sub(r"^```.*?^```", "", markdown, flags=re.S | re.M)
+    ids = set()
+    for heading in re.findall(r"^#{1,6} +(.+?) *$", markdown, re.M):
+        heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+        ids.add(re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-"))
+    return ids
+
+
+for document, base in DOCUMENTS.items():
+    if document.suffix != ".md":
+        continue
+    for ref in LINK_PATTERNS[0].findall(document.read_text(encoding="utf-8")):
+        path, _, anchor = ref.partition("#")
+        target = base / path if path else document
+        if not anchor or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", ref) or target.suffix != ".md" or not target.exists():
+            continue
+        if anchor not in heading_ids(target.read_text(encoding="utf-8")):
+            problems.append(f"{document.relative_to(ROOT)}: no heading for {ref}")
 
 # Structured data, and the FAQ it repeats.
 html = (SITE / "index.html").read_text(encoding="utf-8")
