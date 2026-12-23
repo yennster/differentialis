@@ -13,7 +13,7 @@
 #
 #   differentialis --version                   # print this launcher's version (the marker below)
 #
-# --wait is what `git difftool` and `git mergetool` need (see the README for the git config).
+# --wait is what `git difftool` and `git mergetool` need (see docs/command-line.md for the git config).
 #
 # differentialis-launcher-version: 3
 #
