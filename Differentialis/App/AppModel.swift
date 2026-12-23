@@ -417,22 +417,30 @@ final class AppModel {
     }
 
     /// Closes every item in the sidebar's Open section: its comparisons and the changesets and file
-    /// histories not nested under a project. Each unsaved merge or non-empty pasted text asks first, top to
-    /// bottom; Cancel stops there and keeps that item and everything after it open. The selection
-    /// moves once, at the end, so the items being closed aren't loaded one by one on the way.
+    /// histories not nested under a project. Each unsaved merge, non-empty pasted text, or file edit
+    /// no remaining item shows asks first, top to bottom; Cancel stops there and keeps that item and
+    /// everything after it open. The selection moves once, at the end, so the items being closed
+    /// aren't loaded one by one on the way.
     func closeAllOpenItems() {
+        // Everything answered for so far; each prompt treats these as already closed, so edits that
+        // several closing items show are asked about at the last of them.
         var closing = Set<Route>()
         var confirmedComparisons: [Comparison] = []
+        var closingChangesets: [UUID] = []
         var cancelled = false
         for comparison in comparisons {
-            guard confirmClosing(comparison) else { cancelled = true; break }
+            guard confirmClosing(comparison, alsoClosing: closing) else { cancelled = true; break }
             confirmedComparisons.append(comparison)
             closing.insert(.comparison(comparison.id))
         }
-        let closingChangesets = cancelled ? [] : orphanChangesets.map(\.id)
-        closing.formUnion(closingChangesets.map { .changeset($0) })
-        let closingHistories = cancelled ? [] : orphanFileHistories.map(\.id)
-        closing.formUnion(closingHistories.map { .fileHistory($0) })
+        if !cancelled {
+            for changeset in orphanChangesets {
+                guard confirmClosing(changeset, alsoClosing: closing) else { cancelled = true; break }
+                closingChangesets.append(changeset.id)
+                closing.insert(.changeset(changeset.id))
+            }
+        }
+        if !cancelled { closing.formUnion(orphanFileHistories.map { .fileHistory($0.id) }) }
         guard !closing.isEmpty else { return }
 
         // Every prompt has been answered: from here on nothing is kept open.
@@ -450,7 +458,7 @@ final class AppModel {
     /// Asks before closing work that exists only in memory: an unsaved merge (Save / Don't Save /
     /// Cancel) or pasted text. The prompt names the item rather than switching to it, so closing
     /// from the sidebar leaves the current route (and any repository open in flight) alone.
-    private func confirmClosing(_ comparison: Comparison) -> Bool {
+    private func confirmClosing(_ comparison: Comparison, alsoClosing: Set<Route> = []) -> Bool {
         if let session = comparison.mergeSession {
             return session.confirmDiscardingChanges(before: .close(title: comparison.title))
         }
@@ -465,9 +473,14 @@ final class AppModel {
             return alert.runModal() == .alertFirstButtonReturn
         }
         // Copied changes not yet saved to a file this comparison shows (and no other tab does).
-        return fileEdits.confirmDiscarding(unsavedFilesOnlyIn(fileEdits.dirtyBuffers(for: comparison),
-                                                              closingComparison: comparison.id),
+        return fileEdits.confirmDiscarding(unsavedFilesLost(byClosing: comparison, alsoClosing: alsoClosing),
                                            before: .close(title: comparison.title))
+    }
+
+    /// Asks before closing a changeset whose working files have edits nothing else open shows.
+    private func confirmClosing(_ changeset: OpenChangeset, alsoClosing: Set<Route> = []) -> Bool {
+        fileEdits.confirmDiscarding(unsavedFilesLost(byClosing: changeset, alsoClosing: alsoClosing),
+                                    before: .close(title: changeset.title))
     }
 
     /// Returns false when the user kept the comparison open (Cancel on an unsaved-work prompt).
@@ -488,21 +501,31 @@ final class AppModel {
         closeComparison(comparison.id)
     }
 
-    /// The unsaved files among `buffers` that no other open tab still shows (an open comparison
+    /// The unsaved files closing `comparison` (along with `alsoClosing`) would leave out of sight.
+    private func unsavedFilesLost(byClosing comparison: Comparison, alsoClosing: Set<Route> = []) -> [FileEditBuffer] {
+        unsavedFiles(among: fileEdits.dirtyBuffers(for: comparison),
+                     shownOnlyIn: alsoClosing.union([.comparison(comparison.id)]))
+    }
+
+    /// The unsaved files closing `changeset` (along with `alsoClosing`) would leave out of sight.
+    private func unsavedFilesLost(byClosing changeset: OpenChangeset, alsoClosing: Set<Route> = []) -> [FileEditBuffer] {
+        // Only a changeset with a working-copy side can have edited anything.
+        guard changeset.a.isWorkingCopy || changeset.b.isWorkingCopy else { return [] }
+        return unsavedFiles(among: fileEdits.dirtyBuffers(under: [changeset.repo.url]),
+                            shownOnlyIn: alsoClosing.union([.changeset(changeset.id)]))
+    }
+
+    /// The files among `buffers` that nothing open besides `closing` still shows (an open comparison
     /// of the file, a folder comparison or changeset holding it, or the open repository), so
     /// closing one tab never asks about, or drops, edits another one is showing.
-    private func unsavedFilesOnlyIn(_ buffers: [FileEditBuffer], closingComparison: UUID? = nil,
-                                    closingChangeset: UUID? = nil) -> [FileEditBuffer] {
+    private func unsavedFiles(among buffers: [FileEditBuffer], shownOnlyIn closing: Set<Route>) -> [FileEditBuffer] {
         guard !buffers.isEmpty else { return [] }
-        var shown = Set<URL>()
-        for comparison in comparisons where comparison.id != closingComparison {
-            shown.formUnion(fileEdits.dirtyBuffers(for: comparison).map { $0.url })
-        }
-        var folders = changesets.filter { $0.id != closingChangeset && ($0.a.isWorkingCopy || $0.b.isWorkingCopy) }
+        var folders = changesets
+            .filter { !closing.contains(.changeset($0.id)) && ($0.a.isWorkingCopy || $0.b.isWorkingCopy) }
             .map { $0.repo.url }
         if let repo { folders.append(repo.url) }
-        shown.formUnion(fileEdits.dirtyBuffers(under: folders).map { $0.url })
-        return buffers.filter { !shown.contains($0.url) }
+        return fileEdits.buffers(buffers, notShownIn: comparisons.filter { !closing.contains(.comparison($0.id)) },
+                                 orUnder: folders)
     }
 
     /// Open merges whose choices or Result edits have not been saved.
@@ -514,12 +537,7 @@ final class AppModel {
     /// close. Any prompt added here goes before the route moves.
     @discardableResult
     func closeChangeset(_ id: UUID) -> Bool {
-        // Only a changeset with a working-copy side can have edited anything.
-        if let closing = changeset(id), closing.a.isWorkingCopy || closing.b.isWorkingCopy {
-            guard fileEdits.confirmDiscarding(unsavedFilesOnlyIn(fileEdits.dirtyBuffers(under: [closing.repo.url]),
-                                                                 closingChangeset: id),
-                                              before: .close(title: closing.title)) else { return false }
-        }
+        if let closing = changeset(id) { guard confirmClosing(closing) else { return false } }
         if route == .changeset(id) { route = routeAfterClosing([route]) }
         changesets.removeAll { $0.id == id }
         changesetRefreshes.cancel(id)

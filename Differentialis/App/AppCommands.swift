@@ -114,13 +114,14 @@ enum CloseCommand {
     }
 }
 
-/// Refreshes the open changeset or repository a diff sits in, so ⌘R there re-reads the file
-/// list (and, for a repository, its history) rather than only the open file. Equatable by target,
+/// Refreshes the open changeset, repository or folder comparison a diff sits in, so ⌘R there
+/// re-reads the file list (and, for a repository, its history) rather than only the open file. Equatable by target,
 /// so passing it down the environment doesn't invalidate the open diff on every body pass.
 struct ChangesetRefreshAction: Equatable {
     private enum Target {
         case changeset(UUID, AppModel)
         case repository(RefreshRequests)
+        case folder(RefreshRequests)
     }
 
     private let target: Target
@@ -135,10 +136,23 @@ struct ChangesetRefreshAction: Equatable {
         target = .repository(requests)
     }
 
+    /// A folder comparison's file list (`FolderComparisonView`, which watches `requests`).
+    init(folder requests: RefreshRequests) {
+        target = .folder(requests)
+    }
+
+    /// Whether a change to the open file on disk (another app's, or a save here) goes through this
+    /// refresh too. A folder comparison watches its folders itself, so there the open file only
+    /// reloads itself; asking for a refresh as well would scan both folders twice.
+    var coversDiskChanges: Bool {
+        if case .folder = target { return false }
+        return true
+    }
+
     @MainActor func callAsFunction() {
         switch target {
         case .changeset(let id, let model): Task { await model.refreshChangeset(id) }
-        case .repository(let requests): requests.request()
+        case .repository(let requests), .folder(let requests): requests.request()
         }
     }
 
@@ -146,7 +160,8 @@ struct ChangesetRefreshAction: Equatable {
         switch (lhs.target, rhs.target) {
         case let (.changeset(lhsID, lhsModel), .changeset(rhsID, rhsModel)):
             return lhsID == rhsID && lhsModel === rhsModel
-        case let (.repository(lhsRequests), .repository(rhsRequests)):
+        case let (.repository(lhsRequests), .repository(rhsRequests)),
+             let (.folder(lhsRequests), .folder(rhsRequests)):
             return lhsRequests === rhsRequests
         default:
             return false
@@ -154,7 +169,8 @@ struct ChangesetRefreshAction: Equatable {
     }
 }
 
-/// Counts refresh requests for a view that owns the refresh (`RepositoryView`), so views deep
+/// Counts refresh requests for a view that owns the refresh (`RepositoryView`,
+/// `FolderComparisonView`), so views deep
 /// inside it can ask for one through `ChangesetRefreshAction` without holding a closure.
 @MainActor @Observable
 final class RefreshRequests {
@@ -164,8 +180,8 @@ final class RefreshRequests {
 }
 
 extension EnvironmentValues {
-    /// Set by an open changeset (`ChangesetDetailView`) or repository (`RepositoryView`). Views
-    /// inside it route Refresh (⌘R) here, so ⌘R re-reads the file list too, not just the open file.
+    /// Set by an open changeset (`ChangesetDetailView`), repository (`RepositoryView`), file history
+    /// (`FileHistoryView`), or folder comparison (`FolderComparisonView`). Views inside it route Refresh (⌘R) here, so ⌘R re-reads the file list too, not just the open file.
     @Entry var changesetRefresh: ChangesetRefreshAction? = nil
     /// Counts an open changeset's refreshes. Comparison views fold it into their load key, so each
     /// refresh also reloads the open file in place (as its own ⌘R would). Set by `ChangesetDetailView`,

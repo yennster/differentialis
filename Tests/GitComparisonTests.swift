@@ -1154,6 +1154,19 @@ struct GitComparisonTests {
         })
     }
 
+    @Test("git runs without variables inherited from a git command that launched the app")
+    func repositoryVariablesAreDropped() throws {
+        let inherited = ["GIT_DIR": "/elsewhere/.git", "GIT_WORK_TREE": ".", "GIT_INDEX_FILE": "/elsewhere/index",
+                         "GIT_EXTERNAL_DIFF": "tool", "GIT_CONFIG_GLOBAL": "/me/.gitconfig", "PATH": "/usr/bin"]
+        #expect(GitRepository.withoutRepositoryVariables(inherited)
+                == ["GIT_CONFIG_GLOBAL": "/me/.gitconfig", "PATH": "/usr/bin"])
+        // Everything this git calls local to a repository.
+        let local = try GitRepository(url: FileManager.default.temporaryDirectory)
+            .run(["rev-parse", "--local-env-vars"]).split(separator: "\n").map(String.init)
+        #expect(!local.isEmpty)
+        #expect(Set(local).subtracting(GitRepository.repositoryVariables).isEmpty)
+    }
+
     @Test("filter search paths are appended once and keep the user's PATH first")
     func filterSearchPaths() {
         #expect(GitRepository.appendingSearchPaths(["/opt/homebrew/bin", "/usr/local/bin"],

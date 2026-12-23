@@ -73,6 +73,17 @@ struct DisplayLineTests {
         #expect(DisplayLine("a b", tabWidth: 4, showInvisibles: true).isOneToOne)
     }
 
+    @Test func combiningMarkAfterATabSharesItsLastColumn() {
+        // Drawn, the mark joins the expansion's last space, so it has no column of its own.
+        for showInvisibles in [false, true] {
+            let line = DisplayLine("\t\u{301}ab", tabWidth: 4, showInvisibles: showInvisibles)
+            #expect(line.text.count == 6)
+            #expect(!line.isOneToOne)
+            #expect(line.map(2..<3) == 4..<5)
+            #expect(line.map(0..<4) == 0..<6)
+        }
+    }
+
     @Test func tabWidthBelowOneIsTreatedAsOne() {
         #expect(DisplayLine("a\tb", tabWidth: 0, showInvisibles: false).text == "a b")
     }

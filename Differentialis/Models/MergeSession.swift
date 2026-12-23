@@ -302,7 +302,13 @@ final class MergeSession {
     func write(to url: URL) throws {
         let text = ThreeWayMerge.normalizingLineEndings(resultText, to: lineEnding,
                                                          finalNewline: finalNewline)
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        let target = url.resolvingSymlinksInPath()
+        if FileManager.default.fileExists(atPath: target.path) {
+            // Keeps the file's permissions (a script stays executable), and a link stays a link.
+            try FileEditStore.replaceContents(of: target, with: Data(text.utf8))
+        } else {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
         markSaved()
         // Saved over one of the sources: that change is the merge's own, not one to reload for.
         let written = FilePaths.key(FilePaths.canonical(url.path, followingFinalLink: true))

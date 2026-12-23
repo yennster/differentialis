@@ -123,7 +123,11 @@ struct ImageComparisonView: View {
         }
         .task(id: taskKey) { await load() }
         .onSourceFilesChange([a, b]) {
-            if let changesetRefresh { changesetRefresh() } else { await load(inPlace: true) }
+            if let changesetRefresh, changesetRefresh.coversDiskChanges {
+                changesetRefresh()
+            } else {
+                await load(inPlace: true)
+            }
         }
         .task(id: differenceTaskKey) { await renderDifferenceIfNeeded() }
         .onChange(of: mode) { _, newMode in

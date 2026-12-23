@@ -15,9 +15,11 @@ func textFormatDifferences(_ a: String, _ b: String,
         if aStyle.finalNewline { aEndings.removeLast() }
         if bStyle.finalNewline { bEndings.removeLast() }
     }
-    if aEndings != bEndings {
-        let aKinds = Set(aEndings)
-        let bKinds = Set(bEndings)
+    let aKinds = Set(aEndings)
+    let bKinds = Set(bEndings)
+    // Files that use one ending throughout can still differ in how many lines they have (blank lines
+    // or filtered text being ignored); that isn't a difference in line endings.
+    if aEndings != bEndings, aKinds.union(bKinds).count > 1 {
         if aKinds.count == 1, bKinds.count == 1,
            let aEnding = aKinds.first, let bEnding = bKinds.first {
             differences.append("Line endings: A uses \(lineEndingName(aEnding)); B uses \(lineEndingName(bEnding)).")
@@ -412,7 +414,11 @@ struct TextComparisonView: View {
     /// its buffer, not the file), so only the other side really reloads, and the load raises the
     /// banner. Inside an open changeset its file list refreshes too.
     private func reloadAfterDiskChange() async {
-        if let changesetRefresh { changesetRefresh() } else { await load(rereading: true) }
+        if let changesetRefresh, changesetRefresh.coversDiskChanges {
+            changesetRefresh()
+        } else {
+            await load(rereading: true)
+        }
     }
 
     private func changedUnderEditsBanner(_ changed: [ChangedUnderEdits]) -> some View {
@@ -794,9 +800,10 @@ struct TextComparisonView: View {
             .filter { seen.insert($0).inserted }
     }
 
-    /// This comparison's files with unsaved edits.
+    /// This comparison's files with unsaved edits. Found by source as well as by what's loaded:
+    /// `sides` is empty while an option change loads, and Refresh and Save must still see them.
     private var editedBuffers: [FileEditBuffer] {
-        editableURLs.compactMap { model.fileEdits.buffer(for: $0) }.filter { $0.isDirty }
+        model.fileEdits.dirtyBuffers(for: [a, b], shown: editableURLs)
     }
 
     /// The file a change copied in `direction` would go to, when the loaded diff is current (not
@@ -856,7 +863,7 @@ struct TextComparisonView: View {
     private func save() {
         let buffers = editedBuffers
         guard !buffers.isEmpty else { return }
-        if model.fileEdits.saveInteractively(buffers), let changesetRefresh {
+        if model.fileEdits.saveInteractively(buffers), let changesetRefresh, changesetRefresh.coversDiskChanges {
             changesetRefresh()
         }
     }

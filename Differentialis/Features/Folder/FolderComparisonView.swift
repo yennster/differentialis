@@ -10,8 +10,10 @@ struct FolderComparisonView: View {
     @State private var scanning = true
     /// A Refresh (⌘R) is rescanning with the current list still on screen.
     @State private var refreshing = false
-    /// Counts finished refreshes, so each also reloads the open file in place.
+    /// Counts refreshes, so each also reloads the open file in place.
     @State private var refreshRevision = 0
+    /// ⌘R from the open file's diff asks here, through the `changesetRefresh` environment.
+    @State private var refreshRequests = RefreshRequests()
     @State private var scanIssues: [String] = []
     @State private var scanRequest: UUID?
     @State private var ignored: [String] = []
@@ -60,7 +62,8 @@ struct FolderComparisonView: View {
             }
             await scan()
         }
-        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refresh() }))
+        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refreshRequests.request() }))
+        .onChange(of: refreshRequests.count) { _, _ in refresh() }
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
         .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(honorGitignore)|\(autoRefresh)") {
@@ -328,6 +331,7 @@ struct FolderComparisonView: View {
                let comparison = comparison(for: entry) {
                 ComparisonDetailView(comparison: comparison)
                     .id(entry.id)
+                    .environment(\.changesetRefresh, ChangesetRefreshAction(folder: refreshRequests))
                     .environment(\.changesetRevision, refreshRevision)
             } else if let placeholder = list.placeholder {
                 if placeholder.isFilterResult {
@@ -394,11 +398,13 @@ struct FolderComparisonView: View {
         }
     }
 
-    /// ⌘R: rescans with the list, the open file, and the divider kept in place, then reloads the
-    /// open file too (Refresh Automatically may be off).
+    /// ⌘R, here or in the open file: rescans with the list, the open file, and the divider kept in
+    /// place, and reloads the open file too (Refresh Automatically may be off), without waiting for
+    /// the scan, which can take a while in a large folder.
     private func refresh() {
         if !scanning {
             refreshing = true
+            refreshRevision += 1
             showIssues = false
         }
         Task { await scan(inPlace: true) }
@@ -458,10 +464,7 @@ struct FolderComparisonView: View {
         keepSelectionVisible()
         scanning = false
         // Even if a disk-change rescan took over the refresh, this is the scan that finished it.
-        if refreshing {
-            refreshing = false
-            refreshRevision += 1
-        }
+        refreshing = false
         // The sort changed while scanning; the resort it triggered skipped the empty list.
         if key != sortKey || ascending != sortAscending { Task { await resort() } }
     }

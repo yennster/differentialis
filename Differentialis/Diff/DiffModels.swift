@@ -85,10 +85,14 @@ extension String {
 }
 
 /// A character compared by its exact UTF-8 bytes, for the intra-line diff (see `ExactText`).
-struct ExactCharacter: Equatable {
+struct ExactCharacter: Hashable {
     let character: Character
 
     static func == (lhs: ExactCharacter, rhs: ExactCharacter) -> Bool {
         lhs.character.utf8.elementsEqual(rhs.character.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        for byte in character.utf8 { hasher.combine(byte) }
     }
 }

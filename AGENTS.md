@@ -191,7 +191,7 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   `textFinder`/`jumpToSelection` (merge Result). With neither, the whole Find menu is disabled.
   File ▸ Save (`⌘S`) runs `save` (merge, or a text diff's edited files). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
   (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
-  alias. Refresh inside a changeset or repository goes through the `changesetRefresh` environment
+  alias. Refresh inside a changeset, repository, file history, or folder comparison goes through the `changesetRefresh` environment
   (`ChangesetRefreshAction`), so it re-reads the file list, not just the open file.
   File ▸ Close (`CommandGroup(replacing: .saveItem)`) is replaced: `⌘W` (`CloseCommand`) closes
   the routed comparison or changeset through `AppModel.closeCurrentItem()` and selects its sidebar
@@ -241,7 +241,8 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
   Unknown git blob types default to text rather than spawning a classification read.
 - `loadData` resolves the actual source. `loadText` handles UTF-8 BOM, UTF-16 and
   then Latin-1 fallback (`TextFileEncoding.decode`, which also reports the encoding). Detection
-  is best-effort; merged output is saved as UTF-8. A text-diff file is editable only when
+  is best-effort; merged output is saved as UTF-8 (over an existing file through
+  `FileEditStore.replaceContents`, keeping its permissions and a link's target). A text-diff file is editable only when
   `TextFileEncoding.roundTripping` re-encodes its unchanged text to exactly the bytes read.
 - Adding a source or mode requires checking exhaustive presentation switches,
   properties/path labels, mode dispatch, opening flows, and tests.
@@ -281,8 +282,10 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
   the scan would leave out (`FolderWatch`: `.git`, ignore patterns, and what the last scan hid
   because git ignores it on that side, from one `GitIgnoredPaths.load` per side when the watch
   starts), matching off the main actor. The Refresh it publishes rescans in place too, and
-  bumps `changesetRevision` so the open file reloads even with automatic refresh off (an embedded
-  diff publishes its own Refresh, which reloads only that file).
+  bumps `changesetRevision` right away so the open file reloads even with automatic refresh off and
+  without waiting for the scan. The open file's ⌘R comes here through `changesetRefresh`, but a change
+  to it on disk only reloads it (`ChangesetRefreshAction.coversDiskChanges`): the folders are watched
+  already.
 - `RepositoryView` watches the working tree and git directory (`RepositoryWatch`, read from `.git`
   without running git, including linked worktrees) and sets `filesWatchedByAncestor` so its diffs
   don't watch too. `RepositoryDiskChange` sorts events: refs/HEAD/config (or lost events) run the
@@ -319,8 +322,10 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 
 - `MyersDiff.swift`: generic `myersDiff` emits indexed equal/delete/insert edits.
   Common prefix/suffix trimming and a bounded edit-distance search prevent runaway
-  memory on unrelated inputs. Over-budget inputs yield a valid, non-minimal block
-  replacement; do not remove this safety fallback for prettier diffs. Inside
+  memory on unrelated inputs. An over-budget span is split at elements that occur exactly once on
+  each side (patience anchors, `uniqueAnchors`), each part searched on its own budget, a bounded
+  number of times; a part with none becomes a valid, non-minimal block replacement. Do not remove
+  this safety fallback for prettier diffs. Inside
   `DiffCancellation.$enabled.withValue(true)` (what `offMainCancellable` sets up) a cancelled task
   makes it stop the same way; that result is unreliable and must be discarded. It is opt-in
   because most diffs (a merge load) must finish even when the view that started them goes away.
