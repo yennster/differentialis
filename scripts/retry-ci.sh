@@ -32,14 +32,14 @@ while IFS=$'\t' read -r id attempt event sha head_repo branch; do
     fi
     # Re-running an outdated pull request run would cancel the one for its latest push (they share a
     # concurrency group), and a closed or merged pull request doesn't need a Mac. Nor does an older
-    # commit on main: the latest one's run covers it.
-    if [ "$event" = push ]; then
+    # commit of main or of a branch CI was started on by hand: the latest one's run covers it.
+    if [ "$event" != pull_request ]; then
         head="$(gh api "$repo/commits/$branch" --jq .sha)" || head=""
         if [ "$head" != "$sha" ]; then
             echo "Run $id: not the latest commit on $branch, left alone."
             continue
         fi
-    elif [ "$event" = pull_request ]; then
+    else
         head="$(gh api -X GET "$repo/pulls" -f state=open -f head="${head_repo%%/*}:$branch" \
             --jq '.[].head.sha')" || head=""
         if ! grep -qxF "$sha" <<< "$head"; then
