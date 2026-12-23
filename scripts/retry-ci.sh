@@ -30,12 +30,13 @@ while IFS=$'\t' read -r id attempt event sha head_repo branch; do
         echo "::warning::Run $id got no Mac in $attempt attempts; giving up."
         continue
     fi
-    # Re-running an outdated pull request would cancel the run of its latest push (they share a
-    # concurrency group), and a merged one's branch is gone.
-    if [ "$event" != push ]; then
-        head="$(gh api "repos/$head_repo/git/ref/heads/$branch" --jq .object.sha 2> /dev/null)" || head=""
-        if [ "$head" != "$sha" ]; then
-            echo "Run $id: no longer the latest commit of its branch, left alone."
+    # Re-running an outdated pull request run would cancel the one for its latest push (they share a
+    # concurrency group), and a closed or merged pull request doesn't need a Mac.
+    if [ "$event" = pull_request ]; then
+        head="$(gh api -X GET "$repo/pulls" -f state=open -f head="${head_repo%%/*}:$branch" \
+            --jq '.[].head.sha')" || head=""
+        if ! grep -qxF "$sha" <<< "$head"; then
+            echo "Run $id: not the latest commit of an open pull request, left alone."
             continue
         fi
     fi

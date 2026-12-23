@@ -77,8 +77,8 @@ xcodebuild -project Differentialis.xcodeproj -scheme Differentialis test
 
 CI (`.github/workflows/ci.yml`) runs this on a Mac for every push to `main` and every pull
 request, so keep the suite green. The Mac job is skipped when `scripts/ci-needs-mac.sh` finds that
-nothing the app is built from changed, or that a Mac already passed the exact same tree (recorded as
-a `mac-tested-<tree>` artifact). GitHub sometimes has no Mac free and gives the job up after 15
+a Mac already passed the same files (recorded as a `mac-tested-<key>` artifact), or that a pull
+request changes nothing the app is built from; a new file that can't affect the app goes in its `no_mac`. GitHub sometimes has no Mac free and gives the job up after 15
 minutes with no step run; `retry-ci.yml` re-runs those, on an Intel Mac every other attempt.
 
 A Linux job runs `scripts/test-linux.sh` on every push too. A new test file is included unless the
@@ -149,10 +149,11 @@ Differentialis/
 Tests/            Swift Testing suites; git tests create real temporary repositories
 docs/             ROADMAP.md (claimable feature backlog) + README images
 site/             Static marketing site (HTML/CSS/JS), screenshots, llms.txt
-scripts/          Changelog extraction, DMG packaging, site/README checks, CLI launcher check
-tools/            Icon generator and social-card renderer
+scripts/          Changelog extraction, DMG packaging, site/README and CLI launcher checks, Linux tests, CI helpers
+tools/            Icon generator, social-card renderer, Linux test package
 .agents/          Orb setup/resume scripts
 .github/workflows/ci.yml        Build + tests on every push to main and every PR
+.github/workflows/retry-ci.yml  Re-runs CI runs that never got a Mac
 .github/workflows/release.yml   Release DMG, signing/notarization, Sparkle appcast
 project.yml       XcodeGen project definition (source of truth for the project)
 ```

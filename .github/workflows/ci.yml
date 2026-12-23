@@ -3,8 +3,8 @@ name: CI
 # On every push to main and every pull request:
 # - Linux: the tests that don't need a Mac (diff, merge, git, syntax), and checks of the README,
 #   website (local links, structured data, FAQ, sitemap), and the CLI launcher script.
-# - Mac: builds the app and runs every test, unless nothing the app is built from changed or this
-#   exact tree already passed (a merged pull request's usually has).
+# - Mac: builds the app and runs every test, unless a pull request changes nothing the app is
+#   built from, or a Mac already passed the same files (a merged pull request's usually have).
 #
 # GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
 # retry-ci.yml re-runs those, and the retries alternate between Apple-silicon and Intel Macs.
@@ -32,22 +32,21 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read   # to look up trees that already passed
+      actions: read   # to look up files that already passed
     outputs:
       mac: ${{ steps.plan.outputs.mac }}
-      tree: ${{ steps.plan.outputs.tree }}
+      key: ${{ steps.plan.outputs.key }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 2   # a pull request is compared with its base
 
       - name: Decide
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: scripts/ci-needs-mac.sh
 
   linux:
@@ -83,7 +82,16 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        # From the release rather than Homebrew, which has no build of it for Intel Macs.
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+        env:
+          VERSION: 2.49.1
+          SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -131,21 +139,22 @@ jobs:
           path: build/TestResults.xcresult
           if-no-files-found: ignore
 
-      # Named after the tree that passed, so the same files aren't tested on a Mac again.
-      - name: Record that this tree passed
-        if: ${{ needs.plan.outputs.tree != '' }}
-        run: echo "$TREE" > build/tested-tree.txt
+      # Named after the files that passed, so they aren't tested on a Mac again. An Intel pass isn't
+      # recorded: main still gets an Apple-silicon run, which is what most people use.
+      - name: Record that these files passed
+        if: ${{ needs.plan.outputs.key != '' && runner.arch == 'ARM64' }}
+        run: echo "$KEY" > build/mac-tested.txt
         env:
-          TREE: ${{ needs.plan.outputs.tree }}
+          KEY: ${{ needs.plan.outputs.key }}
 
       - name: Upload the record
-        if: ${{ needs.plan.outputs.tree != '' }}
+        if: ${{ needs.plan.outputs.key != '' && runner.arch == 'ARM64' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: mac-tested-${{ needs.plan.outputs.tree }}
-          path: build/tested-tree.txt
-          retention-days: 7
+          name: mac-tested-${{ needs.plan.outputs.key }}
+          path: build/mac-tested.txt
+          retention-days: 30
           overwrite: true
 
   links:

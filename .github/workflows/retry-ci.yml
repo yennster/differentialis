@@ -1,15 +1,15 @@
 name: Retry CI
 
 # Re-runs CI runs whose Mac job never started because GitHub had no Mac free (scripts/retry-ci.sh).
-# It runs when a CI run ends, and hourly in case that event is missed: GitHub doesn't always send
-# one for a run that a workflow re-ran.
+# It runs when a CI run ends. GitHub may not report the end of a run that this workflow itself re-ran,
+# so it also looks every half hour.
 
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
   schedule:
-    - cron: '17 * * * *'
+    - cron: '17,47 * * * *'
   workflow_dispatch:
 
 concurrency:
