@@ -59,6 +59,7 @@ struct ComparisonModeTests {
         #expect(overrides.mode(for: comparison) == .binary)
     }
 
+    #if canImport(AppKit)  // Image types come from UTType, which Linux lacks.
     @Test("An image can be viewed as text or binary and back")
     func imageAlternatives() {
         let comparison = Comparison.make(a: file("logo.png"), b: file("logo@2x.png"))
@@ -71,6 +72,7 @@ struct ComparisonModeTests {
         overrides.set(.image, for: comparison)
         #expect(overrides.mode(for: comparison) == .image)
     }
+    #endif
 
     @Test("A mode the detected one doesn't offer is ignored")
     func unofferedModeIgnored() {

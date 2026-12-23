@@ -1,7 +1,13 @@
 name: CI
 
-# Builds the app and runs the unit tests on every push to main and every pull request, and checks
-# the README and website (local links, structured data, FAQ, sitemap) and the CLI launcher script.
+# On every push to main and every pull request:
+# - Linux: the tests that don't need a Mac (diff, merge, git, syntax), and checks of the README,
+#   website (local links, structured data, FAQ, sitemap), and the CLI launcher script.
+# - Mac: builds the app and runs every test, unless nothing the app is built from changed or this
+#   exact tree already passed (a merged pull request's usually has).
+#
+# GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
+# retry-ci.yml re-runs those, and the retries alternate between Apple-silicon and Intel Macs.
 
 on:
   push:
@@ -20,9 +26,50 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Does this need a Mac?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read   # to look up trees that already passed
+    outputs:
+      mac: ${{ steps.plan.outputs.mac }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-needs-mac.sh
+
+  linux:
+    name: Engine & git tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2.4-noble   # the Swift release family Xcode 26 ships
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build and run the tests that don't need a Mac
+        run: scripts/test-linux.sh
+
   test:
     name: Build & test
-    runs-on: macos-26   # Apple-silicon image with Xcode 26, same as the release workflow
+    needs: plan
+    # Anything but a clear "no" runs the tests, including a plan job that failed.
+    if: ${{ !cancelled() && needs.plan.outputs.mac != 'false' }}
+    # Apple-silicon image with Xcode 26, same as the release workflow. Every other retry asks for an
+    # Intel Mac instead, which GitHub hands out separately.
+    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 4) && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -53,7 +100,7 @@ jobs:
           xcodebuild test \
             -project Differentialis.xcodeproj \
             -scheme Differentialis \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath build \
             -resultBundlePath build/TestResults.xcresult \
             -quiet
@@ -83,6 +130,23 @@ jobs:
           name: TestResults
           path: build/TestResults.xcresult
           if-no-files-found: ignore
+
+      # Named after the tree that passed, so the same files aren't tested on a Mac again.
+      - name: Record that this tree passed
+        if: ${{ needs.plan.outputs.tree != '' }}
+        run: echo "$TREE" > build/tested-tree.txt
+        env:
+          TREE: ${{ needs.plan.outputs.tree }}
+
+      - name: Upload the record
+        if: ${{ needs.plan.outputs.tree != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-tested-${{ needs.plan.outputs.tree }}
+          path: build/tested-tree.txt
+          retention-days: 7
+          overwrite: true
 
   links:
     name: Site, README & launcher checks

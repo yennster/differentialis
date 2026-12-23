@@ -1,0 +1,36 @@
+name: Retry CI
+
+# Re-runs CI runs whose Mac job never started because GitHub had no Mac free (scripts/retry-ci.sh).
+# It runs when a CI run ends, and hourly in case that event is missed: GitHub doesn't always send
+# one for a run that a workflow re-ran.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: retry-ci
+
+permissions:
+  contents: read
+  actions: write   # to re-run jobs
+
+jobs:
+  retry:
+    name: Re-run jobs that got no runner
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch, never the code of the run that ended.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Re-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/retry-ci.sh

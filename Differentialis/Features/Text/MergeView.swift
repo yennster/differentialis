@@ -1,16 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Any remaining `<<<<<<<` or `>>>>>>>` conflict marker at column 0 (exact 7-char marker or
-/// followed by a space label, matching git's marker syntax). A standalone `=======` line is
-/// intentionally ignored because it is ordinary content in Markdown and reStructuredText.
-func containsConflictMarkers(_ text: String) -> Bool {
-    text.components(separatedBy: .newlines).contains { line in
-        line == "<<<<<<<" || line.hasPrefix("<<<<<<< ")
-            || line == ">>>>>>>" || line.hasPrefix(">>>>>>> ")
-    }
-}
-
 struct MergeView: View {
     @Bindable var session: MergeSession
     @Environment(AppModel.self) private var model

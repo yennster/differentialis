@@ -101,6 +101,7 @@ struct MergeNavigationTests {
         #expect(MergeNavigation.firstUnresolvedConflict(in: stops) == stops[1].id)
     }
 
+    #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
     @Test("stops list the line-ending choice first, then hunks by their real state")
     @MainActor
     func stopsFromSession() async throws {
@@ -130,4 +131,5 @@ struct MergeNavigationTests {
         #expect(MergeNavigation.firstUnresolvedConflict(in: after) == nil)
         #expect(after.first { $0.id == id }?.changed == true)
     }
+    #endif
 }
