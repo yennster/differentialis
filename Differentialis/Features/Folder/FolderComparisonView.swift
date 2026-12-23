@@ -206,7 +206,9 @@ struct FolderComparisonView: View {
             } description: {
                 Text("\(issueCount) item\(issueCount == 1 ? "" : "s") couldn’t be read, so the folders may still differ.")
             } actions: {
+                // The popover hangs off the toolbar's issue chip, which "Scanning…" replaces.
                 Button("Show Issues") { showIssues = true }
+                    .disabled(refreshing)
                 if !list.entries.isEmpty {
                     Button("Show All Files") { list.filter.changesOnly = false }
                 }

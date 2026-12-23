@@ -277,8 +277,9 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
 - `FolderComparisonView` watches both roots and rescans in place (`scan(inPlace:)`), skipping events
   the scan would leave out (`FolderWatch`: `.git`, ignore patterns, and what the last scan hid
   because git ignores it on that side, from one `GitIgnoredPaths.load` per side when the watch
-  starts), matching off the main actor. Its own ⌘R rescans in place too, and bumps
-  `changesetRevision` so the open file reloads even with automatic refresh off.
+  starts), matching off the main actor. The Refresh it publishes rescans in place too, and
+  bumps `changesetRevision` so the open file reloads even with automatic refresh off (an embedded
+  diff publishes its own Refresh, which reloads only that file).
 - `RepositoryView` watches the working tree and git directory (`RepositoryWatch`, read from `.git`
   without running git, including linked worktrees) and sets `filesWatchedByAncestor` so its diffs
   don't watch too. `RepositoryDiskChange` sorts events: refs/HEAD/config (or lost events) run the
