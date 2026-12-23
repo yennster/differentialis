@@ -22,7 +22,7 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 **Reading a diff**
 - **Split or unified** layout (`⌘U`). Unified shows both old and new line numbers.
 - **Character-level highlights** inside changed lines, change bars beside them, and live counts of
-  inserted and deleted lines.
+  inserted, deleted, and modified lines.
 - **Syntax highlighting**, colored by your theme: Swift, JavaScript/TypeScript, Python, Ruby, Go, Rust,
   Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile, and
   Makefile. The language comes from the file name or a script's `#!` line.
