@@ -139,7 +139,7 @@ Differentialis/
 └── Resources/    Assets.xcassets, Info.plist, bundled differentialis launcher
 
 Tests/            Swift Testing suites; git tests create real temporary repositories
-docs/             ROADMAP.md (claimable feature backlog) + README images
+docs/             User guides (features, shortcuts, command line), development.md, ROADMAP.md (backlog)
 site/             Static marketing site (HTML/CSS/JS), screenshots, llms.txt
 scripts/          Changelog extraction, DMG packaging, site/README checks, CLI launcher check
 tools/            Icon generator and social-card renderer
@@ -827,8 +827,9 @@ roadmap work without a specific item. **You open a PR; you never merge it.**
    full `xcodebuild test`. UI code can't be compiled or run on Linux — say so in the PR, keep UI
    changes minimal and mirror existing view patterns, and let CI (`macos-26`) be the judge.
 6. **Update docs.** Set the item's status to `Shipped (next version)` in `docs/ROADMAP.md`, add a
-   `CHANGELOG.md` entry under `[Unreleased]` for user-facing changes, and update README
-   features/shortcuts, `KeyboardShortcutsView`, and `site/` copy (FAQ twice, `llms.txt`,
+   `CHANGELOG.md` entry under `[Unreleased]` for user-facing changes, and update
+   `docs/features.md` (plus the README's short list for a headline feature),
+   `docs/keyboard-shortcuts.md`, `KeyboardShortcutsView`, and `site/` copy (FAQ twice, `llms.txt`,
    sitemap `lastmod`) when behavior they describe changes.
 7. **Open for review.** Fill in the PR template (item ID, what was and wasn't tested), mark the PR
    ready for review, add the `roadmap` label if it exists, and wait for CI. Fix CI failures you
@@ -868,7 +869,7 @@ summaries in step:
   `assets/icon-192.png` are `assets/icon.png` cropped to its squircle; `apple-touch-icon.png`
   is the same crop over the icon's own vertical gradient, filled to the corners, because iOS
   applies its own mask.
-- Screenshots live in `site/assets/screens/` (WebP); the README gallery reuses them.
+- Screenshots live in `site/assets/screens/` (WebP); the README and `docs/features.md` reuse them.
 - The social card (`site/assets/og.jpg`) is generated from `tools/og-card/`: edit
   `card.html` and run `node tools/og-card/render.mjs` (needs Google Chrome).
 
@@ -906,7 +907,7 @@ this external delivery flow.
 - For native UI changes, render and inspect the affected states on macOS, including
   light/dark appearance and relevant empty/error/one-sided states. Linux browser
   previews cannot verify SwiftUI/AppKit rendering.
-- If you touched the README or `site/`, run `python3 scripts/check-site.py`.
+- If you touched the README, `docs/`, or `site/`, run `python3 scripts/check-site.py`.
 - If you changed `project.yml`, confirm `xcodegen generate` succeeds.
 - Keep `CHANGELOG.md` updated for user-facing changes.
 - For roadmap work, follow [Autonomous roadmap work](#autonomous-roadmap-work) and never merge.

@@ -1,0 +1,158 @@
+# Feature guide
+
+[← README](../README.md) · [Keyboard shortcuts](keyboard-shortcuts.md) · [Command line](command-line.md)
+
+- [Text diff](#text-diff)
+- [Paste Text](#paste-text)
+- [Image diff](#image-diff)
+- [Folder diff](#folder-diff)
+- [3-way merge](#3-way-merge)
+- [Git](#git)
+- [Across the app](#across-the-app)
+
+Drop files anywhere on the window, or pick a comparison on the Welcome screen. The app is native
+SwiftUI, with Liquid Glass toolbars, popovers, and panels.
+
+![The welcome screen with text, pasted text, image, folder, merge, and repository comparisons](../site/assets/screens/welcome.webp)
+
+## Text diff
+
+![Two versions of a Swift file side by side, with changed lines and characters highlighted](../site/assets/screens/text.webp)
+
+**Reading a diff**
+- **Split or unified** layout (`⌘U`). Unified shows both old and new line numbers.
+- **Character-level highlights** inside changed lines, change bars beside them, and live counts of
+  inserted, deleted, and modified lines.
+- **Syntax highlighting**, colored by your theme: Swift, JavaScript/TypeScript, Python, Ruby, Go, Rust,
+  Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile, and
+  Makefile. The language comes from the file name or a script's `#!` line.
+- **Moved code** is tinted at both ends and labeled with where it went. Edits made inside a moved block
+  are still highlighted. Turn it off with **Highlight Moved Lines**.
+- **Show Invisibles** (`⇧⌘I`) marks spaces, tabs, and `LF`/`CRLF` line endings. Line-ending and
+  final-newline differences are reported too.
+- **Wrap Lines** (`⌥⌘L`) on or off. Unwrapped, both halves of a split diff scroll sideways together.
+- **Tab Width** of 2, 4, or 8, in Settings.
+
+**Ignoring noise**
+- Match lines exactly, or ignore whitespace, case, or blank lines.
+- **Text filters** ignore whatever a regular expression matches. Timestamps, UUIDs, memory addresses, and
+  `//` or `#` comments are built in, and you can add your own in **Settings ▸ Text Filters**.
+
+**Getting around**
+- Next and previous change (`⌘]` / `⌘[`), **Find** (`⌘F`), and **Go to Line** (`⌘L`).
+- A **change overview ruler** beside the diff. Click or drag it to jump.
+- Unchanged regions collapse, with Expand All and Collapse All.
+
+**Changing files**
+- When a side is a file on disk, **copy a change across** with the arrows beside the column divider
+  (split layout), the row's context menu, or `⌥⌘→` / `⌥⌘←`, with undo.
+- Switch to **Edit** to type in either file with a live re-diff.
+- **Save** (`⌘S`) keeps the file's own encoding and line endings. Git snapshots are read-only.
+
+**Sharing**
+- **Copy as Patch** and **Export ▸ Unified Diff…** produce a patch that `git apply` accepts, for the
+  whole comparison. You can also copy just the current change.
+
+## Paste Text
+
+![Two pasted snippets compared in side-by-side editors](../site/assets/screens/paste.webp)
+
+- Press `⌘T` and paste or type into two side-by-side editors. The diff updates as you edit.
+- Synced scrolling and line numbers.
+- Copy any change to the other side (`⌥⌘→` / `⌥⌘←`), with undo.
+- Flip to the split or unified **Diff** view at any time.
+
+## Image diff
+
+| Mode | Shortcut | What it shows |
+| --- | --- | --- |
+| **Two-Up** | `⌘1` | Both images side by side, horizontally or vertically |
+| **One-Up** | `⌘2` | One at a time, switching between A and B, with auto-blink |
+| **Split** | `⌘3` | A draggable divider that reveals one image over the other |
+| **Difference** | `⌘4` | Only the pixels that changed |
+
+- Zoom and pan stay in sync, with zoom and Fit controls, and pixel dimensions are always shown.
+- **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
+  Its tolerance slider hides compression noise.
+
+![The Difference image mode showing only changed pixels](../site/assets/screens/image-difference.webp)
+
+## Folder diff
+
+![A folder comparison with a file's diff beside the list](../site/assets/screens/folder.webp)
+
+- A recursive scan marks every file **Added**, **Removed**, **Modified**, or **Identical**, or **Unknown**
+  when the other side's subfolder can't be read.
+- Filter by name or status, or show only changes.
+- Sort by name, status, size, or date.
+- Skip noise like `node_modules` with ignore patterns, and optionally follow `.gitignore`.
+- Select a file to open the right diff for it.
+
+## 3-way merge
+
+![A three-way merge with one conflict to resolve](../site/assets/screens/merge.webp)
+
+- Pick base, left, and right. One-sided changes merge themselves and conflicts wait for you.
+- Take **left, right, both (in either order), or base** for each conflict, from its card or the keyboard
+  (`⌃⌘1` to `⌃⌘5`), with an option to advance to the next conflict.
+- **Resolve All** settles every remaining conflict at once.
+- **Resolve Simple Conflicts** combines both sides when they change different words of the same lines.
+- **Show Base** puts the common ancestor between Left and Right, with each side's own edit highlighted.
+- Changed characters are highlighted inside each conflict, and line numbers match the result.
+- Step between unresolved conflicts with `⌘]` / `⌘[`. An overview ruler marks where they are.
+- Undo and redo choices with `⌘Z` / `⇧⌘Z`.
+- Line-ending conflicts are resolved too, and you can change the output's line endings at any time.
+- Edit the result by hand before you save it. **Find** and **Go to Line** work here too.
+
+## Git
+
+![A repository's history with a commit's files and diff](../site/assets/screens/repo.webp)
+
+- **History:** browse commits on any branch or tag, with branch and tag labels and full commit messages.
+- **Changed files:** All, Staged, or Unstaged, grouped by folder and filterable by name, extension, or
+  status.
+- **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
+  to the file.
+- **File history:** follow one file across renames, and compare any revision with the previous one or
+  another.
+- **Custom Comparison:** compare any branch, tag, or commit (or a pasted hash) with the working copy or
+  another one. **Since common ancestor (A…B)** gives a pull-request-style diff. Save comparisons to
+  reopen them later.
+- Right-click files and commits to copy paths and SHAs or open them in their own tab, or compare a
+  commit with `HEAD` or the working copy.
+- Submodules and symbolic links are compared the way git stores them.
+- The **Projects** sidebar keeps your repositories one click away.
+
+Differentialis uses the system `git`. To launch it from git, see
+[git difftool and git mergetool](command-line.md#git-difftool-and-git-mergetool).
+
+## Across the app
+
+**Appearance and themes**
+- Light, Dark, or Auto, with a separate theme for each: Differentialis, Mariana, Monokai, One Dark,
+  Solarized, GitHub, and a **Colorblind** pair that doesn't rely on red vs. green.
+- Build your own in the theme editor, import JSON and `.tmTheme` color schemes, or export a theme.
+- Choose the code font and its size (`⌘+` / `⌘−` / `⌘0`, or pinch).
+
+![A unified text diff in the light appearance](../site/assets/screens/text-light.webp)
+
+**Live refresh**
+- Open comparisons, folders, and repositories update when files change on disk, such as after an editor
+  save or a commit.
+- A merge with unsaved work offers a Reload button instead of discarding it.
+- Turn it off in **Settings ▸ Files**.
+
+**View As**
+- Override the detected type from a file comparison's header: **Text**, **Binary** (size and SHA-256), or
+  **Image** for a file detected as an image or binary.
+
+**File details**
+- The ⓘ button shows the properties of the files being compared.
+- Hover a name in the comparison header for its full path, or right-click it to copy the path or reveal
+  the file in Finder.
+
+**Updates**
+- A banner offers new versions (**Skip**, **Later**, or **Update**) and installs them in place, or choose
+  **Check for Updates…** in the app menu. Each download's signature is verified first.
+- **Settings ▸ Updates** controls automatic checks and downloads, and clears a skipped version. Powered
+  by [Sparkle](https://sparkle-project.org).
