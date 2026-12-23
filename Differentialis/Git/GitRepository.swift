@@ -340,27 +340,37 @@ struct GitRepository {
 
     /// Files changed from a selected reference to the index snapshot.
     func changedFilesFromReferenceToIndex(_ ref: String) throws -> [GitChangedFile] {
+        let files = try stagedDiff(from: ref)
+        return Self.applying(conflicts: try currentConflicts(), to: files)
+    }
+
+    /// The reference → index diff as git lists it, before conflicted paths are normalized.
+    private func stagedDiff(from ref: String) throws -> [GitChangedFile] {
         let base = try diffBase(for: ref)
-        let files = parseNameStatus(try run([
+        return parseNameStatus(try run([
             "diff", "--raw", "-M", "-z", "--cached", "--end-of-options", base, "--",
         ])).map { file -> GitChangedFile in
             var file = file
             file.layer = .staged
             return file
         }
-        return try applyingCurrentConflicts(to: files)
     }
 
     /// Files changed from the index snapshot to the working tree.
     func changedFilesFromIndexToWorkingTree() throws -> [GitChangedFile] {
-        let files = parseNameStatus(try run([
+        let files = try unstagedDiff()
+        return Self.applying(conflicts: try currentConflicts(), to: files)
+    }
+
+    /// The index → working tree diff as git lists it, before conflicted paths are normalized.
+    private func unstagedDiff() throws -> [GitChangedFile] {
+        parseNameStatus(try run([
             "diff", "--raw", "-M", "-z", "--",
         ])).map { file -> GitChangedFile in
             var file = file
             file.layer = .unstaged
             return file
         }
-        return try applyingCurrentConflicts(to: files)
     }
 
     /// The Unstaged layer: index → working tree, plus untracked files (All marks them Unstaged
@@ -385,8 +395,12 @@ struct GitRepository {
     /// worktree happens to match the reference, and a staged deletion followed by a restored file
     /// becomes one inspectable row instead of contradictory Deleted + Untracked rows.
     func changedFilesAcrossWorkingLayers(_ ref: String, refLabel: String) throws -> [GitChangedFile] {
-        let staged = try changedFilesFromReferenceToIndex(ref)
-        let unstaged = try changedFilesFromIndexToWorkingTree()
+        let stagedFiles = try stagedDiff(from: ref)
+        let unstagedFiles = try unstagedDiff()
+        // One `git status` for both layers: it scans the whole working tree.
+        let conflicts = try currentConflicts()
+        let staged = Self.applying(conflicts: conflicts, to: stagedFiles)
+        let unstaged = Self.applying(conflicts: conflicts, to: unstagedFiles)
         let untracked = try untrackedFiles()
 
         var layersByPath: [String: WorkingLayers] = [:]
@@ -755,16 +769,14 @@ struct GitRepository {
         return ref
     }
 
-    /// Porcelain is authoritative for unmerged state, while `git diff <ref>` may report the same
-    /// path as merely modified and `git diff` can emit both U and M records. Replace all records for
-    /// a conflicted path with exactly one conflicted entry, and include index-only conflicts that a
-    /// net reference-to-worktree diff might otherwise omit.
-    private func applyingCurrentConflicts(to files: [GitChangedFile]) throws -> [GitChangedFile] {
+    /// One entry per unmerged path, carrying its Ours/Theirs/Base stage endpoints. Porcelain is
+    /// authoritative for unmerged state.
+    private func currentConflicts() throws -> [GitChangedFile] {
         let status = try run(["status", "--porcelain", "-uall", "-z"])
         let parsedConflicts = parsePorcelain(status).filter { $0.status == .conflicted }
-        guard !parsedConflicts.isEmpty else { return files }
+        guard !parsedConflicts.isEmpty else { return [] }
         let (stagesByPath, linkPaths) = try unmergedStages()
-        let conflicts = parsedConflicts.map { file -> GitChangedFile in
+        return parsedConflicts.map { file -> GitChangedFile in
             var file = file
             let stages = stagesByPath[file.path, default: []]
             // Porcelain has no modes; a conflicted link or submodule still opens as text.
@@ -780,7 +792,13 @@ struct GitRepository {
             file.layer = .conflict
             return file
         }
+    }
 
+    /// `git diff <ref>` may report a conflicted path as merely modified and `git diff` can emit both
+    /// U and M records. Replace all records for a conflicted path with exactly one conflicted entry,
+    /// and include index-only conflicts that a net reference-to-worktree diff might otherwise omit.
+    private static func applying(conflicts: [GitChangedFile], to files: [GitChangedFile]) -> [GitChangedFile] {
+        guard !conflicts.isEmpty else { return files }
         let conflictsByPath = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.path, $0) })
         var emitted = Set<String>()
         var result: [GitChangedFile] = []
