@@ -109,21 +109,11 @@ struct GitFileMenu: View {
         Button("Copy Relative Path") { Pasteboard.copy(file.path) }
         Button("Copy Full Path") { Pasteboard.copy(fullURL.path) }
         Divider()
-        Button("Reveal in Finder") { revealInFinder() }
+        // A deleted file has nothing to select, so its closest remaining folder is shown instead.
+        Button("Reveal in Finder") { FinderReveal.reveal(path: fullURL.path) }
     }
 
     private var fullURL: URL { repo.url.appendingPathComponent(file.path) }
-
-    /// A deleted file has nothing to select, so its folder opens instead (or the repository root,
-    /// if the folder went with it).
-    private func revealInFinder() {
-        let fileManager = FileManager.default
-        var url = fullURL
-        while !fileManager.fileExists(atPath: url.path), url.path.count > repo.url.path.count {
-            url = url.deletingLastPathComponent()
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
 }
 
 enum Pasteboard {

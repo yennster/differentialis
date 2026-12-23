@@ -78,7 +78,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
-| R-020 | S | Open | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
+| R-020 | S | Shipped (next version) | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
 | R-021 | M | Open | **Git difftool/mergetool setup**: a Settings button (and documented snippet) that writes `difftool.differentialis` / `mergetool.differentialis` into global git config; show current status. | `Git/`, `Features/Settings/`; test config-argument builder with a temp `GIT_CONFIG_GLOBAL`. |
 | R-022 | M | Open | **`differentialis://` URL scheme** to open a path or comparison. Update README and site copy. | `App/`, `project.yml` (then `xcodegen generate`); test URL parsing. |
 | R-023 | S | Shipped (v0.7.0) | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |

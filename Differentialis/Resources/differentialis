@@ -11,9 +11,11 @@
 #                                               # block until the merge is saved resolved (exit 0)
 #                                               # or closed without a resolved save (exit 1)
 #
+#   differentialis --version                   # print this launcher's version (the marker below)
+#
 # --wait is what `git difftool` and `git mergetool` need (see the README for the git config).
 #
-# differentialis-launcher-version: 2
+# differentialis-launcher-version: 3
 #
 # The app compares this marker with the copy installed in /usr/local/bin and offers "Update
 # Command Line Tool…" when the installed one is older. Bump it whenever this script changes.
@@ -32,7 +34,16 @@ usage() {
 usage: differentialis <path> | <a> <b> | <base> <mine> <theirs>
        differentialis --wait <a> <b>
        differentialis --wait [--merge] --output <merged> <base> <mine> <theirs>
+       differentialis --help | --version
 USAGE
+}
+
+# The launcher's own version, not the app's: the installed copy is only replaced when this script
+# changes, so an app version written here would go stale. Read from the marker in the header above.
+version() {
+  local marker
+  marker="$(sed -n 's/^# differentialis-launcher-version: *//p' "$0" 2>/dev/null)" || marker=""
+  printf 'differentialis launcher %s\n' "${marker:-(unknown version)}"
 }
 
 wait=0
@@ -53,6 +64,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --output=*) output="${1#--output=}" ;;
     -h|--help) usage; exit 0 ;;
+    --version) version; exit 0 ;;
     --) shift; inputs+=("$@"); break ;;
     -?*)
       echo "differentialis: unknown option: $1" >&2
