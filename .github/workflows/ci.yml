@@ -7,13 +7,18 @@ name: CI
 #   built from, or a Mac already passed the same files (a merged pull request's usually have).
 #
 # GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
-# retry-ci.yml re-runs those, and the retries alternate between Apple-silicon and Intel Macs.
+# retry-ci.yml re-runs those, asking for an Intel Mac every other time.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Use an Intel Mac
+        type: boolean
+        default: false
 
 # A new push to a PR cancels that PR's stale run. Runs on main are grouped per commit so they never
 # cancel each other: every commit on main gets a real pass/fail, not a red "cancelled" X when the
@@ -66,9 +71,10 @@ jobs:
     needs: plan
     # Anything but a clear "no" runs the tests, including a plan job that failed.
     if: ${{ !cancelled() && needs.plan.outputs.mac != 'false' }}
-    # Apple-silicon image with Xcode 26, same as the release workflow. Every other retry asks for an
-    # Intel Mac instead, which GitHub hands out separately.
-    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 4) && 'macos-26-intel' || 'macos-26' }}
+    # Apple-silicon image with Xcode 26, same as the release workflow. Every other automatic
+    # retry asks for an Intel Mac instead, which is often free when those aren't. A re-run by a person
+    # stays on Apple silicon, so a failure there can't turn green on Intel.
+    runs-on: ${{ (inputs.intel || (github.triggering_actor == 'github-actions[bot]' && (github.run_attempt == 2 || github.run_attempt == 4))) && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -140,7 +146,7 @@ jobs:
           if-no-files-found: ignore
 
       # Named after the files that passed, so they aren't tested on a Mac again. An Intel pass isn't
-      # recorded: main still gets an Apple-silicon run, which is what most people use.
+      # recorded, so main still asks for Apple silicon, which is what most people use.
       - name: Record that these files passed
         if: ${{ needs.plan.outputs.key != '' && runner.arch == 'ARM64' }}
         run: echo "$KEY" > build/mac-tested.txt

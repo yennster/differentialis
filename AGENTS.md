@@ -79,7 +79,7 @@ CI (`.github/workflows/ci.yml`) runs this on a Mac for every push to `main` and 
 request, so keep the suite green. The Mac job is skipped when `scripts/ci-needs-mac.sh` finds that
 a Mac already passed the same files (recorded as a `mac-tested-<key>` artifact), or that a pull
 request changes nothing the app is built from; a new file that can't affect the app goes in its `no_mac`. GitHub sometimes has no Mac free and gives the job up after 15
-minutes with no step run; `retry-ci.yml` re-runs those, on an Intel Mac every other attempt.
+minutes with no step run; `retry-ci.yml` re-runs those, on an Intel Mac every other attempt (to try one: run CI by hand with `intel` on).
 
 A Linux job runs `scripts/test-linux.sh` on every push too. A new test file is included unless the
 script's `mac_only` lists it; code in `Diff/`, `Git/`, and `Syntax/` must build without Apple's
