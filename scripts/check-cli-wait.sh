@@ -121,6 +121,8 @@ expect_exit 0 "--version" --version
 [ "$("$launcher" --version)" = "differentialis launcher $marker" ] || fail "--version printed: $("$launcher" --version)"
 cp "$launcher" "$work/bin/differentialis"
 [ "$(differentialis --wait --version)" = "differentialis launcher $marker" ] || fail "--version from PATH printed: $(differentialis --wait --version)"
+[ "$(bash -s -- --version < "$launcher")" = "differentialis launcher (unknown version)" ] \
+  || fail "--version without a readable marker printed: $(bash -s -- --version < "$launcher")"
 [ ! -e "$FAKE_LOG" ] || fail "--version opened the app: $(cat "$FAKE_LOG")"
 "$launcher" --help | grep -q -- --version || fail "--help doesn't mention --version"
 printf 'version\n' > "$work/files/--version"

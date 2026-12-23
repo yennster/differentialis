@@ -153,20 +153,23 @@ struct PathBar<Trailing: View>: View {
                 .background(accent, in: RoundedRectangle(cornerRadius: 5))
             VStack(alignment: .leading, spacing: 1) {
                 // Two texts, so a long file name shortens in the middle (keeping its extension)
-                // without cutting off which snapshot it is. The stack offers each half the width
-                // and gives the longer one whatever the shorter leaves.
+                // without cutting off which snapshot it is. A short label (Working Copy, Index,
+                // Ours) gets its full width first; a long one (a ref with its merge base) shares
+                // the space, so it can't squeeze the name out. The tooltip has both in full.
                 HStack(spacing: 4) {
                     Text(source.name)
                         .truncationMode(.middle)
                     if let label = source.snapshotLabel {
                         Text("— \(label)")
                             .truncationMode(.middle)
+                            .layoutPriority(label.count <= "Working Copy".count ? 1 : 0)
                     }
                 }
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(source.displayName)
+                .accessibilityAddTraits(.isStaticText)
                 Text(source.subtitle)
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)

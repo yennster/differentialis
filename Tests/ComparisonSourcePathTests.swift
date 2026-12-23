@@ -30,7 +30,7 @@ struct ComparisonSourcePathTests {
         #expect(source.displayName == "main.swift — Working Copy")
         #expect(source.diskPath == "/work/repo/src/main.swift")
         #expect(source.repositoryPath == nil)
-        #expect(source.pathTooltip == "/work/repo/src/main.swift")
+        #expect(source.pathTooltip == "main.swift — Working Copy\n/work/repo/src/main.swift")
     }
 
     @Test("a git snapshot has a repository path and nothing to reveal")
@@ -41,13 +41,13 @@ struct ComparisonSourcePathTests {
         #expect(blob.displayName == "main.swift — main")
         #expect(blob.diskPath == nil)
         #expect(blob.repositoryPath == "src/main.swift")
-        #expect(blob.pathTooltip == "abc123:src/main.swift\nRepository: /work/repo")
+        #expect(blob.pathTooltip == "main.swift — main\nabc123:src/main.swift\nRepository: /work/repo")
 
         // The index's private reference never reaches the screen.
         let index = ComparisonSource.gitIndex(repo: repo, path: "src/main.swift")
         #expect(index.snapshotLabel == "Index")
         #expect(index.diskPath == nil)
-        #expect(index.pathTooltip == "Index · src/main.swift\nRepository: /work/repo")
+        #expect(index.pathTooltip == "main.swift — Index\nIndex · src/main.swift\nRepository: /work/repo")
     }
 
     @Test("pasted text and an absent side have no path")

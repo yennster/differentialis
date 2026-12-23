@@ -76,11 +76,15 @@ enum ComparisonSource: Hashable {
     }
 
     /// Everything a path bar may have to shorten, for its tooltip: the full path, or a git
-    /// snapshot's revision, path, and repository.
+    /// snapshot's revision, path, and repository, under the name and label of a repository file.
     var pathTooltip: String {
-        if let diskPath { return diskPath }
-        if case .gitBlob(let repo, _, _, _) = self { return "\(subtitle)\nRepository: \(repo.path)" }
-        return name
+        switch self {
+        case .file(let url), .symlink(let url): return url.path
+        case .workingCopy(let repo, let path):
+            return "\(displayName)\n\(Self.workingCopyPath(repo: repo, path: path))"
+        case .gitBlob(let repo, _, _, _): return "\(displayName)\n\(subtitle)\nRepository: \(repo.path)"
+        case .text(_, let name), .empty(let name): return name
+        }
     }
 
     /// What a conflict marker calls this side (`<<<<<<< Ours`), the way git names a branch: a git

@@ -90,10 +90,11 @@ When cutting a release, add a section here and use it as the release notes:
 - **Full paths in the comparison header.** Hover a side's name to see its full path, or right-click
   it for **Copy Path**, **Copy File Name**, and **Reveal in Finder**. A git snapshot isn't a file on
   disk, so it offers its path in the repository (**Copy Relative Path**) and no Reveal. Long file
-  names now shorten in the middle and no longer push out "Working Copy", "Index", or the revision
+  names now shorten in the middle and no longer push out "Working Copy" or "Index"; a long
+  branch or revision label can still be shortened, and the tooltip shows it in full
   ([#108](https://github.com/yennster/differentialis/issues/108)).
-- **`differentialis --version`** prints the installed command-line launcher's version. Choose
-  **Update Command Line Tool…** in the app menu to get it
+- **`differentialis --version`** prints the installed command-line launcher's version. If
+  the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
 
 ### Fixed

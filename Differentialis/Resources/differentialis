@@ -41,7 +41,9 @@ USAGE
 # The launcher's own version, not the app's: the installed copy is only replaced when this script
 # changes, so an app version written here would go stale. Read from the marker in the header above.
 version() {
-  printf 'differentialis launcher %s\n' "$(sed -n 's/^# differentialis-launcher-version: *//p' "$0")"
+  local marker
+  marker="$(sed -n 's/^# differentialis-launcher-version: *//p' "$0" 2>/dev/null)" || marker=""
+  printf 'differentialis launcher %s\n' "${marker:-(unknown version)}"
 }
 
 wait=0
