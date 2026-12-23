@@ -252,6 +252,15 @@ final class FileEditStore {
         return buffer
     }
 
+    /// The buffers, unsaved or clean, for the files `sources` edit, each once.
+    func buffers(for sources: [ComparisonSource]) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
+        var seen = Set<URL>()
+        return sources.compactMap { Self.editTarget(for: $0) }
+            .filter { seen.insert($0).inserted }
+            .compactMap { buffers[$0] }
+    }
+
     var dirtyBuffers: [FileEditBuffer] {
         buffers.values.filter { $0.isDirty }.sorted { $0.url.path < $1.url.path }
     }

@@ -390,6 +390,41 @@ struct FileEditStoreTests {
         #expect(!store.changedOnDisk(buffer))
     }
 
+    @Test("a comparison's buffers are found from its sources alone, unsaved or clean, each once")
+    func buffersForSources() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let other = try write(Data("other\n".utf8), "other.txt", in: directory)
+        let link = directory.appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let working = ComparisonSource.workingCopy(repo: directory, path: "file.txt")
+        let store = FileEditStore()
+        #expect(store.buffers(for: [.file(url)]).isEmpty)
+
+        try store.edit(try editableFile(.file(url)), to: "two\n", undoManager: nil, actionName: "Edit")
+        let buffer = try #require(store.dirtyBuffers.first)
+        // Changed underneath: still found, which is what lets a load raise the banner.
+        try Data("someone else's edit, longer\n".utf8).write(to: url)
+        let comparisons: [[ComparisonSource]] = [
+            [.file(url), .file(other)],
+            [.file(other), working],
+            [.file(link), .file(url)],
+        ]
+        for sources in comparisons {
+            let found = store.buffers(for: sources)
+            #expect(found.count == 1)
+            #expect(found.first === buffer)
+            #expect(found.allSatisfy { $0.isDirty && store.changedOnDisk($0) })
+        }
+        // Another file's comparison doesn't pick it up.
+        #expect(store.buffers(for: [.file(other), .empty(name: "None")]).isEmpty)
+
+        try store.save(buffer)
+        #expect(!buffer.isDirty)
+        #expect(store.buffers(for: [.file(url)]).first === buffer)
+    }
+
     @Test("unsaved files are found by comparison and by folder, and discarding drops them")
     func dirtyLookup() throws {
         let directory = try temporaryDirectory()

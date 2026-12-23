@@ -1303,6 +1303,8 @@ struct TextComparisonView: View {
         // Loading what's already shown (the view came back on screen) reads it again too. An
         // option switched on and straight off again isn't that: another load came in between.
         let isRepeat = loadedKey == key && requestedKey == key
+        // Another file starts without the last one's banner; this load works out its own.
+        if let requestedKey, requestedKey.a != key.a || requestedKey.b != key.b { changedUnderEdits = [] }
         requestedKey = key
         if rereading || isRepeat || readSides?.key.sameSides(as: key) != true { readSides = nil }
         let earlier = readSides
@@ -1320,6 +1322,8 @@ struct TextComparisonView: View {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, request == loadRequest else { return }
         }
+        // Read before the reset below clears `sides`.
+        let shownBuffers = editableURLs.compactMap { model.fileEdits.buffer(for: $0) }
         if !inPlace {
             // Another file's undo steps mustn't stay on the window's undo manager.
             if let loadedKey, loadedKey.a != key.a || loadedKey.b != key.b {
@@ -1351,7 +1355,9 @@ struct TextComparisonView: View {
         }
         // A clean copy of a file that has since changed on disk holds undo and redo steps built on
         // the old text: redoing one would bring the old file back as if current. Drop them.
-        let staleClean = editableURLs.compactMap { model.fileEdits.buffer(for: $0) }
+        // Found by source as well as by what was shown: `sides` is already empty when an earlier
+        // load was superseded, and a deleted file is no longer its source's edit target.
+        let staleClean = (shownBuffers + model.fileEdits.buffers(for: [a, b]))
             .filter { !$0.isDirty && model.fileEdits.changedOnDisk($0) }
         if !staleClean.isEmpty {
             undoManager?.removeAllActions(withTarget: model.fileEdits)
@@ -1377,9 +1383,10 @@ struct TextComparisonView: View {
         let shownContent = inPlace && loadedKey.map { key.sameFiles(as: $0) && $0.editing == key.editing } == true
             ? loadedContent : nil
         // Files with unsaved edits, and what they looked like when read, to tell whether they have
-        // changed on disk underneath (checked off the main actor with the load).
-        let edited = editedBuffers.map { (url: $0.url, read: $0.file.fingerprint) }
-        let keptEdits = keptEdits
+        // changed on disk underneath (checked off the main actor with the load). By source, as the
+        // load picks the text to show: `editedBuffers` needs `sides`, which an option change clears.
+        let edited = model.fileEdits.buffers(for: [a, b]).filter { $0.isDirty }
+            .map { (url: $0.url, read: $0.file.fingerprint) }
         // The editors aren't highlighted, so typing doesn't tokenize.
         let highlights = Theme.syntaxHighlighting && !editing
         let aAbsent = a.isAbsent
@@ -1414,8 +1421,7 @@ struct TextComparisonView: View {
             Result {
                 let changedUnderEdits = edited.compactMap { file -> ChangedUnderEdits? in
                     let onDisk = FileFingerprint(of: file.url)
-                    guard onDisk != file.read, keptEdits[file.url] != onDisk else { return nil }
-                    return ChangedUnderEdits(url: file.url, onDisk: onDisk)
+                    return onDisk == file.read ? nil : ChangedUnderEdits(url: file.url, onDisk: onDisk)
                 }
                 let aSide: LoadedTextSide, bSide: LoadedTextSide
                 // Both or neither: a checkout changes the file and what HEAD names together, so a
@@ -1465,10 +1471,13 @@ struct TextComparisonView: View {
         // Discard a result the user has already navigated past — otherwise an older, slower diff
         // can land after a newer one and overwrite it.
         guard !Task.isCancelled, request == loadRequest, key == taskKey else { return }
+        if case .success(let result) = outcome {
+            // Checked now rather than when the load started: Keep Edits may have been pressed since.
+            changedUnderEdits = result.changedUnderEdits.filter { keptEdits[$0.url] != $0.onDisk }
+        }
         switch outcome {
         case .success(let result) where result.loaded == nil:
             // Same bytes as shown: keep the diff, scroll, folds, and current change as they are.
-            changedUnderEdits = result.changedUnderEdits
             sides = (result.a, result.b)
             readSides = ReadSides(key: key, a: result.a, b: result.b, syntax: syntax)
             loadedKey = key
@@ -1477,7 +1486,6 @@ struct TextComparisonView: View {
             if editAnalysis != nil { editAnalysisRevision = key.edits }
         case .success(let result):
             guard let loaded = result.loaded else { return }
-            changedUnderEdits = result.changedUnderEdits
             loadedContent = result.content
             let doc = loaded.document
             document = doc
