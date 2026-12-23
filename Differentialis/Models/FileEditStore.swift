@@ -299,7 +299,8 @@ final class FileEditStore {
     /// either folder.
     func dirtyBuffers(for comparison: Comparison) -> [FileEditBuffer] {
         switch comparison.mode {
-        case .text:
+        // View As ▸ Text can edit a file detected as an image or binary.
+        case .text, .image, .binary:
             var seen = Set<URL>()
             return [comparison.a, comparison.b].compactMap { dirtyBuffer(for: $0) }
                 .filter { seen.insert($0.url).inserted }
@@ -309,7 +310,7 @@ final class FileEditStore {
                 return nil
             }
             return dirtyBuffers(under: folders)
-        case .image, .merge, .binary, .pasted:
+        case .merge, .pasted:
             return []
         }
     }

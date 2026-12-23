@@ -307,7 +307,7 @@ final class MergeSession {
             // Keeps the file's permissions (a script stays executable), and a link stays a link.
             try FileEditStore.replaceContents(of: target, with: Data(text.utf8))
         } else {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            try text.write(to: target, atomically: true, encoding: .utf8)
         }
         markSaved()
         // Saved over one of the sources: that change is the merge's own, not one to reload for.

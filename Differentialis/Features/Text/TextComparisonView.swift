@@ -1382,7 +1382,7 @@ struct TextComparisonView: View {
             ? loadedContent : nil
         // Files with unsaved edits, and what they looked like when read, to tell whether they have
         // changed on disk underneath (checked off the main actor with the load). By source, as the
-        // load picks the text to show: `editedBuffers` needs `sides`, which an option change clears.
+        // load picks the text to show, since an option change clears `sides`.
         let edited = sourceBuffers.filter { $0.isDirty }.map { $0.file }
         // The editors aren't highlighted, so typing doesn't tokenize.
         let highlights = Theme.syntaxHighlighting && !editing

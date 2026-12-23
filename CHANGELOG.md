@@ -133,7 +133,8 @@ When cutting a release, add a section here and use it as the release notes:
   the app, repositories opened later could show the history and changes of the one it ran in
   ([#172](https://github.com/yennster/differentialis/issues/172)).
 - **Unsaved edits are no longer skipped.** **Close All** now asks about edits that several of the
-  closing items show, or that only a closing changeset shows; before, they stayed in memory out of
+  closing items show, or that only a closing changeset shows, and closing any item asks about edits
+  made with **View As ▸ Text** to a file detected as an image or binary; before, they stayed out of
   sight. **Reload from Disk…**, Refresh, and Save also work while a diff option is still loading
   ([#173](https://github.com/yennster/differentialis/issues/173)).
 - **⌘R in a folder comparison rescans the folders with a file open.** It reloaded only the open file,

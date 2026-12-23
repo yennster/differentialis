@@ -88,6 +88,17 @@ struct MyersDiffTests {
         #expect(reconstructs(a.map { $0 % 1_000 == 0 ? $0 : -$0 - 1 }, a.map { $0 % 1_000 == 0 ? $0 : $0 + 10_000 }))
     }
 
+    @Test("a rewritten file with many unchanged section headers matches the headers")
+    func rewrittenSections() {
+        // Each section differs throughout, so its search is hopeless; it runs on the smaller budget
+        // a part gets rather than a full one per section.
+        let a = (0..<20_000).map { $0 % 1_000 == 0 ? $0 : -$0 - 1 }
+        let b = (0..<20_000).map { $0 % 1_000 == 0 ? $0 : $0 + 100_000 }
+        let edits = myersDiff(a, b)
+        #expect(edits.filter { if case .equal = $0 { return true } else { return false } }.count == 20)
+        #expect(reconstructs(a, b))
+    }
+
     @Test("a merge with thousands of edits on one side has no conflict with a separate edit")
     func overBudgetMerge() {
         let base = (0..<8_400).map { "line \($0)" }

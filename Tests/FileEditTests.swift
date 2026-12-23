@@ -512,6 +512,11 @@ struct FileEditStoreTests {
         #expect(store.dirtyBuffers(under: [sibling]).isEmpty)
         let comparison = Comparison.make(a: .empty(name: "old"), b: .file(url))
         #expect(store.dirtyBuffers(for: comparison).count == 1)
+        // Edited through View As ▸ Text.
+        for mode in [Comparison.Mode.image, .binary] {
+            let viewedAsText = Comparison(mode: mode, title: "file", a: .empty(name: "old"), b: .file(url))
+            #expect(store.dirtyBuffers(for: viewedAsText).count == 1)
+        }
         let folders = Comparison(mode: .folder, title: "folders", a: .file(inside), b: .file(sibling))
         #expect(store.dirtyBuffers(for: folders).count == 1)
 

@@ -12,10 +12,15 @@ enum Edit: Equatable {
 /// per step, so peak memory is ~`budget²` ints — this cap keeps that under a few hundred MB even
 /// for pathological (large, wholly dissimilar) inputs, which would otherwise grow without bound
 /// and OOM-kill the app. An edited line costs two, so about 2,000 edited lines reach it.
-private let myersMaxEditDistance = 4096
+let myersMaxEditDistance = 4096
 
-/// How many times an over-budget span is split again. Each level can cost a full search per part, so
-/// this keeps the worst case (few anchors, wholly dissimilar text between them) bounded.
+/// The budget for each part of a split span. A rewritten file can have hundreds of parts with nothing
+/// in common, and a full search of each would take many seconds; this makes a hopeless one about 64
+/// times cheaper, while the scattered edits a split is for stay far below it.
+private let myersSplitEditDistance = 512
+
+/// How many times an over-budget span is split again, so nested anchors can't repeat the work at
+/// every level without end.
 private let myersMaxSplitDepth = 8
 
 /// Opt-in early exit for diffs whose result will be thrown away once their task is cancelled.
@@ -39,8 +44,8 @@ enum DiffCancellation {
 /// Two guards keep it safe on large or wholly-dissimilar inputs (see `myersMaxEditDistance`):
 /// common prefix/suffix are trimmed before the search, and the search abandons once the edit
 /// distance exceeds the budget. The span is then split at elements that occur exactly once on each
-/// side, in the same order (as in a patience diff), and each part between them is diffed on its own
-/// budget; a part with no such element becomes a block replacement. Either way the result is valid,
+/// side, in the same order (as in a patience diff), and each part between them is diffed on its own,
+/// smaller budget; a part with no such element becomes a block replacement. Either way the result is valid,
 /// if not always minimal. A task cancelled inside `DiffCancellation` goes straight to the block
 /// replacement.
 func myersDiff<T: Hashable>(_ a: [T], _ b: [T]) -> [Edit] {
@@ -67,7 +72,8 @@ private func diffSpan<T: Hashable>(_ a: [T], _ b: [T], _ aSpan: Range<Int>, _ bS
     }
     while aHi > aLo && bHi > bLo && a[aHi - 1] == b[bHi - 1] { aHi -= 1; bHi -= 1 }
 
-    if !myersCore(a, b, aLo: aLo, aHi: aHi, bLo: bLo, bHi: bHi, into: &edits) {
+    if !myersCore(a, b, aLo: aLo, aHi: aHi, bLo: bLo, bHi: bHi,
+                  maxEdits: splits == 0 ? myersMaxEditDistance : myersSplitEditDistance, into: &edits) {
         // Edit distance exceeded the budget, or the task was cancelled.
         let anchors = splits < myersMaxSplitDepth && !DiffCancellation.shouldStop
             ? uniqueAnchors(a, b, aLo..<aHi, bLo..<bHi) : []
@@ -135,8 +141,8 @@ private func uniqueAnchors<T: Hashable>(_ a: [T], _ b: [T], _ aSpan: Range<Int>,
 /// Entries in the search's `v` array for ranges of `n` and `m` elements. Step d only reads and
 /// writes diagonals -d...d, so the array spans the edit budget, not n + m: a 500k-line pair
 /// needs ~8k entries instead of a million.
-func myersWorkingSize(_ n: Int, _ m: Int) -> Int {
-    2 * min(n + m, myersMaxEditDistance) + 1
+func myersWorkingSize(_ n: Int, _ m: Int, maxEdits: Int = myersMaxEditDistance) -> Int {
+    2 * min(n + m, maxEdits) + 1
 }
 
 /// Runs the Myers middle-snake search over the sub-ranges `a[aLo..<aHi]` / `b[bLo..<bHi]`,
@@ -144,16 +150,16 @@ func myersWorkingSize(_ n: Int, _ m: Int) -> Int {
 /// edit distance exceeds the budget or the task was cancelled.
 private func myersCore<T: Equatable>(_ a: [T], _ b: [T],
                                      aLo: Int, aHi: Int, bLo: Int, bHi: Int,
-                                     into edits: inout [Edit]) -> Bool {
+                                     maxEdits: Int, into edits: inout [Edit]) -> Bool {
     let n = aHi - aLo
     let m = bHi - bLo
     if n == 0 && m == 0 { return true }
     if n == 0 { for j in 0..<m { edits.append(.insert(bLo + j)) }; return true }
     if m == 0 { for i in 0..<n { edits.append(.delete(aLo + i)) }; return true }
 
-    let budget = min(n + m, myersMaxEditDistance)
+    let budget = min(n + m, maxEdits)
     let offset = budget
-    var v = [Int](repeating: 0, count: myersWorkingSize(n, m))
+    var v = [Int](repeating: 0, count: myersWorkingSize(n, m, maxEdits: maxEdits))
     // Store only the active diagonal band [-d, d] per step, not the whole `v` — bounds memory to
     // ~budget² instead of O((n+m)·budget).
     var trace: [[Int]] = []
