@@ -67,7 +67,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
 | R-010 | S | Shipped (v0.7.0) | **Change minimap / overview ruler** beside the diff showing where changes are. | `Features/Text/`; unit-test the pure position math. |
-| R-011 | S | Shipped (v0.5.0) | **Go to line** (`⌘L`) in text and diff views. | `App/AppCommands.swift`, `Features/Text/`; add to `KeyboardShortcutsView` and README table. |
+| R-011 | S | Shipped (v0.5.0) | **Go to line** (`⌘L`) in text and diff views. | `App/AppCommands.swift`, `Features/Text/`; add to `KeyboardShortcutsView` and `docs/keyboard-shortcuts.md`. |
 | R-012 | S | Shipped (v0.5.0) | **Find in diff** (`⌘F`) with next/previous match. | `Features/Text/`; test the matching helper. |
 | R-013 | S | Shipped (v0.6.0) | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |
 | R-014 | S | Shipped (v0.6.0) | **Folder diff: ignore patterns** (e.g. `.git`, `.DS_Store`, `node_modules`) editable in Settings. | `Features/Folder/FolderScanner.swift`; `Tests/FolderAndFilterTests.swift`. |
@@ -80,7 +80,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | --- | --- | --- | --- | --- |
 | R-020 | S | Shipped (next version) | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
 | R-021 | M | Open | **Git difftool/mergetool setup**: a Settings button (and documented snippet) that writes `difftool.differentialis` / `mergetool.differentialis` into global git config; show current status. | `Git/`, `Features/Settings/`; test config-argument builder with a temp `GIT_CONFIG_GLOBAL`. |
-| R-022 | M | Open | **`differentialis://` URL scheme** to open a path or comparison. Update README and site copy. | `App/`, `project.yml` (then `xcodegen generate`); test URL parsing. |
+| R-022 | M | Open | **`differentialis://` URL scheme** to open a path or comparison. Update `docs/command-line.md` and site copy. | `App/`, `project.yml` (then `xcodegen generate`); test URL parsing. |
 | R-023 | S | Shipped (v0.7.0) | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |
 | R-024 | M | Open | **Read-only blame** view for a file at a ref (`git blame --porcelain` parser). | `Git/`, `Features/Repo/`; parser unit tests with fixture output. |
 | R-025 | S | Open | **Stash browser**: list stashes and open one as a changeset. | `Git/`; temp-repo tests. |
@@ -92,7 +92,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | --- | --- | --- | --- | --- |
 | R-030 | S | Shipped (v0.6.0) | **Copy / save as unified patch** for a text comparison. | `Diff/` (patch formatter, pure Swift), Edit and File menu items; formatter tests. |
 | R-031 | S | Open | **Export diff as standalone HTML**. | New pure formatter plus save panel; formatter tests. |
-| R-032 | M | Open | **PDF export** of a comparison (README's long-standing roadmap item). Depends on R-031's renderer being reusable, otherwise split. | `Features/`; render helper tests where practical. |
+| R-032 | M | Open | **PDF export** of a comparison (a long-standing request). Depends on R-031's renderer being reusable, otherwise split. | `Features/`; render helper tests where practical. |
 
 ### Platform polish
 

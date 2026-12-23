@@ -22,7 +22,7 @@ Key facts:
 - Git: open a repository to browse commit history (with per-file line counts) and working-copy changes (All, Staged, or Unstaged), show one file's history across renames and compare any revision with the one before it or with another revision, open an unresolved conflict in a three-way merge of git's base, ours, and theirs that saves to the working file, and compare any branch, tag, commit, or the working copy against another. Comparisons can be saved and reopened. Uses the system git.
 - Live refresh: open comparisons, folder comparisons, and repositories reload when their files change on disk (an editor save, git add, commit, or checkout). A three-way merge with unsaved work offers a Reload button instead of discarding it. Can be turned off in Settings.
 - Appearance: Light, Dark, or Auto, with per-appearance themes (Differentialis, Mariana, Monokai, One Dark, Solarized, GitHub, and a Colorblind pair that doesn't rely on red vs. green), a theme editor, JSON and .tmTheme import, and code font family and size settings.
-- Command line: install from Differentialis ▸ Install Command Line Tool…, then run `differentialis <repo>` (open a repository), `differentialis a b` (compare two files or folders), or `differentialis base mine theirs` (three-way merge). With `--wait` (and `--output <file>` for merges) it works as git difftool and mergetool; the README has the ~/.gitconfig snippet.
+- Command line: install from Differentialis ▸ Install Command Line Tool…, then run `differentialis <repo>` (open a repository), `differentialis a b` (compare two files or folders), or `differentialis base mine theirs` (three-way merge). With `--wait` (and `--output <file>` for merges) it works as git difftool and mergetool; the command-line guide linked below has the ~/.gitconfig snippet.
 
 ## Keyboard shortcuts
 
@@ -40,12 +40,16 @@ Key facts:
 - Is there a Windows or Linux version? No. It is a native macOS app.
 - How do I compare two text files on a Mac? Choose New Text Comparison (⌘N) and pick the files, or drag both onto the window. From Terminal: `differentialis file1 file2`.
 - Can I compare text without saving files? Yes. Paste Text (⌘T) diffs two editable panes live.
-- Can it be used as git difftool or mergetool? Yes, since 0.5.0: the command-line launcher takes --wait (git waits until you finish) and --output for merges; the README has the ~/.gitconfig snippet. If the app menu offers Update Command Line Tool…, choose it.
+- Can it be used as git difftool or mergetool? Yes, since 0.5.0: the command-line launcher takes --wait (git waits until you finish) and --output for merges; the command-line guide linked below has the ~/.gitconfig snippet. If the app menu offers Update Command Line Tool…, choose it.
 - How is it different from FileMerge? FileMerge (opendiff) comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and adds image and pasted-text comparison, git history and branch comparisons, and color themes with custom and .tmTheme import.
 
 ## Docs
 
-- [README](https://raw.githubusercontent.com/yennster/differentialis/main/README.md): features, shortcuts, building from source, and the command-line launcher
+- [README](https://raw.githubusercontent.com/yennster/differentialis/main/README.md): overview and feature list
+- [Feature guide](https://raw.githubusercontent.com/yennster/differentialis/main/docs/features.md): features in detail, by comparison type
+- [Keyboard shortcuts](https://raw.githubusercontent.com/yennster/differentialis/main/docs/keyboard-shortcuts.md)
+- [Command line](https://raw.githubusercontent.com/yennster/differentialis/main/docs/command-line.md): the launcher, and git difftool and mergetool setup
+- [Development](https://raw.githubusercontent.com/yennster/differentialis/main/docs/development.md): building from source, tests, and architecture
 - [Changelog](https://raw.githubusercontent.com/yennster/differentialis/main/CHANGELOG.md): release history
 - [Website](https://www.differentialis.app/): screenshots and FAQ
 
