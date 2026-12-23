@@ -87,6 +87,14 @@ When cutting a release, add a section here and use it as the release notes:
   with **Reload from Disk…** to save or discard them first. Turn
   it off with **Settings ▸ Files ▸ Refresh automatically when files change**
   ([#25](https://github.com/yennster/differentialis/issues/25)).
+- **Full paths in the comparison header.** Hover a side's name to see its full path, or right-click
+  it for **Copy Path**, **Copy File Name**, and **Reveal in Finder**. A git snapshot isn't a file on
+  disk, so it offers its path in the repository (**Copy Relative Path**) and no Reveal. Long file
+  names now shorten in the middle and no longer push out "Working Copy", "Index", or the revision
+  ([#108](https://github.com/yennster/differentialis/issues/108)).
+- **`differentialis --version`** prints the installed command-line launcher's version. Choose
+  **Update Command Line Tool…** in the app menu to get it
+  ([#108](https://github.com/yennster/differentialis/issues/108)).
 
 ### Fixed
 - **Large merges open without freezing.** Merge Review used to lay out every line of a long

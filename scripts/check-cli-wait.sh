@@ -112,6 +112,21 @@ expect_exit 64 "--wait merge without --output" --wait a.txt b.txt c.txt
 expect_exit 66 "missing path" --wait a.txt missing.txt
 expect_exit 66 "--output in a missing folder" --wait a.txt b.txt c.txt --output nowhere/merged.txt
 
+# --version prints the header marker's number and never opens the app, also when installed as a
+# copy found on PATH. After `--` it's a file name.
+marker="$(sed -n 's/^# differentialis-launcher-version: *//p' "$launcher")"
+[ -n "$marker" ] || fail "no launcher version marker"
+rm -f "$FAKE_LOG"
+expect_exit 0 "--version" --version
+[ "$("$launcher" --version)" = "differentialis launcher $marker" ] || fail "--version printed: $("$launcher" --version)"
+cp "$launcher" "$work/bin/differentialis"
+[ "$(differentialis --wait --version)" = "differentialis launcher $marker" ] || fail "--version from PATH printed: $(differentialis --wait --version)"
+[ ! -e "$FAKE_LOG" ] || fail "--version opened the app: $(cat "$FAKE_LOG")"
+"$launcher" --help | grep -q -- --version || fail "--help doesn't mention --version"
+printf 'version\n' > "$work/files/--version"
+expect_exit 0 "a file named --version" -- --version a.txt
+[ "$(cat "$FAKE_LOG")" = "$work/files/--version"$'\n'"$work/files/a.txt" ] || fail "file named --version args: $(cat "$FAKE_LOG")"
+
 # --wait compare: blocks until the status, exits with it, and cleans up.
 FAKE_APP=status-0 expect_exit 0 "--wait compare" --wait a.txt /dev/null
 [ "$(fields "$FAKE_LOG.request")" = "differentialis-wait 1"$'\n'"compare"$'\n'$'\n'"$work/files/a.txt"$'\n'"/dev/null" ] \

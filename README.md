@@ -147,6 +147,7 @@ differentialis fileA.txt fileB.txt           # compare two files (auto-detects t
 differentialis folderA folderB               # folder diff
 differentialis base.txt mine.txt theirs.txt  # 3-way merge
 differentialis --wait fileA.txt fileB.txt    # …and wait until that comparison is closed
+differentialis --version                     # print the installed launcher's version (not the app's)
 ```
 
 Paths are resolved against the current directory. The launcher talks to Differentialis by bundle id
