@@ -168,8 +168,8 @@ extension EnvironmentValues {
     /// inside it route Refresh (⌘R) here, so ⌘R re-reads the file list too, not just the open file.
     @Entry var changesetRefresh: ChangesetRefreshAction? = nil
     /// Counts an open changeset's refreshes. Comparison views fold it into their load key, so each
-    /// refresh also reloads the open file in place (as its own ⌘R would). Set by `ChangesetDetailView`
-    /// and `RepositoryView`.
+    /// refresh also reloads the open file in place (as its own ⌘R would). Set by `ChangesetDetailView`,
+    /// `RepositoryView`, `FileHistoryView`, and `FolderComparisonView`.
     @Entry var changesetRevision = 0
 }
 
