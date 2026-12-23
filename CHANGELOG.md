@@ -98,6 +98,12 @@ When cutting a release, add a section here and use it as the release notes:
   ([#108](https://github.com/yennster/differentialis/issues/108)).
 
 ### Fixed
+- **The "changed on disk" banner stays up when a diff option changes.** With unsaved edits to a
+  file that another app has since changed, toggling Ignore Whitespace, Ignore Case, or another
+  option in a text diff hid the warning. It now stays until you press **Keep Edits**, save, or
+  reload, and it also shows when you come back to such a file from another one. **Keep Edits** is
+  remembered for the file until it changes on disk again
+  ([#158](https://github.com/yennster/differentialis/issues/158)).
 - **Large merges open without freezing.** Merge Review used to lay out every line of a long
   unchanged stretch or resolved change at once, so a 10,000-line file with one conflict froze
   the window on open. Long stretches are now drawn a few dozen lines at a time as you scroll.

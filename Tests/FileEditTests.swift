@@ -390,6 +390,109 @@ struct FileEditStoreTests {
         #expect(!store.changedOnDisk(buffer))
     }
 
+    @Test("a comparison's buffers are found from its sources alone, unsaved or clean, each once")
+    func buffersForSources() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let other = try write(Data("other\n".utf8), "other.txt", in: directory)
+        let link = directory.appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let working = ComparisonSource.workingCopy(repo: directory, path: "file.txt")
+        let store = FileEditStore()
+        #expect(store.buffers(for: [.file(url)]).isEmpty)
+
+        try store.edit(try editableFile(.file(url)), to: "two\n", undoManager: nil, actionName: "Edit")
+        let buffer = try #require(store.dirtyBuffers.first)
+        // Changed underneath: still found, which is what lets a load raise the banner.
+        try Data("someone else's edit, longer\n".utf8).write(to: url)
+        let comparisons: [[ComparisonSource]] = [
+            [.file(url), .file(other)],
+            [.file(other), working],
+            [.file(link), .file(url)],
+        ]
+        for sources in comparisons {
+            let found = store.buffers(for: sources)
+            #expect(found.count == 1)
+            #expect(found.first === buffer)
+            #expect(found.allSatisfy { $0.isDirty && store.changedOnDisk($0) })
+        }
+        // Another file's comparison doesn't pick it up.
+        #expect(store.buffers(for: [.file(other), .empty(name: "None")]).isEmpty)
+
+        try store.save(buffer)
+        #expect(!buffer.isDirty)
+        #expect(store.buffers(for: [.file(url)]).first === buffer)
+    }
+
+    @Test("a change under unsaved edits needs a notice until Keep Edits, a save, or a discard")
+    func changedUnderEditsNotice() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let store = FileEditStore()
+        /// What a load of the file on both sides would find, from its sources alone.
+        func notices() -> [ChangedUnderEdits] {
+            let edited = store.buffers(for: [.file(url), .file(url)]).filter { $0.isDirty }.map { $0.file }
+            return store.needingNotice(FileEditStore.changedOnDisk(edited))
+        }
+        try store.edit(try editableFile(.file(url)), to: "mine\n", undoManager: nil, actionName: "Edit")
+        #expect(notices().isEmpty)
+
+        try Data("someone else's\n".utf8).write(to: url)
+        #expect(notices().count == 1)
+        // Asking again (an option changed, the file was opened again) doesn't answer it.
+        #expect(notices().count == 1)
+
+        store.keepEdits(notices())
+        #expect(notices().isEmpty)
+        // More edits don't bring it back; a newer change on disk does.
+        let file = try #require(store.dirtyBuffers.first).file
+        try store.edit(file, to: "mine, again\n", undoManager: nil, actionName: "Edit")
+        #expect(notices().isEmpty)
+        try Data("someone else's, a second time\n".utf8).write(to: url)
+        let newer = notices()
+        #expect(newer.count == 1)
+
+        // Saving over it settles it, also for a change found before the save.
+        try store.save(try #require(store.dirtyBuffers.first))
+        #expect(notices().isEmpty)
+        #expect(store.needingNotice(newer).isEmpty)
+        try store.type("typed after saving\n", into: file)
+        #expect(!store.dirtyBuffers.isEmpty)
+        #expect(store.needingNotice(newer).isEmpty)
+        store.discard(store.dirtyBuffers)
+
+        // Keep Edits goes with the edits it was pressed for.
+        let read = try editableFile(.file(url))
+        try store.edit(read, to: "mine\n", undoManager: nil, actionName: "Edit")
+        try Data("someone else's, a third time, longer\n".utf8).write(to: url)
+        let third = notices()
+        #expect(third.count == 1)
+        store.keepEdits(third)
+        store.discard(store.dirtyBuffers)
+        #expect(store.needingNotice(third).isEmpty)
+        try store.edit(read, to: "new edits\n", undoManager: nil, actionName: "Edit")
+        #expect(notices() == third)
+        store.discard(store.dirtyBuffers)
+
+        // Every deletion looks alike, so one dismissed before a save mustn't hide one after it.
+        func deletionNotices() -> [ChangedUnderEdits] {
+            store.needingNotice(FileEditStore.changedOnDisk(store.dirtyBuffers.map { $0.file }))
+        }
+        try store.edit(try editableFile(.file(url)), to: "mine\n", undoManager: nil, actionName: "Edit")
+        let buffer = try #require(store.dirtyBuffers.first)
+        try FileManager.default.removeItem(at: url)
+        store.keepEdits(deletionNotices())
+        #expect(deletionNotices().isEmpty)
+        try Data("put back\n".utf8).write(to: url)
+        try store.save(buffer)
+        try store.type("more\n", into: buffer.file)
+        #expect(store.dirtyBuffers.first === buffer)
+        try FileManager.default.removeItem(at: url)
+        #expect(deletionNotices().count == 1)
+    }
+
     @Test("unsaved files are found by comparison and by folder, and discarding drops them")
     func dirtyLookup() throws {
         let directory = try temporaryDirectory()

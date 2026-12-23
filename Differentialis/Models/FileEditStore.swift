@@ -86,6 +86,14 @@ struct SideStamp: Sendable, Equatable {
     }
 }
 
+/// A file with unsaved edits that changed on disk: what it looked like when read (or last saved
+/// here), and what it looks like now.
+struct ChangedUnderEdits: Sendable, Equatable {
+    var url: URL
+    var read: FileFingerprint
+    var onDisk: FileFingerprint
+}
+
 /// A file's unsaved text, kept while the comparison showing it is torn down and rebuilt.
 @MainActor
 @Observable
@@ -96,6 +104,9 @@ final class FileEditBuffer {
     /// The text differs from the file's, by bytes (an NFC-to-NFD change is still a change).
     /// Kept up to date by edits and saves, so views can read it without comparing whole files.
     private(set) var isDirty = false
+    /// What the file looked like on disk when Keep Edits dismissed the "changed on disk" banner,
+    /// so only a newer change brings it back, wherever the file is shown.
+    fileprivate(set) var keptOnDisk: FileFingerprint?
 
     init(file: EditableFile) {
         self.file = file
@@ -117,6 +128,7 @@ final class FileEditBuffer {
         file.data = data
         file.text = text
         file.fingerprint = fingerprint
+        keptOnDisk = nil
         isDirty = false
     }
 }
@@ -252,6 +264,15 @@ final class FileEditStore {
         return buffer
     }
 
+    /// The buffers, unsaved or clean, for the files `sources` edit, each once.
+    func buffers(for sources: [ComparisonSource]) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
+        var seen = Set<URL>()
+        return sources.compactMap { Self.editTarget(for: $0) }
+            .filter { seen.insert($0).inserted }
+            .compactMap { buffers[$0] }
+    }
+
     var dirtyBuffers: [FileEditBuffer] {
         buffers.values.filter { $0.isDirty }.sorted { $0.url.path < $1.url.path }
     }
@@ -360,6 +381,31 @@ final class FileEditStore {
     /// The file was modified, replaced, or removed since it was read (or last saved here).
     func changedOnDisk(_ buffer: FileEditBuffer) -> Bool {
         FileFingerprint(of: buffer.url) != buffer.file.fingerprint
+    }
+
+    /// Which of `files`, read for buffers with unsaved edits, have changed on disk since.
+    /// Blocking (a stat each).
+    nonisolated static func changedOnDisk(_ files: [EditableFile]) -> [ChangedUnderEdits] {
+        files.compactMap { file in
+            let onDisk = FileFingerprint(of: file.url)
+            guard onDisk != file.fingerprint else { return nil }
+            return ChangedUnderEdits(url: file.url, read: file.fingerprint, onDisk: onDisk)
+        }
+    }
+
+    /// The changes still to tell the user about: the file still has the unsaved edits, not saved
+    /// over the change since, and Keep Edits hasn't been pressed for this change.
+    func needingNotice(_ changes: [ChangedUnderEdits]) -> [ChangedUnderEdits] {
+        changes.filter { change in
+            guard let buffer = buffers[change.url], buffer.isDirty,
+                  buffer.file.fingerprint == change.read else { return false }
+            return buffer.keptOnDisk != change.onDisk
+        }
+    }
+
+    /// Keep Edits: says nothing more about `changes` until the files change again.
+    func keepEdits(_ changes: [ChangedUnderEdits]) {
+        for change in changes { buffers[change.url]?.keptOnDisk = change.onDisk }
     }
 
     /// Writes the buffer's text in the file's own encoding, BOM, and line endings (the text keeps
