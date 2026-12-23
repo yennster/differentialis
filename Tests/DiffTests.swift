@@ -88,10 +88,23 @@ struct MyersDiffTests {
         #expect(reconstructs(a.map { $0 % 1_000 == 0 ? $0 : -$0 - 1 }, a.map { $0 % 1_000 == 0 ? $0 : $0 + 10_000 }))
     }
 
+    @Test("edits in repetitive data after an over-budget stretch stay separate")
+    func overBudgetRepetitiveData() {
+        // 2,250 edited lines among unique ones exceed the budget; the records after them share no
+        // unique line, so their 300 edits need more than the least a part may explore.
+        let unique = Array(0..<9_000)
+        let records = (0..<2_000).flatMap { [-1, -10 - $0 % 50, -100 - ($0 * 7) % 50, -2] }
+        var edited = unique.map { $0 % 4 == 1 ? $0 + 100_000 : $0 } + records
+        for record in stride(from: 0, to: 1_800, by: 6) { edited[9_000 + record * 4 + 1] = -200 - record % 9 }
+        let edits = myersDiff(unique + records, edited)
+        let equal = edits.filter { if case .equal = $0 { return true } else { return false } }.count
+        #expect(equal == 17_000 - 2_250 - 300)
+        #expect(reconstructs(unique + records, edited))
+    }
+
     @Test("a rewritten file with many unchanged section headers matches the headers")
     func rewrittenSections() {
-        // Each section differs throughout, so its search is hopeless; it runs on the smaller budget
-        // a part gets rather than a full one per section.
+        // Each section differs throughout, so its search is hopeless.
         let a = (0..<20_000).map { $0 % 1_000 == 0 ? $0 : -$0 - 1 }
         let b = (0..<20_000).map { $0 % 1_000 == 0 ? $0 : $0 + 100_000 }
         let edits = myersDiff(a, b)

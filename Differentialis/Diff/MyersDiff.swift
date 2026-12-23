@@ -14,10 +14,11 @@ enum Edit: Equatable {
 /// and OOM-kill the app. An edited line costs two, so about 2,000 edited lines reach it.
 let myersMaxEditDistance = 4096
 
-/// The budget for each part of a split span. A rewritten file can have hundreds of parts with nothing
-/// in common, and a full search of each would take many seconds; this makes a hopeless one about 64
-/// times cheaper, while the scattered edits a split is for stay far below it.
-private let myersSplitEditDistance = 512
+/// The least each part of a split span may explore. Parts share one more full search's worth of work
+/// between them (`diffSpan`'s `work`): a few hard parts can use it, but a rewritten file with
+/// hundreds of parts with nothing in common, which would take many seconds at a full search each,
+/// soon drops to this.
+private let myersMinSplitEditDistance = 512
 
 /// How many times an over-budget span is split again, so nested anchors can't repeat the work at
 /// every level without end.
@@ -45,7 +46,7 @@ enum DiffCancellation {
 /// common prefix/suffix are trimmed before the search, and the search abandons once the edit
 /// distance exceeds the budget. The span is then split at elements that occur exactly once on each
 /// side, in the same order (as in a patience diff), and each part between them is diffed on its own,
-/// smaller budget; a part with no such element becomes a block replacement. Either way the result is valid,
+/// from a shared allowance; a part with no such element becomes a block replacement. Either way the result is valid,
 /// if not always minimal. A task cancelled inside `DiffCancellation` goes straight to the block
 /// replacement.
 func myersDiff<T: Hashable>(_ a: [T], _ b: [T]) -> [Edit] {
@@ -55,13 +56,15 @@ func myersDiff<T: Hashable>(_ a: [T], _ b: [T]) -> [Edit] {
 
     var edits: [Edit] = []
     edits.reserveCapacity(max(aN, bN))
-    diffSpan(a, b, 0..<aN, 0..<bN, splits: 0, into: &edits)
+    var work = myersMaxEditDistance * myersMaxEditDistance
+    diffSpan(a, b, 0..<aN, 0..<bN, splits: 0, work: &work, into: &edits)
     return edits
 }
 
-/// Appends the edits (in original-index space) between `a[aSpan]` and `b[bSpan]`.
+/// Appends the edits (in original-index space) between `a[aSpan]` and `b[bSpan]`. `work` is what the
+/// parts of a split span have left to spend, in squared edit distance (what a search costs).
 private func diffSpan<T: Hashable>(_ a: [T], _ b: [T], _ aSpan: Range<Int>, _ bSpan: Range<Int>,
-                                   splits: Int, into edits: inout [Edit]) {
+                                   splits: Int, work: inout Int, into edits: inout [Edit]) {
     // Trim the common prefix and suffix; they align 1:1 and shrink the search dramatically for
     // the typical case of two mostly-similar files.
     var aLo = aSpan.lowerBound, bLo = bSpan.lowerBound
@@ -72,8 +75,11 @@ private func diffSpan<T: Hashable>(_ a: [T], _ b: [T], _ aSpan: Range<Int>, _ bS
     }
     while aHi > aLo && bHi > bLo && a[aHi - 1] == b[bHi - 1] { aHi -= 1; bHi -= 1 }
 
-    if !myersCore(a, b, aLo: aLo, aHi: aHi, bLo: bLo, bHi: bHi,
-                  maxEdits: splits == 0 ? myersMaxEditDistance : myersSplitEditDistance, into: &edits) {
+    let maxEdits = splits == 0 ? myersMaxEditDistance
+        : max(myersMinSplitEditDistance, Int(Double(max(work, 0)).squareRoot()))
+    let search = myersCore(a, b, aLo: aLo, aHi: aHi, bLo: bLo, bHi: bHi, maxEdits: maxEdits, into: &edits)
+    if splits > 0 { work -= search.distance * search.distance }
+    if !search.finished {
         // Edit distance exceeded the budget, or the task was cancelled.
         let anchors = splits < myersMaxSplitDepth && !DiffCancellation.shouldStop
             ? uniqueAnchors(a, b, aLo..<aHi, bLo..<bHi) : []
@@ -85,11 +91,11 @@ private func diffSpan<T: Hashable>(_ a: [T], _ b: [T], _ aSpan: Range<Int>, _ bS
         } else {
             var aNext = aLo, bNext = bLo
             for anchor in anchors {
-                diffSpan(a, b, aNext..<anchor.a, bNext..<anchor.b, splits: splits + 1, into: &edits)
+                diffSpan(a, b, aNext..<anchor.a, bNext..<anchor.b, splits: splits + 1, work: &work, into: &edits)
                 edits.append(.equal(anchor.a, anchor.b))
                 aNext = anchor.a + 1; bNext = anchor.b + 1
             }
-            diffSpan(a, b, aNext..<aHi, bNext..<bHi, splits: splits + 1, into: &edits)
+            diffSpan(a, b, aNext..<aHi, bNext..<bHi, splits: splits + 1, work: &work, into: &edits)
         }
     }
 
@@ -146,16 +152,17 @@ func myersWorkingSize(_ n: Int, _ m: Int, maxEdits: Int = myersMaxEditDistance) 
 }
 
 /// Runs the Myers middle-snake search over the sub-ranges `a[aLo..<aHi]` / `b[bLo..<bHi]`,
-/// appending edits (in original-index space) to `edits`. Returns false, appending nothing, when the
-/// edit distance exceeds the budget or the task was cancelled.
+/// appending edits (in original-index space) to `edits`. Not `finished`, with nothing
+/// appended, when the edit distance exceeds `maxEdits` or the task was cancelled; `distance` is how
+/// far it searched.
 private func myersCore<T: Equatable>(_ a: [T], _ b: [T],
                                      aLo: Int, aHi: Int, bLo: Int, bHi: Int,
-                                     maxEdits: Int, into edits: inout [Edit]) -> Bool {
+                                     maxEdits: Int, into edits: inout [Edit]) -> (finished: Bool, distance: Int) {
     let n = aHi - aLo
     let m = bHi - bLo
-    if n == 0 && m == 0 { return true }
-    if n == 0 { for j in 0..<m { edits.append(.insert(bLo + j)) }; return true }
-    if m == 0 { for i in 0..<n { edits.append(.delete(aLo + i)) }; return true }
+    if n == 0 && m == 0 { return (true, 0) }
+    if n == 0 { for j in 0..<m { edits.append(.insert(bLo + j)) }; return (true, 0) }
+    if m == 0 { for i in 0..<n { edits.append(.delete(aLo + i)) }; return (true, 0) }
 
     let budget = min(n + m, maxEdits)
     let offset = budget
@@ -184,7 +191,7 @@ private func myersCore<T: Equatable>(_ a: [T], _ b: [T],
         }
     }
 
-    guard reached else { return false }
+    guard reached else { return (false, trace.count) }
 
     // Backtrack over the stored bands. Each band `trace[d]` holds v[offset-d ... offset+d] as it
     // was at the top of step d, so v[offset+k] == band[k + d]; out-of-band diagonals read as 0,
@@ -224,5 +231,5 @@ private func myersCore<T: Equatable>(_ a: [T], _ b: [T],
         }
     }
     edits.append(contentsOf: local.reversed())
-    return true
+    return (true, trace.count)
 }

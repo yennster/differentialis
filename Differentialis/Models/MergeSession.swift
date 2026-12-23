@@ -302,7 +302,7 @@ final class MergeSession {
     func write(to url: URL) throws {
         let text = ThreeWayMerge.normalizingLineEndings(resultText, to: lineEnding,
                                                          finalNewline: finalNewline)
-        let target = url.resolvingSymlinksInPath()
+        let target = Self.linkTarget(of: url)
         if FileManager.default.fileExists(atPath: target.path) {
             // Keeps the file's permissions (a script stays executable), and a link stays a link.
             try FileEditStore.replaceContents(of: target, with: Data(text.utf8))
@@ -319,6 +319,17 @@ final class MergeSession {
             outputResolved = !containsConflictMarkers(text)
             outputFingerprint = FileFingerprint(of: url)
         }
+    }
+
+    /// The file a write to `url` belongs in: where a symbolic link points, even when nothing is
+    /// there yet (`resolvingSymlinksInPath` gives up on such a link).
+    static func linkTarget(of url: URL) -> URL {
+        var target = url
+        for _ in 0..<32 {
+            guard let path = try? FileManager.default.destinationOfSymbolicLink(atPath: target.path) else { break }
+            target = URL(fileURLWithPath: path, relativeTo: target.deletingLastPathComponent()).absoluteURL
+        }
+        return target.resolvingSymlinksInPath()
     }
 
     // MARK: - Undo

@@ -323,8 +323,8 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 - `MyersDiff.swift`: generic `myersDiff` emits indexed equal/delete/insert edits.
   Common prefix/suffix trimming and a bounded edit-distance search prevent runaway
   memory on unrelated inputs. An over-budget span is split at elements that occur exactly once on
-  each side (patience anchors, `uniqueAnchors`), each part searched on its own, much smaller
-  budget (a rewritten file has many hopeless parts) to a bounded depth; a part with none becomes a valid, non-minimal block replacement. Do not remove
+  each side (patience anchors, `uniqueAnchors`), each part searched on its own to a bounded
+  depth, from a shared allowance (a rewritten file can have hundreds of hopeless parts); a part with none becomes a valid, non-minimal block replacement. Do not remove
   this safety fallback for prettier diffs. Inside
   `DiffCancellation.$enabled.withValue(true)` (what `offMainCancellable` sets up) a cancelled task
   makes it stop the same way; that result is unreliable and must be discarded. It is opt-in

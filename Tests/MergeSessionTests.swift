@@ -237,6 +237,14 @@ struct MergeSessionTests {
         let permissions = try manager.attributesOfItem(atPath: script.path)[.posixPermissions] as? NSNumber
         #expect(permissions?.intValue == 0o755)
 
+        // So does a link to a file that isn't there (yet): the file is made, not a copy at the link.
+        let missing = directory.appendingPathComponent("missing.txt")
+        let dangling = directory.appendingPathComponent("dangling.txt")
+        try manager.createSymbolicLink(atPath: dangling.path, withDestinationPath: "missing.txt")
+        try session.write(to: dangling)
+        #expect(try String(contentsOf: missing, encoding: .utf8) == "value = 2\nshared")
+        #expect(ComparisonSource.itemType(atPath: dangling.path) == .typeSymbolicLink)
+
         // A file that doesn't exist yet is created.
         let new = directory.appendingPathComponent("new.txt")
         try session.write(to: new)
