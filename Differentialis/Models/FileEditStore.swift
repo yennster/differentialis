@@ -128,6 +128,7 @@ final class FileEditBuffer {
         file.data = data
         file.text = text
         file.fingerprint = fingerprint
+        keptOnDisk = nil
         isDirty = false
     }
 }

@@ -464,13 +464,33 @@ struct FileEditStoreTests {
         store.discard(store.dirtyBuffers)
 
         // Keep Edits goes with the edits it was pressed for.
-        try store.edit(try editableFile(.file(url)), to: "mine\n", undoManager: nil, actionName: "Edit")
+        let read = try editableFile(.file(url))
+        try store.edit(read, to: "mine\n", undoManager: nil, actionName: "Edit")
         try Data("someone else's, a third time, longer\n".utf8).write(to: url)
         let third = notices()
         #expect(third.count == 1)
         store.keepEdits(third)
         store.discard(store.dirtyBuffers)
         #expect(store.needingNotice(third).isEmpty)
+        try store.edit(read, to: "new edits\n", undoManager: nil, actionName: "Edit")
+        #expect(notices() == third)
+        store.discard(store.dirtyBuffers)
+
+        // Every deletion looks alike, so one dismissed before a save mustn't hide one after it.
+        func deletionNotices() -> [ChangedUnderEdits] {
+            store.needingNotice(FileEditStore.changedOnDisk(store.dirtyBuffers.map { $0.file }))
+        }
+        try store.edit(try editableFile(.file(url)), to: "mine\n", undoManager: nil, actionName: "Edit")
+        let buffer = try #require(store.dirtyBuffers.first)
+        try FileManager.default.removeItem(at: url)
+        store.keepEdits(deletionNotices())
+        #expect(deletionNotices().isEmpty)
+        try Data("put back\n".utf8).write(to: url)
+        try store.save(buffer)
+        try store.type("more\n", into: buffer.file)
+        #expect(store.dirtyBuffers.first === buffer)
+        try FileManager.default.removeItem(at: url)
+        #expect(deletionNotices().count == 1)
     }
 
     @Test("unsaved files are found by comparison and by folder, and discarding drops them")
