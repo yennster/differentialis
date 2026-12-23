@@ -255,6 +255,61 @@ struct GitComparisonTests {
         }
     }
 
+    @Test("All lists conflicts beside staged, unstaged, and untracked rows, once each")
+    func conflictsAmongOtherChanges() throws {
+        let fixture = try TemporaryGitRepository()
+        for path in ["both.txt", "conflict.txt", "deleted-by-us.txt", "staged.txt", "unstaged.txt"] {
+            try fixture.write("base \(path)\n", to: path)
+        }
+        try fixture.commitAll("base")
+        let primaryBranch = try fixture.git(["branch", "--show-current"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try fixture.git(["branch", "other"])
+        try fixture.write("primary\n", to: "conflict.txt")
+        try fixture.write("primary\n", to: "deleted-by-us.txt")
+        try fixture.commitAll("primary edit")
+        try fixture.git(["checkout", "--quiet", "other"])
+        try fixture.write("other\n", to: "conflict.txt")
+        try fixture.git(["rm", "--quiet", "--", "deleted-by-us.txt"])
+        try fixture.commitAll("other edit")
+        #expect(throws: (any Error).self) { try fixture.git(["merge", "--no-edit", primaryBranch]) }
+
+        try fixture.write("staged\n", to: "staged.txt")
+        try fixture.write("staged\n", to: "both.txt")
+        try fixture.git(["add", "--", "staged.txt", "both.txt"])
+        try fixture.write("working\n", to: "both.txt")
+        try fixture.write("working\n", to: "unstaged.txt")
+        try fixture.write("new\n", to: "untracked.txt")
+
+        func rows(_ files: [GitChangedFile]) -> [String] {
+            files.map { "\($0.path) \($0.status) \($0.layer.map { "\($0)" } ?? "none")" }.sorted()
+        }
+        let conflicts = ["conflict.txt conflicted conflict", "deleted-by-us.txt conflicted conflict"]
+        let all = try fixture.repository.workingChanges(scope: .all)
+        var expected: [String] = conflicts
+        expected.append("both.txt modified stagedAndUnstaged")
+        expected.append("staged.txt modified staged")
+        expected.append("unstaged.txt modified unstaged")
+        expected.append("untracked.txt untracked unstaged")
+        #expect(rows(all) == expected.sorted())
+        let deleted = try #require(all.first { $0.path == "deleted-by-us.txt" }?.comparison)
+        #expect(deleted.a == nil)
+        #expect(deleted.b == .indexStage(3))
+        #expect(deleted.base == .indexStage(1))
+
+        let staged = try fixture.repository.workingChanges(scope: .staged)
+        expected = conflicts
+        expected.append("both.txt modified staged")
+        expected.append("staged.txt modified staged")
+        #expect(rows(staged) == expected.sorted())
+        let unstaged = try fixture.repository.workingChanges(scope: .unstaged)
+        expected = conflicts
+        expected.append("both.txt modified unstaged")
+        expected.append("unstaged.txt modified unstaged")
+        expected.append("untracked.txt untracked unstaged")
+        #expect(rows(unstaged) == expected.sorted())
+    }
+
     @Test("only text conflicts open in 3-way merge")
     func conflictMergeAvailability() throws {
         let fixture = try TemporaryGitRepository()

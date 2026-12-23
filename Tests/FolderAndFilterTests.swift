@@ -576,6 +576,90 @@ struct FolderListPlaceholderTests {
     }
 }
 
+@Suite("Folder list")
+struct FolderListTests {
+    private let entries = [
+        FolderEntry(relativePath: "same.txt", status: .identical, isImage: false),
+        FolderEntry(relativePath: "src/new.txt", status: .added, isImage: false),
+        FolderEntry(relativePath: "src/newer.txt", status: .added, isImage: false),
+        FolderEntry(relativePath: "gone.txt", status: .removed, isImage: false),
+        FolderEntry(relativePath: "src/edited.swift", status: .modified, isImage: false),
+        FolderEntry(relativePath: "locked/file.txt", status: .unknown, isImage: false),
+    ]
+
+    @Test("stats and counts follow the entries, not the filter")
+    func stats() {
+        var list = FolderList()
+        #expect(list.placeholder == .empty)
+        list.replace(entries: entries, issueCount: 1)
+        let expected = FolderList.Stats(added: 2, removed: 1, modified: 1)
+        #expect(list.stats == expected)
+        #expect(list.modeEntryCount == 5)   // Unknown counts as a change, without a chip of its own.
+        list.filter.query = "edited"
+        #expect(list.stats == expected)
+        #expect(list.modeEntryCount == 5)
+        list.filter.changesOnly = false
+        #expect(list.modeEntryCount == 6)
+
+        list.replace(entries: [], issueCount: 0)
+        #expect(list.stats == FolderList.Stats())
+        #expect(list.modeEntryCount == 0)
+        #expect(list.visible.isEmpty)
+    }
+
+    @Test("the stored list matches filtering from scratch after every change")
+    func matchesFreshFilter() {
+        var list = FolderList()
+        let statuses: [FolderStatus?] = [nil] + FolderStatus.allCases
+        for current in [entries, Array(entries.reversed()), Array(entries.prefix(1)), []] {
+            for issueCount in [0, 2] {
+                list.replace(entries: current, issueCount: issueCount)
+                for changesOnly in [true, false] {
+                    list.filter.changesOnly = changesOnly
+                    for query in ["", "  ", "SRC/", "zzz"] {
+                        list.filter.query = query
+                        for status in statuses {
+                            list.filter.status = status
+                            let visible = FolderListPlaceholder.filter(
+                                current, changesOnly: changesOnly, query: query, statusFilter: status)
+                            let placeholder = FolderListPlaceholder.resolve(
+                                entries: current, changesOnly: changesOnly, query: query,
+                                statusFilter: status, issueCount: issueCount)
+                            #expect(list.visible == visible)
+                            #expect(list.placeholder == placeholder)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("new entries keep the filter")
+    func replaceKeepsFilter() {
+        var list = FolderList()
+        list.replace(entries: entries, issueCount: 0)
+        list.filter.query = "new"
+        #expect(list.visible.map(\.relativePath) == ["src/new.txt", "src/newer.txt"])
+        list.replace(entries: Array(entries.reversed()), issueCount: 0)
+        #expect(list.visible.map(\.relativePath) == ["src/newer.txt", "src/new.txt"])
+    }
+
+    @Test("picking Identical leaves Changes, and clearing keeps the mode")
+    func filterActions() {
+        var filter = FolderList.Filter()
+        #expect(!filter.isActive)
+        filter.select(.added)
+        #expect(filter == FolderList.Filter(changesOnly: true, query: "", status: .added))
+        filter.query = "x"
+        filter.select(.identical)
+        #expect(filter == FolderList.Filter(changesOnly: false, query: "x", status: .identical))
+        #expect(filter.isActive)
+        filter.clear()
+        #expect(filter == FolderList.Filter(changesOnly: false, query: "", status: nil))
+        #expect(!filter.isActive)
+    }
+}
+
 @Suite("Changeset filtering")
 struct GitFileFilterTests {
     private let files = [
