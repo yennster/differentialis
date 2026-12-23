@@ -36,14 +36,54 @@ enum ComparisonSource: Hashable {
     }
 
     var displayName: String {
+        snapshotLabel.map { "\(name) — \($0)" } ?? name
+    }
+
+    /// The first part of `displayName`: the file's name, or what a side without a file is called.
+    var name: String {
         switch self {
         case .file(let url), .symlink(let url): return url.lastPathComponent
-        case .text(_, let name): return name
-        case .gitBlob(_, let ref, let path, let label):
-            let sourceLabel = Self.isIndexReference(ref) ? "Index" : label
-            return "\((path as NSString).lastPathComponent) — \(sourceLabel)"
-        case .workingCopy(_, let path): return "\((path as NSString).lastPathComponent) — Working Copy"
-        case .empty(let name): return name
+        case .text(_, let name), .empty(let name): return name
+        case .gitBlob(_, _, let path, _), .workingCopy(_, let path): return (path as NSString).lastPathComponent
+        }
+    }
+
+    /// Which version of a repository file this is (Working Copy, Index, a ref's label); nil for
+    /// anything else. Kept apart from `name` so a path bar can shorten the name and still show it.
+    var snapshotLabel: String? {
+        switch self {
+        case .gitBlob(_, let ref, _, let label): return Self.isIndexReference(ref) ? "Index" : label
+        case .workingCopy: return "Working Copy"
+        case .file, .symlink, .text, .empty: return nil
+        }
+    }
+
+    /// The absolute path of the file, link, or folder this side reads, or nil when it isn't on
+    /// disk (a git snapshot, pasted text, an absent side).
+    var diskPath: String? {
+        switch self {
+        case .file(let url), .symlink(let url): return url.path
+        case .workingCopy(let repo, let path): return Self.workingCopyPath(repo: repo, path: path)
+        case .gitBlob, .text, .empty: return nil
+        }
+    }
+
+    /// The path of a git snapshot inside its repository. It has no `diskPath`: the file there now
+    /// may differ from the snapshot, or be gone.
+    var repositoryPath: String? {
+        if case .gitBlob(_, _, let path, _) = self { return path }
+        return nil
+    }
+
+    /// Everything a path bar may have to shorten, for its tooltip: the full path, or a git
+    /// snapshot's revision, path, and repository, under the name and label of a repository file.
+    var pathTooltip: String {
+        switch self {
+        case .file(let url), .symlink(let url): return url.path
+        case .workingCopy(let repo, let path):
+            return "\(displayName)\n\(Self.workingCopyPath(repo: repo, path: path))"
+        case .gitBlob(let repo, _, _, _): return "\(displayName)\n\(subtitle)\nRepository: \(repo.path)"
+        case .text(_, let name), .empty(let name): return name
         }
     }
 

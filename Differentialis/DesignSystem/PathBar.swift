@@ -52,7 +52,7 @@ private struct PathBarLayout: Layout {
             let rowHeight = sideRowHeight(boundary: boundary, rightWidth: rightWidth, subviews: subviews)
             let rowMidY = bounds.minY + rowHeight / 2
             subviews[0].place(at: CGPoint(x: bounds.minX, y: rowMidY), anchor: .leading,
-                              proposal: .init(width: boundary - midGap, height: nil))
+                              proposal: .init(width: leftSideWidth(boundary: boundary), height: nil))
             subviews[1].place(at: CGPoint(x: bounds.minX + boundary, y: rowMidY), anchor: .leading,
                               proposal: .init(width: rightWidth, height: nil))
             subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + rowHeight + rowSpacing),
@@ -62,7 +62,7 @@ private struct PathBarLayout: Layout {
 
         let rightWidth = rightSideWidth(boundary: boundary, width: bounds.width, controls: controlSize)
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
-                          proposal: .init(width: boundary - midGap, height: nil))
+                          proposal: .init(width: leftSideWidth(boundary: boundary), height: nil))
         subviews[1].place(at: CGPoint(x: bounds.minX + boundary, y: bounds.midY), anchor: .leading,
                           proposal: .init(width: rightWidth, height: nil))
         subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
@@ -77,12 +77,16 @@ private struct PathBarLayout: Layout {
         return min(max(raw, minimum), width - minimum)
     }
 
+    private func leftSideWidth(boundary: CGFloat) -> CGFloat {
+        max(0, boundary - midGap)
+    }
+
     private func rightSideWidth(boundary: CGFloat, width: CGFloat, controls: CGSize) -> CGFloat {
         max(0, width - boundary - (hasControls(controls) ? horizontalSpacing + controls.width : 0))
     }
 
     private func sideRowHeight(boundary: CGFloat, rightWidth: CGFloat, subviews: Subviews) -> CGFloat {
-        let left = subviews[0].sizeThatFits(.init(width: boundary - midGap, height: nil))
+        let left = subviews[0].sizeThatFits(.init(width: leftSideWidth(boundary: boundary), height: nil))
         let right = subviews[1].sizeThatFits(.init(width: rightWidth, height: nil))
         return max(left.height, right.height)
     }
@@ -148,9 +152,24 @@ struct PathBar<Trailing: View>: View {
                 .frame(width: 18, height: 18)
                 .background(accent, in: RoundedRectangle(cornerRadius: 5))
             VStack(alignment: .leading, spacing: 1) {
-                Text(source.displayName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                // Two texts, so a long file name shortens in the middle (keeping its extension)
+                // without cutting off which snapshot it is. A short label (Working Copy, Index,
+                // Ours) gets its full width first; a long one (a ref with its merge base) shares
+                // the space, so it can't squeeze the name out. The tooltip has both in full.
+                HStack(spacing: 4) {
+                    Text(source.name)
+                        .truncationMode(.middle)
+                    if let label = source.snapshotLabel {
+                        Text("— \(label)")
+                            .truncationMode(.middle)
+                            .layoutPriority(label.count <= "Working Copy".count ? 1 : 0)
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(source.displayName)
+                .accessibilityAddTraits(.isStaticText)
                 Text(source.subtitle)
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
@@ -159,6 +178,23 @@ struct PathBar<Trailing: View>: View {
             }
         }
         .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .help(source.pathTooltip)
+        .contextMenu { pathMenu(for: source) }
+    }
+
+    /// Empty, so no menu opens, for a side without a file (pasted text, an absent side).
+    @ViewBuilder
+    private func pathMenu(for source: ComparisonSource) -> some View {
+        if let path = source.diskPath {
+            Button("Copy Path") { Pasteboard.copy(path) }
+            Button("Copy File Name") { Pasteboard.copy(source.name) }
+            Divider()
+            Button("Reveal in Finder") { FinderReveal.reveal(path: path) }
+        } else if let path = source.repositoryPath {
+            Button("Copy Relative Path") { Pasteboard.copy(path) }
+            Button("Copy File Name") { Pasteboard.copy(source.name) }
+        }
     }
 }
 
