@@ -99,6 +99,12 @@ When cutting a release, add a section here and use it as the release notes:
   option no longer reads both files (or runs git) again when they haven't changed, and syntax
   colors aren't worked out while syntax highlighting is off
   ([#102](https://github.com/yennster/differentialis/issues/102)).
+- **Large folders and repositories respond faster.** A folder comparison filters and counts its files
+  once per change instead of many times per redraw, so typing a filter or picking a file in a folder
+  with thousands of files keeps up. Refresh (`⌘R`) there keeps the list, the open file, and the
+  divider in place while it rescans. A repository's All changes list scans the working tree with
+  `git status` once instead of twice
+  ([#102](https://github.com/yennster/differentialis/issues/102)).
 - **Drop files on any screen, not just Welcome.** Dragging files or folders onto the sidebar, a
   comparison, a repository, or a text editor now opens them like the command line does
   (one repository, two items to compare, three files to merge), with the dashed drop highlight

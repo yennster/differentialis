@@ -5,12 +5,13 @@ struct FolderComparisonView: View {
     let a: ComparisonSource
     let b: ComparisonSource
 
-    @State private var entries: [FolderEntry] = []
+    @State private var list = FolderList()
     @State private var selection: FolderEntry.ID?
-    @State private var changesOnly = true
     @State private var scanning = true
-    @State private var query = ""
-    @State private var statusFilter: FolderStatus?
+    /// A Refresh (⌘R) is rescanning with the current list still on screen.
+    @State private var refreshing = false
+    /// Counts finished refreshes, so each also reloads the open file in place.
+    @State private var refreshRevision = 0
     @State private var scanIssues: [String] = []
     @State private var scanRequest: UUID?
     @State private var ignored: [String] = []
@@ -32,33 +33,13 @@ struct FolderComparisonView: View {
         FolderScanOptions(patternsText: ignorePatternsText, honorGitignore: honorGitignore)
     }
 
-    private var filtered: [FolderEntry] {
-        FolderListPlaceholder.filter(entries, changesOnly: changesOnly, query: query, statusFilter: statusFilter)
-    }
-
-    private var stats: (added: Int, removed: Int, modified: Int) {
-        (entries.filter { $0.status == .added }.count,
-         entries.filter { $0.status == .removed }.count,
-         entries.filter { $0.status == .modified }.count)
-    }
-
-    /// Set only when the list is empty: says why, so identical folders don't read like a failed search.
-    private var listPlaceholder: FolderListPlaceholder? {
-        FolderListPlaceholder.resolve(entries: entries, changesOnly: changesOnly, query: query,
-                                             statusFilter: statusFilter, issueCount: scanIssues.count)
-    }
-
-    private var modeEntryCount: Int {
-        changesOnly ? entries.filter { $0.status.isChange }.count : entries.count
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             PathBar(a: a, b: b, leftAccent: Theme.brandAlt, rightAccent: Theme.brandAlt) { toolbar }
             Divider().opacity(0.4)
             if scanning {
                 ProgressView("Scanning folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if entries.isEmpty, let issue = scanIssues.first {
+            } else if list.entries.isEmpty, let issue = scanIssues.first {
                 ContentUnavailableView("Couldn’t scan folders", systemImage: "folder.badge.questionmark",
                                        description: Text(issue))
             } else {
@@ -79,24 +60,22 @@ struct FolderComparisonView: View {
             }
             await scan()
         }
-        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { Task { await scan() } }))
+        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refresh() }))
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
         .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(honorGitignore)|\(autoRefresh)") {
             await watchFolders()
         }
-        .onChange(of: query) { _, _ in keepSelectionVisible() }
-        .onChange(of: statusFilter) { _, _ in keepSelectionVisible() }
-        .onChange(of: changesOnly) { _, _ in keepSelectionVisible() }
+        .onChange(of: list.filter) { _, _ in keepSelectionVisible() }
         .task(id: "\(sortKey.rawValue)|\(sortAscending)") { await resort() }
     }
 
     @ViewBuilder
     private var toolbar: some View {
-        if scanning {
+        if scanning || refreshing {
             StatChip(text: "Scanning…", color: .secondary, systemImage: "arrow.triangle.2.circlepath")
         } else {
-            let s = stats
+            let s = list.stats
             HStack(spacing: 6) {
                 if s.added > 0 { StatChip(text: "+\(s.added)", color: Theme.added) }
                 if s.removed > 0 { StatChip(text: "−\(s.removed)", color: Theme.removed) }
@@ -120,7 +99,7 @@ struct FolderComparisonView: View {
             }
         }
         GlassSegmentedControl(
-            selection: $changesOnly,
+            selection: $list.filter.changesOnly,
             options: [.init(value: true, title: "Changes"), .init(value: false, title: "All")],
             compact: true)
         .fixedSize()
@@ -128,11 +107,11 @@ struct FolderComparisonView: View {
 
     private var fileList: some View {
         VStack(spacing: 0) {
-            if let listPlaceholder {
-                placeholderView(listPlaceholder)
+            if let placeholder = list.placeholder {
+                placeholderView(placeholder)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(filtered, selection: $selection) { entry in
+                List(list.visible, selection: $selection) { entry in
                     HStack(spacing: 8) {
                         // Unknown rows always carry a note, but keep their own "?" badge so they
                         // read differently from files that couldn't be compared.
@@ -219,7 +198,7 @@ struct FolderComparisonView: View {
                 Text(fileCount == 1 ? "The one file matches on both sides."
                                     : "All \(fileCount) files match on both sides.")
             } actions: {
-                Button("Show All Files") { changesOnly = false }
+                Button("Show All Files") { list.filter.changesOnly = false }
             }
         case .noDifferencesFound(let issueCount):
             ContentUnavailableView {
@@ -228,8 +207,8 @@ struct FolderComparisonView: View {
                 Text("\(issueCount) item\(issueCount == 1 ? "" : "s") couldn’t be read, so the folders may still differ.")
             } actions: {
                 Button("Show Issues") { showIssues = true }
-                if !entries.isEmpty {
-                    Button("Show All Files") { changesOnly = false }
+                if !list.entries.isEmpty {
+                    Button("Show All Files") { list.filter.changesOnly = false }
                 }
             }
         case .empty:
@@ -243,19 +222,19 @@ struct FolderComparisonView: View {
                 Text(matchCount == 1 ? "1 unchanged file matches. Switch to All to see it."
                                      : "\(matchCount) unchanged files match. Switch to All to see them.")
             } actions: {
-                Button("Show All Files") { changesOnly = false }
+                Button("Show All Files") { list.filter.changesOnly = false }
             }
         case .noMatches:
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if list.filter.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ContentUnavailableView {
                     Label("No Matching Files", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
                     Text("No files match the status filter.")
                 } actions: {
-                    Button("Clear Filters") { query = ""; statusFilter = nil }
+                    Button("Clear Filters") { list.filter.clear() }
                 }
             } else {
-                ContentUnavailableView.search(text: query)
+                ContentUnavailableView.search(text: list.filter.query)
             }
         }
     }
@@ -263,21 +242,20 @@ struct FolderComparisonView: View {
     private var folderFilterBar: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            TextField("Filter files", text: $query).textFieldStyle(.plain).font(.system(size: 12))
+            TextField("Filter files", text: $list.filter.query).textFieldStyle(.plain).font(.system(size: 12))
             Menu {
-                Button("All Statuses") { statusFilter = nil }
+                Button("All Statuses") { list.filter.select(nil) }
                 Divider()
                 ForEach(FolderStatus.allCases, id: \.self) { status in
                     Button {
-                        statusFilter = status
-                        if status == .identical { changesOnly = false }
+                        list.filter.select(status)
                     } label: {
-                        Label(status.label, systemImage: statusFilter == status ? "checkmark" : "circle.fill")
+                        Label(status.label, systemImage: list.filter.status == status ? "checkmark" : "circle.fill")
                     }
                 }
             } label: {
                 Image(systemName: "line.3.horizontal.decrease.circle")
-                    .foregroundStyle(statusFilter == nil ? Color.gray : color(statusFilter!))
+                    .foregroundStyle(list.filter.status.map(color) ?? Color.gray)
             }
             .menuStyle(.borderlessButton).fixedSize().help("Filter by status")
             Menu {
@@ -307,13 +285,13 @@ struct FolderComparisonView: View {
                     .foregroundStyle(sortKey == .path && sortAscending ? Color.gray : Theme.brand)
             }
             .menuStyle(.borderlessButton).fixedSize().help("Sort by \(sortKey.label.lowercased())")
-            if !query.isEmpty || statusFilter != nil {
+            if list.filter.isActive {
                 Button {
-                    query = ""; statusFilter = nil
+                    list.filter.clear()
                 } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless).foregroundStyle(.secondary).help("Clear filters")
             }
-            Text((query.isEmpty && statusFilter == nil) ? "\(modeEntryCount)" : "\(filtered.count)/\(modeEntryCount)")
+            Text(list.filter.isActive ? "\(list.visible.count)/\(list.modeEntryCount)" : "\(list.modeEntryCount)")
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
@@ -344,12 +322,13 @@ struct FolderComparisonView: View {
     // the divider the user dragged (same fix as RepositoryView's detail panes).
     private var detail: some View {
         ZStack {
-            if let entry = filtered.first(where: { $0.id == selection }) ?? filtered.first,
+            if let entry = list.visible.first(where: { $0.id == selection }) ?? list.visible.first,
                let comparison = comparison(for: entry) {
                 ComparisonDetailView(comparison: comparison)
                     .id(entry.id)
-            } else if let listPlaceholder {
-                if listPlaceholder.isFilterResult {
+                    .environment(\.changesetRevision, refreshRevision)
+            } else if let placeholder = list.placeholder {
+                if placeholder.isFilterResult {
                     ContentUnavailableView("No File Selected", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("No files match the current filters."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -413,15 +392,27 @@ struct FolderComparisonView: View {
         }
     }
 
-    /// `inPlace` (files changed on disk) keeps the current list on screen while the new scan runs.
+    /// ⌘R: rescans with the list, the open file, and the divider kept in place, then reloads the
+    /// open file too (Refresh Automatically may be off).
+    private func refresh() {
+        if !scanning {
+            refreshing = true
+            showIssues = false
+        }
+        Task { await scan(inPlace: true) }
+    }
+
+    /// `inPlace` (a refresh, files changed on disk) keeps the current list on screen while the new
+    /// scan runs.
     private func scan(inPlace: Bool = false) async {
         let request = UUID()
         scanRequest = request
         scannedOptions = scanOptions
         if !(inPlace && !scanning) {
             scanning = true
+            refreshing = false
             showIssues = false
-            entries = []
+            list.replace(entries: [], issueCount: 0)
             scanIssues = []
             ignored = []
         }
@@ -429,6 +420,7 @@ struct FolderComparisonView: View {
             guard request == scanRequest else { return }
             selection = nil
             scanning = false
+            refreshing = false
             return
         }
         let options = scanOptions
@@ -447,35 +439,117 @@ struct FolderComparisonView: View {
         }
         // A newer refresh of the same folders is just as authoritative as navigating to a new pair.
         // The task key alone cannot distinguish those overlapping, same-key requests.
-        guard !Task.isCancelled, !task.isCancelled, request == scanRequest else { return }
+        guard !Task.isCancelled, !task.isCancelled, request == scanRequest else {
+            // A disk-change rescan that took over a refresh was itself cancelled (Refresh
+            // Automatically turned off): nothing else would end the refresh.
+            if request == scanRequest { refreshing = false }
+            return
+        }
         scanTask = nil
-        entries = key == sortKey && ascending == sortAscending ? sortedEntries : result.entries
+        list.replace(entries: key == sortKey && ascending == sortAscending ? sortedEntries : result.entries,
+                     issueCount: result.issues.count)
         scanIssues = result.issues
         ignored = result.ignored
-        if selection == nil || !entries.contains(where: { $0.id == selection }) {
-            selection = entries.first(where: { $0.status.isChange })?.id
+        if selection == nil || !list.entries.contains(where: { $0.id == selection }) {
+            selection = list.entries.first(where: { $0.status.isChange })?.id
         }
         keepSelectionVisible()
         scanning = false
+        // Even if a disk-change rescan took over the refresh, this is the scan that finished it.
+        if refreshing {
+            refreshing = false
+            refreshRevision += 1
+        }
         // The sort changed while scanning; the resort it triggered skipped the empty list.
         if key != sortKey || ascending != sortAscending { Task { await resort() } }
     }
 
     /// Re-sorts off the main actor: sorting tens of thousands of entries takes a noticeable moment.
     private func resort() async {
-        guard !scanning, entries.count > 1 else { return }
+        guard !scanning, list.entries.count > 1 else { return }
         let request = scanRequest
-        let current = entries, key = sortKey, ascending = sortAscending
+        let current = list.entries, key = sortKey, ascending = sortAscending
         let sorted = await Task.detached { FolderEntry.sorted(current, by: key, ascending: ascending) }.value
         guard !Task.isCancelled, request == scanRequest, !scanning,
               key == sortKey, ascending == sortAscending else { return }
-        entries = sorted
+        list.replace(entries: sorted, issueCount: list.issueCount)
         keepSelectionVisible()
     }
 
     private func keepSelectionVisible() {
-        guard !filtered.contains(where: { $0.id == selection }) else { return }
-        selection = filtered.first?.id
+        guard !list.visible.contains(where: { $0.id == selection }) else { return }
+        selection = list.visible.first?.id
+    }
+}
+
+/// What the folder list shows, worked out once when the entries or the filter change rather than on
+/// every read: a render reads it many times, and a scan can list tens of thousands of files.
+struct FolderList {
+    struct Filter: Equatable {
+        var changesOnly = true
+        var query = ""
+        var status: FolderStatus?
+
+        /// Whether a query or status narrows the list (Changes / All alone doesn't count).
+        var isActive: Bool { !query.isEmpty || status != nil }
+
+        /// Drops the query and status, keeping Changes / All.
+        mutating func clear() { self = Filter(changesOnly: changesOnly) }
+
+        /// Picking Identical also leaves Changes, which would hide every match.
+        mutating func select(_ newStatus: FolderStatus?) {
+            status = newStatus
+            if newStatus == .identical { changesOnly = false }
+        }
+    }
+
+    struct Stats: Equatable {
+        var added = 0
+        var removed = 0
+        var modified = 0
+    }
+
+    private(set) var entries: [FolderEntry] = []
+    /// How many items the scan couldn't read.
+    private(set) var issueCount = 0
+    var filter = Filter() {
+        didSet { if filter != oldValue { applyFilter() } }
+    }
+
+    /// The entries that pass the filter, in list order.
+    private(set) var visible: [FolderEntry] = []
+    /// Set only when `visible` is empty: says why, so identical folders don't read like a failed search.
+    private(set) var placeholder: FolderListPlaceholder? = .empty
+    private(set) var stats = Stats()
+    private var changeCount = 0
+
+    /// How many entries the Changes / All mode covers, before the query and status.
+    var modeEntryCount: Int { filter.changesOnly ? changeCount : entries.count }
+
+    mutating func replace(entries: [FolderEntry], issueCount: Int) {
+        self.entries = entries
+        self.issueCount = issueCount
+        stats = Stats()
+        changeCount = 0
+        for entry in entries where entry.status.isChange {
+            changeCount += 1
+            switch entry.status {
+            case .added: stats.added += 1
+            case .removed: stats.removed += 1
+            case .modified: stats.modified += 1
+            case .unknown, .identical: break
+            }
+        }
+        applyFilter()
+    }
+
+    private mutating func applyFilter() {
+        visible = FolderListPlaceholder.filter(entries, changesOnly: filter.changesOnly, query: filter.query,
+                                               statusFilter: filter.status)
+        placeholder = visible.isEmpty
+            ? FolderListPlaceholder.resolve(entries: entries, changesOnly: filter.changesOnly, query: filter.query,
+                                            statusFilter: filter.status, issueCount: issueCount)
+            : nil
     }
 }
 
