@@ -1,7 +1,9 @@
 import Foundation
 
 /// Syntax tokens for a merge's hunks, by hunk id. Each side is tokenized as the whole file it is,
-/// so a comment or string that starts in one hunk still colors the next.
+/// so a comment or string that starts in one hunk still colors the next. The tokens are made once per
+/// load: taking the side of a conflict that doesn't open such a comment leaves the lines after it
+/// colored as they were.
 struct MergeSyntax: Sendable {
     private struct Lines: Sendable {
         var left: [[SyntaxToken]]
@@ -51,23 +53,32 @@ struct MergeSyntax: Sendable {
         }
     }
 
-    /// Tokens for each line of one part of `hunk`; empty when there are none.
-    func tokens(for hunk: MergeHunk, part: MergeSearchPart) -> [[SyntaxToken]] {
+    /// Tokens for a line (0-based) of one part of `hunk`; empty when there are none.
+    func tokens(for hunk: MergeHunk, part: MergeSearchPart, line: Int) -> [SyntaxToken] {
         guard let lines = hunks[hunk.id] else { return [] }
+        /// The line in `first` with `second` after it, without joining them for every line drawn.
+        func pick(_ first: [[SyntaxToken]], _ second: [[SyntaxToken]] = []) -> [SyntaxToken] {
+            if first.indices.contains(line) { return first[line] }
+            return second.indices.contains(line - first.count) ? second[line - first.count] : []
+        }
         switch part {
-        case .left: return lines.left
-        case .base: return lines.base
-        case .right: return lines.right
+        case .left: return pick(lines.left)
+        case .base: return pick(lines.base)
+        case .right: return pick(lines.right)
         case .chosen:
             switch hunk.resolution {
-            case .unchanged, .takeLeft, .conflict: return lines.left
-            case .takeRight: return lines.right
-            case .takeBase: return lines.base
-            case .autoMerged: return lines.autoMerged
-            // Both takes sides that are the same once.
-            case .takeBoth: return hunk.chosen.count == lines.left.count ? lines.left : lines.left + lines.right
-            case .takeBothRightFirst:
-                return hunk.chosen.count == lines.right.count ? lines.right : lines.right + lines.left
+            case .unchanged:
+                // Where only Right's edit above colors this line differently (it opened a comment),
+                // the merge has that edit, so Right is the one to follow.
+                let left = pick(lines.left)
+                return left == pick(lines.base) ? pick(lines.right) : left
+            case .takeLeft, .conflict: return pick(lines.left)
+            case .takeRight: return pick(lines.right)
+            case .takeBase: return pick(lines.base)
+            case .autoMerged: return pick(lines.autoMerged)
+            // Both takes sides that are the same once, which is as many lines as the first.
+            case .takeBoth: return pick(lines.left, lines.right)
+            case .takeBothRightFirst: return pick(lines.right, lines.left)
             }
         }
     }

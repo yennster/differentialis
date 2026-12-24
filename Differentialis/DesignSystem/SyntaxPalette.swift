@@ -52,11 +52,11 @@ struct SyntaxPalette: Hashable {
         self.heading = heading
     }
 
-    /// The same colors, faded, for code that should stay in the background.
+    /// The same colors, faded, for code that should stay in the background. Comments are faint already.
     var dimmed: SyntaxPalette {
         func dim(_ color: Color) -> Color { color.opacity(0.6) }
         return SyntaxPalette(keyword: dim(keyword), type: dim(type), string: dim(string), number: dim(number),
-                             comment: dim(comment), literal: dim(literal), attribute: dim(attribute),
+                             comment: comment, literal: dim(literal), attribute: dim(attribute),
                              property: dim(property), heading: dim(heading))
     }
 

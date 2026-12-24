@@ -9,7 +9,14 @@ struct MergeSyntaxTests {
     /// Each line's token kinds, for one part of a hunk.
     private func kinds(_ syntax: MergeSyntax, _ hunk: MergeHunk,
                        _ part: MergeSearchPart = .chosen) -> [[SyntaxTokenKind]] {
-        syntax.tokens(for: hunk, part: part).map { $0.map(\.kind) }
+        let lines = switch part {
+        case .left: hunk.leftLines
+        case .base: hunk.baseLines
+        case .right: hunk.rightLines
+        case .chosen: hunk.chosen
+        }
+        #expect(syntax.tokens(for: hunk, part: part, line: 1_000).isEmpty)
+        return lines.indices.map { syntax.tokens(for: hunk, part: part, line: $0).map(\.kind) }
     }
 
     @Test func aSideWithoutALanguageBorrowsOne() {
@@ -33,6 +40,16 @@ struct MergeSyntaxTests {
         #expect(kinds(syntax, shared, .right) == [[.keyword, .number], [.keyword]])
     }
 
+    @Test func unchangedLinesFollowTheSideThatRecoloredThem() throws {
+        let base = "let a\nlet b\nlet c", commented = "let a\n/*\nlet b\n*/\nlet c"
+        for (left, right) in [(base, commented), (commented, base), (commented, commented)] {
+            let hunks = ThreeWayMerge.merge(base: base, left: left, right: right)
+            let syntax = try #require(MergeSyntax(hunks: hunks, languages: swift))
+            #expect(hunks.flatMap { kinds(syntax, $0) }
+                    == [[.keyword], [.comment], [.comment], [.comment], [.keyword]])
+        }
+    }
+
     @Test func chosenLinesFollowTheChoice() throws {
         let hunks = ThreeWayMerge.merge(base: "x", left: "let a\n// l", right: "2")
         var hunk = try #require(hunks.first { $0.isConflict })
@@ -45,7 +62,6 @@ struct MergeSyntaxTests {
         for (choice, kinds) in expected {
             hunk.choose(choice)
             #expect(self.kinds(syntax, hunk) == kinds, "\(choice)")
-            #expect(hunk.chosen.count == kinds.count)
         }
         // The same edit on both sides is taken once.
         let same = ThreeWayMerge.merge(base: "x", left: "1", right: "1")

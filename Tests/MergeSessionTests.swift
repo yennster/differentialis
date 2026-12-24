@@ -43,7 +43,7 @@ struct MergeSessionTests {
         #expect(session.syntax == nil)
         await session.loadSyntax()
         let conflict = try #require(firstConflict(session))
-        #expect(session.syntax?.tokens(for: conflict, part: .right).first?.map(\.kind) == [.keyword, .number])
+        #expect(session.syntax?.tokens(for: conflict, part: .right, line: 0).map(\.kind) == [.keyword, .number])
         await session.load(againstBase: false)
         #expect(session.syntax == nil)
 

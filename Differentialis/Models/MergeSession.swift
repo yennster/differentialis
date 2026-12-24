@@ -49,7 +49,7 @@ final class MergeSession {
     /// Review's code colors, made by `loadSyntax()` while syntax highlighting is on; nil until then
     /// and for files with no known language.
     private(set) var syntax: MergeSyntax?
-    private(set) var syntaxLanguages: MergeSyntax.Languages?
+    @ObservationIgnored private var syntaxLanguages: MergeSyntax.Languages?
     /// Bumped by every install, so highlights computed for an earlier merge are dropped.
     @ObservationIgnored private var installGeneration = 0
     /// Mergiraf, when it's installed and knows this file's language (`findSyntaxMerger`).
