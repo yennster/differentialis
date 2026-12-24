@@ -59,6 +59,7 @@ Each heading links to the details in the [feature guide](docs/features.md). Feat
 **[And the rest](docs/features.md#across-the-app)**
 - Light and dark themes, including a colorblind pair, plus a theme editor and `.tmTheme` import
 - Comparisons refresh when files change on disk
+- **Preview** Markdown files side by side as they read when rendered
 - **View As** to override the detected file type
 - In-app updates, and a [command-line launcher](docs/command-line.md)
 

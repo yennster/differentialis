@@ -11,6 +11,14 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Markdown preview.** Choose **Preview** from View As on a Markdown file (`.md`, `.markdown`), or
+  in Paste Text, to compare how two versions read once rendered: headings, lists, task lists, tables,
+  quotes, and code in the current theme. It works in Split and Unified, on files and git snapshots,
+  and steps through changes with `⌘]` / `⌘[`. Changes show as **Tinted Blocks** (the default),
+  **Tracked Changes**, or **Labeled Cards**; pick one from the highlighter menu in the preview or in
+  **Settings ▸ Text**. Nothing in a document is run or downloaded: HTML shows as text and
+  images as their descriptions
+  ([#159](https://github.com/yennster/differentialis/issues/159)).
 - **File mode changes.** A file in a repository whose permissions changed (`chmod +x`), or that
   became a link, now shows a banner such as "File mode changed: 100644 → 100755" above its diff.
   Before, a change of permissions alone opened as "No differences". **Copy as Patch** and

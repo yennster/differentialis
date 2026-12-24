@@ -40,6 +40,7 @@ struct SettingsView: View {
     private var honorGitignore = FolderScanOptions.defaultHonorGitignore
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
     @AppStorage(MovedLines.storageKey) private var detectMoves = true
+    @AppStorage(MarkdownPreviewStyle.storageKey) private var markdownStyle = MarkdownPreviewStyle.tinted
 
     var body: some View {
         TabView(selection: $tab) {
@@ -50,7 +51,7 @@ struct SettingsView: View {
                 pane(height: 690) { appearancePane }
             }
             Tab("Text", systemImage: "textformat", value: SettingsTab.text) {
-                pane(height: 550) { textPane }
+                pane(height: 570) { textPane }
             }
             Tab("Text Filters", systemImage: "line.3.horizontal.decrease", value: SettingsTab.filters) {
                 pane(height: 500) { TextFiltersSettings() }
@@ -232,11 +233,14 @@ struct SettingsView: View {
             }
             Toggle(isOn: $theme.syntaxHighlighting) {
                 Text("Syntax highlighting")
-                Text("Colors code in Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files.")
+                Text("Colors keywords, strings, and comments to suit the file's language.")
             }
             Toggle(isOn: $detectMoves) {
                 Text("Highlight moved lines")
                 Text("Gives code that moved its own color, with a link to where it went. Also in a comparison's line-matching menu.")
+            }
+            Picker("Changes in Markdown preview", selection: $markdownStyle) {
+                ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }
             }
         }
     }

@@ -174,7 +174,18 @@ Differentialis uses the system `git`. To launch it from git, see
 
 **View As**
 - Override the detected type from a file comparison's header: **Text**, **Binary** (format, size, and SHA-256), or
-  **Image** for a file detected as an image or binary.
+  **Image** for a file detected as an image or binary. Markdown files also have **Preview**.
+
+**Markdown preview**
+- Choose **Preview** from View As on a Markdown file, or in Paste Text, to compare two versions as they
+  read when rendered, split or unified. A paragraph that was only rewrapped isn't a change.
+- Pick how changes are marked from the highlighter menu or in **Settings ▸ Text**: **Tinted
+  Blocks**, **Tracked Changes**, or **Labeled Cards**.
+- Links open only if they go to a web or mail address, and never if their text shows an `http` or `www`
+  address on another site. Hover a block to see where its links go. HTML shows as text and images as their
+  descriptions, so opening a document never runs or downloads anything.
+- Files over 500 KB, and ones with extreme nesting or tables, aren't previewed. The text diff still shows
+  them.
 
 **Binary files**
 - See each file's size, format (recognized from its contents), and SHA-256, plus how much the size

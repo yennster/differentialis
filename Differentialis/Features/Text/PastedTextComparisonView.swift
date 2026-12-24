@@ -21,7 +21,7 @@ struct PastedTextComparisonView: View {
     /// After copying a change, scroll to the change that takes its place once the re-diff lands.
     @State private var revealAfterAnalysis = false
 
-    private enum Presentation: Hashable { case edit, diff }
+    private enum Presentation: Hashable { case edit, diff, preview }
 
     private struct Caret: Equatable {
         var side: PastedTextSide
@@ -52,6 +52,8 @@ struct PastedTextComparisonView: View {
                 editor
             case .diff:
                 TextComparisonView(a: source(.a), b: source(.b), accessory: AnyView(presentationSwitch))
+            case .preview:
+                MarkdownPreviewView(a: source(.a), b: source(.b), accessory: AnyView(presentationSwitch))
             }
         }
         .task(id: AnalysisKey(a: document.a, b: document.b, options: matchOptions)) {
@@ -243,6 +245,7 @@ struct PastedTextComparisonView: View {
             options: [
                 .init(value: .edit, title: "Edit", systemImage: "square.and.pencil"),
                 .init(value: .diff, title: "Diff", systemImage: "plus.forwardslash.minus"),
+                .init(value: .preview, title: "Preview", systemImage: Comparison.symbol(for: .markdown)),
             ],
             compact: true)
         .fixedSize()
