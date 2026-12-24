@@ -63,6 +63,9 @@ enum Theme {
     static var codeFont: Font { monospacedFont(size: codeFontSize) }
     static var gutterFont: Font { monospacedFont(size: max(8, codeFontSize - 1.5)) }
 
+    /// The code font at a size of its own, for code inside other text.
+    static func codeFont(size: CGFloat) -> Font { monospacedFont(size: size) }
+
     /// The user's chosen code font family at the given size, or the system mono font.
     private static func monospacedFont(size: CGFloat) -> Font {
         if let name = ThemeManager.shared.codeFontName,

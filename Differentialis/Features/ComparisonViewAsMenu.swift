@@ -16,6 +16,7 @@ struct ComparisonViewAs {
     static func label(for mode: Comparison.Mode) -> String {
         switch mode {
         case .text: return "Text"
+        case .markdown: return "Preview"
         case .image: return "Image"
         case .binary: return "Binary"
         case .folder: return "Folder"
@@ -26,13 +27,14 @@ struct ComparisonViewAs {
 }
 
 extension EnvironmentValues {
-    /// Set by `ComparisonDetailView` for text, image, and binary comparisons; `PathBar` shows it.
+    /// Set by `ComparisonDetailView` for text, Markdown, image, and binary comparisons; `PathBar` shows it.
     @Entry var comparisonViewAs: ComparisonViewAs? = nil
 }
 
-/// The header's "View as" menu: Text / Image / Binary, with the detected mode marked.
+/// The header's "View as" menu: Text / Preview / Image / Binary, with the detected mode marked.
 struct ComparisonViewAsMenu: View {
     let viewAs: ComparisonViewAs
+    @Environment(\.showsSegmentTitles) private var showsTitles
 
     var body: some View {
         Menu {
@@ -44,8 +46,11 @@ struct ComparisonViewAsMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Image(systemName: Comparison.symbol(for: viewAs.shown))
-                .foregroundStyle(viewAs.isOverridden ? Theme.brandAlt : Color.gray)
+            HStack(spacing: 4) {
+                Image(systemName: Comparison.symbol(for: viewAs.shown))
+                if viewAs.shown == .markdown, showsTitles { Text(ComparisonViewAs.label(for: viewAs.shown)) }
+            }
+            .foregroundStyle(viewAs.isOverridden ? Theme.brandAlt : Color.gray)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
