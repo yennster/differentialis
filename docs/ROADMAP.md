@@ -7,7 +7,7 @@ _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the c
 
 ## Where we are (v0.7.0)
 
-Shipped: Myers text diff with word-level highlights and syntax highlighting (split/unified),
+Shipped: Myers text diff with character-level highlights and syntax highlighting (split/unified),
 Find and Go to Line, ignore whitespace/case/blank lines, Show Invisibles, a change overview ruler, copying changes into
 files on disk and saving them, Paste Text comparisons
 with per-change copy and unified patch export, image diff (Two-Up / One-Up / Split / Difference, with a changed-pixel
@@ -106,7 +106,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Status | Epic |
 | --- | --- | --- |
-| R-100 | Epic | Syntax highlighting inside diffs. Text diff shipped (v0.5.0) with a no-dependency tokenizer (`Syntax/`); more languages and `#!` detection shipped (next version); still open: the merge Result editor, Paste Text editors, a language picker, Markdown fenced-code languages. |
+| R-100 | Epic | Syntax highlighting inside diffs. Text diff shipped (v0.5.0) with a no-dependency tokenizer (`Syntax/`); more languages, `#!` detection, merge Review colors, and languages embedded in Markdown and HTML shipped (next version); still open: the merge Result editor, Paste Text editors, a language picker. |
 | R-101 | Epic | Directory/package (`.app`, `.xcassets`) aware folder diff. |
 | R-102 | Epic | Editable text diff (edit either side with live re-diff, save). Copy Change between files, Save, and typing in either file (Edit presentation, live re-diff) shipped (v0.7.0 for Copy Change and Save; typing in next version). |
 | R-103 | Epic | Shortcuts/App Intents actions ("Compare two files"). |

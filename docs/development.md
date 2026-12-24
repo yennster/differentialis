@@ -53,9 +53,9 @@ The suites cover the diff, merge, and syntax engines, patches, file editing, ima
 the `--wait` handshake, and git comparisons against real temporary repositories.
 
 [CI](../.github/workflows/ci.yml) runs the same suite on a macOS 26 runner for pushes to `main` and pull
-requests that change the app, runs the part that needs no Mac on Linux (`scripts/test-linux.sh`), and checks the README, docs, and website: every local link and image resolves, and the
-site's structured data, FAQ, and sitemap are valid (`python3 scripts/check-site.py` runs that check
-locally).
+requests that change the app, runs the part that needs no Mac on Linux (`scripts/test-linux.sh`), and checks
+the README, docs, and website: every local link and image resolves, and the site's structured data, FAQ,
+and sitemap are valid (`python3 scripts/check-site.py` runs that check locally).
 
 ## Releases
 
