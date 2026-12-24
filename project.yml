@@ -57,7 +57,11 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.differentialis.DifferentialisTests
         GENERATE_INFOPLIST_FILE: "YES"
-        CODE_SIGNING_ALLOWED: "NO"
+        # Ad hoc, like the app. The app embeds this bundle, and signing the app fails if it is
+        # unsigned; only arm64 binaries get a signature from the linker.
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: "YES"
 schemes:
   Differentialis:
     build:

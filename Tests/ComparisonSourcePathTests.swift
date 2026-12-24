@@ -60,6 +60,7 @@ struct ComparisonSourcePathTests {
         }
     }
 
+    #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
     @Test("revealing a deleted file falls back to its closest folder; a broken link is itself")
     func nearestExisting() throws {
         let dir = FileManager.default.temporaryDirectory
@@ -76,4 +77,5 @@ struct ComparisonSourcePathTests {
         #expect(FinderReveal.nearestExisting(to: dir.path + "/gone/deeper/file.txt") == dir.path)
         #expect(FinderReveal.nearestExisting(to: "/differentialis-no-such-folder/file.txt") == "/")
     }
+    #endif
 }

@@ -19,6 +19,7 @@ struct GitComparisonTests {
         #expect(Set(files.map(\.path)).count == codes.count)
     }
 
+    #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
     @Test("telling that a git snapshot is already loaded doesn't run git")
     func loadedSnapshotIsCurrent() throws {
         let fixture = try TemporaryGitRepository()
@@ -37,6 +38,7 @@ struct GitComparisonTests {
             #expect(throws: (any Error).self) { try FileEditStore.load(source) }
         }
     }
+    #endif
 
     @Test("staged and unstaged comparisons load their actual snapshots")
     func indexAndWorkingTreeSnapshots() throws {
@@ -64,7 +66,9 @@ struct GitComparisonTests {
         #expect(try stagedComparison.b.loadText() == "staged\n")
         #expect(stagedComparison.b.displayName == "file.txt — Index")
         #expect(stagedComparison.b.subtitle == "Index · file.txt")
+        #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
         #expect(FilePropertiesBuilder.properties(for: stagedComparison.b)["Size"]?.contains("7 bytes") == true)
+        #endif
 
         let unstaged = try fixture.repository.customChangeset(
             a: .reference("baseline"), b: .workingCopy(.unstaged))
@@ -249,9 +253,11 @@ struct GitComparisonTests {
             #expect(try base.loadText() == "base\n", "scope: \(scope)")
             #expect(try merge.a.loadText() == "other\n", "scope: \(scope)")
             #expect(try merge.b.loadText() == "primary\n", "scope: \(scope)")
+            #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
             let session = try #require(merge.mergeSession)
             #expect(session.output?.path == fixture.directory.appendingPathComponent("conflict.txt").path)
             #expect(session.savesToOutput)
+            #endif
         }
     }
 
@@ -327,7 +333,9 @@ struct GitComparisonTests {
                                           b: .indexStage(3), bPath: "icon.png", bLabel: "Theirs",
                                           base: .indexStage(1)),
             layer: .conflict)
+        #if canImport(AppKit)  // Image types come from UTType, which Linux lacks.
         #expect(fixture.repository.conflictMerge(for: image) == nil)
+        #endif
 
         // A binary file with an unrecognised name: the working file's bytes give it away.
         try Data([0, 159, 146, 150, 0, 1]).write(to: fixture.directory.appendingPathComponent("data.custom"))
@@ -1009,7 +1017,9 @@ struct GitComparisonTests {
 
         let index = ComparisonSource.gitIndex(repo: fixture.directory, path: "file.txt")
         #expect(try index.loadText() == "one\r\ntwo\r\n")
+        #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
         #expect(FilePropertiesBuilder.properties(for: head)["Size"]?.contains("10 bytes") == true)
+        #endif
     }
 
     @Test("smudge filters apply to commit, index, and conflict-stage reads")
@@ -1071,6 +1081,7 @@ struct GitComparisonTests {
         #expect(try fixture.repository.blobData(ref: "HEAD", path: "note.txt") == Data("stored\n".utf8))
     }
 
+    #if canImport(AppKit)  // On Linux git runs on to the end of the filter.
     @Test("a filter that outlives the timeout falls back to the stored blob promptly")
     func slowFilterTimesOut() throws {
         let fixture = try TemporaryGitRepository()
@@ -1084,6 +1095,7 @@ struct GitComparisonTests {
         #expect(data == Data("stored\n".utf8))
         #expect(Date().timeIntervalSince(start) < 10)
     }
+    #endif
 
     @Test("an LFS pointer above the smudge limit is compared as its pointer")
     func largeLFSPointerIsNotSmudged() throws {
@@ -1103,9 +1115,11 @@ struct GitComparisonTests {
 
         let head = ComparisonSource.gitBlob(repo: fixture.directory, ref: "HEAD", path: "movie.mov", label: "HEAD")
         #expect(try head.loadData() == Data(pointer.utf8))
+        #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
         let size = FilePropertiesBuilder.properties(for: head)["Size"]
         #expect(size?.hasSuffix("in Git LFS") == true)
         #expect(size?.contains((GitLFSPointer.smudgeLimit + 1).formatted()) == true)
+        #endif
     }
 
     @Test("LFS pointers parse their declared size and reject other text")
@@ -1275,12 +1289,14 @@ extension GitComparisonTests {
         let dirLink = try comparison(for: "dir-link", in: all, fixture: fixture)
         #expect(dirLink.mode == .text)
         let workingLink = try comparison(for: "file-link.txt", in: working, fixture: fixture)
+        #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
         let properties = FilePropertiesBuilder.properties(for: workingLink.b)
         #expect(properties["Type"] == "Symbolic link")
         #expect(properties["Points To"] == "one.txt")
         let committed = FilePropertiesBuilder.properties(for: workingLink.a)
         #expect(committed["Type"] == "Symbolic link")
         #expect(committed["Points To"] == "two.txt")
+        #endif
     }
 
     @Test("submodule updates show their recorded commits instead of failing")
@@ -1310,7 +1326,9 @@ extension GitComparisonTests {
         #expect(workingComparison.mode == .text)
         #expect(try workingComparison.a.loadText() == "Subproject commit \(first)\n")
         #expect(try workingComparison.b.loadText() == "Subproject commit \(second)\n")
+        #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
         #expect(FilePropertiesBuilder.properties(for: workingComparison.b)["Type"] == "Git submodule")
+        #endif
 
         // An untracked file inside the submodule doesn't make `git diff` print `-dirty`.
         try fixture.write("scratch\n", to: "vendor/lib/scratch.txt")
@@ -1328,7 +1346,9 @@ extension GitComparisonTests {
         let staged = try fixture.repository.customChangeset(a: .reference("HEAD"), b: .workingCopy(.staged))
         let stagedComparison = try comparison(for: "vendor/lib", in: staged, fixture: fixture)
         #expect(try stagedComparison.b.loadText() == "Subproject commit \(second)\n")
+        #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
         #expect(FilePropertiesBuilder.properties(for: stagedComparison.b)["Type"] == "Git submodule")
+        #endif
 
         try fixture.git(["commit", "--quiet", "--message", "bump lib"])
         let head = try #require(try fixture.repository.commits().first)

@@ -1,6 +1,9 @@
 import Foundation
+// Absent on Linux, where scripts/test-linux.sh builds this file for the engine and git tests.
+#if canImport(AppKit)
 import AppKit
 import UniformTypeIdentifiers
+#endif
 
 /// Where one side of a comparison gets its bytes from.
 enum ComparisonSource: Hashable {
@@ -270,6 +273,7 @@ enum ComparisonSource: Hashable {
                 return fallback
             }
             if Self.knownTextExtensions.contains(ext) { return .text }
+            #if canImport(AppKit)
             if let type = UTType(filenameExtension: ext) {
                 // SVG conforms to `.image`, but it is XML that AppKit can't decode into pixels, so
                 // it opens as a text diff instead of an image view that can only report a failure.
@@ -290,6 +294,7 @@ enum ComparisonSource: Hashable {
                     return .binary
                 }
             }
+            #endif
             if Self.knownBinaryExtensions.contains(ext) { return .binary }
         }
         // Cheap byte sniff for on-disk sources only (git blobs would require a subprocess, so
@@ -411,8 +416,10 @@ enum ComparisonSource: Hashable {
         TextFileEncoding.decode(data).text
     }
 
+    #if canImport(AppKit)
     func loadImage() -> NSImage? {
         guard let data = try? loadData() else { return nil }
         return ImageDecoder.image(from: data)
     }
+    #endif
 }
