@@ -1,0 +1,33 @@
+name: Temporary screenshots
+on:
+  push:
+    branches: [claude/project-thread-94bf37]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [shots, tests]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+      - if: matrix.task == 'tests'
+        run: xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet -only-testing:DifferentialisTests/ImageAlignmentTests -only-testing:DifferentialisTests/ImageZoomTests -only-testing:DifferentialisTests/ImageDiffTests CODE_SIGNING_ALLOWED=NO
+      - if: matrix.task == 'shots'
+        run: |
+          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
+          bash tmpshots/run.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.task == 'shots'
+        with:
+          name: shots
+          path: shots
+          retention-days: 3
