@@ -53,6 +53,7 @@ struct ImageComparisonView: View {
     let b: ComparisonSource
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
+    @Environment(\.fileModeStatus) private var fileModeStatus
 
     @State private var loadedAImage: NSImage?
     @State private var loadedBImage: NSImage?
@@ -89,7 +90,7 @@ struct ImageComparisonView: View {
             swapAB: { swapped.toggle() },
             refresh: {
                 // Inside an open changeset, its refresh also reloads this file (see taskKey).
-                if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
+                if let changesetRefresh { changesetRefresh() } else { fileModeStatus?.refresh(); Task { await load() } }
             },
             // The same steps as the zoom buttons below; ⌘+ / ⌘− never touch the code font here.
             zoomIn: { zoom.zoom(by: 1.25) },
@@ -126,6 +127,7 @@ struct ImageComparisonView: View {
             if let changesetRefresh, changesetRefresh.coversDiskChanges {
                 changesetRefresh()
             } else {
+                fileModeStatus?.refresh()
                 await load(inPlace: true)
             }
         }

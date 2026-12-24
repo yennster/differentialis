@@ -1359,6 +1359,76 @@ extension GitComparisonTests {
         #expect(try clone.run(["ls-files", "--stage"]) == fixture.repository.run(["ls-files", "--stage"]))
     }
 
+    /// Every pair of sides a chmod can show up between, with contents that aren't UTF-8 too: with no
+    /// lines in the patch, their encoding doesn't matter.
+    @Test("a change of permissions alone is found, and its patch applies")
+    func modeOnlyChange() throws {
+        let fixture = try TemporaryGitRepository()
+        let repo = fixture.directory
+        func chmod(_ path: String, _ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode],
+                                                  ofItemAtPath: repo.appendingPathComponent(path).path)
+        }
+        try fixture.write("one\n", to: "run.sh")
+        try fixture.write("", to: "empty")
+        try Data([0x63, 0x61, 0x66, 0xE9, 0x0A]).write(to: repo.appendingPathComponent("latin1"))
+        let paths = ["run.sh", "empty", "latin1"]
+        try fixture.commitAll("base")
+        let copy = repo.appendingPathComponent(".git/copy", isDirectory: true)
+        try fixture.git(["clone", "--quiet", ".", copy.path])
+        let clone = GitRepository(url: copy)
+        func head(_ path: String, _ ref: String = "HEAD") -> ComparisonSource {
+            .gitBlob(repo: repo, ref: ref, path: path, label: ref)
+        }
+
+        for path in paths {
+            let working = ComparisonSource.workingCopy(repo: repo, path: path)
+            #expect(ComparisonPatch.modeChange(a: head(path), b: working) == nil)
+            #expect(try ComparisonPatch.make(a: head(path), b: working) == "")
+
+            try chmod(path, 0o755)
+            let change = try #require(ComparisonPatch.modeChange(a: head(path), b: working))
+            #expect(change.title == "File mode changed: 100644 → 100755")
+            #expect(change.explanation == "A is a regular file; B is an executable file.")
+            #expect(ComparisonPatch.modeChange(a: .gitIndex(repo: repo, path: path), b: working) == change)
+
+            let patch = try ComparisonPatch.make(a: head(path), b: working)
+            #expect(patch == "diff --git a/\(path) b/\(path)\nold mode 100644\nnew mode 100755\n")
+            #expect(try ComparisonPatch.make(a: head(path), b: working, onlyHunkCovering: (old: 1, new: 1)) == "")
+            let file = copy.appendingPathComponent(".git/change.patch")
+            try Data(patch.utf8).write(to: file)
+            try clone.run(["apply", "--index", file.path])
+        }
+        try fixture.commitAll("chmod")
+        #expect(try clone.run(["ls-files", "--stage"]) == fixture.repository.run(["ls-files", "--stage"]))
+
+        for path in paths {
+            #expect(ComparisonPatch.modeChange(a: head(path, "HEAD~1"), b: head(path))
+                    == FileModeChange(old: "100644", new: "100755"))
+            #expect(ComparisonPatch.modeChange(a: head(path), b: head(path, "HEAD~1"))
+                    == FileModeChange(old: "100755", new: "100644"))
+            #expect(ComparisonPatch.modeChange(a: .empty(name: path), b: head(path)) == nil)
+            #expect(ComparisonPatch.modeChange(a: head(path), b: .empty(name: path)) == nil)
+        }
+        // Outside a repository there are no git modes to compare.
+        #expect(ComparisonPatch.modeChange(a: .file(repo.appendingPathComponent("run.sh")),
+                                           b: .file(copy.appendingPathComponent("run.sh"))) == nil)
+    }
+
+    @Test("a file replaced by a link holding the same bytes is a whole-file patch")
+    func fileBecameLinkWithSameBytes() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("target", to: "file")
+        try fixture.commitAll("base")
+        try link("file", to: "target", in: fixture)
+        let a = ComparisonSource.gitBlob(repo: fixture.directory, ref: "HEAD", path: "file", label: "HEAD")
+        let b = ComparisonSource.workingCopy(repo: fixture.directory, path: "file")
+        #expect(ComparisonPatch.modeChange(a: a, b: b)?.explanation == "A is a regular file; B is a symbolic link.")
+        let patch = try ComparisonPatch.make(a: a, b: b)
+        #expect(patch.contains("deleted file mode 100644") && patch.contains("new file mode 120000"))
+        #expect(patch.contains("-target") && patch.contains("+target"))
+    }
+
     @Test("a working file's mode follows core.fileMode and core.symlinks")
     func workingCopyModeFollowsConfiguration() throws {
         let fixture = try TemporaryGitRepository()

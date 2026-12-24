@@ -11,6 +11,11 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **File mode changes.** A file in a repository whose permissions changed (`chmod +x`), or that
+  became a link, now shows a banner such as "File mode changed: 100644 → 100755" above its diff.
+  Before, a change of permissions alone opened as "No differences". **Copy as Patch** and
+  **Export ▸ Unified Diff…** work for such a text file, and make a patch `git apply` accepts
+  ([#110](https://github.com/yennster/differentialis/issues/110)).
 - **Mark files as reviewed.** Every row in a repository's, a commit's, or an open changeset's file
   list, and every difference in a folder comparison, has a check to tick once you've read it
   (**View ▸ Mark as Reviewed**, `⌥⌘R`). The list shows how far along you are, such as "5 of 12

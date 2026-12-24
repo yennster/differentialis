@@ -50,6 +50,7 @@ struct BinaryComparisonView: View {
     @State private var loadedSources: [ComparisonSource]?
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
+    @Environment(\.fileModeStatus) private var fileModeStatus
 
     private var loadKey: LoadKey {
         LoadKey(a: a, b: b, revision: changesetRevision)
@@ -74,12 +75,13 @@ struct BinaryComparisonView: View {
             if let changesetRefresh, changesetRefresh.coversDiskChanges {
                 changesetRefresh()
             } else {
+                fileModeStatus?.refresh()
                 await load()
             }
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: {
             // Inside an open changeset, its refresh also reloads this file (see loadKey).
-            if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
+            if let changesetRefresh { changesetRefresh() } else { fileModeStatus?.refresh(); Task { await load() } }
         }))
     }
 

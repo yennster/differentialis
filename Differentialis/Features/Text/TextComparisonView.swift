@@ -7,6 +7,7 @@ struct TextComparisonView: View {
     var accessory: AnyView? = nil
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
+    @Environment(\.fileModeStatus) private var fileModeStatus
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
 
@@ -272,7 +273,13 @@ struct TextComparisonView: View {
 
     /// A patch needs a loaded diff that changes something. That's exact, not by the line-matching
     /// options: a whitespace-only change hidden by Ignore Whitespace still makes a patch.
-    private var canPatch: Bool { document != nil && !textsIdentical }
+    /// So does a change of file mode with no edits.
+    private var canPatch: Bool { document != nil && (!textsIdentical || fileModeChange != nil) }
+
+    private var fileModeChange: FileModeChange? { fileModeStatus?.change(a, b) }
+
+    /// The bytes and the path match, but not the file mode (`FileModeBanner` says how).
+    private var onlyModeChanged: Bool { textsIdentical && fileModeChange != nil }
 
     /// Find and Go to Line work on a loaded diff that has rows to show.
     private var canSearch: Bool {
@@ -341,7 +348,12 @@ struct TextComparisonView: View {
         guard model.fileEdits.confirmDiscarding(edited, before: .reload) else { return }
         // Saved or discarded: either way the copies are no longer this diff's to undo.
         if !edited.isEmpty { undoManager?.removeAllActions(withTarget: model.fileEdits) }
-        if let changesetRefresh { changesetRefresh() } else { Task { await load(rereading: true) } }
+        if let changesetRefresh {
+            changesetRefresh()
+        } else {
+            fileModeStatus?.refresh()
+            Task { await load(rereading: true) }
+        }
     }
 
     /// A side's file changed on disk. A side with unsaved edits keeps showing them (the load reads
@@ -351,6 +363,7 @@ struct TextComparisonView: View {
         if let changesetRefresh, changesetRefresh.coversDiskChanges {
             changesetRefresh()
         } else {
+            fileModeStatus?.refresh()
             await load(rereading: true)
         }
     }
@@ -418,14 +431,18 @@ struct TextComparisonView: View {
 
     private var identicalState: some View {
         ContentUnavailableView {
-            Label("No differences", systemImage: "checkmark.seal.fill")
+            if onlyModeChanged {
+                Label("Only the file mode changed", systemImage: "lock.doc")
+            } else {
+                Label("No differences", systemImage: "checkmark.seal.fill")
+            }
         } description: {
-            Text(matchOptions.ignoredSummary.map { "A and B match when \($0)." }
-                 ?? "A and B are identical.")
+            Text(onlyModeChanged ? "A and B have the same contents."
+                 : matchOptions.ignoredSummary.map { "A and B match when \($0)." } ?? "A and B are identical.")
         } actions: {
             viewFileButton
         }
-        .foregroundStyle(Theme.added)
+        .foregroundStyle(onlyModeChanged ? Theme.modified : Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -453,6 +470,8 @@ struct TextComparisonView: View {
             if isEmptyFileChange(document) {
                 StatChip(text: a.isAbsent ? "Empty file added" : "Empty file removed",
                          color: a.isAbsent ? Theme.added : Theme.removed)
+            } else if onlyModeChanged {
+                StatChip(text: "Mode changed", color: Theme.modified)
             } else {
                 StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
                          ? "Formatting differs" : document.stats.summary,

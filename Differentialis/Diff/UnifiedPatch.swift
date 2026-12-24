@@ -168,7 +168,7 @@ enum UnifiedPatch {
     static func format(_ old: String, _ new: String, header: Header,
                        context: Int = defaultContext,
                        onlyHunkCovering line: (old: Int?, new: Int?)? = nil) -> String {
-        if case let .git(oldPath?, newPath?, oldMode?, newMode?) = header, oldMode.prefix(3) != newMode.prefix(3) {
+        if replacesFile(header), case let .git(oldPath?, newPath?, oldMode, newMode) = header {
             // A file that became a link (or back): git can't edit one into the other, so like
             // `git diff` this deletes the old one and adds the new. One hunk can't stand alone.
             return format(old, "", header: .git(oldPath: oldPath, newPath: nil, oldMode: oldMode), context: context)
@@ -197,6 +197,13 @@ enum UnifiedPatch {
             out += hunk.body
         }
         return out.joined(separator: "\n") + "\n"
+    }
+
+    /// Whether the sides are different kinds of entry (a file that became a link, or back), which a
+    /// patch writes as a deletion and an addition of the whole contents.
+    static func replacesFile(_ header: Header) -> Bool {
+        guard case let .git(_?, _?, oldMode?, newMode?) = header else { return false }
+        return oldMode.prefix(3) != newMode.prefix(3)
     }
 
     /// The modes on each side when both are known and differ.
