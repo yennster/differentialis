@@ -26,10 +26,18 @@ printf 'import a\n\nx = {\n  "k": 1,\n}\n' > base.py; printf 'import a\nimport b
 PID=
 shot() { sleep "${2:-1.5}"; screencapture -x "$OUT/$1.png"; /tmp/ax $PID dump > "$OUT/$1.txt" 2>&1; }
 ax() { echo "== $*"; /tmp/ax $PID "$@"; sleep 1; }
-start() { "$APP" "$@" > "$OUT/app.log" 2>&1 & PID=$!; sleep 7; osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $PID) to true"
+BUNDLE="${APP%/Contents/MacOS/*}"
+front() { PID=$(pgrep -x Differentialis | head -1); osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $PID) to true"
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to tell window 1
-set position to {10, 40}
-set size to {1400, 820}
+set position to {8, 34}
+set size to {1010, 660}
 end tell"; sleep 1; }
+start() { open -a "$BUNDLE" "$@"; sleep 5; front; }
+probe() { echo "== probe $1"; shift; "$@"; sleep 5; PID=$(pgrep -x Differentialis | head -1); /tmp/ax $PID dump | head -4; stop; }
 stop() { kill -9 $PID; sleep 1; }
+defaults write com.apple.dock autohide -bool true; killall Dock
+probe "no arguments" open -a "$BUNDLE"
+probe "open --args repo" open "$BUNDLE" --args $D/shop
+probe "open --args two folders" open "$BUNDLE" --args $D/a $D/b
+probe "open -a repo" open -a "$BUNDLE" $D/shop
 source "$ROOT/tmpshots/scenes.sh"
