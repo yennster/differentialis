@@ -67,6 +67,8 @@ struct RepositoryView: View {
     @State private var showCustom = false
     @State private var leftCollapsed = false
     @State private var changesetFilesCollapsed = false
+    /// The lists open at their minimum widths, which are larger where the diff can spare the room.
+    @State private var hasRoomForLists = false
     /// ⌘R from a diff inside this view asks here, through the `changesetRefresh` environment.
     @State private var refreshRequests = RefreshRequests()
     /// Bumped after each refresh: the open diff folds it into its load key and reloads in place.
@@ -110,6 +112,7 @@ struct RepositoryView: View {
             case .files: filesLayout
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { hasRoomForLists = $0 }
         .toolbar { toolbarContent }
         .focusedSceneValue(\.reviewCommands, reviewCommands)
         // ⌘R refreshes history and working files, as the toolbar button does: a diff inside routes
@@ -143,7 +146,7 @@ struct RepositoryView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
                 changesetFilesColumn
-                    .frame(minWidth: 236, idealWidth: 280, maxWidth: 360, maxHeight: .infinity)
+                    .frame(minWidth: hasRoomForLists ? 250 : 180, idealWidth: 280, maxWidth: 360, maxHeight: .infinity)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             changesetDiffColumn
@@ -176,7 +179,7 @@ struct RepositoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             // The Files scopes need more room than a commit list does.
-            .frame(minWidth: mode == .files ? FilesScope.minimumListWidth : 270, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
+            .frame(minWidth: mode == .files ? FilesScope.minimumListWidth : hasRoomForLists ? 300 : 240, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
             .transition(.move(edge: .leading).combined(with: .opacity))
         }
     }

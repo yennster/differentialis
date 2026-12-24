@@ -150,7 +150,7 @@ struct FolderComparisonView: View {
             }
         }
         .floatingBottomBar {
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 if !ignored.isEmpty { ignoredFooter }
                 folderFilterBar
             }
@@ -214,7 +214,7 @@ struct FolderComparisonView: View {
                 .help("Change ignore patterns in Settings ▸ Folders")
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 10).padding(.vertical, 5)
+        .floatingBarStyle()
         .help(ignoredSummary)
     }
 

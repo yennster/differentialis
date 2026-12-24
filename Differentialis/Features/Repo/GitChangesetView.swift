@@ -97,7 +97,7 @@ struct GitChangesetView: View {
                         Divider().opacity(0.4)
                         fileList
                     }
-                    .frame(minWidth: 236, idealWidth: 280, maxWidth: 360)
+                    .frame(minWidth: 250, idealWidth: 280, maxWidth: 360)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 detail

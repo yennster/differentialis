@@ -46,6 +46,7 @@ struct RootView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                     .frame(maxWidth: 320)
+                                    .help(windowTitle)
                             }
                             .sharedBackgroundVisibility(.hidden)
                         }
