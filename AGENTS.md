@@ -200,7 +200,8 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   snapshot endpoints**, not a `Comparison`; selecting a file produces one.
 - `App/AppCommands.swift` defines `DiffCommandActions`. Active views publish their
   supported actions via `.focusedSceneValue(\.diffCommands, ...)`, and menus use
-  `@FocusedValue` to enable commands for the focused scene. Wire new shortcuts here
+  `@FocusedValue` to enable commands for the focused scene. The outermost view's value wins, so a view
+  that contains a comparison sets its own only on its placeholders. Wire new shortcuts here
   and in `Features/KeyboardShortcutsView.swift`, rather than global key handlers.
   The Edit ▸ Find submenu is replaced (`CommandGroup(replacing: .textEditing)`) so `⌘F`/`⌘G`
   reach views that publish `find`/`findNext`/`findPrevious`. A view hosting a text editor publishes
