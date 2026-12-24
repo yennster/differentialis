@@ -146,7 +146,7 @@ struct RepositoryView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
                 changesetFilesColumn
-                    .frame(minWidth: hasRoomForLists ? 250 : 180, idealWidth: 280, maxWidth: 360, maxHeight: .infinity)
+                    .frame(minWidth: hasRoomForLists ? 250 : 210, idealWidth: 280, maxWidth: 360, maxHeight: .infinity)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             changesetDiffColumn
