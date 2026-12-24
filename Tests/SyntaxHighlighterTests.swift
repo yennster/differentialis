@@ -776,6 +776,13 @@ struct SyntaxHighlighterTests {
             #expect(notes[7]["--- a/x"] == .heading)
             #expect(notes[10]["-b"] == .literal)
         }
+        // So does a hunk with no file header, and a fence has context lines, not messages.
+        let headerless = lines("From: a@b\nSubject: x\n\n@@ -1 +1 @@\n-b\n+c", .diff)
+        #expect(headerless[3]["@@ -1 +1 @@"] == .attribute)
+        #expect(headerless[4]["-b"] == .literal)
+        let fence = lines("```diff\nDescription: My stack\n- a\n+ b\n```", .markdown)
+        #expect(fence[1...3] == [[:], ["- a": .literal], ["+ b": .string]])
+        #expect(lines("diff a/x b/x\n1c1\n< b", .diff)[0]["diff a/x b/x"] == .heading)
         // Only a line of nothing but dashes is a separator.
         let bare = lines("--    old\n  -- context\n -- \n-- ", .diff)
         #expect(bare[0]["--    old"] == .literal)

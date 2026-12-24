@@ -307,7 +307,7 @@ struct SyntaxGrammar: Sendable {
 
     var language: SyntaxLanguage
     /// This code sits inside another document (`EmbeddedSyntax`). A Markdown fence in there doesn't
-    /// embed anything more, so nesting stays bounded.
+    /// embed anything more, so nesting stays bounded, and a diff there has no mail headers.
     var isEmbedded = false
     var lineComments: [[Character]] = []
     /// A line comment only starts at the beginning of a word (shell/YAML `#`): after whitespace

@@ -161,8 +161,10 @@ extension SyntaxGrammar {
             state = .normal
         case .diffMessage:
             // A commit message, and any notes after its `---`, whose `- item` lines remove nothing.
-            // Only a file header ends it: prose can start with "diff " or be underlined with dashes.
-            guard starts("diff -") || starts("Index: ") || starts("--- ") && !isDashes("---") else {
+            // Only a file or hunk header ends it: prose can start with "diff " or be underlined
+            // with dashes.
+            guard starts("diff -") || starts("Index: ") || starts("--- ") && !isDashes("---")
+                    || starts("@@") && Self.diffHunkHeader(c) != nil else {
                 return isDashes("---") ? whole(.comment) : []
             }
             state = .normal
@@ -177,7 +179,8 @@ extension SyntaxGrammar {
         if Self.diffFileHeaders.contains(where: starts) { return whole(.heading) }
         if Self.diffNotes.contains(where: starts) { return whole(.comment) }
         // `git format-patch`: a message, `---`, the patch, then `-- ` and git's version.
-        if Self.diffMessageStarts.contains(where: starts) {
+        // Not in a Markdown fence, where `Description: x` is more likely an unmarked context line.
+        if !isEmbedded, Self.diffMessageStarts.contains(where: starts) {
             state = .diffMessage
             return whole(.comment)
         }
@@ -189,7 +192,7 @@ extension SyntaxGrammar {
         }
     }
 
-    private static let diffFileHeaders = ["diff -", "Index: ", "--- ", "+++ ", "*** "]
+    private static let diffFileHeaders = ["diff ", "Index: ", "--- ", "+++ ", "*** "]
     /// First lines of mail, Mercurial, and Debian patches, which describe the change in prose.
     private static let diffMessageStarts = ["From ", "From: ", "Subject: ", "Description: ", "# HG changeset patch"]
     private static let diffNotes = [
