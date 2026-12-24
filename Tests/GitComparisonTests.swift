@@ -1422,6 +1422,10 @@ extension GitComparisonTests {
         #expect(ComparisonPatch.modeChange(a: head("run.sh"), b: renamed) == FileModeChange(old: "100755", new: "100644"))
         let patch = try ComparisonPatch.make(a: head("run.sh"), b: renamed)
         #expect(patch.contains("new mode 100644\nrename from run.sh\nrename to renamed.sh\n"))
+        let file = copy.appendingPathComponent(".git/change.patch")
+        try Data(patch.utf8).write(to: file)
+        try clone.run(["apply", "--index", file.path])
+        #expect(try clone.run(["ls-files", "--stage", "renamed.sh"]).hasPrefix("100644 "))
         // A plain folder where a file was isn't a submodule.
         try FileManager.default.removeItem(at: repo.appendingPathComponent("empty"))
         try FileManager.default.createDirectory(at: repo.appendingPathComponent("empty"), withIntermediateDirectories: false)

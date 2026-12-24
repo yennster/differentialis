@@ -280,9 +280,6 @@ struct TextComparisonView: View {
 
     private var fileModeChange: FileModeChange? { fileModeStatus?.change(a, b) }
 
-    /// The contents match, but not the file mode (`FileModeBanner` says how).
-    private var sameBytesOtherMode: Bool { bytesIdentical && fileModeChange != nil }
-
     /// Whether it's known if the file modes match, so "No differences" isn't said too early.
     private var modesKnown: Bool { fileModeStatus?.isLoaded(a, b) ?? true }
 
@@ -440,18 +437,20 @@ struct TextComparisonView: View {
 
     private var identicalState: some View {
         ContentUnavailableView {
-            if sameBytesOtherMode {
-                Label("Same contents, different file mode", systemImage: "lock.doc")
+            if fileModeChange != nil {
+                // `FileModeBanner` says how. Matching options may be hiding edits too.
+                Label(bytesIdentical ? "Same contents, different file mode" : "Different file mode",
+                      systemImage: "lock.doc")
             } else {
                 Label("No differences", systemImage: "checkmark.seal.fill")
             }
         } description: {
-            Text(sameBytesOtherMode ? "Every line of A and B matches."
+            Text(fileModeChange != nil && bytesIdentical ? "Every line of A and B matches."
                  : matchOptions.ignoredSummary.map { "A and B match when \($0)." } ?? "A and B are identical.")
         } actions: {
             viewFileButton
         }
-        .foregroundStyle(sameBytesOtherMode ? Theme.modified : Theme.added)
+        .foregroundStyle(fileModeChange != nil ? Theme.modified : Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -481,7 +480,7 @@ struct TextComparisonView: View {
                          color: a.isAbsent ? Theme.added : Theme.removed)
             } else if document.isIdentical && formatDifferences.isEmpty && !modesKnown {
                 EmptyView()
-            } else if sameBytesOtherMode {
+            } else if document.isIdentical && formatDifferences.isEmpty && fileModeChange != nil {
                 StatChip(text: "Mode changed", color: Theme.modified)
             } else {
                 StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty

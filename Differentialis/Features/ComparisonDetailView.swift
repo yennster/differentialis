@@ -12,7 +12,7 @@ struct ComparisonDetailView: View {
     var body: some View {
         let mode = model.modeOverrides.mode(for: comparison)
         VStack(spacing: 0) {
-            // Up here so it covers every view. A merge has its own idea of what changed.
+            // Up here so it covers the text, image, and binary views alike.
             if showsFileModes, let change = fileModes.change(comparison.a, comparison.b) {
                 FileModeBanner(change: fileModes.swapped ? change.reversed : change)
                 Divider().opacity(0.4)
@@ -33,7 +33,7 @@ struct ComparisonDetailView: View {
         .environment(\.comparisonViewAs, viewAs(showing: mode))
         .environment(\.fileModeStatus, showsFileModes ? fileModes : nil)
         .task(id: FileModeKey(a: comparison.a, b: comparison.b, revision: changesetRevision,
-                              refreshes: fileModes.refreshes)) {
+                              refreshes: fileModes.refreshes, compares: showsFileModes)) {
             if showsFileModes { await fileModes.load(comparison.a, comparison.b) }
         }
     }
@@ -43,6 +43,7 @@ struct ComparisonDetailView: View {
         let b: ComparisonSource
         let revision: Int
         let refreshes: Int
+        let compares: Bool
     }
 
     /// Whether this compares two versions of one file.
