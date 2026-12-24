@@ -3,12 +3,13 @@ import Foundation
 /// Turns a binary property list into the XML one with the same contents, for a text diff.
 enum PropertyListText {
     enum Failure: LocalizedError, Equatable {
-        case invalid, tooLarge
+        case invalid, tooLarge, tooDeep
 
         var errorDescription: String? {
             switch self {
             case .invalid: return "One of these property lists is damaged or can’t be written as XML."
             case .tooLarge: return "These property lists are too large to show as text."
+            case .tooDeep: return "These property lists are nested too deeply to show as text."
             }
         }
     }
@@ -45,13 +46,17 @@ private struct BinaryPropertyListSize {
     private struct Size {
         var bytes: Int
         var lines: Int
+        /// How many containers deep it goes.
+        var levels = 0
     }
 
     private enum Measured {
         case not, inProgress, done(Size)
     }
 
-    private static let maxDepth = 500
+    /// Real lists nest a few levels. Reading and writing one recurses, here and in Foundation, and a
+    /// background thread's stack (512 KB) runs out within a few hundred.
+    private static let maxDepth = 100
 
     private let bytes: [UInt8]
     private let limit: Int
@@ -93,7 +98,8 @@ private struct BinaryPropertyListSize {
     }
 
     private mutating func size(of object: Int, depth: Int) throws -> Size {
-        guard measured.indices.contains(object), depth <= Self.maxDepth else { throw PropertyListText.Failure.invalid }
+        guard measured.indices.contains(object) else { throw PropertyListText.Failure.invalid }
+        guard depth <= Self.maxDepth else { throw PropertyListText.Failure.tooDeep }
         switch measured[object] {
         case .done(let size): return size
         case .inProgress: throw PropertyListText.Failure.invalid   // it contains itself
@@ -103,6 +109,8 @@ private struct BinaryPropertyListSize {
         measured[object] = .inProgress
         let size = try measure(at: integer(at: table + object * offsetSize, count: offsetSize), depth: depth)
         guard size.bytes <= limit else { throw PropertyListText.Failure.tooLarge }
+        // Not just `depth`: an object measured near the root can be used again far below it.
+        guard size.levels <= Self.maxDepth else { throw PropertyListText.Failure.tooDeep }
         measured[object] = .done(size)
         return size
     }
@@ -143,6 +151,7 @@ private struct BinaryPropertyListSize {
         let size = try size(of: object, depth: depth + 1)
         total.bytes += size.bytes + size.lines
         total.lines += size.lines
+        total.levels = max(total.levels, size.levels + 1)
         guard total.bytes <= limit else { throw PropertyListText.Failure.tooLarge }
     }
 

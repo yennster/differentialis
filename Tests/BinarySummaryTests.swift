@@ -238,16 +238,50 @@ struct BinarySummaryTests {
         #expect(throws: PropertyListText.Failure.tooLarge) { try PropertyListText.xml(from: propertyList(objects)) }
     }
 
-    @Test("a property list that holds itself, nests too deeply, or points outside the file fails")
+    @Test("a property list that holds itself or points outside the file fails")
     func malformed() {
-        let deep = (1...2_000).map { [0xA1, UInt8($0 >> 8), UInt8($0 & 0xFF)] as [UInt8] } + [[0x51, 0x78]]
         let hugeCount: [UInt8] = [0x5F, 0x13] + [UInt8](repeating: 0x7F, count: 8)
         let lists = [propertyList([[0xA1, 1], [0xA1, 0]]), propertyList([[0xA1, 9]]), propertyList([hugeCount]),
-                     propertyList([[0xDF, 0x12, 0xFF, 0xFF, 0xFF, 0xFF]]), propertyList([[0x70]]),
-                     propertyList(deep, referenceSize: 2)]
+                     propertyList([[0xDF, 0x12, 0xFF, 0xFF, 0xFF, 0xFF]]), propertyList([[0x70]])]
         for list in lists {
             #expect(throws: PropertyListText.Failure.invalid) { try PropertyListText.xml(from: list) }
         }
+    }
+
+    /// `depth` containers, each inside the last, around a string.
+    private func nested(_ depth: Int, dictionaries: Bool) -> Data {
+        // Object 0 is the shared key, so the containers and string start at 1.
+        var objects: [[UInt8]] = [[0x51, 0x6B]]
+        for level in 1...depth {
+            let next = [UInt8((level + 1) >> 8), UInt8((level + 1) & 0xFF)]
+            objects.append(dictionaries ? [0xD1, 0, 0] + next : [0xA1] + next)
+        }
+        return propertyList(objects + [[0x51, 0x78]], referenceSize: 2, root: 1)
+    }
+
+    @Test("the deepest list shown fits a background thread's stack, and a deeper one is refused",
+          arguments: [false, true])
+    func nesting(dictionaries: Bool) async throws {
+        let deepest = nested(100, dictionaries: dictionaries)
+        let xml = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+            let thread = Thread { done.resume(returning: try? PropertyListText.xml(from: deepest)) }
+            thread.stackSize = 512 * 1024
+            thread.start()
+        }
+        #expect(try #require(xml).contains("<string>x</string>"))
+        for depth in [101, 2_000] {
+            let list = nested(depth, dictionaries: dictionaries)
+            #expect(throws: PropertyListText.Failure.tooDeep) { try PropertyListText.xml(from: list) }
+        }
+    }
+
+    @Test("nesting counts through an object shared between a shallow and a deep place")
+    func sharedNesting() {
+        // The root holds object 61 first, which starts 60 arrays, and then object 1, 60 more ending in 61.
+        var objects: [[UInt8]] = [[0xA2, 61, 1]]
+        for level in 1...120 { objects.append([0xA1, UInt8(level + 1)]) }
+        objects.append([0x51, 0x78])
+        #expect(throws: PropertyListText.Failure.tooDeep) { try PropertyListText.xml(from: propertyList(objects)) }
     }
 
     @Test("the length limit covers long strings and data")
@@ -286,8 +320,8 @@ struct BinarySummaryTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
-    /// A binary property list of already encoded objects, the first the root, with two-byte offsets.
-    private func propertyList(_ objects: [[UInt8]], referenceSize: UInt8 = 1) -> Data {
+    /// A binary property list of already encoded objects, with two-byte offsets.
+    private func propertyList(_ objects: [[UInt8]], referenceSize: UInt8 = 1, root: Int = 0) -> Data {
         var data = Data("bplist00".utf8)
         var offsets: [Int] = []
         for object in objects {
@@ -297,7 +331,7 @@ struct BinarySummaryTests {
         let table = data.count
         for offset in offsets { data.append(contentsOf: [UInt8(offset >> 8), UInt8(offset & 0xFF)]) }
         data.append(contentsOf: [0, 0, 0, 0, 0, 0, 2, referenceSize])
-        for value in [objects.count, 0, table] {
+        for value in [objects.count, root, table] {
             data.append(contentsOf: (0..<8).reversed().map { UInt8((value >> ($0 * 8)) & 0xFF) })
         }
         return data

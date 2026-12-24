@@ -1337,7 +1337,8 @@ struct TextComparisonView: View {
         // change with them: an edit's reload keeps it rather than reading it again.
         let keptSides: (a: LoadedTextSide?, b: LoadedTextSide?) = {
             // Only for typing: a save, discard, or Refresh reads every side again.
-            guard inPlace, let loadedKey, key.sameComparison(as: loadedKey), loadedKey.edits != key.edits,
+            guard inPlace, let loadedKey, key.sameComparison(as: loadedKey),
+                  key.a == loadedKey.a, key.b == loadedKey.b, loadedKey.edits != key.edits,
                   key.edits == model.fileEdits.typingRevision, let sides else { return (nil, nil) }
             return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
         }()
