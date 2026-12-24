@@ -100,6 +100,9 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 - **Resolve Simple Conflicts** combines both sides when they change different words of the same lines.
 - When both sides edited neighboring lines, both edits are kept and marked **Both sides edited nearby
   lines**. A count in the header steps through them.
+- **Try Syntax-Aware Merge**, in the Resolve All menu, merges by syntax with
+  [Mergiraf](https://mergiraf.org) when it's installed (`brew install mergiraf`) and knows the file's
+  language. It shows what it would change before you use it. Swift isn't supported.
 - **Show Base** puts the common ancestor between Left and Right, with each side's own edit highlighted.
 - Changed characters are highlighted inside each conflict, and line numbers match the result.
 - Step between unresolved conflicts with `⌘]` / `⌘[`. An overview ruler marks where they are.
