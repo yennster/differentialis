@@ -119,7 +119,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI, changed-pixel count and tolerance darkening |
 | `Tests/PixelDifferenceTests.swift` | Changed-pixel counting over RGBA16 buffers: identical, one pixel per channel, tolerance suppression and threshold mapping, info-bar summary text |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
-| `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); enlarged pixels rendered as solid squares, 1:1 rendered pixel for pixel, vector images not sharpened |
+| `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); 1:1 rendered pixel for pixel, sharp or smooth drawing per scale and for vector images |
 | `Tests/ImageZoomTests.swift` | Fit and 1:1 scale math per screen scale, recentering, zoom limits, when pixels turn sharp, canvas backgrounds |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` and `moved` colors, hex colors, observable settings clamping |
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |

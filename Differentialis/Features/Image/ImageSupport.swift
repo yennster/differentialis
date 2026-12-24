@@ -48,7 +48,7 @@ struct ZoomableImageLayer: View {
 }
 
 /// `image` drawn at `size`: smoothed, or as crisp squares once its pixels are enlarged enough.
-private struct ScaledImage: View {
+struct ScaledImage: View {
     let image: NSImage
     let size: CGSize
     /// The final on-screen size of one image pixel, with any zoom the caller applies on top.
@@ -56,12 +56,16 @@ private struct ScaledImage: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let sharp = image.hasPixels
-            && PixelSharpness.isSharp(pointsPerPixel: pointsPerPixel, displayScale: displayScale)
         Image(nsImage: image)
             .resizable()
-            .interpolation(sharp ? .none : .high)
+            .interpolation(Self.interpolation(for: image, pointsPerPixel: pointsPerPixel, displayScale: displayScale))
             .frame(width: size.width, height: size.height)
+    }
+
+    static func interpolation(for image: NSImage, pointsPerPixel: CGFloat,
+                              displayScale: CGFloat) -> Image.Interpolation {
+        image.hasPixels && PixelSharpness.isSharp(pointsPerPixel: pointsPerPixel, displayScale: displayScale)
+            ? .none : .high
     }
 }
 

@@ -127,43 +127,39 @@ struct ImageAlignmentTests {
     }
 
     /// Checks that every screen pixel has the color of the image pixel under it, for an image drawn
-    /// from the top-left corner with `size` screen pixels per image pixel.
-    private func expectSolidPixels(_ rendered: [[RGBA]], _ source: [[RGBA]], size: Int,
-                                   sourceLocation: SourceLocation = #_sourceLocation) {
+    /// from the top-left corner at one screen pixel per image pixel.
+    private func expectSamePixels(_ rendered: [[RGBA]], _ source: [[RGBA]],
+                                  sourceLocation: SourceLocation = #_sourceLocation) {
         var wrong: [String] = []
-        for y in 0..<(source.count * size) {
-            for x in 0..<(source[0].count * size)
-            where !isClose(rendered[y][x], source[y / size][x / size]) {
-                wrong.append("(\(x), \(y)) is \(rendered[y][x]), not \(source[y / size][x / size])")
+        for y in 0..<source.count {
+            for x in 0..<source[0].count
+            where !isClose(rendered[y][x], source[y][x]) {
+                wrong.append("(\(x), \(y)) is \(rendered[y][x]), not \(source[y][x])")
             }
         }
         #expect(wrong.isEmpty, "\(wrong.count) wrong pixels: \(wrong.prefix(5).joined(separator: "; "))",
                 sourceLocation: sourceLocation)
     }
 
-    @Test("Enlarged pixels are solid squares, whether Fit or zooming enlarged them", arguments: [1, 2] as [CGFloat])
-    @MainActor
-    func sharpEnlargedPixels(displayScale: CGFloat) throws {
-        let image = makeImage(width: 10, height: 8)
-        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
-        let layout = AlignedCanvasLayout([image.pixelSize])
-        let viewSize = CGSize(width: 40, height: 32)   // 4 points per pixel at Fit
+    // ImageRenderer smooths images whatever interpolation they ask for, unlike a window, so this
+    // checks what is asked for rather than rendered pixels.
+    @Test("Enlarged pixels are drawn as squares; shrunk ones and vector images are smoothed")
+    func enlargedPixelInterpolation() throws {
+        let bitmap = makeImage(width: 4, height: 4)
+        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 2) == .none)
+        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 1) == .high)
+        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 0.5, displayScale: 2) == .high)
 
-        let fit = ZoomPanState()
-        expectSolidPixels(try render(ZoomableImageLayer(image: image, zoom: fit, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 4 * Int(displayScale))
-        expectSolidPixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: fit, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 4 * Int(displayScale))
-
-        // Zoomed from 1:1 to four screen pixels per image pixel, filling the view exactly.
-        let zoomed = ZoomPanState()
-        zoomed.showActualPixels()
-        zoomed.zoom(by: 4)
-        let small = CGSize(width: 40 / displayScale, height: 32 / displayScale)
-        expectSolidPixels(try render(ZoomableImageLayer(image: image, zoom: zoomed, viewSize: small),
-                                        displayScale: displayScale), source, size: 4)
-        expectSolidPixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoomed, viewSize: small),
-                                        displayScale: displayScale), source, size: 4)
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 2, y: 2, width: 9, height: 9))
+        context.endPDFPage()
+        context.closePDF()
+        let pdf = try #require(NSImage(data: data as Data))
+        #expect(ScaledImage.interpolation(for: pdf, pointsPerPixel: 8, displayScale: 2) == .high)
     }
 
     @Test("1:1 copies image pixels to screen pixels exactly", arguments: [1, 2] as [CGFloat])
@@ -175,10 +171,10 @@ struct ImageAlignmentTests {
         zoom.showActualPixels()
         let layout = AlignedCanvasLayout([image.pixelSize])
         let viewSize = CGSize(width: 41 / displayScale, height: 23 / displayScale)
-        expectSolidPixels(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 1)
-        expectSolidPixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 1)
+        expectSamePixels(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
+                                    displayScale: displayScale), source)
+        expectSamePixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
+                                    displayScale: displayScale), source)
     }
 
     @Test("At 1:1 the hatch still covers exactly the part an image lacks")
@@ -201,19 +197,5 @@ struct ImageAlignmentTests {
             }
         }
         #expect(out[30 + 62][40].a == 0 && out[60][16].a == 0 && out[60][64].a == 0)
-    }
-
-    @Test("Vector images have no pixels to sharpen")
-    func vectorImages() throws {
-        #expect(makeImage(width: 4, height: 4).hasPixels)
-        let data = NSMutableData()
-        var box = CGRect(x: 0, y: 0, width: 20, height: 20)
-        let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
-        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
-        context.beginPDFPage(nil)
-        context.fill(CGRect(x: 2, y: 2, width: 9, height: 9))
-        context.endPDFPage()
-        context.closePDF()
-        #expect(try #require(NSImage(data: data as Data)).hasPixels == false)
     }
 }
