@@ -35,6 +35,20 @@ struct ComparisonModeTests {
         #expect(Comparison.resolvedMode(detected: .pasted, override: .text) == .pasted)
     }
 
+    @Test("Markdown files can be previewed, on either side of a rename, and other text can't")
+    func markdownPreview() {
+        #expect(Comparison.viewAsModes(detected: .text, isMarkdown: true) == [.text, .markdown, .binary])
+        for (a, b, offered) in [("README.md", "README.md", true), ("notes.txt", "notes.markdown", true),
+                                ("main.swift", "main.swift", false)] {
+            let comparison = Comparison.make(a: file(a), b: file(b))
+            var overrides = ComparisonModeOverrides()
+            overrides.set(.markdown, for: comparison)
+            #expect(overrides.mode(for: comparison) == (offered ? .markdown : .text))
+            overrides.set(.text, for: comparison)
+            #expect(overrides.mode(for: comparison) == .text)
+        }
+    }
+
     @Test("An SVG comparison flips to the binary view and back to its text diff")
     func svgFlipsAndBack() {
         let comparison = Comparison.make(a: file("icon.svg"), b: file("icon-new.svg"))
