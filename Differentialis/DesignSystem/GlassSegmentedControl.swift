@@ -19,6 +19,7 @@ struct GlassSegmentedControl<Value: Hashable>: View {
     }
 
     @Namespace private var namespace
+    @Environment(\.showsSegmentTitles) private var showsTitles
 
     var body: some View {
         HStack(spacing: 2) {
@@ -41,14 +42,17 @@ struct GlassSegmentedControl<Value: Hashable>: View {
                 if let image = option.systemImage {
                     Image(systemName: image).font(.system(size: 11, weight: .semibold))
                 }
-                Text(option.title)
-                    .font(.system(size: compact ? 11.5 : 13, weight: .semibold))
-                    .lineLimit(1).fixedSize(horizontal: fitsTitles, vertical: false)
+                if showsTitles || option.systemImage == nil {
+                    Text(option.title)
+                        .font(.system(size: compact ? 11.5 : 13, weight: .semibold))
+                        .lineLimit(1).fixedSize(horizontal: fitsTitles, vertical: false)
+                }
             }
             .padding(.horizontal, fitsTitles ? 8 : compact ? 10 : 14)
             .padding(.vertical, compact ? 5 : 7)
             .frame(maxWidth: fitsTitles ? nil : .infinity)
             .foregroundStyle(isSelected ? Theme.badgeForeground : Color.secondary)
+            .accessibilityLabel(option.title)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .background {
                 if isSelected {
@@ -60,5 +64,21 @@ struct GlassSegmentedControl<Value: Hashable>: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .modifier(TitleTooltip(title: showsTitles || option.systemImage == nil ? nil : option.title))
     }
+}
+
+/// Names a segment that shows only its symbol. No tooltip otherwise, so one on the whole control
+/// still shows.
+private struct TitleTooltip: ViewModifier {
+    let title: String?
+
+    func body(content: Content) -> some View {
+        if let title { content.help(title) } else { content }
+    }
+}
+
+extension EnvironmentValues {
+    /// False where a bar is too narrow for them: segments with a symbol then show only that.
+    @Entry var showsSegmentTitles = true
 }

@@ -242,7 +242,7 @@ struct PastedTextComparisonView: View {
             selection: $presentation,
             options: [
                 .init(value: .edit, title: "Edit", systemImage: "square.and.pencil"),
-                .init(value: .diff, title: "Diff", systemImage: "rectangle.split.2x1"),
+                .init(value: .diff, title: "Diff", systemImage: "plus.forwardslash.minus"),
             ],
             compact: true)
         .fixedSize()

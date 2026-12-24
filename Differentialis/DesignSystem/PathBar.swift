@@ -34,7 +34,8 @@ private struct PathBarLayout: Layout {
         let boundary = boundary(in: width)
         if shouldStack(width: width, controls: controlSize) {
             let rowHeight = sideRowHeight(boundary: boundary, rightWidth: width - boundary, subviews: subviews)
-            return CGSize(width: width, height: rowHeight + rowSpacing + controlSize.height)
+            let stacked = subviews[2].sizeThatFits(.init(width: width, height: nil))
+            return CGSize(width: width, height: rowHeight + rowSpacing + stacked.height)
         }
         let rightWidth = rightSideWidth(boundary: boundary, width: width, controls: controlSize)
         let rowHeight = sideRowHeight(boundary: boundary, rightWidth: rightWidth, subviews: subviews)
@@ -56,7 +57,7 @@ private struct PathBarLayout: Layout {
             subviews[1].place(at: CGPoint(x: bounds.minX + boundary, y: rowMidY), anchor: .leading,
                               proposal: .init(width: rightWidth, height: nil))
             subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + rowHeight + rowSpacing),
-                              anchor: .topTrailing, proposal: .unspecified)
+                              anchor: .topTrailing, proposal: .init(width: bounds.width, height: nil))
             return
         }
 
@@ -101,6 +102,53 @@ private struct PathBarLayout: Layout {
     }
 }
 
+/// Lays views out in trailing-aligned rows, starting a new one when the next view doesn't fit.
+struct TrailingRowsLayout: Layout {
+    var spacing: CGFloat = 12
+    var rowSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(in: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: rows.map(\.width).max() ?? 0,
+                      height: rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(in: bounds.width, subviews: subviews) {
+            var x = bounds.maxX - row.width
+            for (index, size) in row.items {
+                subviews[index].place(at: CGPoint(x: x, y: y + row.height / 2), anchor: .leading,
+                                      proposal: .unspecified)
+                x += size.width + spacing
+            }
+            y += row.height + rowSpacing
+        }
+    }
+
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(in width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            if var row = rows.last, row.width + spacing + size.width <= width + 0.5 {
+                row.items.append((index, size))
+                row.width += spacing + size.width
+                row.height = max(row.height, size.height)
+                rows[rows.count - 1] = row
+            } else {
+                rows.append(Row(items: [(index, size)], width: size.width, height: size.height))
+            }
+        }
+        return rows
+    }
+}
+
 /// The A ↔ B header shown above a comparison, styled as floating glass.
 struct PathBar<Trailing: View>: View {
     let a: ComparisonSource
@@ -136,12 +184,24 @@ struct PathBar<Trailing: View>: View {
         .padding(.top, 10)
     }
 
+    /// In a narrow pane the segmented controls drop their titles, and then the controls wrap onto
+    /// more rows, so none is ever cut off.
     private var controls: some View {
-        HStack(spacing: 12) {
-            trailing
-            if let viewAs { ComparisonViewAsMenu(viewAs: viewAs) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { controlItems }
+                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 12) { controlItems }
+                .fixedSize(horizontal: true, vertical: false)
+                .environment(\.showsSegmentTitles, false)
+            TrailingRowsLayout { controlItems }
+                .environment(\.showsSegmentTitles, false)
         }
-            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder
+    private var controlItems: some View {
+        trailing
+        if let viewAs { ComparisonViewAsMenu(viewAs: viewAs) }
     }
 
     private func sideChip(_ source: ComparisonSource, accent: Color, label: String) -> some View {

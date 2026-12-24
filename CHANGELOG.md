@@ -226,6 +226,9 @@ When cutting a release, add a section here and use it as the release notes:
   old status until ⌘R.
 - **`open Differentialis.app --args …` opens a window.** Launched that way with paths, the app
   started without one.
+- **Comparison controls are no longer cut off in narrow panes.** Beside a file list, the header's
+  first controls could slide out of view. They now shorten to symbols, then wrap onto another row
+  ([#197](https://github.com/yennster/differentialis/issues/197)).
 - **The merge toolbar fits smaller windows.** Its controls ran past the edge, hiding Save and
   pushing the sidebar out of view; they now take two rows there, without the Base,
   Left, and Right color key.

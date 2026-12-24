@@ -485,7 +485,7 @@ struct TextComparisonView: View {
             GlassSegmentedControl(
                 selection: Binding(get: { editing }, set: { setEditing($0) }),
                 options: [
-                    .init(value: false, title: "Diff", systemImage: "rectangle.split.2x1"),
+                    .init(value: false, title: "Diff", systemImage: "plus.forwardslash.minus"),
                     .init(value: true, title: "Edit", systemImage: "square.and.pencil"),
                 ],
                 compact: true)
