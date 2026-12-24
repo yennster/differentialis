@@ -24,6 +24,9 @@ final class MergeSession {
     private(set) var loaded = false
     private(set) var lineEnding = "\n"
     private(set) var finalNewline = false
+    /// What a save writes the Result in: the sources' own encoding and byte-order mark when they
+    /// share them, else UTF-8 (`TextFileEncoding.shared`).
+    private(set) var encoding = TextFileEncoding.utf8
     var presentation = Presentation.review
     private(set) var resultText = ""
     private(set) var resultDirty = false
@@ -122,21 +125,22 @@ final class MergeSession {
         if outputFingerprint == nil { outputFingerprint = output.map(FileFingerprint.init(of:)) }
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
-        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights])?, String?,
+        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights], TextFileEncoding)?, String?,
                       [String: FileFingerprint])
             = await offMain {
             // Before reading, so a write that lands during the read still counts as a change.
             let fingerprints = MergeSession.fingerprints(of: [base, left, right])
             do {
-                let baseText = try base.loadText()
-                let leftText = try left.loadText()
-                let rightText = try right.loadText()
+                let files = [try base.loadData(), try left.loadData(), try right.loadData()]
+                let baseText = ComparisonSource.decodeText(files[0])
+                let leftText = ComparisonSource.decodeText(files[1])
+                let rightText = ComparisonSource.decodeText(files[2])
                 let hunks = ThreeWayMerge.merge(base: baseText, left: leftText, right: rightText)
                 let style = ThreeWayMerge.lineStyleDecision(base: baseText,
                                                             left: leftText,
                                                             right: rightText)
                 let highlights = ThreeWayMerge.conflictHighlights(for: hunks, againstBase: againstBase)
-                return ((hunks, style, highlights), nil, fingerprints)
+                return ((hunks, style, highlights, TextFileEncoding.shared(by: files)), nil, fingerprints)
             } catch {
                 return (nil, error.localizedDescription, fingerprints)
             }
@@ -147,6 +151,7 @@ final class MergeSession {
         loadToken = nil
         sourceFingerprints = outcome.2
         if let result = outcome.0 {
+            encoding = result.3
             install(hunks: result.0, style: result.1, highlights: result.2, highlightsAgainstBase: againstBase)
         } else {
             loadError = outcome.1
@@ -299,15 +304,17 @@ final class MergeSession {
 
     /// Writes the Result with every line in the merge's chosen line ending: Return in the editor
     /// always types LF, and pasted text keeps its own terminators, so it would otherwise be a mix.
+    /// Text that `encoding` can't hold is written as UTF-8 (the save flow asks first).
     func write(to url: URL) throws {
         let text = ThreeWayMerge.normalizingLineEndings(resultText, to: lineEnding,
                                                          finalNewline: finalNewline)
+        let data = encoding.encode(text) ?? Data(text.utf8)
         let target = Self.linkTarget(of: url)
         if FileManager.default.fileExists(atPath: target.path) {
             // Keeps the file's permissions (a script stays executable), and a link stays a link.
-            try FileEditStore.replaceContents(of: target, with: Data(text.utf8))
+            try FileEditStore.replaceContents(of: target, with: data)
         } else {
-            try text.write(to: target, atomically: true, encoding: .utf8)
+            try data.write(to: target, options: .atomic)
         }
         markSaved()
         // Saved over one of the sources: that change is the merge's own, not one to reload for.
@@ -331,6 +338,10 @@ final class MergeSession {
         }
         return target.resolvingSymlinksInPath()
     }
+
+    /// The Result has a character that `encoding` can't store, such as an emoji typed into a
+    /// Latin-1 merge, so it can only be saved as UTF-8.
+    var needsUTF8: Bool { encoding.encode(resultText) == nil }
 
     // MARK: - Undo
 

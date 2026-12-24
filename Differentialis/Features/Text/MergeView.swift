@@ -759,6 +759,16 @@ extension MergeSession {
             guard alert.runModal() == .alertFirstButtonReturn else { return false }
         }
 
+        if needsUTF8 {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Save the merge as UTF-8?"
+            alert.informativeText = "The files use \(encoding.name), which can’t store some characters in the result. Saving as UTF-8 changes the file’s encoding."
+            alert.addButton(withTitle: "Save as UTF-8")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        }
+
         let url: URL
         if savesToOutput, let output {
             // git mergetool (or a conflict opened from the Repository view) named the file to
