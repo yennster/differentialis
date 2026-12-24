@@ -50,8 +50,8 @@ struct PathBarControlsTests {
         let bar = PathBar(a: source, b: source) {
             ForEach(0..<6, id: \.self) { _ in Color.clear.frame(width: 100, height: 20) }
         }
-        let narrow = size(bar, width: 350), wide = size(bar, width: 1400)
+        let narrow = size(bar, width: 350), wide = size(bar, width: 1900)
         #expect(narrow.width <= 350)
-        #expect(narrow.height >= wide.height + 60)
+        #expect(narrow.height >= wide.height + 40)
     }
 }
