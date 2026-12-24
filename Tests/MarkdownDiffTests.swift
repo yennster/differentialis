@@ -172,6 +172,67 @@ struct MarkdownDiffTests {
         #expect(MarkdownFrontMatter.split("Text\n---\n") == nil)
     }
 
+    private func woven(_ a: MarkdownBlock, _ b: MarkdownBlock) throws -> MarkdownWoven {
+        let row = try #require(MarkdownDiff([a], [b]).rows.first)
+        #expect(row.kind == .modified)
+        return try #require(row.woven)
+    }
+
+    @Test("Tracked changes write both versions as one text")
+    func weavesText() throws {
+        let result = try woven(paragraph("A small shop for fruit"), paragraph("A friendly shop for fresh fruit"))
+        #expect(result.block.plain == "A small friendly shop for fresh fruit")
+        #expect(highlighted(result.block.plain, result.removed.text) == ["small"])
+        #expect(highlighted(result.block.plain, result.added.text).map { $0.trimmingCharacters(in: .whitespaces) }
+                == ["friendly", "fresh"])
+    }
+
+    @Test("Tracked changes can be taken back to either version")
+    func weaveKeepsBothVersions() throws {
+        let words = ["red", "apple", "pie", "for", "two", "café", "👩‍👩‍👧", "2.0"]
+        var checked = 0
+        for _ in 0..<300 {
+            func sentence() -> MarkdownText {
+                MarkdownText((0..<Int.random(in: 1...8)).map { index in
+                    MarkdownSpan(text: (index == 0 ? "" : " ") + words.randomElement()!, style: Bool.random() ? .bold : [])
+                })
+            }
+            let a = sentence(), b = sentence()
+            let marks = MarkdownDiff.textMarks(a, b)
+            guard let (text, removed, added) = MarkdownWoven.weave(a, b, marks.left, marks.right) else { continue }
+            checked += 1
+            let characters = Array(text.plain)
+            func without(_ ranges: [Range<Int>]) -> String {
+                String(characters.indices.filter { index in !ranges.contains { $0.contains(index) } }.map { characters[$0] })
+                    .filter { $0 != " " }
+            }
+            #expect(without(added) == a.plain.filter { $0 != " " })
+            #expect(without(removed) == b.plain.filter { $0 != " " })
+        }
+        #expect(checked > 200)
+    }
+
+    @Test("Tracked changes in a table keep removed rows and columns in place")
+    func weavesTable() throws {
+        let result = try woven(table([["Plan", "Old", "Price"], ["Basket", "x", "$12"], ["Crate", "y", "$30"]]),
+                               table([["Plan", "Price"], ["Basket", "$14"], ["Pallet", "$95"]]))
+        guard case .table(let combined) = result.block.content else { Issue.record("not a table"); return }
+        #expect(combined.rows.map { $0.map(\.plain) } == [["Plan", "Old", "Price"], ["Basket", "x", "$12 14"],
+                                                           ["Crate", "y", "$30"], ["Pallet", "", "$95"]])
+        #expect(result.removed.rows == [2])
+        #expect(result.added.rows == [3])
+        #expect(result.removed.wholeCells.contains(.init(row: 1, column: 1)))
+    }
+
+    @Test("Tracked changes in code go line by line")
+    func weavesCode() throws {
+        func block(_ code: String) -> MarkdownBlock { MarkdownBlock(content: .code(language: "swift", code)) }
+        let result = try woven(block("a()\nadd(apple)\nb()"), block("a()\nadd(pear)\nb()\nc()"))
+        #expect(result.block.plain == "a()\nadd(apple)\nadd(pear)\nb()\nc()")
+        #expect(highlighted(result.block.plain, result.removed.text) == ["add(apple)"])
+        #expect(highlighted(result.block.plain, result.added.text) == ["add(pear)", "c()"])
+    }
+
     @Test("Every block appears once, in order, whatever changed")
     func reconstructs() {
         var generator = SystemRandomNumberGenerator()
@@ -207,7 +268,7 @@ struct MarkdownDiffTests {
 
         let rows = (0..<5_000).map { [text("\($0)"), text("v")] }
         let shown = MarkdownExcerpt.rows(MarkdownTable(alignments: [.left, .left], rows: rows),
-                                         marks: MarkdownMarks(rows: [4_321]))
+                                         changed: [4_321])
         #expect(shown.count == 1_000)
         #expect(shown.first == 0 && shown.contains(4_321))
         #expect(shown == shown.sorted())

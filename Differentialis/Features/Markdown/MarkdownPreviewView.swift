@@ -14,6 +14,7 @@ struct MarkdownPreviewView: View {
     // The text diff's own layout, so switching between the two keeps it.
     @AppStorage("diffLayoutUnified") private var unified = false
     @AppStorage("diffSplitFraction") private var splitFraction = 0.5
+    @AppStorage(MarkdownPreviewStyle.storageKey) private var style = MarkdownPreviewStyle.tinted
     @State private var loaded: Loaded?
     @State private var failure: Failure?
     @State private var loadedSources: [ComparisonSource]?
@@ -33,6 +34,8 @@ struct MarkdownPreviewView: View {
     private struct CodeTokens: Sendable {
         var left: [[SyntaxToken]] = []
         var right: [[SyntaxToken]] = []
+        /// Both versions written as one, for tracked changes.
+        var woven: [[SyntaxToken]] = []
     }
 
     private enum Failure: Error {
@@ -121,6 +124,20 @@ struct MarkdownPreviewView: View {
             compact: true)
         .fixedSize()
 
+        Menu {
+            Picker("Show Changes As", selection: $style) {
+                ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "highlighter")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Show changes as \(style.label.lowercased())")
+        .accessibilityLabel("Show Changes As")
+        .accessibilityValue(style.label)
+
         FilePropertiesButton(a: a, b: b)
 
         if let accessory { accessory }
@@ -187,10 +204,12 @@ struct MarkdownPreviewView: View {
     @ViewBuilder
     private func rowView(_ row: MarkdownDiffRow, tokens: CodeTokens, width: CGFloat) -> some View {
         let old = row.left.map {
-            MarkdownBlockView(id: row.id, block: $0, marks: row.leftMarks, isRemoved: true, tokens: tokens.left)
+            MarkdownBlockView(id: row.id, version: .old, block: $0, removed: row.leftMarks,
+                              whole: row.kind == .deleted ? .removed : nil, style: style, tokens: tokens.left)
         }
         let new = row.right.map {
-            MarkdownBlockView(id: row.id, block: $0, marks: row.rightMarks, isRemoved: false, tokens: tokens.right)
+            MarkdownBlockView(id: row.id, version: .new, block: $0, added: row.rightMarks,
+                              whole: row.kind == .inserted ? .added : nil, style: style, tokens: tokens.right)
         }
         Group {
             if !unified {
@@ -201,38 +220,87 @@ struct MarkdownPreviewView: View {
                     cell(new, kind: row.kind)
                 }
             } else {
-                VStack(spacing: 0) {
-                    if row.kind == .equal {
-                        cell(new, kind: .equal)
-                    } else {
-                        if old != nil { cell(old, kind: .deleted) }
-                        if new != nil { cell(new, kind: .inserted) }
-                    }
-                }
+                unifiedRow(row, old: old, new: new, tokens: tokens)
             }
         }
         .background(row.id == currentChangeID ? Theme.brand.opacity(0.12) : .clear)
     }
 
-    /// One side of a row, or in the unified layout one version of it.
+    @ViewBuilder
+    private func unifiedRow(_ row: MarkdownDiffRow, old: MarkdownBlockView?, new: MarkdownBlockView?,
+                            tokens: CodeTokens) -> some View {
+        if row.kind != .modified {
+            cell(new ?? old, kind: row.kind)
+        } else if style == .tracked, let woven = row.woven {
+            cell(MarkdownBlockView(id: row.id, version: .woven, block: woven.block, removed: woven.removed,
+                                   added: woven.added, style: style, tokens: tokens.woven), kind: .modified)
+        } else if style == .cards {
+            framed(VStack(alignment: .leading, spacing: 4) {
+                old?.equatable().opacity(0.6)
+                Divider()
+                new?.equatable()
+            }, kind: .modified)
+        } else {
+            VStack(spacing: 0) {
+                cell(old, kind: .deleted)
+                cell(new, kind: .inserted)
+            }
+        }
+    }
+
+    /// One version of a row's block, or the empty half beside one that only the other side has.
     @ViewBuilder
     private func cell(_ block: MarkdownBlockView?, kind: DiffRow.Kind) -> some View {
         if let block {
-            block.equatable()
-                .padding(.leading, unified ? 40 : 22)
-                .padding(.trailing, unified ? 40 : 18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(alignment: .leading) {
-                    Rectangle().fill(Theme.color(for: kind)).frame(width: 2.5)
-                }
-                .background(Theme.fill(for: kind))
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(Self.label(for: kind))
+            framed(block.equatable(), kind: kind)
         } else {
-            Theme.well
+            Rectangle().fill(style == .tinted ? Theme.well : .clear)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(true)
         }
+    }
+
+    /// Marks a block as changed, the way the chosen style does.
+    private func framed(_ content: some View, kind: DiffRow.Kind) -> some View {
+        let color = Theme.color(for: kind)
+        let isCard = style == .cards && kind.isChange
+        return content
+            .padding(.leading, unified ? 40 : 22)
+            .padding(.trailing, unified ? 40 : 18)
+            .padding(.top, isCard ? 22 : 0)
+            .padding(.bottom, isCard ? 7 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { if style == .tinted { Theme.fill(for: kind) } }
+            .background(alignment: .leading) {
+                switch style {
+                case .tinted: Rectangle().fill(color).frame(width: 2.5)
+                case .tracked: Capsule().fill(color).frame(width: 3.5).padding(.vertical, 4).padding(.leading, unified ? 24 : 9)
+                case .cards: EmptyView()
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if isCard {
+                    card(Self.label(for: kind), color: color)
+                        .padding(.horizontal, unified ? 24 : 8)
+                        .padding(.vertical, 3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Self.label(for: kind))
+    }
+
+    private func card(_ label: String, color: Color) -> some View {
+        RoundedRectangle(cornerRadius: 9)
+            .strokeBorder(color, lineWidth: 1.5)
+            .overlay(alignment: .topLeading) {
+                Text(label)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Theme.badgeForeground)
+                    .padding(.horizontal, 9).padding(.vertical, 2)
+                    .background(color, in: UnevenRoundedRectangle(topLeadingRadius: 9, bottomTrailingRadius: 9))
+            }
+            .accessibilityHidden(true)
     }
 
     private static func label(for kind: DiffRow.Kind) -> String {
@@ -332,7 +400,7 @@ struct MarkdownPreviewView: View {
         }
         var result: [UUID: CodeTokens] = [:]
         for row in diff.rows {
-            let code = CodeTokens(left: tokens(row.left), right: tokens(row.right))
+            let code = CodeTokens(left: tokens(row.left), right: tokens(row.right), woven: tokens(row.woven?.block))
             if !code.left.isEmpty || !code.right.isEmpty { result[row.id] = code }
         }
         return result

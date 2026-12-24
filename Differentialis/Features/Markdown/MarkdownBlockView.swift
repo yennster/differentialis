@@ -10,22 +10,33 @@ enum MarkdownLink {
     }
 }
 
-/// One rendered block of one side.
+/// One rendered block: one side's version, or both woven into one.
 struct MarkdownBlockView: View, Equatable {
+    enum Version { case old, new, woven }
+
+    /// The row it belongs to.
     let id: UUID
+    let version: Version
     let block: MarkdownBlock
-    let marks: MarkdownMarks
-    /// Changes are drawn as removed ones (A's side), else as added ones.
-    let isRemoved: Bool
+    var removed = MarkdownMarks()
+    var added = MarkdownMarks()
+    /// Set where only one side has the block.
+    var whole: Change?
+    let style: MarkdownPreviewStyle
     let tokens: [[SyntaxToken]]
+
+    enum Change { case removed, added }
 
     /// A row's blocks never change; an edit makes new rows. Theme settings are read in `body`.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.isRemoved == rhs.isRemoved
+        lhs.id == rhs.id && lhs.version == rhs.version && lhs.style == rhs.style
     }
 
     private var size: CGFloat { Theme.codeFontSize + 2 }
-    private var highlight: Color { isRemoved ? Theme.removedHighlight : Theme.addedHighlight }
+
+    private func highlight(_ change: Change) -> Color {
+        change == .removed ? Theme.removedHighlight : Theme.addedHighlight
+    }
 
     var body: some View {
         let links = block.links
@@ -78,7 +89,8 @@ struct MarkdownBlockView: View, Equatable {
             Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                 .font(.system(size: size))
                 .foregroundStyle(isChecked ? Theme.brand : Color.secondary)
-                .background(marks.checkbox ? highlight : .clear, in: RoundedRectangle(cornerRadius: 3))
+                .background(removed.checkbox ? highlight(.removed) : added.checkbox ? highlight(.added) : .clear,
+                            in: RoundedRectangle(cornerRadius: 3))
                 .accessibilityLabel(isChecked ? "Done" : "Not done")
         } else {
             Text(verbatim: item.number.map { "\($0)." } ?? (depth.isMultiple(of: 2) ? "•" : "◦"))
@@ -102,7 +114,8 @@ struct MarkdownBlockView: View, Equatable {
             code(text)
         case .html(let text):
             excerpted(count: text.count) { range in
-                Text(styled(MarkdownText([MarkdownSpan(text: text, style: .html)]), marks: marks.text, size: size, range: range))
+                Text(styled(MarkdownText([MarkdownSpan(text: text, style: .html)]),
+                            changes: changes(removed.text, added.text, count: text.count), size: size, range: range))
             }
         case .rule:
             Rectangle().fill(.secondary.opacity(0.35)).frame(height: 2).padding(.vertical, 8)
@@ -113,8 +126,10 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func paragraph(_ text: MarkdownText, size: CGFloat, weight: Font.Weight = .regular) -> some View {
-        excerpted(count: text.plain.count) { range in
-            Text(styled(text, marks: marks.text, size: size, weight: weight, range: range))
+        let count = text.plain.count
+        return excerpted(count: count) { range in
+            Text(styled(text, changes: changes(removed.text, added.text, count: count),
+                        size: size, weight: weight, range: range))
                 .lineSpacing(size * 0.18)
         }
     }
@@ -131,7 +146,7 @@ struct MarkdownBlockView: View, Equatable {
 
     /// Text for the part of a block that is drawn, saying so when that isn't all of it.
     private func excerpted(count: Int, @ViewBuilder _ text: (Range<Int>) -> some View) -> some View {
-        let range = MarkdownExcerpt.characters(count: count, marks: marks.text)
+        let range = MarkdownExcerpt.characters(count: count, marks: removed.text + added.text)
         return VStack(alignment: .leading, spacing: 6) {
             text(range)
                 .textSelection(.enabled)
@@ -149,7 +164,7 @@ struct MarkdownBlockView: View, Equatable {
     // MARK: - Tables
 
     private func tableView(_ table: MarkdownTable) -> some View {
-        let rows = MarkdownExcerpt.rows(table, marks: marks)
+        let rows = MarkdownExcerpt.rows(table, changed: removed.changedRows.union(added.changedRows))
         let columns = min(table.alignments.count, MarkdownExcerpt.maximumColumns)
         let line = Color.primary.opacity(0.13)
         return VStack(alignment: .leading, spacing: 6) {
@@ -172,25 +187,55 @@ struct MarkdownBlockView: View, Equatable {
     private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int) -> some View {
         let text = column < table.rows[row].count ? table.rows[row][column] : MarkdownText()
         let place = MarkdownMarks.Cell(row: row, column: column)
-        let isWhole = marks.rows.contains(row) || marks.wholeCells.contains(place)
+        let count = text.plain.count
+        let cellChange: Change? = removed.isWhole(place) ? .removed : added.isWhole(place) ? .added : nil
+        let ranges = (removed: removed.cells[place] ?? [], added: added.cells[place] ?? [])
+        let changes = changes(ranges.removed, ranges.added, count: count, whole: cellChange)
+        let fill: Color = if let cellChange, style != .tracked { highlight(cellChange) }
+            else { row == 0 ? Color.primary.opacity(0.05) : .clear }
         let alignment: (frame: Alignment, text: TextAlignment) = switch table.alignments[column] {
         case .left: (.topLeading, .leading)
         case .center: (.top, .center)
         case .right: (.topTrailing, .trailing)
         }
-        let count = text.plain.count
-        return Text(styled(text, marks: marks.cells[place] ?? [], size: size, weight: row == 0 ? .semibold : .regular,
-                           range: MarkdownExcerpt.characters(count: count, marks: marks.cells[place] ?? [])))
+        return Text(styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
+                           range: MarkdownExcerpt.characters(count: count, marks: ranges.removed + ranges.added)))
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
             .padding(.horizontal, 11).padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment.frame)
-            .background(isWhole ? highlight : row == 0 ? Color.primary.opacity(0.05) : .clear)
+            .background(fill)
     }
 
     // MARK: - Styled text
 
-    private func styled(_ text: MarkdownText, marks: [Range<Int>], size: CGFloat, weight: Font.Weight = .regular,
+    private typealias ChangedRange = (range: Range<Int>, change: Change)
+
+    /// The ranges to mark, in order. With tracked changes, text only one side has is marked whole; the
+    /// other styles mark that around the block or cell instead.
+    private func changes(_ removed: [Range<Int>], _ added: [Range<Int>], count: Int,
+                         whole: Change? = nil) -> [ChangedRange] {
+        if style == .tracked, let whole = whole ?? self.whole { return [(0..<count, whole)] }
+        return (removed.map { ($0, Change.removed) } + added.map { ($0, .added) })
+            .sorted { $0.range.lowerBound < $1.range.lowerBound }
+    }
+
+    private func mark(_ piece: inout AttributedString, _ change: Change, inCode: Bool) {
+        guard style == .tracked else {
+            piece.backgroundColor = highlight(change)
+            return
+        }
+        // Code keeps its colors, so its changed text is tinted there too.
+        if inCode { piece.backgroundColor = highlight(change) } else {
+            piece.foregroundColor = change == .removed ? Theme.removed : Theme.added
+        }
+        switch change {
+        case .removed: piece.strikethroughStyle = .single
+        case .added: if !inCode { piece.underlineStyle = .single }
+        }
+    }
+
+    private func styled(_ text: MarkdownText, changes: [ChangedRange], size: CGFloat, weight: Font.Weight = .regular,
                         range: Range<Int>) -> AttributedString {
         var result = AttributedString()
         var offset = 0
@@ -219,37 +264,39 @@ struct MarkdownBlockView: View, Equatable {
                     result.append(AttributedString("\u{25A8}\u{00A0}", attributes: attributes))
                 }
             }
-            append(characters, from: offset, shown, marks, attributes, to: &result)
+            append(characters, from: offset, shown, changes, attributes, inCode: false, to: &result)
         }
         return result
     }
 
-    /// Appends the `shown` characters, with those in `marks` highlighted.
-    private func append(_ characters: [Character], from offset: Int, _ shown: Range<Int>, _ marks: [Range<Int>],
-                        _ attributes: AttributeContainer, to result: inout AttributedString) {
+    /// Appends the `shown` characters, with those in `changes` marked.
+    private func append(_ characters: [Character], from offset: Int, _ shown: Range<Int>, _ changes: [ChangedRange],
+                        _ attributes: AttributeContainer, inCode: Bool, to result: inout AttributedString) {
         var position = shown.lowerBound
-        func add(to end: Int, marked: Bool) {
+        func add(to end: Int, _ change: Change?) {
             guard end > position else { return }
             var piece = AttributedString(String(characters[(position - offset)..<(end - offset)]), attributes: attributes)
-            if marked { piece.backgroundColor = highlight }
+            if let change { mark(&piece, change, inCode: inCode) }
             result.append(piece)
             position = end
         }
-        for mark in marks where mark.upperBound > position && mark.lowerBound < shown.upperBound {
-            add(to: min(max(mark.lowerBound, position), shown.upperBound), marked: false)
-            add(to: min(mark.upperBound, shown.upperBound), marked: true)
+        for (range, change) in changes where range.upperBound > position && range.lowerBound < shown.upperBound {
+            add(to: min(max(range.lowerBound, position), shown.upperBound), nil)
+            add(to: min(range.upperBound, shown.upperBound), change)
         }
-        add(to: shown.upperBound, marked: false)
+        add(to: shown.upperBound, nil)
     }
 
     private func styledCode(_ text: String, range: Range<Int>) -> AttributedString {
         let characters = Array(text)
+        // An added block of code is marked by its bar alone.
+        let changes = whole == .added ? [] : changes(removed.text, added.text, count: characters.count)
         let palette = Theme.syntax
         var plain = AttributeContainer()
         plain.font = Theme.codeFont(size: size * 0.9)
         guard Theme.syntaxHighlighting, !tokens.isEmpty else {
             var result = AttributedString()
-            append(characters, from: 0, range, marks.text, plain, to: &result)
+            append(characters, from: 0, range, changes, plain, inCode: true, to: &result)
             return result
         }
         var result = AttributedString()
@@ -257,7 +304,7 @@ struct MarkdownBlockView: View, Equatable {
         func add(to end: Int, _ attributes: AttributeContainer) {
             let shown = position..<min(max(end, position), range.upperBound)
             guard !shown.isEmpty else { return }
-            append(characters, from: 0, shown, marks.text, attributes, to: &result)
+            append(characters, from: 0, shown, changes, attributes, inCode: true, to: &result)
             position = shown.upperBound
         }
         for (line, content) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {

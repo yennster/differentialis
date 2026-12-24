@@ -17,6 +17,10 @@ struct MarkdownMarks: Equatable, Sendable {
         var row: Int
         var column: Int
     }
+
+    func isWhole(_ cell: Cell) -> Bool { rows.contains(cell.row) || wholeCells.contains(cell) }
+
+    var changedRows: Set<Int> { rows.union(cells.keys.map(\.row)).union(wholeCells.map(\.row)) }
 }
 
 struct MarkdownDiffRow: Identifiable, Sendable {
@@ -26,6 +30,9 @@ struct MarkdownDiffRow: Identifiable, Sendable {
     var right: MarkdownBlock?
     var leftMarks = MarkdownMarks()
     var rightMarks = MarkdownMarks()
+    /// A changed row's two versions written as one, for tracked changes in the unified layout.
+    /// Nil when they don't combine, which leaves showing one after the other.
+    var woven: MarkdownWoven?
 }
 
 /// Two Markdown documents lined up block by block.
@@ -44,7 +51,8 @@ struct MarkdownDiff: Sendable {
                 case let (i?, j?):
                     let marks = Self.marks(a[i], b[j])
                     rows.append(MarkdownDiffRow(kind: .modified, left: a[i], right: b[j],
-                                                leftMarks: marks.left, rightMarks: marks.right))
+                                                leftMarks: marks.left, rightMarks: marks.right,
+                                                woven: MarkdownWoven(a[i], b[j], marks)))
                     stats.modifications += 1
                 case let (i?, nil):
                     rows.append(MarkdownDiffRow(kind: .deleted, left: a[i]))
@@ -66,7 +74,8 @@ struct MarkdownDiff: Sendable {
                 // The one place an item's number counts: where its list starts from.
                 let renumbered = zip(Self.listStarts(a[i]), Self.listStarts(b[j]))
                     .contains { $0 != nil && $1 != nil && $0 != $1 }
-                rows.append(MarkdownDiffRow(kind: renumbered ? .modified : .equal, left: a[i], right: b[j]))
+                rows.append(MarkdownDiffRow(kind: renumbered ? .modified : .equal, left: a[i], right: b[j],
+                                            woven: renumbered ? MarkdownWoven(block: b[j]) : nil))
                 if renumbered { stats.modifications += 1 }
             case .delete(let i): removed.append(i)
             case .insert(let j): added.append(j)
@@ -238,68 +247,81 @@ struct MarkdownDiff: Sendable {
         return (left, right)
     }
 
-    private static func tableMarks(_ a: MarkdownTable, _ b: MarkdownTable,
-                                   _ left: inout MarkdownMarks, _ right: inout MarkdownMarks) {
-        guard let aHeader = a.rows.first, let bHeader = b.rows.first else { return }
+    /// How two tables' columns and rows line up, in display order. Nil where one side has none.
+    struct TableAlignment {
+        var columns: [(old: Int?, new: Int?)] = []
+        var rows: [(old: Int?, new: Int?)] = []
+    }
+
+    static func align(_ a: MarkdownTable, _ b: MarkdownTable) -> TableAlignment {
+        var result = TableAlignment()
+        guard let aHeader = a.rows.first, let bHeader = b.rows.first else { return result }
         // With as many columns on both sides a header that differs was renamed, not swapped out.
-        var columns: [(Int, Int)] = []
         if aHeader.count == bHeader.count {
-            columns = aHeader.indices.map { ($0, $0) }
+            result.columns = aHeader.indices.map { ($0, $0) }
         } else {
-            for case .equal(let i, let j) in myersDiff(aHeader.map { ExactText($0.plain) }, bHeader.map { ExactText($0.plain) }) {
-                columns.append((i, j))
+            for edit in myersDiff(aHeader.map { ExactText($0.plain) }, bHeader.map { ExactText($0.plain) }) {
+                switch edit {
+                case .equal(let i, let j): result.columns.append((i, j))
+                case .delete(let i): result.columns.append((i, nil))
+                case .insert(let j): result.columns.append((nil, j))
+                }
             }
         }
-        let aOnly = Set(aHeader.indices).subtracting(columns.map(\.0))
-        let bOnly = Set(bHeader.indices).subtracting(columns.map(\.1))
-
-        func compare(_ i: Int, _ j: Int) {
-            for (from, to) in columns where from < a.rows[i].count && to < b.rows[j].count {
-                let marks = textMarks(a.rows[i][from], b.rows[j][to])
-                if !marks.left.isEmpty { left.cells[.init(row: i, column: from)] = marks.left }
-                if !marks.right.isEmpty { right.cells[.init(row: j, column: to)] = marks.right }
-            }
-            for column in aOnly { left.wholeCells.insert(.init(row: i, column: column)) }
-            for column in bOnly { right.wholeCells.insert(.init(row: j, column: column)) }
+        let columns = result.columns.compactMap { pair in
+            if let old = pair.old, let new = pair.new { (old, new) } else { nil }
         }
-        compare(0, 0)
-
         func key(_ row: [MarkdownText], _ columns: [Int]) -> ExactText {
-            ExactText(columns.map { $0 < row.count ? row[$0].plain : "" }.joined(separator: "\u{1F}"))
+            ExactText(columns.map { row[$0].plain }.joined(separator: "\u{1F}"))
         }
         let aKeys = a.rows.dropFirst().map { key($0, columns.map(\.0)) }
         let bKeys = b.rows.dropFirst().map { key($0, columns.map(\.1)) }
+        result.rows = [(0, 0)]
         var removed: [Int] = [], added: [Int] = []
         func flush() {
             align(removed, added, score: { i, j in
                 let same = columns.count { from, to in
-                    from < a.rows[i].count && to < b.rows[j].count
-                        && a.rows[i][from].plain.hasSameBytes(as: b.rows[j][to].plain)
-                        && !a.rows[i][from].plain.isEmpty
+                    !a.rows[i][from].plain.isEmpty && a.rows[i][from].plain.hasSameBytes(as: b.rows[j][to].plain)
                 }
-                guard same > 0 else { return nil }
-                return Double(same) / Double(max(1, columns.count))
-            }, emit: { i, j in
-                switch (i, j) {
-                case let (i?, j?): compare(i, j)
-                case let (i?, nil): left.rows.insert(i)
-                case let (nil, j?): right.rows.insert(j)
-                case (nil, nil): break
-                }
-            })
+                return same > 0 ? Double(same) / Double(columns.count) : nil
+            }, emit: { result.rows.append(($0, $1)) })
             removed = []
             added = []
         }
-        for edit in myersDiff(Array(aKeys), Array(bKeys)) {
+        for edit in myersDiff(aKeys, bKeys) {
             switch edit {
             case .equal(let i, let j):
                 flush()
-                compare(i + 1, j + 1)
+                result.rows.append((i + 1, j + 1))
             case .delete(let i): removed.append(i + 1)
             case .insert(let j): added.append(j + 1)
             }
         }
         flush()
+        return result
+    }
+
+    private static func tableMarks(_ a: MarkdownTable, _ b: MarkdownTable,
+                                   _ left: inout MarkdownMarks, _ right: inout MarkdownMarks) {
+        let alignment = align(a, b)
+        for row in alignment.rows {
+            guard let i = row.old, let j = row.new else {
+                if let i = row.old { left.rows.insert(i) }
+                if let j = row.new { right.rows.insert(j) }
+                continue
+            }
+            for column in alignment.columns {
+                switch (column.old, column.new) {
+                case let (from?, to?):
+                    let marks = textMarks(a.rows[i][from], b.rows[j][to])
+                    if !marks.left.isEmpty { left.cells[.init(row: i, column: from)] = marks.left }
+                    if !marks.right.isEmpty { right.cells[.init(row: j, column: to)] = marks.right }
+                case let (from?, nil): left.wholeCells.insert(.init(row: i, column: from))
+                case let (nil, to?): right.wholeCells.insert(.init(row: j, column: to))
+                case (nil, nil): break
+                }
+            }
+        }
     }
 }
 
@@ -379,11 +401,10 @@ enum MarkdownExcerpt {
     }
 
     /// The table rows to draw: the header, then changed rows before others, in order.
-    static func rows(_ table: MarkdownTable, marks: MarkdownMarks) -> [Int] {
+    static func rows(_ table: MarkdownTable, changed: Set<Int>) -> [Int] {
         let columns = max(1, min(maximumColumns, table.alignments.count))
         let limit = maximumCells / columns
         guard table.rows.count > limit else { return Array(table.rows.indices) }
-        let changed = marks.rows.union(marks.cells.keys.map(\.row)).union(marks.wholeCells.map(\.row))
         var shown = Set([0])
         for row in table.rows.indices where changed.contains(row) && shown.count < limit { shown.insert(row) }
         for row in table.rows.indices where shown.count < limit { shown.insert(row) }
