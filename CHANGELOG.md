@@ -119,6 +119,12 @@ When cutting a release, add a section here and use it as the release notes:
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
 
+### Changed
+- **Added and removed code lines up with its structure.** When a function or block is added or
+  removed, text diffs and exported patches now show it whole instead of starting at the previous
+  one's closing brace
+  ([#166](https://github.com/yennster/differentialis/issues/166)).
+
 ### Fixed
 - **The "changed on disk" banner stays up when a diff option changes.** With unsaved edits to a
   file that another app has since changed, toggling Ignore Whitespace, Ignore Case, or another

@@ -99,7 +99,7 @@ enum UnifiedPatch {
     /// changes. Changes closer together than twice the context share a hunk, as in `diff -u`.
     static func hunks(_ old: String, _ new: String, context: Int = defaultContext) -> [Hunk] {
         let a = lines(old), b = lines(new)
-        let edits = myersDiff(a, b)
+        let edits = ChangeSlider.slide(myersDiff(a, b), a, b, text: \.text)
         let context = max(0, context)
 
         // Each edit with the 0-based line positions on both sides it sits at.
