@@ -86,8 +86,11 @@ struct SyntaxMerger: Hashable, Sendable {
         }
         // "falling back to Git": markers in a source, or its own time limit. Without these lines (they
         // are only log messages) the result is taken as it is.
-        guard !result.errors.contains("Selected best merge: line_based"),
-              !result.errors.contains("falling back to Git") else { throw Failure.mergedByLine }
+        // Only warnings count for the second, since other lines name the file.
+        let mergedByLine = result.errors.split(whereSeparator: \.isNewline).contains {
+            $0.contains("Selected best merge: line_based") || $0.hasPrefix("WARN") && $0.contains("falling back to Git")
+        }
+        guard !mergedByLine else { throw Failure.mergedByLine }
         return result.output
     }
 
