@@ -56,6 +56,8 @@ enum ComparisonPatch {
         guard case let .git(oldPath, newPath, _, _) = header else { return header }
         func mode(_ source: ComparisonSource) -> String? {
             switch source {
+            case .gitBlob where source.checkpointFile != nil:
+                return source.checkpointMode
             case .gitBlob(let repo, let ref, let path, _):
                 return GitRepository(url: repo).entry(ref: ref, path: path)?.mode
             case .workingCopy(let repo, let path):

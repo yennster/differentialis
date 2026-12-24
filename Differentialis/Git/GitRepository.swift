@@ -904,7 +904,7 @@ struct GitRepository: Sendable {
     /// Resolves HEAD to this repository's empty-tree object when it has no commits yet. Asking Git
     /// to hash empty tree input derives the correct object ID for both SHA-1 and SHA-256 repos.
     /// Other references retain normal Git error behavior rather than becoming an empty tree.
-    private func diffBase(for ref: String) throws -> String {
+    func diffBase(for ref: String) throws -> String {
         guard ref == "HEAD" else { return ref }
         guard (try? run(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"])) != nil else {
             let hash = try run(["hash-object", "-t", "tree", "--stdin"])
@@ -1053,7 +1053,11 @@ struct GitRepository: Sendable {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: item)
             watchdog = item
         }
-        defer { watchdog?.cancel() }
+        defer {
+            watchdog?.cancel()
+            // A cancelled item is only freed at its deadline: don't let it keep git's pipes open.
+            running.finish()
+        }
 
         // Drain both pipes without deadlocking: a large diff can fill the stdout pipe buffer and
         // block git before it ever writes stderr, while the old code sat reading stderr first.
@@ -1093,7 +1097,7 @@ extension GitRepository {
 /// Lets the timeout watchdog stop a git process from another queue. `Process` is thread-safe for
 /// `isRunning` and `terminate()`, but is not marked `Sendable`.
 private final class ProcessBox: @unchecked Sendable {
-    private let process: Process
+    private var process: Process?
     private let lock = NSLock()
     private var didTimeOut = false
 
@@ -1103,11 +1107,13 @@ private final class ProcessBox: @unchecked Sendable {
 
     func terminateIfRunning() {
         lock.withLock {
-            guard process.isRunning else { return }
+            guard let process, process.isRunning else { return }
             didTimeOut = true
             process.terminate()
         }
     }
+
+    func finish() { lock.withLock { process = nil } }
 }
 
 /// Reference box so a background pipe read can hand its bytes back without a data race on a `var`.

@@ -17,6 +17,7 @@ extension GitRepository {
             // these as git blobs also keeps file properties and content classification working.
             return .gitBlob(repo: rootURL, ref: ":\(stage)", path: path, label: label)
         case .workingCopy: return .workingCopy(repo: rootURL, path: path)
+        case .checkpoint(let file): return .checkpoint(file, repo: rootURL, path: path)
         }
     }
 
@@ -132,7 +133,7 @@ extension GitRepository {
         case .ref(let ref)? where endpoints.b == nil:
             guard !endpoints.aPath.isEmpty else { return nil }
             return FileHistoryTarget(path: endpoints.aPath, start: ref, startLabel: endpoints.aLabel)
-        case .ref?, .index?, .indexStage?:
+        case .ref?, .index?, .indexStage?, .checkpoint?:
             // A working row. Its newest name (a staged rename's new name, say) is resolved to HEAD's
             // name when the history loads; the deleted side keeps the name it had.
             let path = endpoints.b == nil ? endpoints.aPath : endpoints.bPath

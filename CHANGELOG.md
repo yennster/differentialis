@@ -22,6 +22,13 @@ When cutting a release, add a section here and use it as the release notes:
 - **Sort changed files.** The sort menu beside the file filters in git lists orders them by
   **Name** (the default), **Largest Change**, or **Tests First**; folder comparisons gain Tests
   First ([#169](https://github.com/yennster/differentialis/issues/169)).
+- **Checkpoints.** Review a working copy, choose **Set Checkpoint** (the flag in a repository's
+  toolbar), and the new **Checkpoint** list beside All, Staged, and Unstaged shows only what has
+  changed since: useful while a coding agent or a long edit keeps going. Committing or staging
+  doesn't add rows; only new content does. Each repository has one checkpoint, kept in the app's
+  cache until you replace or remove it; nothing is written to the repository. Changed files
+  over 50 MB, or past 250 MB in all, aren't kept, and the list says so
+  ([#170](https://github.com/yennster/differentialis/issues/170)).
 - **Syntax highlighting for more languages.** Text diffs now color Rust, Go, Java, Kotlin, Ruby
   (including `Gemfile`, `Podfile`, and `Rakefile`), SQL, HTML, XML (including SVG and property
   lists), CSS, SCSS and Less, TOML, Dockerfiles, and makefiles. Files whose name says nothing about

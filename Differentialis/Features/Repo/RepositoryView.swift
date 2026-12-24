@@ -35,10 +35,13 @@ struct RepositoryView: View {
     @State private var historyNotice: String?
 
     @State private var workingFiles: [GitChangedFile] = []
-    @State private var workingScope: WorkingScope = .all
+    @State private var workingScope = FilesScope.layer(.all)
     /// The scope `workingFiles` was loaded for. Until a switch's reload lands, rows keep the
     /// endpoints of the scope they came from.
-    @State private var loadedWorkingScope: WorkingScope = .all
+    @State private var loadedWorkingScope = FilesScope.layer(.all)
+    /// As of the last load of the Checkpoint list; nil when none is set.
+    @State private var checkpoint: Checkpoint?
+    @State private var settingCheckpoint = false
     @State private var selectedFile: GitChangedFile.ID?
     @State private var workingFilter = GitFileFilter()
     @State private var changesetFilter = GitFileFilter()
@@ -75,29 +78,29 @@ struct RepositoryView: View {
     // In two halves: the compiler can't type-check all these modifiers as one expression.
     var body: some View {
         content
-        .task(id: repo.url.path) {
-            await loadCommits()
-            await loadWorkingFiles()
-        }
-        .onChange(of: selectedCommit) { _, _ in
-            messageExpanded = false
-            Task { await loadChangeset() }
-        }
-        .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
-        .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
-        // The file just opened is read as it is on disk now, whatever the list was loaded with.
-        .onChange(of: selectedFile) { _, _ in workingReview.recheck(shownWorkingFile) }
-        .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
-        // Largest Change needs line counts, which working rows otherwise go without.
-        .onChange(of: sort) { _, sort in
-            guard sort == .largest, mode == .files else { return }
-            Task {
-                await loadWorkingFiles(inPlace: true)
-                revision &+= 1   // The open diff shows what the list was just loaded with.
+            .task(id: repo.url.path) {
+                await loadCommits()
+                await loadWorkingFiles()
             }
-        }
-        .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
-        .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
+            .onChange(of: selectedCommit) { _, _ in
+                messageExpanded = false
+                Task { await loadChangeset() }
+            }
+            .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
+            .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
+            // The file just opened is read as it is on disk now, whatever the list was loaded with.
+            .onChange(of: selectedFile) { _, _ in workingReview.recheck(shownWorkingFile) }
+            .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
+            // Largest Change needs line counts, which working rows otherwise go without.
+            .onChange(of: sort) { _, sort in
+                guard sort == .largest, mode == .files else { return }
+                Task {
+                    await loadWorkingFiles(inPlace: true)
+                    revision &+= 1   // The open diff shows what the list was just loaded with.
+                }
+            }
+            .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
+            .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
     }
 
     private var content: some View {
@@ -170,7 +173,8 @@ struct RepositoryView: View {
                 content()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(minWidth: 240, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
+            // The Files scopes need more room than a commit list does.
+            .frame(minWidth: mode == .files ? FilesScope.minimumListWidth : 240, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
             .transition(.move(edge: .leading).combined(with: .opacity))
         }
     }
@@ -387,13 +391,12 @@ struct RepositoryView: View {
 
     private var filesListContent: some View {
         VStack(spacing: 0) {
-            GlassSegmentedControl(selection: $workingScope, options: [
-                .init(value: .all, title: "All"),
-                .init(value: .staged, title: "Staged"),
-                .init(value: .unstaged, title: "Unstaged"),
-            ], compact: true)
+            GlassSegmentedControl(selection: $workingScope, options: FilesScope.segments, compact: true, fitsTitles: true)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .help(workingScopeHelp)
+            if workingScope == .checkpoint, let checkpoint {
+                CheckpointBar(checkpoint: checkpoint, remove: removeCheckpoint)
+            }
             workingFilesList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -401,9 +404,10 @@ struct RepositoryView: View {
 
     private var workingScopeHelp: String {
         switch workingScope {
-        case .all: return "Staged, unstaged, and untracked changes; each row says which layer it shows"
-        case .staged: return "Staged changes: HEAD → Index"
-        case .unstaged: return "Unstaged changes: Index → Working Copy"
+        case .layer(.all): return "Staged, unstaged, and untracked changes; each row says which layer it shows"
+        case .layer(.staged): return "Staged changes: HEAD → Index"
+        case .layer(.unstaged): return "Unstaged changes: Index → Working Copy"
+        case .checkpoint: return "Everything saved in the working copy since you set the checkpoint"
         }
     }
 
@@ -416,15 +420,17 @@ struct RepositoryView: View {
                                    description: Text(workingError))
         } else if workingFiles.isEmpty {
             switch loadedWorkingScope {
-            case .all:
+            case .layer(.all):
                 ContentUnavailableView("No working changes", systemImage: "checkmark.circle",
                                        description: Text("Your working tree matches HEAD."))
-            case .staged:
+            case .layer(.staged):
                 ContentUnavailableView("Nothing staged", systemImage: "checkmark.circle",
                                        description: Text("The index matches HEAD."))
-            case .unstaged:
+            case .layer(.unstaged):
                 ContentUnavailableView("No unstaged changes", systemImage: "checkmark.circle",
                                        description: Text("The working tree matches the index."))
+            case .checkpoint:
+                CheckpointPlaceholder(hasCheckpoint: checkpoint != nil, isSetting: settingCheckpoint, set: setCheckpoint)
             }
         } else {
             VStack(spacing: 0) {
@@ -457,7 +463,7 @@ struct RepositoryView: View {
     private func workingRow(_ file: GitChangedFile, showsDirectory: Bool) -> some View {
         let review = workingReview.row(for: file)
         return GitFileRow(file: file, showsDirectory: showsDirectory,
-                          showsLayer: loadedWorkingScope == .all, review: review)
+                          showsLayer: loadedWorkingScope == .layer(.all), review: review)
             .tag(file.id)
             .contextMenu {
                 GitFileMenu(repo: repo, file: file, history: workingHistoryTarget(for: file), review: review) {
@@ -646,34 +652,16 @@ struct RepositoryView: View {
     }
 
     /// The endpoints a working row compares when it doesn't carry its own: the scope's layer.
-    /// (All Changes rows and conflicts always carry theirs.)
+    /// (All Changes and Checkpoint rows and conflicts always carry theirs.)
     private func workingComparison(for file: GitChangedFile) -> Comparison {
-        switch loadedWorkingScope {
-        case .all:
-            return repo.makeComparison(file: file, a: .ref("HEAD"), aLabel: "HEAD",
-                                       b: .workingCopy, bLabel: "Working Copy")
-        case .staged:
-            return repo.makeComparison(file: file, a: .ref("HEAD"), aLabel: "HEAD",
-                                       b: .index, bLabel: "Index")
-        case .unstaged:
-            return repo.makeComparison(file: file, a: .index, aLabel: "Index",
-                                       b: .workingCopy, bLabel: "Working Copy")
-        }
+        let sides = Self.workingEndpoints(loadedWorkingScope)
+        return repo.makeComparison(file: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
     }
 
     /// Show File History for a working row, from the same endpoints `workingComparison` uses.
     private func workingHistoryTarget(for file: GitChangedFile) -> FileHistoryTarget? {
-        switch loadedWorkingScope {
-        case .all:
-            return repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
-                                          b: .workingCopy, bLabel: "Working Copy")
-        case .staged:
-            return repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
-                                          b: .index, bLabel: "Index")
-        case .unstaged:
-            return repo.fileHistoryTarget(for: file, a: .index, aLabel: "Index",
-                                          b: .workingCopy, bLabel: "Working Copy")
-        }
+        let sides = Self.workingEndpoints(loadedWorkingScope)
+        return repo.fileHistoryTarget(for: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
     }
 
     /// Above an unresolved conflict's Ours ↔ Theirs diff: the way into a real 3-way merge.
@@ -818,6 +806,10 @@ struct RepositoryView: View {
             Button { refreshRequests.request() } label: { Image(systemName: "arrow.clockwise") }
                 .help("Refresh history and working changes (⌘R)")
                 .disabled(refreshesRunning > 0)
+            Button(action: setCheckpoint) { Image(systemName: "flag") }
+                .help("Set Checkpoint: list only what changes in the working copy from now on")
+                .accessibilityLabel("Set Checkpoint")
+                .disabled(settingCheckpoint)
             Button { revealInFinder() } label: { Image(systemName: "folder") }
                 .help("Reveal in Finder")
             Button { openTerminal() } label: { Image(systemName: "terminal") }
@@ -1112,23 +1104,32 @@ struct RepositoryView: View {
         }
         let repo = repo
         let scope = workingScope
-        let endpoints = Self.workingEndpoints(scope)
+        let endpoints = Self.workingEndpoints(scope), store = CheckpointStore.standard
         let countsLines = sort == .largest
         let marked = model.reviewed.markedPaths(in: repo.reviewScope)
         let previousReviews = workingReviews.snapshot
-        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?) in
+        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?, Checkpoint?) in
+            var checkpoint: Checkpoint?
             do {
-                var files = try repo.workingChanges(scope: scope)
-                if countsLines, let stats = try? repo.lineStats(for: files, a: endpoints.a, b: endpoints.b) {
-                    files = repo.attachingLineStats(stats, to: files)
+                var files: [GitChangedFile], stats: [String: GitLineStat]?
+                switch scope {
+                case .layer(let layer):
+                    files = try repo.workingChanges(scope: layer)
+                    if countsLines { stats = try? repo.lineStats(for: files, a: endpoints.a, b: endpoints.b) }
+                case .checkpoint:
+                    checkpoint = store.checkpoint(for: repo)
+                    files = try checkpoint.map { try store.changes(since: $0, in: repo) } ?? []
+                    if countsLines { stats = checkpoint.map { store.lineStats(for: files, since: $0, in: repo) } }
                 }
+                if let stats { files = repo.attachingLineStats(stats, to: files) }
                 let snapshot = ReviewSnapshot.take(files.compactMap(repo.reviewItem), reader: repo,
                                                    marked: marked, reusing: previousReviews)
-                return (files, snapshot, nil)
+                return (files, snapshot, nil, checkpoint)
             }
-            catch { return (nil, ReviewSnapshot(), error.localizedDescription) }
+            catch { return (nil, ReviewSnapshot(), error.localizedDescription, checkpoint) }
         }.value
         guard !Task.isCancelled, token == workingLoadToken else { return }
+        checkpoint = outcome.3
         guard let files = outcome.0 else {
             workingFiles = []
             selectedFile = nil
@@ -1146,12 +1147,43 @@ struct RepositoryView: View {
         workingLoading = false
     }
 
-    /// The snapshots a scope compares, as `workingComparison` labels them.
-    private static func workingEndpoints(_ scope: WorkingScope) -> (a: GitSide, b: GitSide) {
+    /// The snapshots a scope compares.
+    private static func workingEndpoints(_ scope: FilesScope) -> (a: GitSide, aLabel: String, b: GitSide, bLabel: String) {
         switch scope {
-        case .all: return (.ref("HEAD"), .workingCopy)
-        case .staged: return (.ref("HEAD"), .index)
-        case .unstaged: return (.index, .workingCopy)
+        case .layer(.all), .checkpoint: return (.ref("HEAD"), "HEAD", .workingCopy, "Working Copy")
+        case .layer(.staged): return (.ref("HEAD"), "HEAD", .index, "Index")
+        case .layer(.unstaged): return (.index, "Index", .workingCopy, "Working Copy")
+        }
+    }
+
+    // MARK: - Checkpoint
+
+    private func setCheckpoint() {
+        guard !settingCheckpoint else { return }
+        settingCheckpoint = true
+        let repo = repo
+        Task {
+            let result = await offMain { Result { try CheckpointStore.standard.set(for: repo) } }
+            settingCheckpoint = false
+            switch result {
+            case .success:
+                mode = .files
+                // Switching scope loads the list; it needs asking when it's already the one shown.
+                if workingScope == .checkpoint { await loadWorkingFiles() } else { workingScope = .checkpoint }
+            case .failure(let error):
+                model.errorMessage = "The checkpoint couldn’t be set. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func removeCheckpoint() {
+        let repo = repo
+        Task {
+            let result = await offMain { Result { try CheckpointStore.standard.remove(for: repo) } }
+            if case .failure(let error) = result {
+                model.errorMessage = "The checkpoint couldn’t be removed. \(error.localizedDescription)"
+            }
+            await loadWorkingFiles()
         }
     }
 

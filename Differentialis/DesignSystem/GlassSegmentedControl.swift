@@ -7,6 +7,9 @@ struct GlassSegmentedControl<Value: Hashable>: View {
     let options: [Option]
     var tint: Color = Theme.brand
     var compact: Bool = false
+    /// Sizes each segment to its title instead of sharing the width equally, for titles of very
+    /// different lengths in a narrow place.
+    var fitsTitles: Bool = false
 
     struct Option: Identifiable {
         var value: Value
@@ -40,10 +43,11 @@ struct GlassSegmentedControl<Value: Hashable>: View {
                 }
                 Text(option.title)
                     .font(.system(size: compact ? 11.5 : 13, weight: .semibold))
+                    .lineLimit(1).fixedSize(horizontal: fitsTitles, vertical: false)
             }
-            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.horizontal, fitsTitles ? 8 : compact ? 10 : 14)
             .padding(.vertical, compact ? 5 : 7)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: fitsTitles ? nil : .infinity)
             .foregroundStyle(isSelected ? Theme.badgeForeground : Color.secondary)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .background {

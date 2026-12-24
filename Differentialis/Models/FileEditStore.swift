@@ -227,6 +227,8 @@ final class FileEditStore {
             return nil
         case .empty:
             return .readOnly("This side is absent: the file doesn’t exist there.")
+        case .gitBlob where source.checkpointFile != nil:
+            return .readOnly("This side is from the checkpoint and can’t be edited.")
         case .gitBlob(_, let ref, _, let label):
             let name = ComparisonSource.isIndexReference(ref) ? "the index" : "“\(label)”"
             return .readOnly("This side is a git snapshot from \(name) and can’t be edited.")
