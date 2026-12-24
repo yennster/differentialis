@@ -543,9 +543,12 @@ enum MarkdownExcerpt {
         guard ideal.reduce(0, +) > available, !ideal.isEmpty else { return ideal }
         let minimum = zip(ideal, minimum).map { min($0, $1) }
         let least = minimum.reduce(0, +)
-        guard least < available else { return minimum.map { $0 * max(0, available) / max(least, 1) } }
+        // Then the longest words break before the shorter ones do.
+        guard least < available else {
+            return columnWidths(ideal: minimum, minimum: minimum.map { _ in 0 }, available: available)
+        }
         // The widest a column can be for all of them to fit.
-        var low = 0.0, high = available
+        var low = 0.0, high = max(0, available)
         func widths(_ widest: Double) -> [Double] { zip(ideal, minimum).map { max($1, min($0, widest)) } }
         for _ in 0..<40 {
             let middle = (low + high) / 2

@@ -128,21 +128,21 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
-    @ViewBuilder
     private func code(_ text: String, language: String?) -> some View {
-        if removed.language || added.language {
-            Text(verbatim: language ?? "No language")
-                .font(Theme.codeFont(size: size * 0.8))
-                .padding(.horizontal, 5).padding(.vertical, 1)
-                .background(highlight(removed.language ? .removed : .added), in: RoundedRectangle(cornerRadius: 3))
-                .padding(.bottom, 4)
-        }
-        excerpted(count: text.count) { range in
-            Text(styledCode(text, range: range))
-                .lineSpacing(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 13).padding(.vertical, 10)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        VStack(alignment: .leading, spacing: 4) {
+            if removed.language || added.language {
+                Text(verbatim: language ?? "No language")
+                    .font(Theme.codeFont(size: size * 0.8))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(highlight(removed.language ? .removed : .added), in: RoundedRectangle(cornerRadius: 3))
+            }
+            excerpted(count: text.count) { range in
+                Text(styledCode(text, range: range))
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 13).padding(.vertical, 10)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            }
         }
     }
 
@@ -194,7 +194,7 @@ struct MarkdownBlockView: View, Equatable {
             let longest = rows.lazy.map { row in
                 column < table.rows[row].count ? MarkdownExcerpt.longestWord(table.rows[row][column]) : 0
             }.max() ?? 0
-            return Double(longest) * Double(size) * 0.62 + 24
+            return Double(longest) * Double(size) * 0.58 + 18
         }
     }
 
@@ -217,7 +217,7 @@ struct MarkdownBlockView: View, Equatable {
                                                         limit: limit))
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
-            .padding(.horizontal, 11).padding(.vertical, 6)
+            .padding(.horizontal, 8).padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment.frame)
             .background(fill)
     }

@@ -1,4 +1,11 @@
 defaults write $P appearanceMode light
+start /tmp/demo/old.md /tmp/demo/new.md; preview
+screencapture -x -v -V 16 "$OUT/demo.mov" & 
+sleep 2; ax press "Next change"; ax press "Next change"; ax press Unified; sleep 1
+ax click "Show Changes As"; key 'keystroke "Tracked"'; key 'key code 36'; sleep 1
+ax click "Show Changes As"; key 'keystroke "Labeled"'; key 'key code 36'; sleep 1
+wait %1; stop; defaults delete $P markdownPreviewStyle; defaults delete $P diffLayoutUnified
+defaults write $P appearanceMode light
 WAIT=25 start /tmp/demo/a/wrap.md /tmp/demo/b/wrap.md; stop
 WAIT=8 start $D; sleep 3
 ax click "README.md"; sleep 2; shot 01-text
@@ -22,5 +29,5 @@ for s in tracked cards; do defaults write $P markdownPreviewStyle $s
   start /tmp/demo/old.md /tmp/demo/new.md; preview; shot 30-$s-split; ax press Unified; shot 31-$s-unified; ax press Split; stop; done
 defaults delete $P markdownPreviewStyle
 start /tmp/demo/old.md /tmp/demo/new.md; preview; ax click "Show Changes As"; shot 40-style-menu; key 'key code 53'
-key 'keystroke "," using command down'; sleep 2; /tmp/ax $PID scroll 12; shot 41-settings; stop
+key 'keystroke "," using command down'; sleep 2; /tmp/ax $PID scroll 9; shot 41-settings; stop
 start /tmp/demo/extra-a.md /tmp/demo/extra-b.md; preview; shot 50-extra; ax press Unified; shot 51-extra-unified; ax press Split; stop
