@@ -84,6 +84,27 @@ struct ChangeSliderTests {
         #expect(removed(b, a) == [5, 6, 7])
     }
 
+    @Test("a block between flush-left directives doesn't start at the previous #endif")
+    func directives() {
+        let a = "func view() {\n#if DEBUG\n    a()\n#endif\n    done()\n}\n"
+        let b = "func view() {\n#if DEBUG\n    a()\n#endif\n#if os(macOS)\n    b()\n#endif\n    done()\n}\n"
+        #expect(added(a, b) == [5, 6, 7])
+    }
+
+    @Test("a member that starts with a repeated annotation is whole, first or in the middle")
+    func repeatedAnnotations() {
+        let a = "class A {\n    @Override\n    void b() {\n        two();\n    }\n}"
+        let b = "class A {\n    @Override\n    void a() {\n        one();\n    }\n"
+            + "    @Override\n    void b() {\n        two();\n    }\n}"
+        #expect(added(a, b) == [2, 3, 4, 5])
+
+        let tests = "@Test\nfunc a() {\n    one()\n}\n\n@Test\nfunc c() {\n    three()\n}"
+        let more = "@Test\nfunc a() {\n    one()\n}\n\n@Test\nfunc b() {\n    two()\n}\n\n@Test\nfunc c() {\n    three()\n}"
+        #expect(added(tests, more) == [6, 7, 8, 9, 10])
+        // Ignored blank lines still show where the functions are apart.
+        #expect(added(tests, more, options: LineMatchOptions(ignoreBlankLines: true)) == [6, 7, 8, 9])
+    }
+
     @Test("blocks at the start and end of a file")
     func fileEdges() {
         let a = "func b() {\n    two()\n}\n"

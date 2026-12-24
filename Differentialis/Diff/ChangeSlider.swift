@@ -6,8 +6,8 @@ import Foundation
 /// slide past them and still be a correct diff of the same size. Myers takes whatever position it
 /// lands on, so an added function can appear to start at the previous function's closing brace.
 /// This pass over the edit script picks a position the way git's indent heuristic is described to:
-/// join blocks that can meet, and otherwise prefer edges before lightly indented lines and next
-/// to blank lines. The scoring is this app's own.
+/// join blocks that can meet, and otherwise don't start with a closing brace, and prefer edges before
+/// lightly indented lines and next to blank lines. The scoring is this app's own.
 enum ChangeSlider {
     /// The furthest a block is slid in each direction, so repetitive files stay cheap.
     static let maximumSlide = 200
@@ -38,8 +38,10 @@ enum ChangeSlider {
     /// `edits`, an alignment of `a` and `b`, with its blocks moved. As many lines stay unchanged as
     /// before. Blocks slide only past lines equal under `==`, which may be stricter than what
     /// `edits` matched by, so relaxed matching never pairs a line with a worse partner. Each block's
-    /// deletions come before its insertions.
+    /// deletions come before its insertions. `gapAbove` tells whether lines left out of `a` (true) or
+    /// `b` (false) came right before the line at an index; such a gap counts as a blank line.
     static func slide<Line: Equatable>(_ edits: [Edit], _ a: [Line], _ b: [Line],
+                                       gapAbove: (_ inA: Bool, _ index: Int) -> Bool = { _, _ in false },
                                        text: (Line) -> Substring) -> [Edit] {
         var blocks = blocks(of: edits)
         var result: [Block] = []
@@ -82,7 +84,8 @@ enum ChangeSlider {
                 // front of the ones already there.
                 if next != nil, down == roomBelow { down -= 1 }
 
-                let offset = bestOffset(from: -up, to: down, span, lines, text: text)
+                let offset = bestOffset(from: -up, to: down, span, lines,
+                                        gapAbove: { gapAbove(block.isDeletion, $0) }, text: text)
                 block = block.shifted(by: offset)
                 if let previous, offset == -roomAbove {
                     result[result.count - 1] = previous.joined(with: block)
@@ -99,27 +102,31 @@ enum ChangeSlider {
 
     /// What makes a block's edge a poor place to cut, in the order the two are compared.
     private struct Cost {
+        /// The block starts with a line that closes something above it.
+        var closers = 0
         var indent = 0
         var penalty = 0
 
         static func + (lhs: Cost, rhs: Cost) -> Cost {
-            Cost(indent: lhs.indent + rhs.indent, penalty: lhs.penalty + rhs.penalty)
+            Cost(closers: lhs.closers + rhs.closers, indent: lhs.indent + rhs.indent,
+                 penalty: lhs.penalty + rhs.penalty)
         }
 
         static func <= (lhs: Cost, rhs: Cost) -> Bool {
-            (lhs.indent, lhs.penalty) <= (rhs.indent, rhs.penalty)
+            (lhs.closers, lhs.indent, lhs.penalty) <= (rhs.closers, rhs.indent, rhs.penalty)
         }
     }
 
     /// The best of the block's positions; the lowest one when several are as good.
     private static func bestOffset<Line>(from first: Int, to last: Int, _ span: Range<Int>, _ lines: [Line],
-                                         text: (Line) -> Substring) -> Int {
+                                         gapAbove: (Int) -> Bool, text: (Line) -> Substring) -> Int {
         guard first < last else { return first }
         var best = first
         var bestCost: Cost?
         for offset in first...last {
-            let cost = edgeCost(before: span.lowerBound + offset, lines, text: text)
-                + edgeCost(before: span.upperBound + offset, lines, text: text)
+            var cost = edgeCost(before: span.lowerBound + offset, lines, gapAbove: gapAbove, text: text)
+                + edgeCost(before: span.upperBound + offset, lines, gapAbove: gapAbove, text: text)
+            if isCloser(text(lines[span.lowerBound + offset])) { cost.closers = 1 }
             if bestCost.map({ cost <= $0 }) ?? true {
                 best = offset
                 bestCost = cost
@@ -129,7 +136,8 @@ enum ChangeSlider {
     }
 
     /// The cost of a block edge between `lines[index - 1]` and `lines[index]`.
-    private static func edgeCost<Line>(before index: Int, _ lines: [Line], text: (Line) -> Substring) -> Cost {
+    private static func edgeCost<Line>(before index: Int, _ lines: [Line], gapAbove: (Int) -> Bool,
+                                       text: (Line) -> Substring) -> Cost {
         func indentation(_ range: some Sequence<Int>) -> (indent: Int?, blanks: Int) {
             var blanks = 0
             for index in range {
@@ -143,19 +151,28 @@ enum ChangeSlider {
         let above = indentation((0..<index).reversed())
         // The start and end of the file are as good as a line at the margin.
         var cost = Cost(indent: below.indent ?? 0)
-        if above.blanks > 0 {
-            cost.penalty = 0
+        if above.blanks > 0 || gapAbove(index) {
+            return cost
         } else if below.blanks > 0 || index == 0 || index == lines.count {
             cost.penalty = 1
         } else {
             cost.penalty = 3
         }
         if let before = above.indent, let after = below.indent, above.blanks + below.blanks == 0 {
-            // The line below closes what the lines above are inside of, or is inside what they open.
+            // The line below leaves what the lines above are inside of, or is the first inside it.
             if after < before { cost.penalty += 2 }
-            if after > before { cost.penalty += 1 }
+            if after > before { cost.penalty -= 1 }
         }
         return cost
+    }
+
+    /// Whether a line only closes what earlier lines opened: `}`, `});`, `end`, `#endif`.
+    private static func isCloser(_ line: Substring) -> Bool {
+        let content = line.drop(while: \.isWhitespace)
+        guard let first = content.utf8.first else { return false }
+        if first == UInt8(ascii: "#") { return content.hasPrefix("#endif") }
+        if first == UInt8(ascii: "e") { return content.prefix(while: { !$0.isWhitespace }) == "end" }
+        return content.utf8.allSatisfy { "})];, \t\r".utf8.contains($0) }
     }
 
     /// The width of a line's leading whitespace, with tab stops every 8 columns; nil for a blank line.

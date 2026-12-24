@@ -169,6 +169,11 @@ enum LineDiff {
         // Line blocks up with the code's structure, comparing the lines as they are shown: a block
         // only slides past exact copies, so relaxed matching keeps its best pairs.
         let edits = ChangeSlider.slide(matched, aLines.map { ExactText(a[$0]) }, bLines.map { ExactText(b[$0]) },
+                                       gapAbove: { inA, index in
+                                           let lines = inA ? aLines : bLines
+                                           return index < lines.count
+                                               && lines[index] > (index > 0 ? lines[index - 1] + 1 : 0)
+                                       },
                                        text: { $0.text[...] })
 
         var rows: [DiffRow] = []

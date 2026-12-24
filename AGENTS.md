@@ -340,9 +340,9 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   makes it stop the same way; that result is unreliable and must be discarded. It is opt-in
   because most diffs (a merge load) must finish even when the view that started them goes away.
 - `ChangeSlider.swift` is a pass over that edit script, shared by `LineDiff.rows` and `UnifiedPatch`
-  so patches match the screen: a block of only additions or only removals slides past identical
-  lines to join a block it can meet, or else to the edges with the least indentation and a blank
-  line. It compares whole displayed lines by bytes, not match keys, and never puts new lines right in
+  so an exact diff and its patch agree: a block of only additions or only removals slides past identical
+  lines to join a block it can meet, or else to edges with the least indentation and a blank
+  line (or a skipped one), not starting with a closer (`}`, `end`, `#endif`). It compares whole displayed lines by bytes, not match keys, and never puts new lines right in
   front of a replacement (rows pair from the top). The number of unchanged lines never changes.
   `ThreeWayMerge`'s own alignment doesn't use it. The scoring is original: git's is GPL-2.0, so
   don't port it.
