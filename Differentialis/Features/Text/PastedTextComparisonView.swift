@@ -200,8 +200,10 @@ struct PastedTextComparisonView: View {
         HStack(spacing: 6) {
             Button { navigate(-1) } label: { Image(systemName: "chevron.up") }
                 .help("Previous change (⌘[)")
+                .accessibilityLabel("Previous change")
             Button { navigate(1) } label: { Image(systemName: "chevron.down") }
                 .help("Next change (⌘])")
+                .accessibilityLabel("Next change")
         }
         .buttonStyle(.borderless)
         .disabled(analysis?.hunks.isEmpty ?? true)

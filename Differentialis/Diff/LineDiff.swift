@@ -185,20 +185,16 @@ enum LineDiff {
         // count (rarely), which would misalign the ranges; fall back to the exact diff then.
         // Text the filters match is never highlighted: only the rest of the line changed.
         func characterDiff(_ left: String, _ right: String) -> CharDiffResult {
-            var result = caseAwareCharacterDiff(left, right)
-            if !options.filters.isEmpty {
-                result.left = TextFilterSet.subtracting(options.filters.characterRanges(in: left), from: result.left)
-                result.right = TextFilterSet.subtracting(options.filters.characterRanges(in: right), from: result.right)
-            }
-            return result
+            let (l, r) = caseFolded(left, right)
+            guard !options.filters.isEmpty else { return charDiff(l, r) }
+            return charDiff(l, r, excluded: (options.filters.characterRanges(in: left),
+                                             options.filters.characterRanges(in: right)))
         }
-        func caseAwareCharacterDiff(_ left: String, _ right: String) -> CharDiffResult {
-            guard options.ignoreCase else { return charDiff(left, right) }
+        func caseFolded(_ left: String, _ right: String) -> (String, String) {
+            guard options.ignoreCase else { return (left, right) }
             let lowerLeft = left.lowercased(), lowerRight = right.lowercased()
-            guard lowerLeft.count == left.count, lowerRight.count == right.count else {
-                return charDiff(left, right)
-            }
-            return charDiff(lowerLeft, lowerRight)
+            guard lowerLeft.count == left.count, lowerRight.count == right.count else { return (left, right) }
+            return (lowerLeft, lowerRight)
         }
 
         /// An unchanged row. It is marked ignored when the two sides' text differs (a match
@@ -217,14 +213,17 @@ enum LineDiff {
                 let ins = i < pendingInserts.count ? pendingInserts[i] : nil
                 switch (del, ins) {
                 case let (d?, n?):
-                    // One char diff yields both the similarity gate and the highlight ranges.
+                    // One call yields both the similarity gate and the highlight ranges.
                     let cd = characterDiff(d.1, n.1)
                     // Filtered text doesn't count toward how alike the lines are either: a line
                     // that is mostly a UUID plus a small edit is still a modification.
                     let leftFiltered = aFiltered.isEmpty ? nil : aFiltered[d.0]
                     let rightFiltered = bFiltered.isEmpty ? nil : bFiltered[n.0]
-                    let similarity = leftFiltered == nil && rightFiltered == nil ? cd.similarity
-                        : caseAwareCharacterDiff(leftFiltered ?? d.1, rightFiltered ?? n.1).similarity
+                    var similarity = cd.similarity
+                    if leftFiltered != nil || rightFiltered != nil {
+                        let (left, right) = caseFolded(leftFiltered ?? d.1, rightFiltered ?? n.1)
+                        similarity = Differentialis.similarity(left, right)
+                    }
                     // A case-only edit has a zero case-sensitive LCS score but is still an obvious
                     // line modification rather than an unrelated delete/insert pair.
                     let similar = similarity > 0.25 || d.1.caseInsensitiveCompare(n.1) == .orderedSame

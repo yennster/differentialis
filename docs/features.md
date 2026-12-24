@@ -21,7 +21,7 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 
 **Reading a diff**
 - **Split or unified** layout (`⌘U`). Unified shows both old and new line numbers.
-- **Character-level highlights** inside changed lines, change bars beside them, and live counts of
+- **Word-level highlights** inside changed lines (a small edit inside a word marks only its letters), change bars beside them, and live counts of
   inserted, deleted, and modified lines.
 - **Syntax highlighting**, colored by your theme: Swift, JavaScript/TypeScript, Python, Ruby, Go, Rust,
   Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile, and
@@ -104,7 +104,7 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
   [Mergiraf](https://mergiraf.org) when it's installed (`brew install mergiraf`) and knows the file's
   language. It shows what it would change before you use it. Swift isn't supported.
 - **Show Base** puts the common ancestor between Left and Right, with each side's own edit highlighted.
-- Changed characters are highlighted inside each conflict, and line numbers match the result.
+- Changed words are highlighted inside each conflict, and line numbers match the result.
 - Step between unresolved conflicts with `⌘]` / `⌘[`. An overview ruler marks where they are.
 - Undo and redo choices with `⌘Z` / `⇧⌘Z`.
 - Line-ending conflicts are resolved too, and you can change the output's line endings at any time.

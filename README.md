@@ -27,7 +27,7 @@ Apple silicon or Intel. The app is notarized by Apple and updates itself after t
 Each heading links to the details in the [feature guide](docs/features.md).
 
 **[Text diff](docs/features.md#text-diff)**
-- Side-by-side or unified, with character-level highlights and syntax highlighting for 20+ languages
+- Side-by-side or unified, with word-level highlights and syntax highlighting for 20+ languages
 - Ignore whitespace, case, blank lines, or anything a regular expression matches
 - Moved-code highlighting, change overview ruler, Find, Go to Line, Show Invisibles, Wrap Lines
 - Copy changes between files or type in either one, then save

@@ -171,7 +171,7 @@ struct TextFilterTests {
                                     "7c9e6679-7425-40de-944b-e07fc1f90ae7 a2", options: options)
         #expect(doc.stats.modifications == 1)
         #expect(doc.stats.insertions == 0 && doc.stats.deletions == 0)
-        #expect(doc.allRows[0].leftHighlights == [38..<39])
+        #expect(doc.allRows[0].leftHighlights == [37..<39])
     }
 
     @Test("highlight masking works with case ignored")

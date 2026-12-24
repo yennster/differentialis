@@ -6,17 +6,18 @@ enum CharDiff {
     static let maxLineLength = 2_000
 }
 
-/// Result of an intra-line character diff: the changed character-offset ranges on each side plus
-/// a rough similarity ratio, all computed from a single Myers pass.
+/// Result of an intra-line diff: the changed ranges to highlight on each side, in character offsets
+/// (`WordDiff`), plus a rough similarity ratio by characters.
 struct CharDiffResult {
     var left: [Range<Int>]
     var right: [Range<Int>]
     var similarity: Double   // in [0, 1]
 }
 
-/// Character-level intra-line diff. Runs Myers once and derives both the highlight ranges and the
-/// similarity ratio from it (they used to be two separate diffs over the same input).
-func charDiff(_ a: String, _ b: String) -> CharDiffResult {
+/// Intra-line diff. The similarity counts matching characters, so which lines pair up doesn't depend
+/// on how changes are highlighted. Text in `excluded` (text filter matches) is never highlighted.
+func charDiff(_ a: String, _ b: String,
+              excluded: (left: [Range<Int>], right: [Range<Int>]) = ([], [])) -> CharDiffResult {
     let aChars = Array(a)
     let bChars = Array(b)
 
@@ -28,31 +29,24 @@ func charDiff(_ a: String, _ b: String) -> CharDiffResult {
 
     // By bytes: `Character ==` treats canonically equivalent "é" and "e\u{301}" as equal, which
     // would leave an NFC/NFD-only change with nothing highlighted.
-    let edits = myersDiff(aChars.map(ExactCharacter.init), bChars.map(ExactCharacter.init))
-    var left: [Range<Int>] = []
-    var right: [Range<Int>] = []
-    var equal = 0
-    for edit in edits {
-        switch edit {
-        case .equal: equal += 1
-        case .delete(let i): append(&left, index: i)
-        case .insert(let j): append(&right, index: j)
-        }
-    }
-    let total = max(aChars.count, bChars.count)
-    let similarity = total == 0 ? 1 : Double(equal) / Double(total)
-    return CharDiffResult(left: left, right: right, similarity: similarity)
+    let aExact = aChars.map(ExactCharacter.init), bExact = bChars.map(ExactCharacter.init)
+    let highlights = WordDiff.highlights(aExact, bExact, excluded: excluded)
+    return CharDiffResult(left: highlights.left, right: highlights.right, similarity: similarity(aExact, bExact))
 }
 
-/// Backwards-compatible wrapper returning just the highlight ranges.
-func charHighlights(_ a: String, _ b: String) -> (left: [Range<Int>], right: [Range<Int>]) {
-    let result = charDiff(a, b)
-    return (result.left, result.right)
-}
-
-/// Rough similarity ratio in [0, 1] based on shared characters.
+/// Rough similarity ratio in [0, 1] based on shared characters, without working out highlights.
 func similarity(_ a: String, _ b: String) -> Double {
-    charDiff(a, b).similarity
+    let aChars = Array(a), bChars = Array(b)
+    if max(aChars.count, bChars.count) > CharDiff.maxLineLength { return cheapSimilarity(aChars, bChars) }
+    return similarity(aChars.map(ExactCharacter.init), bChars.map(ExactCharacter.init))
+}
+
+private func similarity(_ a: [ExactCharacter], _ b: [ExactCharacter]) -> Double {
+    let total = max(a.count, b.count)
+    guard total > 0 else { return 1 }
+    var equal = 0
+    for case .equal in myersDiff(a, b) { equal += 1 }
+    return Double(equal) / Double(total)
 }
 
 /// Cheap similarity estimate for lines too long to diff: common prefix + suffix over max length.
@@ -66,13 +60,4 @@ private func cheapSimilarity(_ a: [Character], _ b: [Character]) -> Double {
     let shared = prefix + suffix
     let total = max(n, m)
     return total == 0 ? 1 : Double(shared) / Double(total)
-}
-
-/// Append a single index to a list of ranges, merging into the previous range when contiguous.
-private func append(_ ranges: inout [Range<Int>], index: Int) {
-    if let last = ranges.last, last.upperBound == index {
-        ranges[ranges.count - 1] = last.lowerBound..<(index + 1)
-    } else {
-        ranges.append(index..<(index + 1))
-    }
 }

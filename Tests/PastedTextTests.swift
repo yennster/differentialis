@@ -144,9 +144,9 @@ struct PastedTextAnalysisTests {
 
     @Test("highlights land on UTF-16 offsets, not character offsets")
     func emojiHighlights() {
-        let analysis = PastedTextAnalysis.make(a: "👋 hi", b: "👋 ho", options: .exact)
-        #expect(analysis.a.characterHighlights == [NSRange(location: 4, length: 1)])
-        #expect(analysis.b.characterHighlights == [NSRange(location: 4, length: 1)])
+        let analysis = PastedTextAnalysis.make(a: "👋 hi", b: "👋 yo", options: .exact)
+        #expect(analysis.a.characterHighlights == [NSRange(location: 3, length: 2)])
+        #expect(analysis.b.characterHighlights == [NSRange(location: 3, length: 2)])
     }
 
     @Test("ignored differences get no fills or hunks, and lines stay linked")
