@@ -145,4 +145,24 @@ struct TextFileEncoding: Hashable, Sendable {
         guard let encoding = decoded.encoding, encoding.encode(decoded.text) == data else { return nil }
         return (decoded.text, encoding)
     }
+
+    /// The encoding a merge of these files (base, left, right) is saved in: the one they share, or
+    /// UTF-8 when they differ or one of them doesn't re-encode to its own bytes.
+    ///
+    /// An empty file has no encoding, so it doesn't count. An ASCII file has the same bytes in UTF-8
+    /// and Latin-1, so it agrees with Latin-1 sides: adding the first é to one keeps its bytes.
+    static func shared(by files: [Data]) -> TextFileEncoding {
+        var found: Set<TextFileEncoding> = []
+        var plainASCII = false
+        for data in files where !data.isEmpty {
+            guard let encoding = roundTripping(data)?.encoding else { return .utf8 }
+            if encoding == .utf8, data.allSatisfy({ $0 < 0x80 }) {
+                plainASCII = true
+            } else {
+                found.insert(encoding)
+            }
+        }
+        guard found.count == 1, let only = found.first else { return .utf8 }
+        return plainASCII && only != TextFileEncoding(kind: .latin1, hasBOM: false) ? .utf8 : only
+    }
 }

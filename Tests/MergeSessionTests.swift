@@ -251,6 +251,105 @@ struct MergeSessionTests {
         #expect(try String(contentsOf: new, encoding: .utf8) == "value = 2\nshared")
     }
 
+    @Test("a merge of files in one encoding is saved in it, byte-order mark included")
+    func savesInSharedEncoding() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("merge-encoding-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func merged(_ encodings: [TextFileEncoding], typing edit: String? = nil) async throws -> MergeSession {
+            let texts = ["one\r\ncafé\r\nthree\r\n", "ONE\r\ncafé\r\nthree\r\n", "one\r\ncafé\r\nTHREE\r\n"]
+            var urls: [URL] = []
+            for (index, text) in texts.enumerated() {
+                let url = directory.appendingPathComponent("\(index).txt")
+                try #require(encodings[index].encode(text)).write(to: url)
+                urls.append(url)
+            }
+            let session = MergeSession(base: .file(urls[0]), left: .file(urls[1]), right: .file(urls[2]))
+            await session.load(againstBase: false)
+            if let edit { session.editResult(session.resultText + edit) }
+            return session
+        }
+        let result = "ONE\r\ncafé\r\nTHREE\r\n"
+        let output = directory.appendingPathComponent("out.txt")
+        let utf16 = TextFileEncoding(kind: .utf16LittleEndian, hasBOM: true)
+        let utf8BOM = TextFileEncoding(kind: .utf8, hasBOM: true)
+        let latin1 = TextFileEncoding(kind: .latin1, hasBOM: false)
+        // The first save makes the file; the rest replace it.
+        for encoding in [utf16, utf8BOM, latin1, .utf8] {
+            let session = try await merged([encoding, encoding, encoding])
+            #expect(session.encoding == encoding)
+            #expect(!session.needsUTF8)
+            try session.write(to: output)
+            #expect(try Data(contentsOf: output) == encoding.encode(result))
+        }
+
+        let mixed = try await merged([utf16, utf16, .utf8])
+        try mixed.write(to: output)
+        #expect(try Data(contentsOf: output) == Data(result.utf8))
+
+        // Latin-1 can't hold an emoji, so nothing is dropped: the file becomes UTF-8.
+        let typed = try await merged([latin1, latin1, latin1], typing: "🎉\r\n")
+        #expect(typed.needsUTF8)
+        try typed.write(to: output)
+        #expect(try Data(contentsOf: output) == Data((result + "🎉\r\n").utf8))
+    }
+
+    /// A loaded merge of three files with these bytes, in `directory`.
+    private func session(of files: [Data], named names: [String] = ["base", "left", "right"],
+                         in directory: URL) async throws -> MergeSession {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let urls = names.map { directory.appendingPathComponent($0) }
+        for (url, data) in zip(urls, files) { try data.write(to: url) }
+        let session = MergeSession(base: .file(urls[0]), left: .file(urls[1]), right: .file(urls[2]))
+        await session.load(againstBase: false)
+        return session
+    }
+
+    @Test("bytes in an older encoding nobody edited survive a merge, and a reload finds a new encoding")
+    func legacyBytesAndReload() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("merge-legacy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Windows-1252 curly quotes, which read as Latin-1 control characters.
+        let quoted: [UInt8] = [0x93, 0x61, 0x94, 0x0A]
+        func file(_ first: String, _ last: String) -> Data {
+            Data(first.utf8) + Data(quoted) + Data(last.utf8)
+        }
+        let merge = try await session(of: [file("1\n", "2\n"), file("one\n", "2\n"), file("1\n", "two\n")],
+                                      in: directory)
+        let output = directory.appendingPathComponent("out")
+        try merge.write(to: output)
+        #expect(try Data(contentsOf: output) == file("one\n", "two\n"))
+
+        for name in ["base", "left", "right"] {
+            try Data("“a”\n".utf8).write(to: directory.appendingPathComponent(name))
+        }
+        await merge.load(againstBase: false)
+        #expect(merge.encoding == .utf8)
+    }
+
+    @Test("an empty result has no byte-order mark, and marker labels don't force UTF-8")
+    func emptyResultAndMarkerLabels() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("merge-labels-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marked = TextFileEncoding(kind: .utf8, hasBOM: true)
+        let emptied = try await session(of: [try #require(marked.encode("a\n")), Data(),
+                                             try #require(marked.encode("b\n"))], in: directory)
+        emptied.resolveAllRemaining(as: .takeLeft)
+        let output = directory.appendingPathComponent("out")
+        try emptied.write(to: output)
+        #expect(try Data(contentsOf: output).isEmpty)
+
+        let latin1 = TextFileEncoding(kind: .latin1, hasBOM: false)
+        let texts = try ["é", "éa", "éb"].map { try #require(latin1.encode($0)) }
+        let conflict = try await session(of: texts, named: ["base", "l — x", "right"], in: directory)
+        #expect(conflict.unresolvedConflicts == 1)
+        #expect(conflict.resultText.hasPrefix("<<<<<<< left"))
+        #expect(!conflict.needsUTF8)
+    }
+
     @Test("a source changed on disk is noticed, but not the merge's own save over it")
     func sourcesChangedOnDisk() async throws {
         let directory = FileManager.default.temporaryDirectory

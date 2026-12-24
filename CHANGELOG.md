@@ -143,6 +143,11 @@ When cutting a release, add a section here and use it as the release notes:
 - **Saving a merge over a script keeps it executable**, and saving over a symbolic link writes the
   file it points to instead of replacing the link
   ([#175](https://github.com/yennster/differentialis/issues/175)).
+- **Saving a merge keeps the files' encoding.** When Base, Left, and Right share an encoding and
+  byte-order mark, such as UTF-16 or UTF-8 with a mark, the merge is saved the same way instead of
+  always as plain UTF-8. Files that differ are still merged into UTF-8, and Save asks first when the
+  result has a character their encoding can't store
+  ([#177](https://github.com/yennster/differentialis/issues/177)).
 - **No more "Formatting differs" for files with the same line endings.** With Ignore Blank Lines or a
   text filter on, matching files could be reported as "A uses LF; B uses LF". Lines that start
   with a combining character, or have one right after a tab, are also split and highlighted correctly
