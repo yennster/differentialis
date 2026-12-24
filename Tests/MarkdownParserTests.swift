@@ -114,6 +114,16 @@ struct MarkdownParserTests {
         }
         #expect(throws: MarkdownParser.TooComplex.self) { try MarkdownParser.blocks(steps(150, prefix: "> ")) }
         #expect(try MarkdownParser.blocks(steps(90)).count == 90)
+        for bullets in ["-", "- -", "1."] {
+            let text = (0..<200).map { String(repeating: " ", count: 4 * $0) + bullets }.joined(separator: "\n")
+            #expect(MarkdownParser.isTooDeep(text))
+        }
+        // Less space before each `>` doesn't close the items inside.
+        let quoted = (0..<8).map { line in
+            String(repeating: String(repeating: " ", count: (8 - line) / 3) + ">", count: 10)
+                + String(repeating: "    ", count: 8 * line) + String(repeating: "- ", count: 16) + "x"
+        }
+        #expect(MarkdownParser.isTooDeep(quoted.joined(separator: "\n")))
         #expect(!MarkdownParser.isTooDeep(String(repeating: "- a\n  - b\n\n> c\n\n1. d\n", count: 500)))
     }
 

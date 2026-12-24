@@ -376,16 +376,21 @@ private struct MarkdownNumbering {
 
     /// The numbered items that start at each block.
     private static func items(_ blocks: [MarkdownBlock]) -> [[Item]] {
-        var lists: [Int: Int] = [:]
+        var lists: [Int: (id: Int, last: Int)] = [:]
         var next = 0
         return blocks.map { block in
             block.containers.enumerated().compactMap { level, container in
                 guard case .item(let item) = container, item.isStart, let number = item.number else { return nil }
-                if item.startsList || lists[level] == nil {
-                    lists[level] = next
+                // Steps with code between them are often lists of one, each counting on from the last.
+                let list: Int
+                if let open = lists[level], !item.startsList || number == open.last + 1 {
+                    list = open.id
+                } else {
+                    list = next
                     next += 1
                 }
-                return Item(level: level, list: lists[level]!, number: number)
+                lists[level] = (list, number)
+                return Item(level: level, list: list, number: number)
             }
         }
     }
@@ -401,7 +406,7 @@ private struct MarkdownNumbering {
             }
             let distance = (other.number - added[other.list, default: 0]) - (item.number - removed[item.list, default: 0])
             let pair = ListPair(old: item.list, new: other.list)
-            if distance != shift[pair, default: 0] { isRenumbered = true }
+            if distance != shift[pair, default: 0], item.number != other.number { isRenumbered = true }
             shift[pair] = distance
         }
         for item in after where !before.contains(where: { $0.level == item.level }) { added[item.list, default: 0] += 1 }
@@ -544,7 +549,8 @@ enum MarkdownExcerpt {
         let minimum = zip(ideal, minimum).map { min($0, $1) }
         let least = minimum.reduce(0, +)
         // Then the longest words break before the shorter ones do.
-        guard least < available else {
+        guard least < available, available > 0 else {
+            guard available > 0 else { return ideal.map { _ in 0 } }
             return columnWidths(ideal: minimum, minimum: minimum.map { _ in 0 }, available: available)
         }
         // The widest a column can be for all of them to fit.

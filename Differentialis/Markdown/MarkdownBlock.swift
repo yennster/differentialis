@@ -62,15 +62,33 @@ struct MarkdownText: Hashable, Sendable {
     var links: [MarkdownLink] {
         var links: [MarkdownLink] = []
         var previous: String?
+        var word = ""
+        // The links with text in the current word.
+        var inWord: [Int] = []
+        func endWord() {
+            for index in inWord where links[index].isMisleading(besides: word[...]) {
+                links[index].isInMisleadingAddress = true
+            }
+            word = ""
+            inWord = []
+        }
         for span in spans {
             defer { previous = span.link }
-            guard let address = span.link else { continue }
-            if address == previous {
-                links[links.count - 1].text += span.text
-            } else {
-                links.append(MarkdownLink(text: span.text, address: address))
+            if let address = span.link {
+                if address == previous {
+                    links[links.count - 1].text += span.text
+                } else {
+                    links.append(MarkdownLink(text: span.text, address: address))
+                }
+            }
+            for (index, piece) in span.text.split(omittingEmptySubsequences: false, whereSeparator: MarkdownLink.endsWord)
+                .enumerated() {
+                if index > 0 { endWord() }
+                word += piece
+                if span.link != nil, !piece.isEmpty, inWord.last != links.count - 1 { inWord.append(links.count - 1) }
             }
         }
+        endWord()
         return links
     }
 }

@@ -13,23 +13,49 @@ struct MarkdownLink: Hashable, Sendable {
         return url
     }
 
+    /// The link is part of an address that goes on in the text or links beside it, on another site.
+    var isInMisleadingAddress = false
+
     /// The text shows a web address, on another site than the link goes to.
     var isMisleading: Bool {
-        // Invisible characters could break up an address without the reader seeing it.
-        let visible = String(String.UnicodeScalarView(text.lowercased().unicodeScalars.filter {
-            !$0.properties.isDefaultIgnorableCodePoint
-        }))
-        let site = Self.host(address)
-        return visible.split { $0.isWhitespace || "()[]<>\"'“”‘’,;".contains($0) }.contains { word in
-            let start = [word.range(of: "http://"), word.range(of: "https://")].compactMap { $0?.lowerBound }.min()
-            if let start { return Self.host(String(word[start...])) != site || site == nil }
-            guard word.hasPrefix("www.") else { return false }
-            return Self.host("https://" + word) != site || site == nil
-        }
+        isInMisleadingAddress || text.split(whereSeparator: Self.endsWord).contains { isMisleading(besides: $0) }
     }
 
-    private static func host(_ address: String) -> String? {
-        guard var host = URL(string: address)?.host()?.lowercased() else { return nil }
+    func isMisleading(besides word: Substring) -> Bool {
+        guard let shown = Self.shownSite(word) else { return false }
+        return shown != URL(string: address)?.host().map(Self.site)
+    }
+
+    static func endsWord(_ character: Character) -> Bool {
+        character.isWhitespace || "()[]<>\"'“”‘’,;".contains(character)
+    }
+
+    /// The site of the web address a word shows a reader.
+    private static func shownSite(_ word: Substring) -> String? {
+        guard word.utf8.count >= 4, word.contains("/") || word.contains(".") else { return nil }
+        // Invisible characters could break up an address without the reader seeing it.
+        let visible = String(String.UnicodeScalarView(word.lowercased().unicodeScalars.filter {
+            !$0.properties.isDefaultIgnorableCodePoint
+        }))
+        let schemes = [visible.range(of: "http://"), visible.range(of: "https://")].compactMap { $0?.upperBound }
+        var start = schemes.min()
+        var search = visible.startIndex
+        while start == nil, let range = visible.range(of: "www.", range: search..<visible.endIndex) {
+            let isStart = range.lowerBound == visible.startIndex
+                || !visible[visible.index(before: range.lowerBound)].isLetter
+                && !visible[visible.index(before: range.lowerBound)].isNumber
+            if isStart { start = range.lowerBound }
+            search = range.upperBound
+        }
+        guard let start else { return nil }
+        let authority = visible[start...].prefix { !"/?#\\".contains($0) }
+        let host = authority[(authority.lastIndex(of: "@").map(authority.index(after:)) ?? authority.startIndex)...]
+            .prefix { $0.isLetter || $0.isNumber || "-._".contains($0) }
+        return host.isEmpty ? nil : site(String(host))
+    }
+
+    private static func site(_ host: String) -> String {
+        var host = host.lowercased()
         while host.hasSuffix(".") { host.removeLast() }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }

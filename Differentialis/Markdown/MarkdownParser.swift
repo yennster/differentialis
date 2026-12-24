@@ -28,18 +28,23 @@ enum MarkdownParser {
             func isSpace(_ index: Int) -> Bool { index >= bytes.count || [0x20, 0x09, 0x0A, 0x0D].contains(bytes[index]) }
             func isNewline(_ index: Int) -> Bool { bytes[index] == 0x0A || bytes[index] == 0x0D }
             var index = 0
-            // The column where the text of each open list item starts.
-            var items: [Int] = []
+            // The open list items: how many quotes each is in, and the column its text starts at, which
+            // counts from the last `>`.
+            var items: [(quotes: Int, column: Int)] = []
             while index < bytes.count {
-                var quotes = 0, column = 0
+                var quotes = 0, column = 0, quoteEnd = 0
                 let before = items
                 func open(_ width: Int) {
-                    while let last = items.last, last > column { items.removeLast() }
+                    while let last = items.last,
+                          last.quotes > quotes || last.quotes == quotes && last.column > column - quoteEnd {
+                        items.removeLast()
+                    }
                     column += width
-                    items.append(column + 1)
+                    items.append((quotes, column - quoteEnd + 1))
                 }
-                // A line of one repeated bullet is a rule.
+                // A line of three or more of one bullet is a rule.
                 var bullet: UInt8?
+                var bullets = 0
                 var isRule = true
                 line: while index < bytes.count {
                     let byte = bytes[index]
@@ -53,6 +58,7 @@ enum MarkdownParser {
                     case UInt8(ascii: ">"):
                         quotes += 1
                         column += 1
+                        quoteEnd = column
                         isRule = false
                         index += 1
                     case UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"):
@@ -60,6 +66,7 @@ enum MarkdownParser {
                         open(1)
                         if byte == UInt8(ascii: "+") || bullet ?? byte != byte { isRule = false }
                         bullet = byte
+                        bullets += 1
                         index += 1
                     case UInt8(ascii: "0")...UInt8(ascii: "9"):
                         isRule = false
@@ -75,7 +82,7 @@ enum MarkdownParser {
                         break line
                     }
                 }
-                if isRule { items = before } else if items.count + quotes > maximumNesting { return true }
+                if isRule, bullets >= 3 { items = before } else if items.count + quotes > maximumNesting { return true }
                 while index < bytes.count, !isNewline(index) { index += 1 }
                 index += 1
             }

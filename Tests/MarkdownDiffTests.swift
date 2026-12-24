@@ -289,6 +289,7 @@ struct MarkdownDiffTests {
         #expect(widths([300, 500], [150, 60], 200) == [140, 60])
         #expect(widths([300, 500], [150, 40], 200) == [150, 50])
         #expect(widths([300, 500], [300, 300], 200) == [100, 100])
+        #expect(widths([50], [30], -1) == [0])
     }
 
     // MARK: - Text from anywhere
@@ -395,6 +396,12 @@ struct MarkdownDiffTests {
         #expect(kinds([a, b(2, false), c(3)], [a, c(2)]) == [.equal, .deleted, .equal])
         #expect(kinds([b(1, true), c(2)], [a, b(2, false), c(3)]) == [.inserted, .equal, .equal])
         #expect(kinds([b(1, true), c(2)], [a, b(5, true), c(6)]) == [.inserted, .modified, .equal])
+        #expect(kinds([a, b(2, false), c(3)], [b(2, true), c(3)]) == [.deleted, .equal, .equal])
+        // Steps with code between them are each a list of their own.
+        let code = MarkdownBlock(content: .code(language: nil, "make"))
+        #expect(kinds([a, code, b(2, true), code, c(3)],
+                      [a, code, item("Read the leaflet", number: 2, first: true), code, b(3, true), code, c(4)])
+                .filter { $0 == .modified }.isEmpty)
         #expect(kinds([a, b(2, false)], [item("Open the lid", number: 4, first: true), b(5, false)]) == [.modified, .equal])
     }
 
@@ -450,10 +457,28 @@ struct MarkdownDiffTests {
         #expect(isMisleading("Go to https://bank.example.", "https://evil.example"))
         #expect(isMisleading("ahttps://bank.example", "https://evil.example"))
         #expect(isMisleading("h\u{200B}ttps://bank.example", "https://evil.example"))
+        #expect(isMisleading("→www.bank.example", "https://evil.example"))
+        #expect(!isMisleading("https://bank.example…", "https://bank.example/a/long/path"))
+        #expect(!isMisleading("https://bank.example|docs", "https://bank.example"))
+        #expect(!isMisleading("use https://", "https://bank.example"))
         #expect(!isMisleading("see https://bank.example.", "https://bank.example"))
         #expect(!isMisleading("https://archive.example/https://bank.example", "https://archive.example/x"))
         #expect(!isMisleading("README.md", "https://bank.example/README.md"))
         #expect(!isMisleading("our site", "https://evil.example"))
+    }
+
+    @Test("An address split over links or plain text is still misleading")
+    func splitAddress() {
+        func misleading(_ spans: [(String, String?)]) -> [Bool] {
+            var text = MarkdownText()
+            for span in spans { text.append(MarkdownSpan(text: span.0, link: span.1)) }
+            return text.links.map(\.isMisleading)
+        }
+        #expect(misleading([("http", "https://evil.example/1"), ("s://bank.example", "https://evil.example/2")]) == [true, true])
+        #expect(misleading([("a", "https://evil.example"), ("https://bank.example", "https://evil.example")]) == [true])
+        #expect(misleading([("http", nil), ("s://bank.example", "https://evil.example")]) == [true])
+        #expect(misleading([("See ", nil), ("the docs", "https://a.example"), (" or https://b.example", nil)]) == [false])
+        #expect(misleading([("https://a.example", "https://a.example"), (", ", nil), ("b", "https://b.example")]) == [false, false])
     }
 
     @Test("The tooltip pairs link text with addresses, misleading ones first")
