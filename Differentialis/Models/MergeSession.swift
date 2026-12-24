@@ -48,6 +48,8 @@ final class MergeSession {
     private(set) var conflictIDs: Set<UUID> = []
     /// Bumped by every install, so highlights computed for an earlier merge are dropped.
     @ObservationIgnored private var installGeneration = 0
+    /// Mergiraf, when it's installed and knows this file's language (`findSyntaxMerger`).
+    private(set) var syntaxMerger: SyntaxMerger?
     /// Where Review hunk choices and line-ending choices register their undo (Edit ▸ Undo, ⌘Z).
     /// `MergeView` sets the window's undo manager here while the merge is on screen (Review or
     /// Result). The Result editor keeps its own undo stack for typing. Nil means choices aren't
@@ -316,6 +318,65 @@ final class MergeSession {
         changed()
     }
 
+    /// Try Syntax-Aware Merge is on offer: conflicts are open, and the Result has no hand edits that
+    /// accepting a proposal would replace.
+    var canTrySyntaxMerge: Bool {
+        syntaxMerger != nil && loaded && !resultDirty && hunks.contains { $0.isConflict && !$0.resolved }
+    }
+
+    /// Looks for Mergiraf, off the main actor, when the merge has conflicts it might help with.
+    @MainActor
+    func findSyntaxMerger(_ find: @Sendable @escaping () -> SyntaxMerger? = { .installed() }) async {
+        guard loaded, !conflictIDs.isEmpty else { return }
+        let name = defaultSaveName
+        syntaxMerger = await offMain {
+            guard let merger = find(), merger.supports(fileName: name) else { return nil }
+            return merger
+        }
+    }
+
+    /// Runs Mergiraf on the three sources as loaded and returns its merge as a proposal, changing
+    /// nothing here. Choices made in Review aren't part of it. Nil when the merge was reloaded or its
+    /// Result edited meanwhile. Throws when it fails or leaves as many conflicts as there were.
+    @MainActor
+    func trySyntaxMerge() async throws -> SyntaxMergeProposal? {
+        guard canTrySyntaxMerge, let syntaxMerger else { return nil }
+        let generation = installGeneration
+        let hunks = hunks, name = defaultSaveName, labels = resultLabels
+        let ending = lineEnding, finalNewline = finalNewline, current = resultText
+        let newlines = (base: baseLineStyle.finalNewline, left: leftLineStyle.finalNewline,
+                        right: rightLineStyle.finalNewline)
+        let conflicts = conflictIDs.count
+        let outcome: Result<SyntaxMergeProposal, Error> = await offMain {
+            Result {
+                func text(_ lines: (MergeHunk) -> [String], _ newline: Bool) -> String {
+                    let all = hunks.flatMap(lines)
+                    return all.joined(separator: "\n") + (newline && !all.isEmpty ? "\n" : "")
+                }
+                let merged = try syntaxMerger.merge(base: text(\.baseLines, newlines.base),
+                                                    left: text(\.leftLines, newlines.left),
+                                                    right: text(\.rightLines, newlines.right),
+                                                    fileName: name, labels: labels)
+                let remaining = SyntaxMerger.conflictCount(in: merged)
+                guard remaining < conflicts else {
+                    throw SyntaxMerger.Failure.failed("The syntax-aware merge has no fewer conflicts than this one.")
+                }
+                let proposed = ThreeWayMerge.normalizingLineEndings(merged, to: ending, finalNewline: finalNewline)
+                return SyntaxMergeProposal(text: proposed, remainingConflicts: remaining,
+                                           changes: LineDiff.document(current, proposed), generation: generation)
+            }
+        }
+        guard generation == installGeneration, loaded, !resultDirty else { return nil }
+        return try outcome.get()
+    }
+
+    /// Makes a proposal the Result, as a hand edit would: Reset from Review goes back to the choices.
+    func accept(_ proposal: SyntaxMergeProposal) {
+        guard proposal.generation == installGeneration, loaded, !resultDirty else { return }
+        editResult(proposal.text)
+        presentation = .result
+    }
+
     /// The current Result has been written to disk.
     func markSaved() {
         hasUnsavedChanges = false
@@ -431,12 +492,15 @@ final class MergeSession {
         }
     }
 
+    /// `markerLabels`, unless `encoding` can't store them: a file name in a conflict marker mustn't
+    /// be what forces the merge into UTF-8.
+    private var resultLabels: (left: String, right: String) {
+        encoding.encode(markerLabels.left + markerLabels.right) == nil ? ("left", "right") : markerLabels
+    }
+
     private func synchronizeResult() {
-        // A file name in a conflict marker mustn't be what forces the merge into UTF-8.
-        let labels = encoding.encode(markerLabels.left + markerLabels.right) == nil
-            ? (left: "left", right: "right") : markerLabels
         resultText = ThreeWayMerge.mergedText(hunks, lineEnding: lineEnding,
-                                               finalNewline: finalNewline, labels: labels)
+                                               finalNewline: finalNewline, labels: resultLabels)
     }
 }
 

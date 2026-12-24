@@ -49,6 +49,10 @@ struct MergeView: View {
     /// discarding the work automatically.
     @State private var sourcesChanged = false
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
+    /// Try Syntax-Aware Merge: running, its proposal to accept, or why there is none.
+    @State private var syntaxMergeRunning = false
+    @State private var syntaxProposal: SyntaxMergeProposal?
+    @State private var syntaxMergeError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -108,6 +112,19 @@ struct MergeView: View {
             session.undoManager = nil
         }
         .task(id: findKey) { await search() }
+        // Offered only once a merge with conflicts is on screen and Mergiraf is found.
+        .task(id: session.loaded) { await session.findSyntaxMerger() }
+        .sheet(item: $syntaxProposal) { proposal in
+            SyntaxMergeProposalView(proposal: proposal, hasChoices: session.hasUnsavedChanges) {
+                session.accept(proposal)
+            }
+        }
+        .alert("No syntax-aware merge", isPresented: Binding(get: { syntaxMergeError != nil },
+                                                             set: { if !$0 { syntaxMergeError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(syntaxMergeError ?? "")
+        }
         // Show Base turned on after the merge loaded: compute each side against Base, off-main.
         .task(id: showBase && session.loaded && !session.baseHighlightsReady) {
             if showBase { await session.loadBaseHighlights() }
@@ -442,6 +459,19 @@ struct MergeView: View {
         move(to: target)
     }
 
+    private func trySyntaxMerge() {
+        guard !syntaxMergeRunning else { return }
+        syntaxMergeRunning = true
+        Task { @MainActor in
+            defer { syntaxMergeRunning = false }
+            do {
+                syntaxProposal = try await session.trySyntaxMerge()
+            } catch {
+                syntaxMergeError = error.localizedDescription
+            }
+        }
+    }
+
     private func move(to id: UUID) {
         currentStopID = id
         // The next search or ⌘G starts from here, not from the last match.
@@ -563,6 +593,12 @@ struct MergeView: View {
                     Button("Take \(source.choiceTitle)") { session.resolveAllRemaining(as: source) }
                         // Both names no line ending, so it can't settle that conflict alone.
                         .disabled(!contentConflicts && session.lineStyle(for: source) == nil)
+                }
+            }
+            if session.canTrySyntaxMerge {
+                Section("Mergiraf") {
+                    Button("Try Syntax-Aware Merge…") { trySyntaxMerge() }
+                        .disabled(syntaxMergeRunning)
                 }
             }
         } label: {
