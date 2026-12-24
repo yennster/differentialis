@@ -17,7 +17,10 @@ enum UnifiedPatch {
         /// `a/` and `b/` prefixes so `git apply` (and `patch -p1`) can apply it from the
         /// repository's root. A nil path means that side is absent (`/dev/null`): the patch adds or
         /// deletes the file. Paths are relative to the repository root.
-        case git(oldPath: String?, newPath: String?)
+        ///
+        /// `oldMode` and `newMode` are git's octal file modes (`100755` for an executable,
+        /// `120000` for a symbolic link); nil when unknown.
+        case git(oldPath: String?, newPath: String?, oldMode: String? = nil, newMode: String? = nil)
         /// A plain `diff -u` header with these labels on the `---` and `+++` lines, for files
         /// outside a repository and pasted text.
         case plain(oldLabel: String, newLabel: String)
@@ -35,6 +38,9 @@ enum UnifiedPatch {
             lhs.hasNewline == rhs.hasNewline && lhs.text.utf8.elementsEqual(rhs.text.utf8)
         }
     }
+
+    /// An ordinary, non-executable file.
+    private static let defaultMode = "100644"
 
     /// One `@@` block: 0-based line offsets and counts on each side, and its formatted body lines.
     struct Hunk: Equatable {
@@ -162,15 +168,26 @@ enum UnifiedPatch {
     static func format(_ old: String, _ new: String, header: Header,
                        context: Int = defaultContext,
                        onlyHunkCovering line: (old: Int?, new: Int?)? = nil) -> String {
+        if case let .git(oldPath?, newPath?, oldMode?, newMode?) = header, oldMode.prefix(3) != newMode.prefix(3) {
+            // A file that became a link (or back): git can't edit one into the other, so like
+            // `git diff` this deletes the old one and adds the new. One hunk can't stand alone.
+            return format(old, "", header: .git(oldPath: oldPath, newPath: nil, oldMode: oldMode), context: context)
+                + format("", new, header: .git(oldPath: nil, newPath: newPath, newMode: newMode), context: context)
+        }
+        var header = header
+        if line != nil, case let .git(oldPath?, newPath?, _, _) = header {
+            // One change of an edited file doesn't bring its permission change along.
+            header = .git(oldPath: oldPath, newPath: newPath)
+        }
         var hunks = hunks(old, new, context: context)
         if let line {
             hunks = hunks.filter { $0.contains(oldLine: line.old, newLine: line.new) }.prefix(1).map { $0 }
         }
         guard !hunks.isEmpty else {
-            // An added or deleted empty file, or a rename with no edits, is still a change git can
-            // apply: its extended header lines alone describe it, with no ---/+++ lines.
-            guard line == nil, case let .git(oldPath, newPath) = header,
-                  oldPath != newPath else { return "" }
+            // An added or deleted empty file, or a rename or new permissions with no edits, is still a
+            // change git can apply: its extended header lines alone describe it, with no ---/+++ lines.
+            guard line == nil, case let .git(oldPath, newPath, oldMode, newMode) = header,
+                  oldPath != newPath || modeChange(oldMode, newMode) != nil else { return "" }
             return headerLines(header).filter { !$0.hasPrefix("--- ") && !$0.hasPrefix("+++ ") }
                 .joined(separator: "\n") + "\n"
         }
@@ -182,21 +199,30 @@ enum UnifiedPatch {
         return out.joined(separator: "\n") + "\n"
     }
 
+    /// The modes on each side when both are known and differ.
+    private static func modeChange(_ old: String?, _ new: String?) -> (old: String, new: String)? {
+        guard let old, let new, old != new else { return nil }
+        return (old, new)
+    }
+
     private static func headerLines(_ header: Header) -> [String] {
         switch header {
         case let .plain(oldLabel, newLabel):
             return ["--- " + fileName(oldLabel), "+++ " + fileName(newLabel)]
-        case let .git(oldPath, newPath):
+        case let .git(oldPath, newPath, oldMode, newMode):
             // git requires a name on both sides of the `diff --git` line, even for an added or
             // deleted file; it uses the side that exists.
             let oldName = oldPath ?? newPath ?? "file"
             let newName = newPath ?? oldPath ?? "file"
             var lines = ["diff --git " + quoted("a/" + oldName) + " " + quoted("b/" + newName)]
             if oldPath == nil {
-                lines.append("new file mode 100644")
+                lines.append("new file mode \(newMode ?? defaultMode)")
             } else if newPath == nil {
-                lines.append("deleted file mode 100644")
-            } else if oldName != newName {
+                lines.append("deleted file mode \(oldMode ?? defaultMode)")
+            } else if let modes = modeChange(oldMode, newMode) {
+                lines += ["old mode \(modes.old)", "new mode \(modes.new)"]
+            }
+            if oldPath != nil, newPath != nil, oldName != newName {
                 lines += ["rename from " + quoted(oldName), "rename to " + quoted(newName)]
             }
             lines.append("--- " + (oldPath == nil ? "/dev/null" : fileName("a/" + oldName)))

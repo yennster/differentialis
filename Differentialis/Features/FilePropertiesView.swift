@@ -104,7 +104,7 @@ enum FilePropertiesBuilder {
         if case let .gitBlob(repo, ref, path, _) = source {
             let repository = GitRepository(url: repo)
             let object = ComparisonSource.isIndexReference(ref) ? ":\(path)" : "\(ref):\(path)"
-            if let entry = gitEntry(repository: repository, ref: ref, path: path),
+            if let entry = repository.entry(ref: ref, path: path),
                entry.isSymlink || entry.isSubmodule {
                 // A link stores its destination; a submodule stores only a commit ID, whose object
                 // isn't in this repository, so `cat-file -s` would fail on it.
@@ -132,14 +132,6 @@ enum FilePropertiesBuilder {
         if let image = imageProperties(data: data) {
             add(image: image, to: &properties)
         }
-    }
-
-    private static func gitEntry(repository: GitRepository, ref: String, path: String) -> GitEntry? {
-        if ComparisonSource.isIndexReference(ref) { return try? repository.indexEntry(path: path) }
-        if ref.hasPrefix(":"), let stage = Int(ref.dropFirst()) {
-            return try? repository.indexEntry(path: path, stage: stage)
-        }
-        return try? repository.treeEntry(ref: ref, path: path)
     }
 
     /// Above this, the popover reports a size without reading the bytes for image metadata.

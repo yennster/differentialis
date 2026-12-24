@@ -93,6 +93,11 @@ When cutting a release, add a section here and use it as the release notes:
   names now shorten in the middle and no longer push out "Working Copy" or "Index"; a long
   branch or revision label can still be shortened, and the tooltip shows it in full
   ([#108](https://github.com/yennster/differentialis/issues/108)).
+- **Merges point out edits on neighboring lines.** When Left changes a line and Right changes the
+  one next to it, the merge keeps both edits without a conflict, although git would report one. Those
+  changes now say **Both sides edited nearby lines**, and a count in the header steps through them.
+  They don't block saving, and making a choice there, even keeping what was taken, clears the note
+  ([#168](https://github.com/yennster/differentialis/issues/168)).
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
@@ -149,10 +154,19 @@ When cutting a release, add a section here and use it as the release notes:
 - **Saving a merge over a script keeps it executable**, and saving over a symbolic link writes the
   file it points to instead of replacing the link
   ([#175](https://github.com/yennster/differentialis/issues/175)).
+- **Saving a merge keeps the files' encoding.** When Base, Left, and Right share an encoding and
+  byte-order mark, such as UTF-16 or UTF-8 with a mark, the merge is saved the same way instead of
+  always as plain UTF-8. Files that differ are still merged into UTF-8, and Save asks first when the
+  result has a character their encoding can't store
+  ([#177](https://github.com/yennster/differentialis/issues/177)).
 - **No more "Formatting differs" for files with the same line endings.** With Ignore Blank Lines or a
   text filter on, matching files could be reported as "A uses LF; B uses LF". Lines that start
   with a combining character, or have one right after a tab, are also split and highlighted correctly
   ([#176](https://github.com/yennster/differentialis/issues/176)).
+- **Exported patches keep file permissions and links.** **Copy as Patch** and **Export ▸ Unified
+  Diff…** wrote every new or deleted file as an ordinary one, so applying the patch lost a script's
+  executable bit or turned a symbolic link into a text file. A permission change made along with
+  edits is now included too ([#178](https://github.com/yennster/differentialis/issues/178)).
 
 ## [0.7.0] — 2026-12-18
 
