@@ -54,7 +54,7 @@ final class ZoomPanState {
 /// When to draw image pixels as crisp squares instead of smoothing between them.
 enum PixelSharpness {
     /// Screen pixels per image pixel from which each image pixel is drawn as a solid square. Below
-    /// it, squares would come out visibly uneven, so smoothing looks better.
+    /// it, some squares would come out twice as wide as others, so smoothing looks better.
     static let threshold: CGFloat = 2
 
     /// `pointsPerPixel` is the final on-screen size of one image pixel, zoom included.

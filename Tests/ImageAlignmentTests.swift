@@ -177,6 +177,54 @@ struct ImageAlignmentTests {
                                     displayScale: displayScale), source)
     }
 
+    @Test("At 1:1, Two-Up panes put the same pixel in the same place when sizes differ")
+    @MainActor
+    func twoUpAlignmentAtActualPixels() throws {
+        let a = makeImage(width: 40, height: 60), b = makeImage(width: 30, height: 20)
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        let viewSize = CGSize(width: 60, height: 80)   // the 40 x 60 canvas starts at (10, 10)
+        for (image, other) in [(a, b), (b, a)] {
+            let out = try render(ZoomableImageLayer(image: image, alignedWith: other, zoom: zoom, viewSize: viewSize),
+                                 displayScale: 1)
+            let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+            for (x, y) in [(0, 0), (29, 19), (13, 7)] {
+                #expect(isClose(out[10 + y][10 + x], source[y][x]), "(\(x), \(y))")
+            }
+        }
+    }
+
+    @Test("Split shows the background, not B, through A's transparent areas")
+    @MainActor
+    func splitTransparency() throws {
+        let clear = NSImage(size: NSSize(width: 40, height: 30))
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        clear.addRepresentation(rep)
+        let b = makeImage(width: 40, height: 30)
+        func split(_ a: NSImage, _ b: NSImage) throws -> [[RGBA]] {
+            try render(SplitImageView(a: a, b: b, fraction: .constant(0.5), zoom: ZoomPanState())
+                .frame(width: 400, height: 300), displayScale: 1)
+        }
+        let withB = try split(clear, b), without = try split(clear, clear)
+        // Clear of the labels at the top and the divider in the middle.
+        for x in stride(from: 10, to: 180, by: 17) { #expect(withB[250][x] == without[250][x], "x \(x)") }
+        for x in stride(from: 220, to: 390, by: 17) { #expect(withB[250][x] != without[250][x], "x \(x)") }
+    }
+
+    @Test("A file with several sizes is reduced to its largest")
+    func largestVersion() throws {
+        let reps = try [(8, 8), (32, 32), (16, 16)].map { size in
+            NSBitmapImageRep(cgImage: try #require(ImageDiffRenderer.cgImage(from: makeImage(width: size.0, height: size.1))))
+        }
+        let tiff = try #require(NSBitmapImageRep.representationOfImageReps(in: reps, using: .tiff, properties: [:]))
+        #expect(try #require(NSImage(data: tiff)).representations.count == 3)
+        let image = try #require(ImageDecoder.image(from: tiff))
+        #expect(image.representations.map(\.pixelsWide) == [32])
+        #expect(image.pixelSize == CGSize(width: 32, height: 32))
+    }
+
     @Test("At 1:1 the hatch still covers exactly the part an image lacks")
     @MainActor
     func hatchAtActualPixels() throws {
@@ -189,7 +237,7 @@ struct ImageAlignmentTests {
                                                viewSize: CGSize(width: 80, height: 120)), displayScale: 1)
         let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: b)))
         #expect(isClose(out[30 + 5][20 + 5], source[5][5]))
-        #expect(isClose(out[30 + 18][20 + 38], source[18][38]))
+        #expect((0..<40).allSatisfy { isClose(out[30 + 19][20 + $0], source[19][$0]) })
         for y in (30 + 22)..<(30 + 58) {
             for x in 22..<58 {
                 let p = out[y][x]

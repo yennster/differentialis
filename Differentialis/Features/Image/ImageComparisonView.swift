@@ -206,11 +206,11 @@ struct ImageComparisonView: View {
             let firstLength = max(0, total * twoUpFraction - 4.5)
             let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                ZoomableImageView(image: a, zoom: zoom)
+                ZoomableImageView(image: a, alignedWith: b, zoom: zoom)
                     .frame(width: horizontal ? firstLength : nil,
                            height: horizontal ? nil : firstLength)
                 twoUpDivider(total: total)
-                ZoomableImageView(image: b, zoom: zoom)
+                ZoomableImageView(image: b, alignedWith: a, zoom: zoom)
             }
         }
     }
@@ -356,17 +356,18 @@ struct ImageComparisonView: View {
                 .monospacedDigit()
                 .foregroundStyle(stats.changedPixels == 0 ? Theme.added : Theme.conflict)
                 .opacity(current ? 1 : 0.5)
+                .layoutPriority(1)
                 .accessibilityValue(current ? "" : "Updating for the new tolerance")
-                .help(sizesDiffer
+                .help(stats.summary(sizesDiffer: sizesDiffer) + "\n" + (sizesDiffer
                       ? "Counted over the region both images cover; the hatched strip isn’t compared."
-                      : "Pixels whose largest channel change is above the tolerance.")
+                      : "Pixels whose largest channel change is above the tolerance."))
         }
     }
 
     private var infoBar: some View {
         HStack(spacing: 14) {
-            if let aImage { Label("A · \(aImage.pixelDescription)", systemImage: "a.square").foregroundStyle(Theme.removed) }
-            if let bImage { Label("B · \(bImage.pixelDescription)", systemImage: "b.square").foregroundStyle(Theme.modified) }
+            if let aImage { Label("A · \(aImage.pixelDescription)", systemImage: "a.square").foregroundStyle(Theme.removed).help("A · \(aImage.pixelDescription)") }
+            if let bImage { Label("B · \(bImage.pixelDescription)", systemImage: "b.square").foregroundStyle(Theme.modified).help("B · \(bImage.pixelDescription)") }
             if let aImage, let bImage, aImage.pixelSize != bImage.pixelSize {
                 Text("Sizes differ")
                     .font(.system(size: 10, weight: .semibold))
@@ -541,11 +542,14 @@ struct SplitImageView: View {
         GeometryReader { geo in
             let splitX = geo.size.width * fraction
             ZStack(alignment: .topLeading) {
-                // B fills the canvas; A is revealed from the leading edge so the labels and
-                // conventional A-left / B-right reading order always agree.
+                // A shows left of the divider and B right of it, each cut off there, so transparent
+                // areas show the canvas background rather than the other image.
                 // Both share one top-left-aligned canvas and fit factor, so a pixel that is the
                 // same in A and B doesn't move as the divider crosses it, even when sizes differ.
                 imageLayer(b, size: geo.size)
+                    .mask(alignment: .trailing) {
+                        Rectangle().frame(width: max(0, geo.size.width - splitX))
+                    }
                 imageLayer(a, size: geo.size)
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: splitX)
