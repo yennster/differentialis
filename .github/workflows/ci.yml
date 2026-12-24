@@ -1,28 +1,80 @@
 name: CI
 
-# Builds the app and runs the unit tests on every push to main and every pull request, and checks
-# the README and website (local links, structured data, FAQ, sitemap) and the CLI launcher script.
+# On every push to main and every pull request:
+# - Linux: the tests that don't need a Mac (diff, merge, git, syntax), and checks of the README,
+#   website (local links, structured data, FAQ, sitemap), and the CLI launcher script.
+# - Mac: builds the app and runs every test, unless a pull request changes nothing the app is
+#   built from, or a Mac already passed the same files (a merged pull request's usually have).
+#
+# GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
+# retry-ci.yml re-runs those, asking for an Intel Mac every other time.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Use an Intel Mac
+        type: boolean
+        default: false
 
 # A new push to a PR cancels that PR's stale run. Runs on main are grouped per commit so they never
 # cancel each other: every commit on main gets a real pass/fail, not a red "cancelled" X when the
-# next commit lands.
+# next commit lands. Runs started by hand have groups of their own.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name }}-${{ inputs.intel }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Does this need a Mac?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read   # to look up files that already passed
+    outputs:
+      mac: ${{ steps.plan.outputs.mac }}
+      key: ${{ steps.plan.outputs.key }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2   # a pull request is compared with its base
+
+      - name: Decide
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: scripts/ci-needs-mac.sh
+
+  linux:
+    name: Engine & git tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2.4-noble   # the Swift release family Xcode 26 ships
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build and run the tests that don't need a Mac
+        run: scripts/test-linux.sh
+
   test:
     name: Build & test
-    runs-on: macos-26   # Apple-silicon image with Xcode 26, same as the release workflow
+    needs: plan
+    # Anything but a clear "no" runs the tests, including a plan job that failed.
+    if: ${{ !cancelled() && needs.plan.outputs.mac != 'false' }}
+    # Apple-silicon image with Xcode 26, same as the release workflow. Every other automatic
+    # retry asks for an Intel Mac instead, which is often free when those aren't. A re-run by a person
+    # stays on Apple silicon, so re-running a failure there doesn't move it to Intel.
+    runs-on: ${{ (inputs.intel || (github.triggering_actor == 'github-actions[bot]' && (github.run_attempt == 2 || github.run_attempt == 4))) && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -36,7 +88,16 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        # From the release rather than Homebrew, which has no build of it for Intel Macs.
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+        env:
+          VERSION: 2.49.1
+          SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -53,7 +114,7 @@ jobs:
           xcodebuild test \
             -project Differentialis.xcodeproj \
             -scheme Differentialis \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath build \
             -resultBundlePath build/TestResults.xcresult \
             -quiet
@@ -83,6 +144,24 @@ jobs:
           name: TestResults
           path: build/TestResults.xcresult
           if-no-files-found: ignore
+
+      # Named after the files that passed, so they aren't tested on a Mac again. An Intel pass isn't
+      # recorded, so main still asks for Apple silicon, which is what most people use.
+      - name: Record that these files passed
+        if: ${{ needs.plan.outputs.key != '' && runner.arch == 'ARM64' }}
+        run: echo "$KEY" > build/mac-tested.txt
+        env:
+          KEY: ${{ needs.plan.outputs.key }}
+
+      - name: Upload the record
+        if: ${{ needs.plan.outputs.key != '' && runner.arch == 'ARM64' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-tested-${{ needs.plan.outputs.key }}
+          path: build/mac-tested.txt
+          retention-days: 30
+          overwrite: true
 
   links:
     name: Site, README & launcher checks

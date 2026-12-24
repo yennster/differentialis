@@ -36,6 +36,7 @@ struct CommandLineToolStatusTests {
         #expect(CommandLineToolStatus.launcherVersion(in: late) == nil)
     }
 
+    #if canImport(AppKit)  // The app bundle exists only in the Mac build.
     @Test("the bundled launcher carries a version marker")
     func bundledLauncherHasMarker() throws {
         let url = try #require(Bundle.main.url(forResource: "differentialis", withExtension: nil))
@@ -44,6 +45,7 @@ struct CommandLineToolStatusTests {
         #expect(version >= 1)
         #expect(CommandLineToolStatus.evaluate(installed: text, bundled: text) == .current)
     }
+    #endif
 
     // MARK: - Status
 

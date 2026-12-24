@@ -39,13 +39,14 @@ installed packages. `.agents/resume` does no installation or authentication.
   do not attempt to install Apple's SDKs on Linux. Useful checks are:
 
   ```bash
-  swiftc -swift-version 6 -typecheck Differentialis/Diff/*.swift Differentialis/Syntax/*.swift Differentialis/Models/DiffStats.swift
+  scripts/test-linux.sh
   python3 scripts/check-site.py
   scripts/check-cli-wait.sh
   ```
 
-  These are not substitutes for the macOS test suite. There is no root SwiftPM
-  manifest, so `swift test` does not run the app's tests.
+  `scripts/test-linux.sh` runs the tests that need no Mac (diff, merge, git, syntax, models) from a
+  package it assembles in `build/linux-tests`. It is not a substitute for the macOS test suite. There
+  is no root SwiftPM manifest, so a bare `swift test` does not run the app's tests.
 - **macOS 26+:** start with full Xcode 26+ selected and Homebrew installed. Setup
   installs missing XcodeGen/Python, generates the project, and resolves the Sparkle
   dependency declared in `project.yml` into the `build/` cache used by CI. It does
@@ -74,8 +75,15 @@ open build/Build/Products/Debug/Differentialis.app
 xcodebuild -project Differentialis.xcodeproj -scheme Differentialis test
 ```
 
-CI (`.github/workflows/ci.yml`) runs this on a `macos-26` runner for every push to
-`main` and every pull request, so keep the suite green.
+CI (`.github/workflows/ci.yml`) runs this on a Mac for every push to `main` and every pull
+request, so keep the suite green. The Mac job is skipped when `scripts/ci-needs-mac.sh` finds that
+a Mac already passed the same files (recorded as a `mac-tested-<key>` artifact), or that a pull
+request changes nothing the app is built from; a new file that can't affect the app goes in its `no_mac`. GitHub sometimes has no Mac free and gives the job up after 15
+minutes with no step run; `retry-ci.yml` re-runs those, on an Intel Mac every other attempt (to try one: run CI by hand with `intel` on).
+
+A Linux job runs `scripts/test-linux.sh` on every push too. A new test file is included unless the
+script's `mac_only` lists it; code in `Diff/`, `Git/`, and `Syntax/` must build without Apple's
+frameworks, and a test there that needs one goes in `#if canImport(AppKit)`.
 
 Tests use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) with
 `@testable import Differentialis`, not XCTest. The `DifferentialisTests` target
@@ -141,10 +149,11 @@ Differentialis/
 Tests/            Swift Testing suites; git tests create real temporary repositories
 docs/             User guides (features, shortcuts, command line), development.md, ROADMAP.md (backlog)
 site/             Static marketing site (HTML/CSS/JS), screenshots, llms.txt
-scripts/          Changelog extraction, DMG packaging, site/README checks, CLI launcher check
-tools/            Icon generator and social-card renderer
+scripts/          Changelog extraction, DMG packaging, site/README and CLI launcher checks, Linux tests, CI helpers
+tools/            Icon generator, social-card renderer, Linux test package
 .agents/          Orb setup/resume scripts
 .github/workflows/ci.yml        Build + tests on every push to main and every PR
+.github/workflows/retry-ci.yml  Re-runs CI runs that never got a Mac
 .github/workflows/release.yml   Release DMG, signing/notarization, Sparkle appcast
 project.yml       XcodeGen project definition (source of truth for the project)
 ```
@@ -370,7 +379,7 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   and Paste Text's editors are made without moves (their editors can't show one).
 - `LineDiff.split` recognizes LF/CRLF/CR, drops the phantom segment after a final
   newline, and represents empty input as one empty line. Content equality therefore
-  does not imply byte equality: `textFormatDifferences` in `TextComparisonView.swift`
+  does not imply byte equality: `textFormatDifferences` in `Diff/TextFormat.swift`
   separately reports terminator/final-newline differences.
 - Coordinate systems matter: row line numbers are **1-based**; `TextHunk` ranges
   are **0-based, half-open line ranges**; character highlights use Swift `Character`
