@@ -57,7 +57,8 @@ changelog aren't in the download yet.
 
 **Sharing**
 - **Copy as Patch** and **Export ▸ Unified Diff…** produce a patch that `git apply` accepts, for the
-  whole comparison, including file permissions and symbolic links. You can also copy just the current change.
+  whole comparison or just the current change. For files in a repository, the whole patch keeps symbolic
+  links and any permission change made along with edits.
 
 ## Paste Text
 
@@ -132,7 +133,8 @@ changelog aren't in the download yet.
 - **Sort files** by name, largest change, or tests first.
 - **Checkpoints:** choose **Set Checkpoint** (the flag in the toolbar) once you've reviewed the working
   copy, and the Checkpoint list shows only what has been saved since. The checkpoint stays until you set a
-  new one or remove it. It is kept in the app's cache, never in the repository. A submodule is listed when
+  new one or remove it, or the cache gets too large. It is kept in the app's cache, never in the repository,
+  and the list says so when a file was too large to keep. A submodule is listed when
   it moves to another commit, not for edits inside it.
 - **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
   to the file.

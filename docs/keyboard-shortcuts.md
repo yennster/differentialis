@@ -3,6 +3,7 @@
 [← README](../README.md)
 
 The app shows this same list under **Help ▸ Keyboard Shortcuts** (`⌘/`).
+Features listed under [Unreleased](../CHANGELOG.md#unreleased) in the changelog aren't in the download yet.
 
 ## General
 

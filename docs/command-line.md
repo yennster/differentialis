@@ -2,6 +2,8 @@
 
 [← README](../README.md)
 
+Features listed under [Unreleased](../CHANGELOG.md#unreleased) in the changelog aren't in the download yet.
+
 ## Install the launcher
 
 A thin `differentialis` shell script is bundled inside the app and opens a diff from any
