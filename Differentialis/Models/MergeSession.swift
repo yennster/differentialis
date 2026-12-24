@@ -84,7 +84,7 @@ final class MergeSession {
 
     /// Places where Left and Right edited neighboring lines and both edits were merged, not yet
     /// answered with a choice. They don't block saving or count as conflicts.
-    var nearbyEdits: Int { ThreeWayMerge.nearbyPlaces(in: hunks).count }
+    var nearbyEdits: Int { Set(hunks.compactMap(\.nearbyPlace)).count }
 
     /// Unresolved conflicts whose sides change different parts of the same lines, which Resolve
     /// Simple Conflicts can settle with their word-level merge.
@@ -213,16 +213,27 @@ final class MergeSession {
         // Only a simple conflict has a word-level merge to take.
         guard source != .autoMerged || hunks[index].autoMerged != nil else { return }
         // Choosing what's already chosen changes nothing, so it leaves no empty undo step.
-        guard hunks[index].resolution != source || !hunks[index].resolved else { return }
-        registerUndo(of: reviewState, named: source == .autoMerged ? "Auto-Merge" : "Take \(source.label)")
-        // A choice at one edit of the place answers for the whole place; undo brings it back.
-        if hunks[index].hasNearbyEdit,
-           let place = ThreeWayMerge.nearbyPlaces(in: hunks).first(where: { $0.contains(index) }) {
-            for nearby in place { hunks[nearby].hasNearbyEdit = false }
+        let place = hunks[index].nearbyPlace
+        guard hunks[index].resolution != source || !hunks[index].resolved else {
+            // Except in a place both sides edited: the choice confirms it. The text stays the same,
+            // so there's nothing new to save.
+            if place != nil {
+                registerUndo(of: reviewState, named: "Take \(source.label)")
+                clearNearbyPlace(place)
+            }
+            return
         }
+        registerUndo(of: reviewState, named: source == .autoMerged ? "Auto-Merge" : "Take \(source.label)")
+        clearNearbyPlace(place)
         hunks[index].choose(source)
         changed()
         if !resultDirty { synchronizeResult() }
+    }
+
+    /// A choice on one hunk of a place both sides edited answers for all of it; undo brings it back.
+    private func clearNearbyPlace(_ place: Int?) {
+        guard let place else { return }
+        for index in hunks.indices where hunks[index].nearbyPlace == place { hunks[index].nearbyPlace = nil }
     }
 
     @MainActor

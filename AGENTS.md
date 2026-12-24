@@ -442,9 +442,10 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   Auto-Merge, the ↻ menu, or `MergeSession.resolveSimpleConflicts()` (one undo step, Review only),
   never on load, and isn't in `MergeResolution.choices` (no ⌃⌘ key, not a Resolve All source).
   Left and Right edits that `compatibleHunks` merges with no unchanged line between them (git would
-  report a conflict) carry `MergeHunk.hasNearbyEdit`: a note on their cards and a header count that
-  steps through `ThreeWayMerge.nearbyPlaces`. They are never conflicts (saving and `--wait`'s status
-  ignore them), and `MergeSession.resolve` clears a place's marks once the person chooses there.
+  report a conflict) share a `MergeHunk.nearbyPlace` number, given once per merge: a note on their
+  cards and a header count that steps through the places. They are never conflicts (saving and `--wait`'s status
+  ignore them), and `MergeSession.resolve` clears a place once the person
+  chooses there, also when they pick what was already taken.
 
 - `OverviewRuler.swift` is the change overview ruler's position math, in *units* (about one per
   drawn line: a collapsed gap is one, a unified modified row two, a merge card its lines plus

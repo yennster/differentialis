@@ -312,6 +312,34 @@ struct MergeSessionTests {
         undoManager.undo()
         #expect(session.nearbyEdits == 1)
         #expect(!session.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(session.nearbyEdits == 0)
+        undoManager.undo()
+
+        // Keeping what was taken is an answer too, with nothing new to save.
+        let first = try #require(session.hunks.first)
+        session.resolve(hunk: first.id, as: first.resolution)
+        #expect(session.nearbyEdits == 0)
+        #expect(!session.hasUnsavedChanges)
+        undoManager.undo()
+        #expect(session.nearbyEdits == 1)
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test("a choice answers for its own place only, whichever of the place's edits it's on")
+    func nearbyPlacesStayApart() async throws {
+        // Left, shared, Right: one place, answered on the shared edit in the middle.
+        let linked = await loadedSession(base: "a\nb\nc", left: "A\nB\nc", right: "a\nB\nC")
+        #expect(linked.nearbyEdits == 1)
+        linked.resolve(hunk: linked.hunks[1].id, as: .takeBase)
+        #expect(linked.nearbyEdits == 0)
+
+        // Both on the unmarked edit between two places joins nothing.
+        let two = await loadedSession(base: "a\nb\nc\nd\ne", left: "A\nb\nc\nd\nE", right: "a\nB\nC\nD\ne")
+        two.resolve(hunk: two.hunks[2].id, as: .takeBoth)
+        #expect(two.nearbyEdits == 2)
+        two.resolve(hunk: two.hunks[0].id, as: .takeBase)
+        #expect(two.nearbyEdits == 1)
     }
 
     /// A loaded merge of three files with these bytes, in `directory`.

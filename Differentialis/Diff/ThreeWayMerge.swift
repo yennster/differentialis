@@ -26,10 +26,10 @@ struct MergeHunk: Identifiable, Hashable {
     /// sides' edits applied (`ThreeWayMerge.simpleMerge`); nil for any other hunk. Kept after the
     /// conflict is resolved, so `.autoMerged` stays on offer if another choice is made first.
     var autoMerged: [String]? = nil
-    /// This one-sided edit sits right against an edit only the other side made. Both were merged,
-    /// where git would report a conflict, so Review points it out until the person makes a choice
-    /// there (`ThreeWayMerge.nearbyPlaces`). It never counts as a conflict.
-    var hasNearbyEdit = false
+    /// Numbers the place this edit belongs to where Left and Right each edited neighboring lines. Both
+    /// edits were merged, where git would report a conflict, so Review points the place out until the
+    /// person makes a choice on any of its hunks. It never counts as a conflict.
+    var nearbyPlace: Int? = nil
 
     var isConflict: Bool { resolution == .conflict }
     var isChange: Bool { resolution != .unchanged }
@@ -192,6 +192,7 @@ enum ThreeWayMerge {
                  Array(l[(prevL + 1)..<l.count]),
                  Array(r[(prevR + 1)..<r.count]))
         flushUnchanged()
+        markNearbyPlaces(in: &hunks)
         return hunks
     }
 
@@ -436,47 +437,27 @@ enum ThreeWayMerge {
         if cursor < base.count {
             hunks.append(.unchanged(Array(base[cursor..<base.count])))
         }
-        markNearbyEdits(in: &hunks)
         return hunks
     }
 
-    /// Sets `hasNearbyEdit` on each Left and Right edit with no unchanged line between them. An edit
-    /// both sides made between the two doesn't separate them; next to only one side's edits it
-    /// marks nothing, since that side already saw the lines together.
-    private static func markNearbyEdits(in hunks: inout [MergeHunk]) {
+    /// Numbers the places where a Left and a Right edit have no unchanged line between them
+    /// (`MergeHunk.nearbyPlace`). An edit both sides made between the two belongs to the place; next to
+    /// only one side's edits it makes none, since that side already saw the lines together.
+    private static func markNearbyPlaces(in hunks: inout [MergeHunk]) {
         var previous: Int?
+        var count = 0
         for index in hunks.indices {
             switch hunks[index].resolution {
             case .takeLeft, .takeRight:
                 if let previous, hunks[previous].resolution != hunks[index].resolution {
-                    hunks[previous].hasNearbyEdit = true
-                    hunks[index].hasNearbyEdit = true
+                    if hunks[previous].nearbyPlace == nil { count += 1 }
+                    for member in previous...index { hunks[member].nearbyPlace = count }
                 }
                 previous = index
             case .takeBoth: break
             default: previous = nil
             }
         }
-    }
-
-    /// Each place where both sides edited nearby lines: runs of marked hunks (`hasNearbyEdit`),
-    /// together with shared edits between them.
-    static func nearbyPlaces(in hunks: [MergeHunk]) -> [ClosedRange<Int>] {
-        var places: [ClosedRange<Int>] = []
-        var joins = false
-        for (index, hunk) in hunks.enumerated() {
-            if hunk.hasNearbyEdit {
-                if joins, let last = places.last {
-                    places[places.count - 1] = last.lowerBound...index
-                } else {
-                    places.append(index...index)
-                }
-                joins = true
-            } else if hunk.resolution != .takeBoth {
-                joins = false
-            }
-        }
-        return places
     }
 
     /// Convert a Myers edit script into replacement ranges in base coordinates. With `splitting`,

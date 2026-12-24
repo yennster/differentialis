@@ -738,7 +738,7 @@ struct ThreeWayMergeTests {
     @Test("edits from both sides are marked when no unchanged line separates them")
     func nearbyEditsAreMarked() {
         func marks(_ base: String, _ left: String, _ right: String) -> [Bool] {
-            ThreeWayMerge.merge(base: base, left: left, right: right).map(\.hasNearbyEdit)
+            ThreeWayMerge.merge(base: base, left: left, right: right).map { $0.nearbyPlace != nil }
         }
         #expect(marks("a\nb", "A\nb", "a\nB") == [true, true])
         // Only the two edits that touch, not the rest of a side's rewrite.
@@ -746,20 +746,21 @@ struct ThreeWayMergeTests {
         // Right deletes the line after Left's edit; Right inserts at its edge.
         #expect(marks("a\nb\nc", "A\nb\nc", "a\nc") == [true, true, false])
         #expect(marks("a\nb", "A\nb", "a\nnew\nb") == [true, true, false])
+        // A side's own lines in between keep two places apart.
+        #expect(ThreeWayMerge.merge(base: "a\nb\nc\nd\ne", left: "A\nb\nc\nd\nE", right: "a\nB\nC\nD\ne")
+            .map(\.nearbyPlace) == [1, 1, nil, 2, 2])
         // An unchanged line between them is enough.
         #expect(marks("a\nb\nc", "A\nb\nc", "a\nb\nC") == [false, false, false])
     }
 
-    @Test("a shared edit is only a nearby edit's link, never one itself")
+    @Test("a shared edit belongs to a place only between a Left and a Right edit")
     func nearbyEditsAroundSharedEdit() {
         let one = ThreeWayMerge.merge(base: "a\nb", left: "A\nB", right: "A\nb")
-        #expect(one.allSatisfy { !$0.hasNearbyEdit })
-        #expect(ThreeWayMerge.nearbyPlaces(in: one).isEmpty)
+        #expect(one.allSatisfy { $0.nearbyPlace == nil })
 
         let linked = ThreeWayMerge.merge(base: "a\nb\nc", left: "A\nB\nc", right: "a\nB\nC")
         #expect(linked.map(\.resolution) == [.takeLeft, .takeBoth, .takeRight])
-        #expect(linked.map(\.hasNearbyEdit) == [true, false, true])
-        #expect(ThreeWayMerge.nearbyPlaces(in: linked) == [0...2])
+        #expect(linked.map(\.nearbyPlace) == [1, 1, 1])
     }
 
     @Test("a shared edit and an adjacent one-sided edit merge cleanly")

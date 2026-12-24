@@ -96,7 +96,7 @@ When cutting a release, add a section here and use it as the release notes:
 - **Merges point out edits on neighboring lines.** When Left changes a line and Right changes the
   one next to it, the merge keeps both edits without a conflict, although git would report one. Those
   changes now say **Both sides edited nearby lines**, and a count in the header steps through them.
-  They don't block saving, and making a choice on one clears the note
+  They don't block saving, and making a choice there, even keeping what was taken, clears the note
   ([#168](https://github.com/yennster/differentialis/issues/168)).
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it

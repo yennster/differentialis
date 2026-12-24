@@ -517,6 +517,7 @@ struct MergeView: View {
                      color: Theme.modified, systemImage: "eye")
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .help("Left and Right edited neighboring lines in \(places), and both edits were kept. Click to check the next one.")
         .accessibilityLabel("\(places) where both sides edited nearby lines")
         .accessibilityHint("Shows the next one")
@@ -936,11 +937,11 @@ private struct HunkBlock: View {
                     Text(hunk.resolution == .autoMerged ? "Auto-merged" : "Took \(hunk.resolution.label)")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(hunk.resolution.tint)
-                    if hunk.hasNearbyEdit {
+                    if hunk.nearbyPlace != nil {
                         Label("Both sides edited nearby lines", systemImage: "eye")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
-                            .help("Left and Right changed lines right next to each other. Both edits were kept, so check that they still work together.")
+                            .help("Left and Right changed lines right next to each other. Both edits were kept, so check that they still work together. Making a choice here, even the same one, clears this note.")
                     }
                     Spacer()
                     sourceMenu

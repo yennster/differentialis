@@ -105,9 +105,9 @@ struct MergeNavigationTests {
     func nearbyEdits() {
         let hunks = ThreeWayMerge.merge(base: "a\nb\nsame\nc\nd\nkeep\ne", left: "A\nb\nsame\nC\nd\nkeep\nE",
                                         right: "a\nB\nsame\nc\nD\nkeep\ne")
-        let places = ThreeWayMerge.nearbyPlaces(in: hunks)
-        #expect(places.map(\.count) == [2, 2])
-        let starts = places.map { hunks[$0.lowerBound].id }
+        let marked = hunks.filter { $0.nearbyPlace != nil }
+        #expect(marked.map(\.nearbyPlace) == [1, 1, 2, 2])
+        let starts = [marked[0].id, marked[2].id]
         #expect(MergeNavigation.nextNearbyEdit(from: nil, in: hunks) == starts[0])
         #expect(MergeNavigation.nextNearbyEdit(from: starts[0], in: hunks) == starts[1])
         #expect(MergeNavigation.nextNearbyEdit(from: starts[1], in: hunks) == starts[0])
