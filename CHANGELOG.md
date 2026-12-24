@@ -41,8 +41,8 @@ When cutting a release, add a section here and use it as the release notes:
   toolbar), and the new **Checkpoint** list beside All, Staged, and Unstaged shows only what has
   changed since: useful while a coding agent or a long edit keeps going. Committing or staging
   doesn't add rows; only new content does. Each repository has one checkpoint, kept in the app's
-  cache until you replace or remove it; nothing is written to the repository. Changed files
-  over 50 MB, or past 250 MB in all, aren't kept, and the list says so
+  cache until you replace or remove it or the cache gets too large; nothing is written to the
+  repository. Changed files over 50 MB, or past 250 MB in all, aren't kept, and the list says so
   ([#170](https://github.com/yennster/differentialis/issues/170)).
 - **Syntax highlighting for more languages.** Text diffs now color Rust, Go, Java, Kotlin, Ruby
   (including `Gemfile`, `Podfile`, and `Rakefile`), SQL, HTML, XML (including SVG and property
@@ -121,10 +121,10 @@ When cutting a release, add a section here and use it as the release notes:
   bookkeeping, such as object writes and `FETCH_HEAD`, is ignored). A 3-way merge with nothing to
   lose reloads too, but one with unsaved choices or edits shows a **Reload…** banner instead of
   discarding them, and saving the merge over one of its own files doesn't count as a change. A text
-  diff with unsaved copied changes keeps showing them and says when that file changed on disk,
-  with **Reload from Disk…** to save or discard them first. Turn
-  it off with **Settings ▸ Files ▸ Refresh automatically when files change**
-  ([#25](https://github.com/yennster/differentialis/issues/25)).
+  diff with unsaved copied changes keeps showing them and says when that file changed on disk, with
+  **Reload from Disk…** to save or discard them first, or **Keep Edits** to dismiss the notice until
+  the file changes again. Turn it off with **Settings ▸ Files ▸ Refresh automatically when files
+  change** ([#25](https://github.com/yennster/differentialis/issues/25)).
 - **Full paths in the comparison header.** Hover a side's name to see its full path, or right-click
   it for **Copy Path**, **Copy File Name**, and **Reveal in Finder**. A git snapshot isn't a file on
   disk, so it offers its path in the repository (**Copy Relative Path**) and no Reveal. Long file
@@ -179,12 +179,6 @@ When cutting a release, add a section here and use it as the release notes:
 ### Fixed
 - The text diff's previous and next change buttons have tooltips and VoiceOver labels, like the
   other toolbar buttons.
-- **The "changed on disk" banner stays up when a diff option changes.** With unsaved edits to a
-  file that another app has since changed, toggling Ignore Whitespace, Ignore Case, or another
-  option in a text diff hid the warning. It now stays until you press **Keep Edits**, save, or
-  reload, and it also shows when you come back to such a file from another one. **Keep Edits** is
-  remembered for the file until it changes on disk again
-  ([#158](https://github.com/yennster/differentialis/issues/158)).
 - **Large merges open without freezing.** Merge Review used to lay out every line of a long
   unchanged stretch or resolved change at once, so a 10,000-line file with one conflict froze the
   window on open. Long stretches are now drawn a few dozen lines at a time as you scroll. When a
@@ -221,7 +215,7 @@ When cutting a release, add a section here and use it as the release notes:
 - **Unsaved edits are no longer skipped.** **Close All** now asks about edits that several of the
   closing items show, or that only a closing changeset shows, and closing any item asks about edits
   made with **View As ▸ Text** to a file detected as an image or binary; before, they stayed out of
-  sight. **Reload from Disk…**, Refresh, and Save also work while a diff option is still loading
+  sight. Refresh and Save also work while a diff option is still loading
   ([#173](https://github.com/yennster/differentialis/issues/173)).
 - **⌘R in a folder comparison rescans the folders with a file open.** It reloaded only the open
   file, so with automatic refresh off, added and removed files didn't show up
@@ -261,8 +255,8 @@ When cutting a release, add a section here and use it as the release notes:
   its old status until ⌘R.
 - **`open Differentialis.app --args …` opens a window.** Launched that way with paths, the app
   started without one.
-- **Toolbar buttons stay clear of the sidebar.** A repository's Refresh, Set Checkpoint, and
-  Compare… buttons sat across the sidebar's edge; they are at the right of the window again.
+- **Toolbar buttons stay clear of the sidebar.** A repository's Refresh and Compare… buttons sat
+  across the sidebar's edge; they are at the right of the window again.
 - **Comparison controls are no longer cut off in narrow panes.** Beside a file list, the header's
   first controls could slide out of view. They now shorten to symbols, then wrap onto another row
   ([#197](https://github.com/yennster/differentialis/issues/197)).
