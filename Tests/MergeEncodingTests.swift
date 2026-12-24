@@ -14,7 +14,9 @@ struct MergeEncodingTests {
 
     @Test("sides in one encoding share it, with or without a byte-order mark")
     func sameEncoding() throws {
-        for encoding in [utf8BOM, utf16, latin1, .utf8] {
+        let utf32 = TextFileEncoding(kind: .utf32BigEndian, hasBOM: true)
+        let unmarkedUTF16 = TextFileEncoding(kind: .utf16LittleEndian, hasBOM: false)
+        for encoding in [utf8BOM, utf16, latin1, .utf8, utf32, unmarkedUTF16] {
             #expect(try shared(("café", encoding), ("cafés", encoding), ("un café", encoding)) == encoding)
         }
         // A mark is enough to tell an ASCII file's encoding.
@@ -47,5 +49,8 @@ struct MergeEncodingTests {
     func lossySides() throws {
         let broken = Data([0xEF, 0xBB, 0xBF, 0x61, 0xFF])
         #expect(TextFileEncoding.shared(by: [broken, broken, broken]) == .utf8)
+        // One such side is enough.
+        let good = try #require(utf8BOM.encode("café"))
+        #expect(TextFileEncoding.shared(by: [good, broken, good]) == .utf8)
     }
 }

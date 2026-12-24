@@ -308,7 +308,8 @@ final class MergeSession {
     func write(to url: URL) throws {
         let text = ThreeWayMerge.normalizingLineEndings(resultText, to: lineEnding,
                                                          finalNewline: finalNewline)
-        let data = encoding.encode(text) ?? Data(text.utf8)
+        // An empty result is an empty file, not a lone byte-order mark.
+        let data = text.isEmpty ? Data() : encoding.encode(text) ?? Data(text.utf8)
         let target = Self.linkTarget(of: url)
         if FileManager.default.fileExists(atPath: target.path) {
             // Keeps the file's permissions (a script stays executable), and a link stays a link.
@@ -340,7 +341,8 @@ final class MergeSession {
     }
 
     /// The Result has a character that `encoding` can't store, such as an emoji typed into a
-    /// Latin-1 merge, so it can only be saved as UTF-8.
+    /// Latin-1 merge, so it can only be saved as UTF-8. Only Latin-1 has characters it can't store,
+    /// and Latin-1 is a guess: the files may be in another older encoding.
     var needsUTF8: Bool { encoding.encode(resultText) == nil }
 
     // MARK: - Undo
@@ -410,8 +412,11 @@ final class MergeSession {
     }
 
     private func synchronizeResult() {
+        // A file name in a conflict marker mustn't be what forces the merge into UTF-8.
+        let labels = encoding.encode(markerLabels.left + markerLabels.right) == nil
+            ? (left: "left", right: "right") : markerLabels
         resultText = ThreeWayMerge.mergedText(hunks, lineEnding: lineEnding,
-                                               finalNewline: finalNewline, labels: markerLabels)
+                                               finalNewline: finalNewline, labels: labels)
     }
 }
 

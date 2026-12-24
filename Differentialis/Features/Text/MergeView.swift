@@ -763,10 +763,11 @@ extension MergeSession {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Save the merge as UTF-8?"
-            alert.informativeText = "The files use \(encoding.name), which can’t store some characters in the result. Saving as UTF-8 changes the file’s encoding."
-            alert.addButton(withTitle: "Save as UTF-8")
+            alert.informativeText = "The result has characters that the files’ encoding, which looks like Latin-1, can’t store. If the files use another older encoding, saving as UTF-8 garbles their accented and non-Latin characters."
+            // Cancel is the default, because the encoding is a guess.
             alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return false }
+            alert.addButton(withTitle: "Save as UTF-8")
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
         }
 
         let url: URL
