@@ -83,6 +83,16 @@ enum MergeNavigation {
         stops.first { $0.unresolvedConflict }?.id
     }
 
+    /// The next place where both sides edited nearby lines, for the header's count: after `current`,
+    /// wrapping, or the first one when `current` isn't a hunk. Nil when there are none.
+    static func nextNearbyEdit(from current: UUID?, in hunks: [MergeHunk]) -> UUID? {
+        var seen: Set<Int> = []
+        return target(from: current, delta: 1, in: hunks.map { hunk in
+            let starts = hunk.nearbyPlace.map { seen.insert($0).inserted } ?? false
+            return Stop(id: hunk.id, unresolvedConflict: false, changed: starts)
+        })
+    }
+
     private static func wrap(_ index: Int, _ count: Int) -> Int {
         ((index % count) + count) % count
     }

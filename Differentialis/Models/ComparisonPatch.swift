@@ -15,10 +15,11 @@ enum ComparisonPatch {
 
     /// Whether `make` gives an empty patch for sides holding these bytes, without formatting one:
     /// the bytes match and the header doesn't describe a change on its own. An added or deleted
-    /// empty file, or a rename, still makes a header-only patch git can apply.
+    /// empty file, or a rename, still makes a header-only patch git can apply. Modes aren't looked up
+    /// (that runs git), so a change of permissions alone counts as empty here.
     static func isEmpty(aData: Data, bData: Data, a: ComparisonSource, b: ComparisonSource) -> Bool {
         guard aData == bData else { return false }
-        if case let .git(oldPath, newPath) = header(a: a, b: b), oldPath != newPath { return false }
+        if case let .git(oldPath, newPath, _, _) = header(a: a, b: b), oldPath != newPath { return false }
         return true
     }
 
@@ -48,6 +49,24 @@ enum ComparisonPatch {
         }
     }
 
+    /// `header(a:b:)` with each side's git file mode filled in, so an executable stays executable and
+    /// a link stays a link. A mode that can't be read is left out. Runs git.
+    private static func headerWithModes(a: ComparisonSource, b: ComparisonSource) -> UnifiedPatch.Header {
+        let header = header(a: a, b: b)
+        guard case let .git(oldPath, newPath, _, _) = header else { return header }
+        func mode(_ source: ComparisonSource) -> String? {
+            switch source {
+            case .gitBlob(let repo, let ref, let path, _):
+                return GitRepository(url: repo).entry(ref: ref, path: path)?.mode
+            case .workingCopy(let repo, let path):
+                return GitRepository(url: repo).workingCopyMode(path: path)
+            case .file, .symlink, .text, .empty:
+                return nil
+            }
+        }
+        return .git(oldPath: oldPath, newPath: newPath, oldMode: mode(a), newMode: mode(b))
+    }
+
     private static func plainLabel(_ source: ComparisonSource) -> String {
         switch source {
         case .file(let url), .symlink(let url): return url.path
@@ -64,7 +83,8 @@ enum ComparisonPatch {
         }
     }
 
-    /// The patch text, empty when A and B are byte-for-byte the same text. `line` keeps only the
+    /// The patch text, empty when A and B are byte-for-byte the same text (and, in a repository, the
+    /// same path and file mode). `line` keeps only the
     /// hunk covering that 1-based A or B line (the current change), numbered as the diff view
     /// numbers lines. Throws `NotUTF8` for a side that isn't UTF-8.
     static func make(a: ComparisonSource, b: ComparisonSource,
@@ -82,7 +102,7 @@ enum ComparisonPatch {
             (old: line.old.map { UnifiedPatch.patchLine(forViewLine: $0, in: old) },
              new: line.new.map { UnifiedPatch.patchLine(forViewLine: $0, in: new) })
         }
-        return UnifiedPatch.format(old, new, header: header(a: a, b: b), onlyHunkCovering: patchLine)
+        return UnifiedPatch.format(old, new, header: headerWithModes(a: a, b: b), onlyHunkCovering: patchLine)
     }
 
     /// A file name for the save panel: the compared file's name with `.patch` added.

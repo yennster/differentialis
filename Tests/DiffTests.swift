@@ -697,6 +697,13 @@ struct GitParsingTests {
         #expect(files[3].status == .untracked && files[3].path == "untracked1.txt")
     }
 
+    @Test("porcelain paths that start with a combining mark are read whole")
+    func porcelainCombiningMark() {
+        let files = repo.parsePorcelain("?? \u{301}a.txt\u{0} M \u{301}\u{0}")
+        #expect(files.map(\.path) == ["\u{301}a.txt", "\u{301}"])
+        #expect(files.map(\.status) == [.untracked, .modified])
+    }
+
     @Test("changed-file identity is stable across reparses")
     func stableIdentity() {
         let out = "M\u{0}a.txt\u{0}"
@@ -726,6 +733,34 @@ struct ThreeWayMergeTests {
         #expect(ThreeWayMerge.conflictCount(hunks) == 0)
         #expect(hunks.map(\.resolution) == [.takeLeft, .takeRight])
         #expect(ThreeWayMerge.mergedText(hunks) == "A\nB")
+    }
+
+    @Test("edits from both sides are marked when no unchanged line separates them")
+    func nearbyEditsAreMarked() {
+        func marks(_ base: String, _ left: String, _ right: String) -> [Bool] {
+            ThreeWayMerge.merge(base: base, left: left, right: right).map { $0.nearbyPlace != nil }
+        }
+        #expect(marks("a\nb", "A\nb", "a\nB") == [true, true])
+        // Only the two edits that touch, not the rest of a side's rewrite.
+        #expect(marks("a\nb\nc\nd", "A\nB\nc\nd", "a\nb\nC\nD") == [false, true, true, false])
+        // Right deletes the line after Left's edit; Right inserts at its edge.
+        #expect(marks("a\nb\nc", "A\nb\nc", "a\nc") == [true, true, false])
+        #expect(marks("a\nb", "A\nb", "a\nnew\nb") == [true, true, false])
+        // A side's own lines in between keep two places apart.
+        #expect(ThreeWayMerge.merge(base: "a\nb\nc\nd\ne", left: "A\nb\nc\nd\nE", right: "a\nB\nC\nD\ne")
+            .map(\.nearbyPlace) == [1, 1, nil, 2, 2])
+        // An unchanged line between them is enough.
+        #expect(marks("a\nb\nc", "A\nb\nc", "a\nb\nC") == [false, false, false])
+    }
+
+    @Test("a shared edit belongs to a place only between a Left and a Right edit")
+    func nearbyEditsAroundSharedEdit() {
+        let one = ThreeWayMerge.merge(base: "a\nb", left: "A\nB", right: "A\nb")
+        #expect(one.allSatisfy { $0.nearbyPlace == nil })
+
+        let linked = ThreeWayMerge.merge(base: "a\nb\nc", left: "A\nB\nc", right: "a\nB\nC")
+        #expect(linked.map(\.resolution) == [.takeLeft, .takeBoth, .takeRight])
+        #expect(linked.map(\.nearbyPlace) == [1, 1, 1])
     }
 
     @Test("a shared edit and an adjacent one-sided edit merge cleanly")

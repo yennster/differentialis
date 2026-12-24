@@ -158,6 +158,28 @@ struct UnifiedPatchTests {
         #expect(UnifiedPatch.format("same\n", "same\n", header: .git(oldPath: "a.txt", newPath: "a.txt")) == "")
     }
 
+    @Test("git headers carry file modes: executables, links, permission changes, and type changes")
+    func gitModes() {
+        #expect(UnifiedPatch.format("", "x\n", header: .git(oldPath: nil, newPath: "run", newMode: "100755"))
+                .contains("\nnew file mode 100755\n"))
+        #expect(UnifiedPatch.format("x\n", "", header: .git(oldPath: "run", newPath: nil, oldMode: "100755"))
+                .contains("\ndeleted file mode 100755\n"))
+        let chmod = UnifiedPatch.Header.git(oldPath: "run", newPath: "run", oldMode: "100644", newMode: "100755")
+        let chmodLines = "diff --git a/run b/run\nold mode 100644\nnew mode 100755\n"
+        #expect(UnifiedPatch.format("x\n", "x\n", header: chmod) == chmodLines)
+        #expect(UnifiedPatch.format("x\n", "y\n", header: chmod).hasPrefix(chmodLines + "--- a/run\n"))
+        // One change alone leaves the permissions out.
+        #expect(UnifiedPatch.format("x\n", "y\n", header: chmod, onlyHunkCovering: (old: 1, new: 1))
+                .hasPrefix("diff --git a/run b/run\n--- a/run\n"))
+        #expect(UnifiedPatch.format("x\n", "x\n", header: .git(oldPath: "run", newPath: "run",
+                                                             oldMode: "100755", newMode: "100755")) == "")
+        // A file that became a link is deleted and added.
+        let retyped = UnifiedPatch.format("x\n", "target", header: .git(oldPath: "a", newPath: "a",
+                                                                      oldMode: "100644", newMode: "120000"))
+        #expect(retyped.contains("deleted file mode 100644\n--- a/a\n+++ /dev/null\n"))
+        #expect(retyped.contains("new file mode 120000\n--- /dev/null\n+++ b/a\n"))
+    }
+
     @Test("paths with quotes, backslashes, or control characters are C-quoted like git's")
     func quoting() {
         #expect(UnifiedPatch.quoted("plain/path name.txt") == "plain/path name.txt")

@@ -182,6 +182,8 @@ extension GitChangedFile {
 
 /// One tree or index entry, as `git ls-tree` / `git ls-files --stage` list it.
 struct GitEntry: Hashable {
+    static let fileMode = "100644"
+    static let executableMode = "100755"
     static let symlinkMode = "120000"
     static let submoduleMode = "160000"
 

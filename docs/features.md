@@ -98,6 +98,8 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
   (`⌃⌘1` to `⌃⌘5`), with an option to advance to the next conflict.
 - **Resolve All** settles every remaining conflict at once.
 - **Resolve Simple Conflicts** combines both sides when they change different words of the same lines.
+- When both sides edited neighboring lines, both edits are kept and marked **Both sides edited nearby
+  lines**. A count in the header steps through them.
 - **Show Base** puts the common ancestor between Left and Right, with each side's own edit highlighted.
 - Changed characters are highlighted inside each conflict, and line numbers match the result.
 - Step between unresolved conflicts with `⌘]` / `⌘[`. An overview ruler marks where they are.

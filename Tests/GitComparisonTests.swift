@@ -1242,6 +1242,71 @@ extension GitComparisonTests {
                                                  b: changeset.b, bLabel: changeset.bLabel)
     }
 
+    /// Each change is exported from the working copy and applied to a clone of HEAD, which must then
+    /// stage exactly what the original does.
+    @Test("exported patches keep executable bits, links, and type changes")
+    func patchesKeepFileModes() throws {
+        let fixture = try TemporaryGitRepository()
+        func chmod(_ path: String, _ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode],
+                                                  ofItemAtPath: fixture.directory.appendingPathComponent(path).path)
+        }
+        for name in ["became-script", "became-link", "gone.sh", "edited.sh"] { try fixture.write("one\ntwo\n", to: name) }
+        try chmod("gone.sh", 0o755)
+        try chmod("edited.sh", 0o755)
+        try link("link", to: "edited.sh", in: fixture)
+        try fixture.git(["add", "-A"])
+        try fixture.git(["commit", "-m", "base"])
+        let copy = fixture.directory.appendingPathComponent(".git/copy", isDirectory: true)
+        try fixture.git(["clone", "--quiet", ".", copy.path])
+
+        try fixture.write("one\nTWO\n", to: "became-script")
+        try chmod("became-script", 0o755)
+        try link("became-link", to: "edited.sh", in: fixture)
+        try fixture.git(["rm", "--quiet", "gone.sh"])
+        try fixture.write("one\nTWO\n", to: "edited.sh")
+        try chmod("edited.sh", 0o755)
+        try link("link", to: "became-script", in: fixture)
+        try fixture.write("#!/bin/sh\n", to: "new.sh")
+        try chmod("new.sh", 0o755)
+        try link("new-link", to: "new.sh", in: fixture)
+
+        let repo = fixture.directory
+        let clone = GitRepository(url: copy)
+        for path in ["became-script", "became-link", "gone.sh", "edited.sh", "link", "new.sh", "new-link"] {
+            let isNew = path.hasPrefix("new"), isGone = path == "gone.sh"
+            let patch = try ComparisonPatch.make(
+                a: isNew ? .empty(name: path) : .gitBlob(repo: repo, ref: "HEAD", path: path, label: "HEAD"),
+                b: isGone ? .empty(name: path) : .workingCopy(repo: repo, path: path))
+            let file = copy.appendingPathComponent(".git/change.patch")
+            try Data(patch.utf8).write(to: file)
+            try clone.run(["apply", "--index", file.path])
+        }
+        try fixture.git(["add", "-A"])
+        #expect(try clone.run(["ls-files", "--stage"]) == fixture.repository.run(["ls-files", "--stage"]))
+    }
+
+    @Test("a working file's mode follows core.fileMode and core.symlinks")
+    func workingCopyModeFollowsConfiguration() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("x\n", to: "file.txt")
+        try fixture.git(["add", "-A"])
+        let path = fixture.directory.appendingPathComponent("file.txt").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        #expect(fixture.repository.workingCopyMode(path: "file.txt") == "100755")
+        try fixture.git(["config", "core.fileMode", "false"])
+        #expect(fixture.repository.workingCopyMode(path: "file.txt") == "100644")
+        #expect(fixture.repository.workingCopyMode(path: "missing.txt") == nil)
+
+        // A tracked link checked out as a file is still a link to git.
+        try link("link", to: "file.txt", in: fixture)
+        try fixture.git(["add", "-A"])
+        try fixture.git(["config", "core.symlinks", "false"])
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("link"))
+        try fixture.write("other.txt", to: "link")
+        #expect(fixture.repository.workingCopyMode(path: "link") == "120000")
+    }
+
     @Test("changed symlinks compare their destinations in commits and the working copy")
     func symlinksCompareDestinations() throws {
         let fixture = try TemporaryGitRepository()
