@@ -34,22 +34,17 @@ struct ZoomableImageLayer: View {
     var body: some View {
         let pixels = image.pixelSize
         let base = baseSize(pixels: pixels)
-        let canvas = canvasSize(base: base, pixels: pixels)
+        let points = zoom.basis == .actualPixels ? zoom.baseScale(fitScale: 1, displayScale: displayScale) : 0
+        let shared = zoom.basis == .actualPixels ? AlignedCanvasLayout([pixels, alignedWith?.pixelSize ?? pixels]) : nil
+        let shift = shared?.overlapShift ?? .zero
         ScaledImage(image: image, size: base,
                     pointsPerPixel: pixels.width > 0 ? base.width / pixels.width * zoom.scale : 0)
-            .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
+            .frame(width: shared.map { $0.canvas.width * points } ?? base.width,
+                   height: shared.map { $0.canvas.height * points } ?? base.height, alignment: .topLeading)
+            .offset(x: shift.width * points, y: shift.height * points)
             .scaleEffect(zoom.scale)
             .offset(zoom.offset)
             .frame(width: viewSize.width, height: viewSize.height)
-    }
-
-    /// The area centered in the pane, in points before zooming: the image, or at actual pixels the
-    /// canvas it shares with the other pane's image.
-    private func canvasSize(base: CGSize, pixels: CGSize) -> CGSize {
-        guard zoom.basis == .actualPixels, let alignedWith else { return base }
-        let canvas = AlignedCanvasLayout([pixels, alignedWith.pixelSize]).canvas
-        let scale = zoom.baseScale(fitScale: 1, displayScale: displayScale)
-        return CGSize(width: canvas.width * scale, height: canvas.height * scale)
     }
 
     /// The image's size in points before zooming. Fitting uses the image's own proportions, which
@@ -190,10 +185,22 @@ struct CheckerboardBackground: View {
 struct AlignedCanvasLayout: Equatable {
     /// The shared canvas in pixels.
     let canvas: CGSize
+    /// The part from the top-left corner that every image covers, in pixels.
+    let overlap: CGSize
 
     init(_ pixelSizes: [CGSize]) {
         canvas = CGSize(width: pixelSizes.map(\.width).max() ?? 0,
                         height: pixelSizes.map(\.height).max() ?? 0)
+        overlap = CGSize(width: pixelSizes.map(\.width).min() ?? 0,
+                         height: pixelSizes.map(\.height).min() ?? 0)
+    }
+
+    /// How far to move a centered canvas, in whole canvas pixels, so the part every image covers is
+    /// centered instead. 1:1 starts there: centering the canvas could leave a much smaller image
+    /// outside the pane. Whole pixels keep 1:1 exact.
+    var overlapShift: CGSize {
+        CGSize(width: ((canvas.width - overlap.width) / 2).rounded(.down),
+               height: ((canvas.height - overlap.height) / 2).rounded(.down))
     }
 
     /// One scale for the whole canvas (points per pixel) so it fits `viewSize`, like
@@ -241,6 +248,7 @@ struct AlignedImageLayer: View {
         let fitScale = layout.fitScale(in: viewSize)
         let scale = zoom.baseScale(fitScale: fitScale, displayScale: displayScale)
         let pixels = image.pixelSize
+        let shift = zoom.basis == .actualPixels ? layout.overlapShift : .zero
         ZStack(alignment: .topLeading) {
             let uncovered = layout.uncoveredRects(for: pixels)
             if !uncovered.isEmpty, fitScale > 0 {
@@ -256,6 +264,7 @@ struct AlignedImageLayer: View {
         }
         .frame(width: layout.canvas.width * scale, height: layout.canvas.height * scale,
                alignment: .topLeading)
+        .offset(x: shift.width * scale, y: shift.height * scale)
         .scaleEffect(zoom.scale)
         .offset(zoom.offset)
         .frame(width: viewSize.width, height: viewSize.height)
@@ -585,7 +594,7 @@ enum ImageDiffRenderer {
 /// how the photo is meant to be seen. Here an oriented bitmap is decoded upright once, so every
 /// mode (Two-Up, One-Up, Split, Difference) and every size readout work from the same upright
 /// pixels. Bytes with no orientation, or the default one, still go through `NSImage(data:)`, which
-/// keeps lazy decoding and PDF/vector support.
+/// keeps lazy decoding and PDF/vector support; of several bitmaps in one file, the largest is kept.
 enum ImageDecoder {
     static func image(from data: Data) -> NSImage? {
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -607,9 +616,12 @@ enum ImageDecoder {
     static func keepLargestBitmap(of image: NSImage) {
         let bitmaps = image.representations.filter { $0 is NSBitmapImageRep }
         guard bitmaps.count > 1, bitmaps.count == image.representations.count,
-              let largest = bitmaps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh })
+              let largest = bitmaps.max(by: {
+                  ($0.pixelsWide * $0.pixelsHigh, $0.bitsPerPixel) < ($1.pixelsWide * $1.pixelsHigh, $1.bitsPerPixel)
+              })
         else { return }
         for rep in bitmaps where rep !== largest { image.removeRepresentation(rep) }
+        image.size = largest.size
     }
 
     /// The orientation tag of the primary image in `source`, if it has one.

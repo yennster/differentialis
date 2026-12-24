@@ -119,7 +119,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI, changed-pixel count and tolerance darkening |
 | `Tests/PixelDifferenceTests.swift` | Changed-pixel counting over RGBA16 buffers: identical, one pixel per channel, tolerance suppression and threshold mapping, info-bar summary text |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
-| `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); 1:1 rendered pixel for pixel, sharp or smooth drawing per scale and for vector images |
+| `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); 1:1 rendered pixel for pixel, sharp or smooth drawing per scale and for vector images, Two-Up lined up at 1:1, Split with transparent images, the largest of several sizes in a file |
 | `Tests/ImageZoomTests.swift` | Fit and 1:1 scale math per screen scale, recentering, zoom limits, when pixels turn sharp, canvas backgrounds |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` and `moved` colors, hex colors, observable settings clamping |
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
@@ -629,7 +629,7 @@ Important feature invariants:
   since it follows the system's smart-quote, dash, and autocorrect settings.
 - Images load and decode off-main through `ImageDecoder`: an image with a non-default
   EXIF/TIFF orientation is redrawn upright once (exact flip/quarter turn at the source's depth and RGB color space), so every mode, pixel size, and
-  Difference sees the same upright pixels; anything else stays a lazy-decoding `NSImage`.
+  Difference sees the same upright pixels; anything else stays a lazy-decoding `NSImage`, reduced to its largest bitmap when the file holds several (icons).
   File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and

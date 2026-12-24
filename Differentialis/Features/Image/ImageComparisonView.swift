@@ -255,7 +255,9 @@ struct ImageComparisonView: View {
     private var difference: some View {
         switch diffState {
         case .ready(let rendered):
-            ZoomableImageView(image: rendered.image, zoom: zoom)
+            // On the pair's canvas, which the render fills, so 1:1 starts where the other modes do.
+            AlignedImageView(image: rendered.image,
+                             layout: AlignedCanvasLayout([aImage, bImage].compactMap { $0?.pixelSize }), zoom: zoom)
         case .failed:
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",

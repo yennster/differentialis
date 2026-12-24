@@ -61,6 +61,9 @@ struct ImageAlignmentTests {
     func canvasAndScale() {
         let layout = AlignedCanvasLayout([CGSize(width: 40, height: 30), CGSize(width: 50, height: 20)])
         #expect(layout.canvas == CGSize(width: 50, height: 30))
+        #expect(layout.overlap == CGSize(width: 40, height: 20))
+        #expect(layout.overlapShift == CGSize(width: 5, height: 5))
+        #expect(AlignedCanvasLayout([CGSize(width: 7, height: 4)]).overlapShift == .zero)
         #expect(layout.fitScale(in: CGSize(width: 100, height: 300)) == 2)
         #expect(layout.fitScale(in: CGSize(width: 500, height: 60)) == 2)
         #expect(layout.fitScale(in: .zero) == 0)
@@ -183,13 +186,13 @@ struct ImageAlignmentTests {
         let a = makeImage(width: 40, height: 60), b = makeImage(width: 30, height: 20)
         let zoom = ZoomPanState()
         zoom.showActualPixels()
-        let viewSize = CGSize(width: 60, height: 80)   // the 40 x 60 canvas starts at (10, 10)
+        let viewSize = CGSize(width: 60, height: 80)   // the shared 30 x 20 is centered, from (15, 30)
         for (image, other) in [(a, b), (b, a)] {
             let out = try render(ZoomableImageLayer(image: image, alignedWith: other, zoom: zoom, viewSize: viewSize),
                                  displayScale: 1)
             let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
             for (x, y) in [(0, 0), (29, 19), (13, 7)] {
-                #expect(isClose(out[10 + y][10 + x], source[y][x]), "(\(x), \(y))")
+                #expect(isClose(out[30 + y][15 + x], source[y][x]), "(\(x), \(y))")
             }
         }
     }
@@ -215,14 +218,15 @@ struct ImageAlignmentTests {
 
     @Test("A file with several sizes is reduced to its largest")
     func largestVersion() throws {
-        let reps = try [(8, 8), (32, 32), (16, 16)].map { size in
+        let reps = try [(32, 8), (32, 64), (16, 16)].map { size in
             NSBitmapImageRep(cgImage: try #require(ImageDiffRenderer.cgImage(from: makeImage(width: size.0, height: size.1))))
         }
         let tiff = try #require(NSBitmapImageRep.representationOfImageReps(in: reps, using: .tiff, properties: [:]))
         #expect(try #require(NSImage(data: tiff)).representations.count == 3)
         let image = try #require(ImageDecoder.image(from: tiff))
         #expect(image.representations.map(\.pixelsWide) == [32])
-        #expect(image.pixelSize == CGSize(width: 32, height: 32))
+        #expect(image.pixelSize == CGSize(width: 32, height: 64))
+        #expect(image.size.height == image.size.width * 2)   // not the shape of the first version
 
         let icns = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(icns, "com.apple.icns" as CFString, 3, nil))
@@ -241,18 +245,19 @@ struct ImageAlignmentTests {
         let layout = AlignedCanvasLayout([a.pixelSize, b.pixelSize])
         let zoom = ZoomPanState()
         zoom.showActualPixels()
-        // Twice the canvas, so Fit (2x) and 1:1 differ: the canvas is centered at (20, 30).
+        // Twice the canvas, so Fit (2x) and 1:1 differ. The shared top 20 rows are centered, which
+        // puts the canvas at (20, 50).
         let out = try render(AlignedImageLayer(image: b, layout: layout, zoom: zoom,
                                                viewSize: CGSize(width: 80, height: 120)), displayScale: 1)
         let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: b)))
-        #expect(isClose(out[30 + 5][20 + 5], source[5][5]))
-        #expect((0..<40).allSatisfy { isClose(out[30 + 19][20 + $0], source[19][$0]) })
-        for y in (30 + 22)..<(30 + 58) {
+        #expect(isClose(out[50 + 5][20 + 5], source[5][5]))
+        #expect((0..<40).allSatisfy { isClose(out[50 + 19][20 + $0], source[19][$0]) })
+        for y in (50 + 22)..<(50 + 58) {
             for x in 22..<58 {
                 let p = out[y][x]
                 #expect(p.a == 255 && p.b > p.g && p.r > p.g && p.b < 170, "(\(x), \(y)) should be hatched: \(p)")
             }
         }
-        #expect(out[30 + 62][40].a == 0 && out[60][16].a == 0 && out[60][64].a == 0)
+        #expect(out[50 + 62][40].a == 0 && out[80][16].a == 0 && out[80][64].a == 0)
     }
 }
