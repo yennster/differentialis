@@ -163,6 +163,9 @@ struct GitChangedFile: Identifiable, Hashable {
     /// What git records for the two sides the row compares, from the listing it was parsed from.
     /// Nil where that carried none. Reviewed marks are keyed to it (see `ReviewItem`).
     var entries: GitEntryPair? = nil
+    /// On a checkpoint's row for a file it didn't have: HEAD doesn't have the file either, so there is
+    /// no history to show. Other working rows say so with their `layer`.
+    var isNewSinceHead = false
 
     // Content-derived identity so the same file keeps its ID across reloads/refreshes — otherwise a
     // fresh UUID per parse reset the list selection and scroll position on every refresh.

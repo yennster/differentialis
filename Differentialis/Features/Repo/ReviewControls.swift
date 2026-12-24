@@ -45,7 +45,7 @@ private struct ReviewedDimming: ViewModifier {
     let isReviewed: Bool
     @Environment(\.backgroundProminence) private var prominence
 
-    /// The selected row stays readable: it's the one being looked at.
+    /// Dimmed text would be hard to read on the selection color a list has while it's focused.
     func body(content: Content) -> some View {
         content.opacity(isReviewed && prominence != .increased ? 0.5 : 1)
     }

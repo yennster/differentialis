@@ -495,8 +495,8 @@ struct MergeView: View {
         scrollRequest &+= 1
     }
 
-    /// One row, or two when the window is too narrow for that: every control keeps its full width, so
-    /// a row that doesn't fit would push Save and the sidebar out of the window.
+    /// One row, or two while the controls shown don't fit in one: every control keeps its full width,
+    /// so a row that's too wide would push Save and the sidebar out of the window.
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
@@ -505,7 +505,7 @@ struct MergeView: View {
                 Spacer()
                 presentationPicker
                 statusChips
-                reviewControls
+                reviewControls()
                 if canEditMerge { lineEndingMenu }
                 saveButton
             }
@@ -517,10 +517,18 @@ struct MergeView: View {
                     if canEditMerge { lineEndingMenu }
                     saveButton
                 }
-                HStack(spacing: 12) {
-                    statusChips
-                    Spacer(minLength: 0)
-                    reviewControls
+                // The full text fits the smallest window except with everything showing at once.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        statusChips
+                        Spacer(minLength: 0)
+                        reviewControls()
+                    }
+                    HStack(spacing: 12) {
+                        statusChips
+                        Spacer(minLength: 0)
+                        reviewControls(shortTitles: true)
+                    }
                 }
             }
         }
@@ -585,12 +593,12 @@ struct MergeView: View {
     /// Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text wouldn't
     /// change to match.
     @ViewBuilder
-    private var reviewControls: some View {
+    private func reviewControls(shortTitles: Bool = false) -> some View {
         if canEditMerge, session.presentation == .review {
-            // Kept while any card that was a conflict could come back (undo), so the
-            // header doesn't shift as the last conflict is resolved.
+            // Kept while any card that was a conflict could come back (undo), so it doesn't
+            // come and go as the last conflict is resolved.
             if !session.conflictIDs.isEmpty { showBaseToggle }
-            if session.simpleConflicts > 0 { resolveSimpleButton }
+            if session.simpleConflicts > 0 { resolveSimpleButton(shortTitle: shortTitles) }
             if session.unresolvedConflicts > 0 { resolveAllMenu }
         }
     }
@@ -638,11 +646,12 @@ struct MergeView: View {
 
     /// Takes the word-level merge of every conflict whose sides change different parts of the same
     /// lines, as one undo step. Offered, never applied on open.
-    private var resolveSimpleButton: some View {
+    private func resolveSimpleButton(shortTitle: Bool) -> some View {
         let count = session.simpleConflicts
         let summary = "\(count) conflict\(count == 1 ? "" : "s") can be resolved automatically"
         return Button { session.resolveSimpleConflicts() } label: {
-            Label(count == 1 ? "Resolve 1 Simple Conflict" : "Resolve \(count) Simple Conflicts",
+            Label(shortTitle ? "Resolve \(count) Simple"
+                      : count == 1 ? "Resolve 1 Simple Conflict" : "Resolve \(count) Simple Conflicts",
                   systemImage: "wand.and.stars")
         }
         .buttonStyle(.borderless)

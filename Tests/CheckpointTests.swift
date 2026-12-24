@@ -98,22 +98,34 @@ struct CheckpointTests {
         #expect(try f.changes() == ["M a.txt", "D new.txt"])
     }
 
-    @Test("a file created and committed since the checkpoint still has a history to show")
-    func historyOfCommittedFile() throws {
+    @Test("a file created since the checkpoint has a history to show once it's committed")
+    func historyOfNewFile() throws {
         let f = try Fixture()
         try f.git.write("base\n", to: "old.txt")
         try f.git.commitAll("base")
+        try f.git.write("draft\n", to: "saved.txt")
         _ = try f.store.set(for: f.repo)
-        try f.git.write("new\n", to: "new.txt")
-        try f.git.commitAll("add new")
+        func historyTargets() throws -> [String: FileHistoryTarget] {
+            try f.files().reduce(into: [:]) { targets, file in
+                targets[file.path] = f.repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
+                                                              b: .workingCopy, bLabel: "Working Copy")
+            }
+        }
 
-        let file = try #require(try f.files().first)
-        #expect(file.path == "new.txt")
-        let target = try #require(f.repo.fileHistoryTarget(for: file, a: .ref("HEAD"), aLabel: "HEAD",
-                                                           b: .workingCopy, bLabel: "Working Copy"))
-        #expect(target == FileHistoryTarget(path: "new.txt", start: "HEAD", startLabel: "HEAD", workingPath: "new.txt"))
-        let start = try #require(try f.repo.historyStart(target.start))
-        #expect(try f.repo.fileHistoryPage(path: target.path, from: start, limit: 10).revisions.count == 1)
+        try f.git.write("new\n", to: "new.txt")
+        #expect(try f.files().map(\.path) == ["new.txt"])
+        #expect(try historyTargets().isEmpty)
+        _ = try f.repo.run(["add", "new.txt"])
+        #expect(try historyTargets().isEmpty)
+
+        _ = try f.repo.run(["commit", "-m", "add new"])
+        try f.git.write("newer\n", to: "newer.txt")
+        #expect(try f.files().map(\.path) == ["new.txt", "newer.txt"])
+        let targets = try historyTargets()
+        #expect(targets == ["new.txt": FileHistoryTarget(path: "new.txt", start: "HEAD", startLabel: "HEAD",
+                                                         workingPath: "new.txt")])
+        let start = try #require(try f.repo.historyStart("HEAD"))
+        #expect(try f.repo.fileHistoryPage(path: "new.txt", from: start, limit: 10).revisions.count == 1)
     }
 
     @Test("a file moved unedited is one renamed row; moved and edited, two")

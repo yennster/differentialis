@@ -149,10 +149,10 @@ extension GitRepository {
             // deletion re-created in the working copy, can still have history at HEAD.
             let path = endpoints.bPath
             guard endpoints.b != nil, !path.isEmpty else { return nil }
-            // A checkpoint's row, which has no layer, only says the file is new since the checkpoint: it may
-            // have been committed meanwhile.
+            // A checkpoint's row, which has no layer, is new since the checkpoint and may have been
+            // committed meanwhile, so it says for itself.
             let untracked = file.status == .untracked && file.layer != .stagedAndUnstaged
-            let newSinceHead = untracked
+            let newSinceHead = untracked || file.isNewSinceHead
                 || (a == .ref("HEAD") && file.layer != nil && file.layer != .stagedAndUnstaged)
             guard !newSinceHead else { return nil }
             let workingPath = endpoints.b == .workingCopy ? path : nil
