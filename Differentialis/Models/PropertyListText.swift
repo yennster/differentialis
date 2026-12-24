@@ -8,8 +8,8 @@ enum PropertyListText {
         var errorDescription: String? {
             switch self {
             case .invalid: return "One of these property lists is damaged or can’t be written as XML."
-            case .tooLarge: return "These property lists are too large to show as text."
-            case .tooDeep: return "These property lists are nested too deeply to show as text."
+            case .tooLarge: return "One of these property lists is too large to show as text."
+            case .tooDeep: return "One of these property lists is nested too deeply to show as text."
             }
         }
     }
