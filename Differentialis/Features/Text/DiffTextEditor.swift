@@ -588,6 +588,12 @@ final class DiffTextView: NSTextView {
     func scrollToY(_ y: CGFloat, x: CGFloat? = nil) {
         guard let scrollView = enclosingScrollView else { return }
         let clip = scrollView.contentView
+        // The frame is only as tall as the text laid out so far, and drawing lays out no further than
+        // what's on screen. Lay out the whole pane it'll show, so the scroll isn't cut short.
+        if let layoutManager, let textContainer {
+            let pane = NSRect(x: 0, y: max(0, y), width: textContainer.size.width, height: clip.bounds.height)
+            layoutManager.ensureLayout(forBoundingRect: pane, in: textContainer)
+        }
         let maxY = max(0, frame.height - clip.bounds.height)
         let maxX = max(0, frame.width - clip.bounds.width)
         let newX = x.map { min(max(0, $0), maxX) } ?? clip.bounds.minX

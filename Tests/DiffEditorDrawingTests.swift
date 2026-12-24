@@ -80,20 +80,44 @@ struct DiffEditorDrawingTests {
         }
     }
 
-    @Test("revealing a change far down a long text shows it")
-    func revealsFarChange() throws {
+    /// Two panes, drawn once at the top, whose B has a line inserted at 2000 and at 3900 of 4000.
+    private func makeLongPanes() throws -> (a: (scroll: NSScrollView, view: DiffTextView),
+                                            b: (scroll: NSScrollView, view: DiffTextView),
+                                            controller: PastedTextEditorController, analysis: PastedTextAnalysis) {
         let lines = (0..<4000).map { "line \($0)" }
         var longer = lines
         longer.insert("new", at: 3900)
-        let a = lines.joined(separator: "\n"), b = longer.joined(separator: "\n")
-        let analysis = PastedTextAnalysis.make(a: a, b: b)
-        let (scroll, view) = makeEditor(a, analysis.a, currentHunk: 0)
+        longer.insert("new", at: 2000)
+        let analysis = PastedTextAnalysis.make(a: lines.joined(separator: "\n"), b: longer.joined(separator: "\n"))
+        let a = makeEditor(analysis.aText, analysis.a, currentHunk: nil)
+        let b = makeEditor(analysis.bText, analysis.b, currentHunk: nil)
         let controller = PastedTextEditorController()
-        controller.attach(view, side: .a)
-        _ = try pixels(of: view, height: 200, band: 200)
-        controller.reveal(a: analysis.a.hunkRanges[0], b: nil, onlyIfNeeded: false)
-        let y = view.insertionY(at: analysis.a.hunkRanges[0].location)
-        #expect(abs(scroll.contentView.bounds.midY - y) < 2)
+        controller.aToB = analysis.aToB
+        controller.bToA = analysis.bToA
+        controller.attach(a.view, side: .a)
+        controller.attach(b.view, side: .b)
+        for view in [a.view, b.view] { _ = try pixels(of: view, height: 200, band: 200) }
+        return (a, b, controller, analysis)
+    }
+
+    @Test("revealing a change far down a long text centers it, though the text isn't laid out yet")
+    func revealsFarChange() throws {
+        let (a, b, controller, analysis) = try makeLongPanes()
+        let hunk = analysis.a.hunkRanges[0]
+        controller.reveal(a: hunk, b: analysis.b.hunkRanges[0], onlyIfNeeded: false)
+        #expect(abs(a.scroll.contentView.bounds.midY - a.view.insertionY(at: hunk.location)) < 2)
+        let extent = b.view.verticalExtent(of: analysis.b.hunkRanges[0])
+        #expect(abs(b.scroll.contentView.bounds.midY - (extent.lowerBound + extent.upperBound) / 2) < 2)
+    }
+
+    @Test("scrolling one pane far down lines the other up, though its text isn't laid out yet")
+    func syncsFarScroll() throws {
+        let (a, b, controller, analysis) = try makeLongPanes()
+        b.view.scrollToY(b.view.lineTop(3000))
+        controller.didScroll(.b)
+        let line = analysis.bToA[3000].line
+        #expect(line == 2999)
+        #expect(abs(a.scroll.contentView.bounds.minY - a.view.lineTop(line)) < 2)
     }
 }
 
