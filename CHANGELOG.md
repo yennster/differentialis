@@ -151,6 +151,19 @@ When cutting a release, add a section here and use it as the release notes:
   Diff…** wrote every new or deleted file as an ordinary one, so applying the patch lost a script's
   executable bit or turned a symbolic link into a text file. A permission change made along with
   edits is now included too ([#178](https://github.com/yennster/differentialis/issues/178)).
+- **Repositories that won't open say why.** When git refuses to read a repository, for example one
+  on an external drive that belongs to another user, the message now includes git's reason and its
+  suggested fix instead of "is not a git repository". Repositories in a folder whose name ends in a
+  space open too
+  ([#185](https://github.com/yennster/differentialis/issues/185)).
+- **Accented names and commit messages show correctly** when git is set to write its log in an
+  encoding other than UTF-8
+  ([#186](https://github.com/yennster/differentialis/issues/186)).
+- **No more crash on conflicts in files with look-alike names**, such as two that differ only in how
+  an accent is stored. A branch or tag typed in Custom Comparison's commit field is shown whole in
+  titles instead of cut to seven characters, and linked worktrees of repositories that use git's
+  reftable format refresh when a branch changes
+  ([#187](https://github.com/yennster/differentialis/issues/187)).
 
 ## [0.7.0] — 2026-12-18
 

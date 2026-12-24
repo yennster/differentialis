@@ -523,7 +523,8 @@ struct RepositoryWatch: Sendable {
         if Self.ignoredGitFolders.contains(first) || last.hasSuffix(".lock") { return }
         if parts.count == 1 && Self.ignoredGitFiles.contains(first) { return }
         if !inWorktreeDirectory {
-            if first == "refs" || first == "packed-refs" || first == "config" { change.refs = true }
+            // `reftable` holds the refs in a repository made with `--ref-format=reftable`.
+            if ["refs", "packed-refs", "reftable", "config"].contains(first) { change.refs = true }
             return
         }
         if parts == ["index"] {
