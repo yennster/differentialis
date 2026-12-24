@@ -26,6 +26,10 @@ struct MergeHunk: Identifiable, Hashable {
     /// sides' edits applied (`ThreeWayMerge.simpleMerge`); nil for any other hunk. Kept after the
     /// conflict is resolved, so `.autoMerged` stays on offer if another choice is made first.
     var autoMerged: [String]? = nil
+    /// Numbers the place this edit belongs to where Left and Right each edited neighboring lines. Both
+    /// edits were merged, where git would report a conflict, so Review points the place out until the
+    /// person makes a choice on any of its hunks. It never counts as a conflict.
+    var nearbyPlace: Int? = nil
 
     var isConflict: Bool { resolution == .conflict }
     var isChange: Bool { resolution != .unchanged }
@@ -188,6 +192,7 @@ enum ThreeWayMerge {
                  Array(l[(prevL + 1)..<l.count]),
                  Array(r[(prevR + 1)..<r.count]))
         flushUnchanged()
+        markNearbyPlaces(in: &hunks)
         return hunks
     }
 
@@ -433,6 +438,26 @@ enum ThreeWayMerge {
             hunks.append(.unchanged(Array(base[cursor..<base.count])))
         }
         return hunks
+    }
+
+    /// Numbers the places where a Left and a Right edit have no unchanged line between them
+    /// (`MergeHunk.nearbyPlace`). An edit both sides made between the two belongs to the place; next to
+    /// only one side's edits it makes none, since that side already saw the lines together.
+    private static func markNearbyPlaces(in hunks: inout [MergeHunk]) {
+        var previous: Int?
+        var count = 0
+        for index in hunks.indices {
+            switch hunks[index].resolution {
+            case .takeLeft, .takeRight:
+                if let previous, hunks[previous].resolution != hunks[index].resolution {
+                    if hunks[previous].nearbyPlace == nil { count += 1 }
+                    for member in previous...index { hunks[member].nearbyPlace = count }
+                }
+                previous = index
+            case .takeBoth: break
+            default: previous = nil
+            }
+        }
     }
 
     /// Convert a Myers edit script into replacement ranges in base coordinates. With `splitting`,

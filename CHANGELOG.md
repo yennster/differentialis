@@ -93,6 +93,11 @@ When cutting a release, add a section here and use it as the release notes:
   names now shorten in the middle and no longer push out "Working Copy" or "Index"; a long
   branch or revision label can still be shortened, and the tooltip shows it in full
   ([#108](https://github.com/yennster/differentialis/issues/108)).
+- **Merges point out edits on neighboring lines.** When Left changes a line and Right changes the
+  one next to it, the merge keeps both edits without a conflict, although git would report one. Those
+  changes now say **Both sides edited nearby lines**, and a count in the header steps through them.
+  They don't block saving, and making a choice there, even keeping what was taken, clears the note
+  ([#168](https://github.com/yennster/differentialis/issues/168)).
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
