@@ -117,7 +117,7 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 - **Reviewed files:** tick a file once you've read it (`⌥⌘R`), see "5 of 12 reviewed", and go to the next
   unreviewed one (`⌥⌘]`). The mark clears if the file changes again, but not when you stage or commit
   that same change.
-  Marks last until you quit.
+  Marks last until you quit. On a conflict, the mark is for its two sides, not for how you resolve it.
 - **Sort files** by name, largest change, or tests first.
 - **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
   to the file.

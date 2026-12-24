@@ -68,22 +68,21 @@ struct ReviewSnapshot: Sendable {
         var fingerprint: FileFingerprint
         /// Part of a git entry, but changing them leaves the fingerprint as it was.
         var permissions: Int?
-        /// Read only for files with a mark.
+        /// Read only for files with a mark, and for folders.
         var entry: GitEntry?
 
+        /// Whether nothing shows that the content differs.
         func isSameState(as other: File) -> Bool {
             fingerprint == other.fingerprint && permissions == other.permissions
+                && (entry == nil || other.entry == nil || entry == other.entry)
         }
     }
 
     var files: [String: File] = [:]
 
-    private static func permissions(atPath path: String) -> Int? {
-        ((try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions] as? NSNumber)?.intValue
-    }
-
     /// Fingerprints every file on disk among `items` and reads those on `marked` paths, except where
-    /// `previous` already read the same unchanged file.
+    /// `previous` already read the same unchanged file. A folder (a submodule) is always read: its
+    /// dates and size say nothing about the commit it's on.
     static func take(_ items: [ReviewItem], reader: some ReviewContentReader, marked: Set<String>,
                      reusing previous: ReviewSnapshot = ReviewSnapshot()) -> ReviewSnapshot {
         var snapshot = ReviewSnapshot()
@@ -92,13 +91,14 @@ struct ReviewSnapshot: Sendable {
             if Task.isCancelled { return snapshot }   // The caller drops a cancelled load.
             for path in item.diskPaths where snapshot.files[path] == nil {
                 let fingerprint = FileFingerprint(of: URL(fileURLWithPath: path))
-                // A folder (a submodule) says nothing about its contents.
-                let isFolder = ComparisonSource.itemType(atPath: path) == .typeDirectory
-                var file = File(fingerprint: fingerprint, permissions: Self.permissions(atPath: path))
+                let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+                let isFolder = attributes?[.type] as? FileAttributeType == .typeDirectory
+                var file = File(fingerprint: fingerprint,
+                                permissions: (attributes?[.posixPermissions] as? NSNumber)?.intValue)
                 if !isFolder, let old = previous.files[path], old.isSameState(as: file) { file.entry = old.entry }
                 let known = file.entry
                 snapshot.files[path] = file
-                if known == nil, marked.contains(item.path) { unread.append(path) }
+                if known == nil, isFolder || marked.contains(item.path) { unread.append(path) }
             }
         }
         guard !unread.isEmpty else { return snapshot }
@@ -116,9 +116,12 @@ struct ReviewSnapshot: Sendable {
 @MainActor @Observable
 final class ReviewList {
     private(set) var snapshot = ReviewSnapshot()
+    /// Counts loads, so a slower look at older files doesn't undo a newer one.
+    @ObservationIgnored private var loads = 0
 
     /// Takes the snapshot of a list that just loaded, keeping what was read since that load began.
     func adopt(_ new: ReviewSnapshot) {
+        loads += 1
         snapshot = keepingEntries(in: new)
     }
 
@@ -126,11 +129,11 @@ final class ReviewList {
     /// on disk, or the one just opened, whose diff reads the file as it is now.
     func recheck(_ items: [ReviewItem], reader: some ReviewContentReader, marks: ReviewMarks) async {
         guard items.contains(where: { !$0.diskPaths.isEmpty }) else { return }
-        let marked = marks.markedPaths(in: reader.reviewScope), previous = snapshot
+        let marked = marks.markedPaths(in: reader.reviewScope), previous = snapshot, load = loads
         let new = await Task.detached(priority: .userInitiated) {
             ReviewSnapshot.take(items, reader: reader, marked: marked, reusing: previous)
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, load == loads else { return }
         snapshot.files.merge(keepingEntries(in: new).files) { $1 }
     }
 
@@ -153,6 +156,8 @@ final class ReviewList {
         /// A file on disk isn't what the list was loaded with. Nothing was marked: the person hasn't
         /// seen its content yet, so the list needs a refresh.
         case changedOnDisk
+        /// Nothing was marked: the list's first look at the files isn't done.
+        case stillLoading
         /// Nothing was marked, and a refresh won't help.
         case unreadable
     }
@@ -167,6 +172,7 @@ final class ReviewList {
         }
         let paths = item.diskPaths
         if !paths.isEmpty {
+            guard loads > 0 else { return .stillLoading }
             let loaded = snapshot
             let now = await Task.detached(priority: .userInitiated) {
                 ReviewSnapshot.take([item], reader: reader, marked: [item.path], reusing: loaded)
@@ -208,6 +214,7 @@ extension ReviewList.Outcome {
         case .done: return nil
         case .changedOnDisk:
             return "“\(name)” changed on disk after it was listed, so it wasn’t marked as reviewed. The list is refreshing; mark it once you’ve seen the new version."
+        case .stillLoading: return "The list is still loading. Mark “\(name)” as reviewed in a moment."
         case .unreadable: return "“\(name)” couldn’t be read, so it can’t be marked as reviewed."
         }
     }

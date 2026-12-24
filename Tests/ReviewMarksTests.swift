@@ -237,6 +237,47 @@ struct ReviewMarksTests {
         #expect(throws: (any Error).self) { try fixture.repository.run(["cat-file", "-e", object]) }
     }
 
+    @Test("a submodule that moved to another commit since the list loaded isn't marked")
+    @MainActor func submoduleMovedOn() async throws {
+        let library = try TemporaryGitRepository(), fixture = try TemporaryGitRepository()
+        try library.write("1", to: "file.txt")
+        try library.commitAll("one")
+        try fixture.git(["-c", "protocol.file.allow=always", "submodule", "add", library.repository.url.path, "lib"])
+        try fixture.commitAll("base")
+        let repo = fixture.repository, marks = ReviewMarks(), list = ReviewList()
+        let submodule = repo.url.appendingPathComponent("lib").path
+        func commit() throws {
+            try fixture.git(["-C", submodule, "-c", "user.name=T", "-c", "user.email=t@example.com",
+                             "commit", "--allow-empty", "-m", "next"])
+        }
+        func load() throws -> ReviewItem {
+            let files = try repo.workingChanges(scope: .all)
+            let item = try #require(files.first { $0.path == "lib" }.flatMap(repo.reviewItem))
+            list.adopt(ReviewSnapshot.take([item], reader: repo, marked: [], reusing: list.snapshot))
+            return item
+        }
+        try commit()
+        let item = try load()
+        try commit()
+        #expect(await list.setReviewed(true, item, reader: repo, marks: marks) == .changedOnDisk)
+        let reloaded = try load()
+        #expect(await list.setReviewed(true, reloaded, reader: repo, marks: marks) == .done)
+        #expect(list.isReviewed(reloaded, scope: repo.reviewScope, marks: marks))
+    }
+
+    @Test("a file added without its content is read from disk even when git hashed it")
+    func intentToAdd() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("old\n", to: "old.txt")
+        try fixture.commitAll("base")
+        try fixture.write("new\n", to: "new.txt")
+        try fixture.git(["add", "-N", "new.txt"])
+        try FileManager.default.removeItem(at: fixture.repository.url.appendingPathComponent("old.txt"))
+        let repo = fixture.repository
+        let file = try #require(try repo.workingChanges(scope: .unstaged).first { $0.path == "new.txt" })
+        #expect(repo.reviewItem(for: file)?.diskPaths.count == 1)
+    }
+
     @Test("Next Unreviewed File goes down the list, wraps, and skips the current file")
     func nextUnreviewed() {
         let rows = ["a", "b", "c", "d"]

@@ -419,6 +419,9 @@ struct GitRepository: Sendable {
         ])).map { file -> GitChangedFile in
             var file = file
             file.layer = .unstaged
+            // Git hashes some working files on the way (one added with `-N`, when it looks for
+            // renames), but the row still shows the file on disk.
+            if let after = file.entries?.after { file.entries?.after = GitEntry(mode: after.mode, object: "") }
             return file
         }
     }

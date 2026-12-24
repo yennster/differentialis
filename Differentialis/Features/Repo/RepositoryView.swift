@@ -72,7 +72,35 @@ struct RepositoryView: View {
     @State private var refreshesRunning = 0
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
+    // In two halves: the compiler can't type-check all these modifiers as one expression.
     var body: some View {
+        content
+        .task(id: repo.url.path) {
+            await loadCommits()
+            await loadWorkingFiles()
+        }
+        .onChange(of: selectedCommit) { _, _ in
+            messageExpanded = false
+            Task { await loadChangeset() }
+        }
+        .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
+        .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
+        // The file just opened is read as it is on disk now, whatever the list was loaded with.
+        .onChange(of: selectedFile) { _, _ in workingReview.recheck(shownWorkingFile) }
+        .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
+        // Largest Change needs line counts, which working rows otherwise go without.
+        .onChange(of: sort) { _, sort in
+            guard sort == .largest, mode == .files else { return }
+            Task {
+                await loadWorkingFiles(inPlace: true)
+                revision &+= 1   // The open diff shows what the list was just loaded with.
+            }
+        }
+        .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
+        .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
+    }
+
+    private var content: some View {
         Group {
             switch mode {
             case .commits: commitsLayout
@@ -93,25 +121,6 @@ struct RepositoryView: View {
         .task(id: "\(repo.url.path)|\(autoRefresh)") { await watchRepository() }
         // Overlapping refreshes are fine: each loader's token drops all but the newest result.
         .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
-        .task(id: repo.url.path) {
-            await loadCommits()
-            await loadWorkingFiles()
-        }
-        .onChange(of: selectedCommit) { _, _ in
-            messageExpanded = false
-            Task { await loadChangeset() }
-        }
-        .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
-        .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
-        // The file just opened is read as it is on disk now, whatever the list was loaded with.
-        .onChange(of: selectedFile) { _, _ in workingReview.recheck(shownWorkingFile) }
-        .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
-        // Largest Change needs line counts, which working rows otherwise go without.
-        .onChange(of: sort) { _, sort in
-            if sort == .largest, mode == .files { Task { await loadWorkingFiles(inPlace: true) } }
-        }
-        .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
-        .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
     }
 
     // MARK: - Layout

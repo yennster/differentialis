@@ -192,7 +192,7 @@ struct GitEntry: Hashable {
     /// The blob, or for a submodule the commit it records.
     let object: String
 
-    /// `git diff --raw` prints an all-zero object for a working-copy file, which it hasn't stored.
+    /// Whether this is a working-copy file, listed without its object (`git diff --raw` prints zeros).
     var isUnread: Bool { object.allSatisfy { $0 == "0" } }
 
     var isSymlink: Bool { mode == Self.symlinkMode }
