@@ -436,6 +436,12 @@ struct MergeView: View {
         move(to: target)
     }
 
+    private func jumpToNextNearbyEdit() {
+        guard let target = MergeNavigation.nextNearbyEdit(from: currentStopID, in: session.hunks) else { return }
+        session.presentation = .review
+        move(to: target)
+    }
+
     private func move(to id: UUID) {
         currentStopID = id
         // The next search or ⌘G starts from here, not from the last match.
@@ -476,6 +482,7 @@ struct MergeView: View {
             } else if session.loaded {
                 StatChip(text: "Resolved", color: Theme.added, systemImage: "checkmark.seal.fill")
             }
+            if session.loaded, session.nearbyEdits > 0 { nearbyEditsButton }
             if session.resultDirty {
                 StatChip(text: "Edited", color: Theme.brandAlt, systemImage: "pencil")
             }
@@ -499,6 +506,20 @@ struct MergeView: View {
             .disabled(!session.loaded)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// How many places both sides edited nearby lines (`MergeSession.nearbyEdits`); steps through them.
+    private var nearbyEditsButton: some View {
+        let count = session.nearbyEdits
+        let places = "\(count) place\(count == 1 ? "" : "s")"
+        return Button(action: jumpToNextNearbyEdit) {
+            StatChip(text: "\(count) nearby edit\(count == 1 ? "" : "s")",
+                     color: Theme.modified, systemImage: "eye")
+        }
+        .buttonStyle(.plain)
+        .help("Left and Right edited neighboring lines in \(places), and both edits were kept. Click to check the next one.")
+        .accessibilityLabel("\(places) where both sides edited nearby lines")
+        .accessibilityHint("Shows the next one")
     }
 
     /// Show Base: adds the common ancestor to each conflict card. Shown in Review when the merge
@@ -915,6 +936,12 @@ private struct HunkBlock: View {
                     Text(hunk.resolution == .autoMerged ? "Auto-merged" : "Took \(hunk.resolution.label)")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(hunk.resolution.tint)
+                    if hunk.hasNearbyEdit {
+                        Label("Both sides edited nearby lines", systemImage: "eye")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .help("Left and Right changed lines right next to each other. Both edits were kept, so check that they still work together.")
+                    }
                     Spacer()
                     sourceMenu
                 }

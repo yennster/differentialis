@@ -101,6 +101,21 @@ struct MergeNavigationTests {
         #expect(MergeNavigation.firstUnresolvedConflict(in: stops) == stops[1].id)
     }
 
+    @Test("the nearby-edit count steps through the places, one stop each, and wraps")
+    func nearbyEdits() {
+        let hunks = ThreeWayMerge.merge(base: "a\nb\nsame\nc\nd\nkeep\ne", left: "A\nb\nsame\nC\nd\nkeep\nE",
+                                        right: "a\nB\nsame\nc\nD\nkeep\ne")
+        let places = ThreeWayMerge.nearbyPlaces(in: hunks)
+        #expect(places.map(\.count) == [2, 2])
+        let starts = places.map { hunks[$0.lowerBound].id }
+        #expect(MergeNavigation.nextNearbyEdit(from: nil, in: hunks) == starts[0])
+        #expect(MergeNavigation.nextNearbyEdit(from: starts[0], in: hunks) == starts[1])
+        #expect(MergeNavigation.nextNearbyEdit(from: starts[1], in: hunks) == starts[0])
+        // From the line-ending choice, which isn't a hunk.
+        #expect(MergeNavigation.nextNearbyEdit(from: UUID(), in: hunks) == starts[0])
+        #expect(MergeNavigation.nextNearbyEdit(from: nil, in: []) == nil)
+    }
+
     #if canImport(AppKit)  // Not in the Linux build (scripts/test-linux.sh).
     @Test("stops list the line-ending choice first, then hunks by their real state")
     @MainActor

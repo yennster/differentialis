@@ -295,6 +295,25 @@ struct MergeSessionTests {
         #expect(try Data(contentsOf: output) == Data((result + "🎉\r\n").utf8))
     }
 
+    @Test("nearby edits don't block saving, and a choice there answers for the place until undone")
+    func nearbyEdits() async throws {
+        let session = await loadedSession(base: "timeout = 30\nretries = 3", left: "timeout = 60\nretries = 3",
+                                          right: "timeout = 30\nretries = 5")
+        let undoManager = UndoManager()
+        undoManager.groupsByEvent = false
+        session.undoManager = undoManager
+        #expect(session.nearbyEdits == 1)
+        #expect(session.unresolvedConflicts == 0)
+        #expect(!session.hasUnsavedChanges)
+        #expect(session.resultText == "timeout = 60\nretries = 5")
+
+        session.resolve(hunk: try #require(session.hunks.last?.id), as: .takeBase)
+        #expect(session.nearbyEdits == 0)
+        undoManager.undo()
+        #expect(session.nearbyEdits == 1)
+        #expect(!session.hasUnsavedChanges)
+    }
+
     /// A loaded merge of three files with these bytes, in `directory`.
     private func session(of files: [Data], named names: [String] = ["base", "left", "right"],
                          in directory: URL) async throws -> MergeSession {

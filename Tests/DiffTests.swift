@@ -735,6 +735,33 @@ struct ThreeWayMergeTests {
         #expect(ThreeWayMerge.mergedText(hunks) == "A\nB")
     }
 
+    @Test("edits from both sides are marked when no unchanged line separates them")
+    func nearbyEditsAreMarked() {
+        func marks(_ base: String, _ left: String, _ right: String) -> [Bool] {
+            ThreeWayMerge.merge(base: base, left: left, right: right).map(\.hasNearbyEdit)
+        }
+        #expect(marks("a\nb", "A\nb", "a\nB") == [true, true])
+        // Only the two edits that touch, not the rest of a side's rewrite.
+        #expect(marks("a\nb\nc\nd", "A\nB\nc\nd", "a\nb\nC\nD") == [false, true, true, false])
+        // Right deletes the line after Left's edit; Right inserts at its edge.
+        #expect(marks("a\nb\nc", "A\nb\nc", "a\nc") == [true, true, false])
+        #expect(marks("a\nb", "A\nb", "a\nnew\nb") == [true, true, false])
+        // An unchanged line between them is enough.
+        #expect(marks("a\nb\nc", "A\nb\nc", "a\nb\nC") == [false, false, false])
+    }
+
+    @Test("a shared edit is only a nearby edit's link, never one itself")
+    func nearbyEditsAroundSharedEdit() {
+        let one = ThreeWayMerge.merge(base: "a\nb", left: "A\nB", right: "A\nb")
+        #expect(one.allSatisfy { !$0.hasNearbyEdit })
+        #expect(ThreeWayMerge.nearbyPlaces(in: one).isEmpty)
+
+        let linked = ThreeWayMerge.merge(base: "a\nb\nc", left: "A\nB\nc", right: "a\nB\nC")
+        #expect(linked.map(\.resolution) == [.takeLeft, .takeBoth, .takeRight])
+        #expect(linked.map(\.hasNearbyEdit) == [true, false, true])
+        #expect(ThreeWayMerge.nearbyPlaces(in: linked) == [0...2])
+    }
+
     @Test("a shared edit and an adjacent one-sided edit merge cleanly")
     func sharedAndAdjacentEdits() {
         let hunks = ThreeWayMerge.merge(base: "a\nb", left: "A\nB", right: "A\nb")
