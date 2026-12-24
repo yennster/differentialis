@@ -32,14 +32,15 @@ struct ComparisonModeOverrides {
 
     /// The mode `comparison` is shown in: its override if one applies, else its detected mode.
     func mode(for comparison: Comparison) -> Comparison.Mode {
-        Comparison.resolvedMode(detected: comparison.mode, override: overrides[Key(comparison)])
+        Comparison.resolvedMode(detected: comparison.mode, override: overrides[Key(comparison)],
+                                isMarkdown: comparison.isMarkdown)
     }
 
     /// Shows `comparison` as `mode`. Choosing the detected mode, or a mode the detected one
     /// doesn't offer, clears the override instead of storing it.
     mutating func set(_ mode: Comparison.Mode, for comparison: Comparison) {
         let key = Key(comparison)
-        if mode != comparison.mode, Comparison.viewAsModes(detected: comparison.mode).contains(mode) {
+        if mode != comparison.mode, Comparison.viewAsModes(detected: comparison.mode, isMarkdown: comparison.isMarkdown).contains(mode) {
             overrides[key] = mode
         } else {
             overrides[key] = nil

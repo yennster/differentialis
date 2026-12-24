@@ -17,6 +17,7 @@ struct SettingsView: View {
     private var honorGitignore = FolderScanOptions.defaultHonorGitignore
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
     @AppStorage(MovedLines.storageKey) private var detectMoves = true
+    @AppStorage(MarkdownPreviewStyle.storageKey) private var markdownStyle = MarkdownPreviewStyle.tinted
 
     var body: some View {
         @Bindable var theme = theme
@@ -155,6 +156,15 @@ struct SettingsView: View {
                     }
                     .padding(.top, 4)
                 }
+            }
+
+            section("Markdown Preview") {
+                Picker("Changes", selection: $markdownStyle) {
+                    ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
 
             section("Text Filters") {

@@ -49,7 +49,7 @@ struct ComparisonDetailView: View {
     /// Whether this compares two versions of one file.
     private var showsFileModes: Bool {
         switch comparison.mode {
-        case .text, .image, .binary: return true
+        case .text, .markdown, .image, .binary: return true
         case .folder, .merge, .pasted: return false
         }
     }
@@ -59,6 +59,8 @@ struct ComparisonDetailView: View {
         switch mode {
         case .text:
             TextComparisonView(a: comparison.a, b: comparison.b)
+        case .markdown:
+            MarkdownPreviewView(a: comparison.a, b: comparison.b)
         case .image:
             ImageComparisonView(a: comparison.a, b: comparison.b)
         case .folder:
@@ -110,7 +112,7 @@ struct ComparisonDetailView: View {
     }
 
     private func viewAs(showing mode: Comparison.Mode) -> ComparisonViewAs? {
-        let options = Comparison.viewAsModes(detected: comparison.mode)
+        let options = Comparison.viewAsModes(detected: comparison.mode, isMarkdown: comparison.isMarkdown)
         guard options.count > 1 else { return nil }
         let comparison = comparison
         let model = model

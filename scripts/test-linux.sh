@@ -18,6 +18,7 @@ package="$root/build/linux-tests"
 sources=(
     Diff
     Git
+    Markdown
     Syntax
     App/CommandLineToolStatus.swift
     App/Concurrency.swift

@@ -140,6 +140,16 @@ struct ImageDiffTests {
         #expect(pixels(of: rendered).joined().allSatisfy(isBlack))
     }
 
+    @Test("The rendered image reports its real pixel size, not one scaled for a Retina screen")
+    func renderedImageKeepsItsPixelSize() throws {
+        let cg = makeImage(width: 12, height: 8, patternWidth: 12, patternHeight: 8)
+        let image = ImageDiffRenderer.bitmapImage(cg)
+        let rendered = try #require(ImageDiffRenderer.difference(image, image))
+        #expect(rendered.pixelSize == CGSize(width: 12, height: 8))
+        // Only a bitmap rep keeps that size on a 2x screen, which the CI Mac doesn't have.
+        #expect(rendered.representations.allSatisfy { $0 is NSBitmapImageRep })
+    }
+
     @Test("Uncovered canvas regions are the right strip and the strip under the overlap")
     func uncoveredRects() {
         let canvas = CGRect(x: 0, y: 0, width: 100, height: 80)
