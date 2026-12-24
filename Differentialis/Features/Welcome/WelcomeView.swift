@@ -77,7 +77,5 @@ struct WelcomeView: View {
         Label("Drag files or folders anywhere to compare", systemImage: "arrow.down.doc")
             .font(.system(size: 12.5))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .glassCard(cornerRadius: 12)
     }
 }

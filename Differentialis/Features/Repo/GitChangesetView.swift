@@ -97,11 +97,12 @@ struct GitChangesetView: View {
                         Divider().opacity(0.4)
                         fileList
                     }
-                    .frame(minWidth: 180, idealWidth: 280, maxWidth: 360)
+                    .frame(minWidth: 236, idealWidth: 280, maxWidth: 360)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)   // The list opens narrow, so the diff gets the room.
             }
             .onChange(of: filter) { _, _ in keepSelectionVisible() }
             .onChange(of: files) { _, _ in keepSelectionVisible() }
@@ -122,7 +123,7 @@ struct GitChangesetView: View {
     }
 
     private var fileList: some View {
-        VStack(spacing: 0) {
+        Group {
             if awaitsLineStats {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if filteredFiles.isEmpty {
@@ -146,6 +147,8 @@ struct GitChangesetView: View {
                 .scrollContentBackground(.hidden)
                 .scrolls(to: reveal)
             }
+        }
+        .floatingBottomBar {
             GitFileFilterBar(filter: $filter, files: files, resultCount: filteredFiles.count)
         }
     }

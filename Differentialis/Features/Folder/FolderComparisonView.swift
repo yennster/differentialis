@@ -61,9 +61,10 @@ struct FolderComparisonView: View {
             } else {
                 HSplitView {
                     fileList
-                        .frame(minWidth: 200, idealWidth: 300, maxWidth: 400)
+                        .frame(minWidth: 250, idealWidth: 300, maxWidth: 400)
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)   // The list opens narrow, so the diff gets the room.
                 }
             }
         }
@@ -129,7 +130,7 @@ struct FolderComparisonView: View {
     }
 
     private var fileList: some View {
-        VStack(spacing: 0) {
+        Group {
             if let placeholder = list.placeholder {
                 placeholderView(placeholder)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,8 +148,12 @@ struct FolderComparisonView: View {
                 .scrollContentBackground(.hidden)
                 .scrolls(to: reveal)
             }
-            if !ignored.isEmpty { ignoredFooter }
-            folderFilterBar
+        }
+        .floatingBottomBar {
+            VStack(spacing: 4) {
+                if !ignored.isEmpty { ignoredFooter }
+                folderFilterBar
+            }
         }
     }
 
@@ -328,8 +333,7 @@ struct FolderComparisonView: View {
             Text(list.filter.isActive ? "\(list.visible.count)/\(list.modeEntryCount)" : "\(list.modeEntryCount)")
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(.ultraThinMaterial)
+        .floatingBarStyle()
     }
 
     private var reviewReader: FolderReviewReader? {

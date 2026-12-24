@@ -143,11 +143,12 @@ struct RepositoryView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
                 changesetFilesColumn
-                    .frame(minWidth: 180, idealWidth: 280, maxWidth: 360, maxHeight: .infinity)
+                    .frame(minWidth: 236, idealWidth: 280, maxWidth: 360, maxHeight: .infinity)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             changesetDiffColumn
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)   // The lists open narrow, so the diff gets the room.
         }
     }
 
@@ -157,6 +158,7 @@ struct RepositoryView: View {
             listColumn { filesListContent }
             workingFileDetail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
         }
     }
 
@@ -174,7 +176,7 @@ struct RepositoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             // The Files scopes need more room than a commit list does.
-            .frame(minWidth: mode == .files ? FilesScope.minimumListWidth : 240, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
+            .frame(minWidth: mode == .files ? FilesScope.minimumListWidth : 270, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
             .transition(.move(edge: .leading).combined(with: .opacity))
         }
     }
@@ -433,7 +435,7 @@ struct RepositoryView: View {
                 CheckpointPlaceholder(hasCheckpoint: checkpoint != nil, isSetting: settingCheckpoint, set: setCheckpoint)
             }
         } else {
-            VStack(spacing: 0) {
+            Group {
                 if filteredWorkingFiles.isEmpty {
                     ContentUnavailableView.search(text: workingFilter.query)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -454,6 +456,8 @@ struct RepositoryView: View {
                     .scrollContentBackground(.hidden)
                     .scrolls(to: reveal)
                 }
+            }
+            .floatingBottomBar {
                 GitFileFilterBar(filter: $workingFilter, files: workingFiles,
                                  resultCount: filteredWorkingFiles.count)
             }
@@ -515,10 +519,12 @@ struct RepositoryView: View {
             Divider().opacity(0.4)
             changesetFilesList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let files = changeset?.files, !files.isEmpty {
-                GitFileFilterBar(filter: $changesetFilter, files: files,
-                                 resultCount: filteredChangesetFiles.count)
-            }
+                .floatingBottomBar {
+                    if let files = changeset?.files, !files.isEmpty {
+                        GitFileFilterBar(filter: $changesetFilter, files: files,
+                                         resultCount: filteredChangesetFiles.count)
+                    }
+                }
         }
     }
 
@@ -802,6 +808,7 @@ struct RepositoryView: View {
     // sidebar/detail divider (#77). Automatic items sit at the trailing edge, over the detail.
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarSpacer(.flexible, placement: .automatic)
         ToolbarItemGroup(placement: .automatic) {
             Button { refreshRequests.request() } label: { Image(systemName: "arrow.clockwise") }
                 .help("Refresh history and working changes (⌘R)")
@@ -1232,6 +1239,7 @@ struct CommitRow: View {
                     Text(commit.date.formatted(.relative(presentation: .numeric)))
                         .font(.system(size: 10.5)).foregroundStyle(.secondary)
                 }
+                .lineLimit(1)
             }
             Spacer()
         }

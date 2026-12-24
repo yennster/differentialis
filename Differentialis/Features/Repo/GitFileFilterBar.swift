@@ -87,9 +87,7 @@ struct GitFileFilterBar: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("\(resultCount) of \(files.count) files shown")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial)
+        .floatingBarStyle()
     }
 
     private var statusMenu: some View {

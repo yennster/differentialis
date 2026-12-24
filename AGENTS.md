@@ -804,8 +804,12 @@ session-only.
 - Corrective assignments inside `@Observable` `didSet` must be conditional:
   assigning the same property unconditionally re-enters the generated accessor
   and can overflow the stack. Preserve the clamp-and-return pattern.
-- Reuse `GlassModifiers`, `GlassSegmentedControl`, and `PathBar` for chrome. In a narrow pane
+- Reuse `GlassModifiers`, `GlassSegmentedControl`, and `PathBar` for chrome. Glass is for controls
+  that float over content (toolbars, segmented controls, `floatingBottomBar`), never for content
+  itself or under other glass, so `PathBar` is plain (Welcome's cards are buttons). In a narrow pane
   `PathBar` hides segment titles (`showsSegmentTitles`) and then wraps its controls onto more rows.
+- The window toolbar doesn't know about the fixed sidebar pane: put a detail view's items after a
+  `ToolbarSpacer(.flexible)` so they stay at the trailing edge. `RootView` shows the centered title.
   `SemitransientPopoverPresenter` keeps work-in-progress popovers open across app
   switches. Its synchronous programmatic close and callback invalidation during
   teardown prevent callbacks into dismantled SwiftUI bindings.
@@ -873,7 +877,7 @@ session-only.
   preserve that when touching view bodies or the git layer.
 - **Project changes go in `project.yml`**, not the generated `.xcodeproj`.
   After editing `project.yml`, run `xcodegen generate`.
-- **Liquid Glass throughout** — reuse the components in `DesignSystem/` for
+- **Liquid Glass for controls, not content** — reuse the components in `DesignSystem/` for
   toolbars, mode switchers, popovers, and panels rather than rolling new chrome.
 
 ## Autonomous roadmap work
