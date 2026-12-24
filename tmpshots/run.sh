@@ -38,8 +38,4 @@ start() { open -a "$BUNDLE" "$@"; sleep 5; front; }
 probe() { echo "== probe $1"; shift; "$@"; sleep 12; PID=$(pgrep -x Differentialis | head -1); /tmp/ax $PID dump | head -4; stop; }
 stop() { kill -9 $PID; sleep 1; }
 defaults write com.apple.dock autohide -bool true; killall Dock
-probe "no arguments" open -a "$BUNDLE"
-probe "open --args repo" open "$BUNDLE" --args $D/shop
-probe "open --args two folders" open "$BUNDLE" --args $D/a $D/b
-probe "open -a repo" open -a "$BUNDLE" $D/shop
 source "$ROOT/tmpshots/scenes.sh"
