@@ -11,7 +11,7 @@ Shipped: Myers text diff with word-level highlights and syntax highlighting (spl
 Wrap Lines, Find and Go to Line, ignore whitespace/case/blank lines, regex text filters, Show Invisibles, a change
 overview ruler, copying changes into files on disk or typing in either file with a live re-diff, Paste Text comparisons
 with per-change copy and unified patch export (with file modes), image diff (Two-Up / One-Up / Split / Difference, with a
-changed-pixel count and tolerance, sharp pixels, 1:1, and canvas backgrounds), binary summaries and property lists as
+changed-pixel count and tolerance, sharp pixels, 1:1, and canvas backgrounds), rendered Markdown preview, binary summaries and property lists as
 text, View As overrides, recursive folder diff with ignore patterns, `.gitignore` support, and sorting,
 three-way merge with conflict navigation, Show Base, syntax colors, keyboard choices, undo/redo, Resolve All, word-level
 Resolve Simple Conflicts, and optional Mergiraf merges, git history (paged, any branch or tag, with ref labels) and
