@@ -216,6 +216,8 @@ When cutting a release, add a section here and use it as the release notes:
   titles instead of cut to seven characters, and linked worktrees of repositories that use git's
   reftable format refresh when a branch changes
   ([#187](https://github.com/yennster/differentialis/issues/187)).
+- **Saving an edit updates a folder comparison's list with automatic refresh off.** The file kept its
+  old status until ⌘R.
 
 ## [0.7.0] — 2026-12-18
 

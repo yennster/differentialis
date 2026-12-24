@@ -303,7 +303,7 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
   bumps `changesetRevision` right away so the open file reloads even with automatic refresh off and
   without waiting for the scan. The open file's ⌘R comes here through `changesetRefresh`, but a change
   to it on disk only reloads it (`ChangesetRefreshAction.coversDiskChanges`): the folders are watched
-  already.
+  already. With automatic refresh off they aren't, so a save asks for the rescan (`coversSaves`).
 - `RepositoryView` watches the working tree and git directory (`RepositoryWatch`, read from `.git`
   without running git, including linked worktrees) and sets `filesWatchedByAncestor` so its diffs
   don't watch too. `RepositoryDiskChange` sorts events: refs/HEAD/config (or lost events) run the

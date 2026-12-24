@@ -71,6 +71,10 @@ struct MenuCommandTests {
         #expect(requests.count == 1)
         #expect(!action.coversDiskChanges)
         #expect(ChangesetRefreshAction(repository: requests).coversDiskChanges)
+        // Nothing watches the folders with Refresh Automatically off, so a save has to ask.
+        #expect(!action.coversSaves(autoRefresh: true))
+        #expect(action.coversSaves(autoRefresh: false))
+        #expect(ChangesetRefreshAction(repository: requests).coversSaves(autoRefresh: true))
         #expect(action == ChangesetRefreshAction(folder: requests))
         #expect(action != ChangesetRefreshAction(repository: requests))
     }

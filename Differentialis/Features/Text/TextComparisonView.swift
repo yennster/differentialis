@@ -797,11 +797,12 @@ struct TextComparisonView: View {
     }
 
     /// File ▸ Save (⌘S) and the toolbar's Save: writes each edited side in its own encoding and
-    /// line endings. In a changeset or repository, the file list refreshes too.
+    /// line endings. The file list it's in refreshes too, unless it will notice by itself.
     private func save() {
         let buffers = editedBuffers
         guard !buffers.isEmpty else { return }
-        if model.fileEdits.saveInteractively(buffers), let changesetRefresh, changesetRefresh.coversDiskChanges {
+        if model.fileEdits.saveInteractively(buffers), let changesetRefresh,
+           changesetRefresh.coversSaves(autoRefresh: AutoRefresh.isEnabled) {
             changesetRefresh()
         }
     }

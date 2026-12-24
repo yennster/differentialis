@@ -149,6 +149,11 @@ struct ChangesetRefreshAction: Equatable {
         return true
     }
 
+    /// Whether a save here goes through this refresh. With Refresh Automatically off a folder
+    /// comparison isn't watching either, and its row and reviewed mark would still describe the file
+    /// as it was.
+    func coversSaves(autoRefresh: Bool) -> Bool { coversDiskChanges || !autoRefresh }
+
     @MainActor func callAsFunction() {
         switch target {
         case .changeset(let id, let model): Task { await model.refreshChangeset(id) }
