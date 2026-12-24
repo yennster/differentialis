@@ -181,6 +181,11 @@ enum ComparisonSource: Hashable {
                                 right: (b.syntaxLanguage, b.allowsShebangDetection ? bText : nil))
     }
 
+    /// The language of this source on its own: from its file name, else `text`'s `#!` line.
+    func syntaxLanguage(text: String) -> SyntaxLanguage? {
+        syntaxLanguage ?? (allowsShebangDetection ? SyntaxLanguage(shebangOf: text) : nil)
+    }
+
     /// Whether a `#!` line in this source's content may pick its language: only for files, not a
     /// link's destination or pasted text.
     private var allowsShebangDetection: Bool {

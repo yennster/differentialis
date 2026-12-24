@@ -46,6 +46,10 @@ final class MergeSession {
     private(set) var baseHighlightsReady = false
     /// The hunks that were conflicts when the merge loaded, resolved since or not.
     private(set) var conflictIDs: Set<UUID> = []
+    /// Review's code colors, made by `loadSyntax()` while syntax highlighting is on; nil until then
+    /// and for files with no known language.
+    private(set) var syntax: MergeSyntax?
+    @ObservationIgnored private var syntaxLanguages: MergeSyntax.Languages?
     /// Bumped by every install, so highlights computed for an earlier merge are dropped.
     @ObservationIgnored private var installGeneration = 0
     /// Mergiraf, when it's installed and knows this file's language (`findSyntaxMerger`).
@@ -133,8 +137,9 @@ final class MergeSession {
         if outputFingerprint == nil { outputFingerprint = output.map(FileFingerprint.init(of:)) }
         // Read all three files and run the diff3 merge off the main actor — for large files this
         // is heavy and would otherwise freeze the UI.
-        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights], TextFileEncoding)?, String?,
-                      [String: FileFingerprint])
+        let outputLanguage = output.flatMap { SyntaxLanguage(fileName: $0.lastPathComponent) }
+        let outcome: (([MergeHunk], MergeLineStyleDecision, [UUID: MergeConflictHighlights], TextFileEncoding,
+                       MergeSyntax.Languages?)?, String?, [String: FileFingerprint])
             = await offMain {
             // Before reading, so a write that lands during the read still counts as a change.
             let fingerprints = MergeSession.fingerprints(of: [base, left, right])
@@ -148,7 +153,11 @@ final class MergeSession {
                                                             left: leftText,
                                                             right: rightText)
                 let highlights = ThreeWayMerge.conflictHighlights(for: hunks, againstBase: againstBase)
-                return ((hunks, style, highlights, TextFileEncoding.shared(by: files)), nil, fingerprints)
+                let languages = MergeSyntax.Languages(left: left.syntaxLanguage(text: leftText),
+                                                      base: base.syntaxLanguage(text: baseText),
+                                                      right: right.syntaxLanguage(text: rightText),
+                                                      fallback: outputLanguage)
+                return ((hunks, style, highlights, TextFileEncoding.shared(by: files), languages), nil, fingerprints)
             } catch {
                 return (nil, error.localizedDescription, fingerprints)
             }
@@ -160,6 +169,7 @@ final class MergeSession {
         sourceFingerprints = outcome.2
         if let result = outcome.0 {
             encoding = result.3
+            syntaxLanguages = result.4
             install(hunks: result.0, style: result.1, highlights: result.2, highlightsAgainstBase: againstBase)
         } else {
             loadError = outcome.1
@@ -180,6 +190,7 @@ final class MergeSession {
         baseHighlightsReady = highlightsAgainstBase
         conflictIDs = Set(hunks.filter(\.isConflict).map(\.id))
         installGeneration &+= 1
+        syntax = nil
         lineEnding = style.selected.ending
         finalNewline = style.selected.finalNewline
         baseLineStyle = style.base
@@ -208,6 +219,18 @@ final class MergeSession {
         guard generation == installGeneration, loaded, loadToken == nil, !baseHighlightsReady else { return }
         conflictHighlights = highlights
         baseHighlightsReady = true
+    }
+
+    /// Tokenizes the merge for Review, off the main actor. Does nothing once it's done or when the
+    /// language is unknown; a reload meanwhile wins.
+    @MainActor
+    func loadSyntax() async {
+        guard loaded, syntax == nil, let languages = syntaxLanguages else { return }
+        let generation = installGeneration
+        let hunks = hunks
+        let made = await offMain { MergeSyntax(hunks: hunks, languages: languages) }
+        guard generation == installGeneration, loaded else { return }
+        syntax = made
     }
 
     @MainActor

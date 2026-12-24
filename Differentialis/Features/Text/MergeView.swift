@@ -134,6 +134,11 @@ struct MergeView: View {
         } message: {
             Text(syntaxMergeError ?? "")
         }
+        // Colors follow the merge, so a large file isn't held back by them. The first hunk's id is new
+        // with every load.
+        .task(id: Theme.syntaxHighlighting && session.loaded ? session.hunks.first?.id : nil) {
+            if Theme.syntaxHighlighting { await session.loadSyntax() }
+        }
         // Show Base turned on after the merge loaded: compute each side against Base, off-main.
         .task(id: showBase && session.loaded && !session.baseHighlightsReady) {
             if showBase { await session.loadBaseHighlights() }
@@ -166,6 +171,7 @@ struct MergeView: View {
         let gutterWidth = resultLines.map { lines in
             GutterLayout.current(maxLine: lines.last.map { $0.start + $0.count - 1 } ?? 0).numberWidth
         }
+        let syntax = Theme.syntaxHighlighting ? session.syntax : nil
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -188,6 +194,7 @@ struct MergeView: View {
                                   numbers: resultLines?[row.hunkIndex], gutterWidth: gutterWidth ?? 0,
                                   differences: session.conflictHighlights[hunk.id],
                                   showBase: showBase,
+                                  syntax: syntax,
                                   highlightsAgainstBase: session.baseHighlightsReady) { source in
                             choose(source, at: hunk.id)
                         }
@@ -942,6 +949,8 @@ private struct HunkBlock: View {
     var differences: MergeConflictHighlights? = nil
     /// Show Base: a Base column between Left and Right, with each side highlighted against it.
     var showBase = false
+    /// Code colors, when they're on and ready.
+    var syntax: MergeSyntax? = nil
     /// `differences` include each side against Base; until they do, the sides keep Left vs Right.
     var highlightsAgainstBase = false
     let choose: (MergeResolution) -> Void
@@ -956,14 +965,24 @@ private struct HunkBlock: View {
         }
     }
 
+    private static let maxColoredCardLines = 2_000
+
+    private func tokens(_ part: MergeSearchPart, _ line: Int) -> [SyntaxToken] {
+        syntax?.tokens(for: hunk, part: part, line: line) ?? []
+    }
+
     /// This row's lines of `chosen`, clamped in case the hunk changed under a stale row.
     private var rowLines: Range<Int> { row.lines.clamped(to: hunk.chosen.indices) }
 
     private var unchangedView: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let palette = Theme.syntax.dimmed
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(rowLines, id: \.self) { index in
                 lineText(hunk.chosen[index], color: .secondary.opacity(0.7), find: find[.chosen]?[index],
-                         number: numbers.map { $0.start + index }, column: "unchanged")
+                         number: numbers.map { $0.start + index },
+                         // A match's color would swallow faded ones.
+                         tokens: find[.chosen]?[index] == nil ? tokens(.chosen, index) : [], palette: palette,
+                         column: "unchanged")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -995,7 +1014,8 @@ private struct HunkBlock: View {
             }
             ForEach(rowLines, id: \.self) { index in
                 lineText(hunk.chosen[index], color: .primary, find: find[.chosen]?[index],
-                         number: numbers.map { $0.start + index }, column: "resolved")
+                         number: numbers.map { $0.start + index },
+                         tokens: tokens(.chosen, index), column: "resolved")
                     .id(MergeLineID(hunk: hunk.id, part: .chosen, line: index))
             }
         }
@@ -1089,6 +1109,9 @@ private struct HunkBlock: View {
         default: 5
         }
         let isNumbered = firstNumber != nil
+        // A card draws all its lines at once, so a huge one goes without colors.
+        let drawnLines = hunk.leftLines.count + hunk.rightLines.count + (showBase ? hunk.baseLines.count : 0)
+        let colored = drawnLines <= Self.maxColoredCardLines
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.system(size: 10.5, weight: .bold)).foregroundStyle(color)
@@ -1101,6 +1124,7 @@ private struct HunkBlock: View {
                     lineText(line, color: .primary, find: find[index], number: firstNumber.map { $0 + index },
                              numbered: isNumbered,
                              differences: differences[index] ?? [], differenceColor: differenceColor,
+                             tokens: colored ? tokens(part, index) : [],
                              column: column)
                         .id(MergeLineID(hunk: hunk.id, part: part, line: index))
                 }
@@ -1132,11 +1156,13 @@ private struct HunkBlock: View {
 
     /// One line of a hunk. `number` is its Result line number; `numbered` reserves the gutter for
     /// a line without one, so it stays aligned with numbered lines.
+    /// `palette` replaces the theme's code colors, faded so unchanged lines stay behind the changes.
     /// `column` groups lines for sideways scrolling with Wrap Lines off (`codeLineLayout`): the
     /// narrower conflict columns overflow sooner than the full-width lines.
     private func lineText(_ text: String, color: Color, find: LineFindHighlights? = nil,
                           number: Int?, numbered: Bool? = nil,
                           differences: [Range<Int>] = [], differenceColor: Color = .clear,
+                          tokens: [SyntaxToken] = [], palette: SyntaxPalette? = nil,
                           column: String = "merge") -> some View {
         let wraps = Theme.wrapLines
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1148,10 +1174,11 @@ private struct HunkBlock: View {
                     // Read once per line would drown the text; VoiceOver users have Go to Line.
                     .accessibilityHidden(true)
             }
-            // Only lines with matches or changed characters pay for an attributed string.
+            // Only lines with code colors, matches, or changed characters pay for an attributed string.
             Group {
-                if !text.isEmpty, find != nil || !differences.isEmpty {
+                if !text.isEmpty, find != nil || !differences.isEmpty || !tokens.isEmpty {
                     Text(highlightedLine(text, ranges: differences, color: differenceColor,
+                                         tokens: tokens, palette: palette ?? Theme.syntax,
                                          find: find ?? LineFindHighlights(), invisibles: false))
                 } else {
                     // Tabs drawn at the Tab Width setting, like the text diff.
