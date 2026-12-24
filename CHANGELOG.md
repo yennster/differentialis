@@ -46,7 +46,7 @@ When cutting a release, add a section here and use it as the release notes:
   paragraph moved up), the text diff no longer shows it only as an unrelated deletion and
   insertion: both ends are tinted violet, the first line of each carries a **Moved to B** /
   **Moved from A** label that jumps to the other end, and edits made inside the moved code are
-  still highlighted character by character. Re-indented moves count, and a line added inside a
+  still highlighted. Re-indented moves count, and a line added inside a
   moved block stays a plain insertion. Turn it off with **Highlight Moved Lines** in the
   line-matching menu or Settings
   ([#60](https://github.com/yennster/differentialis/issues/60)).
@@ -120,12 +120,19 @@ When cutting a release, add a section here and use it as the release notes:
   ([#108](https://github.com/yennster/differentialis/issues/108)).
 
 ### Changed
+- **Whole changed words are highlighted.** Inside a changed line, text diffs, merge conflicts, and
+  pasted-text editors now highlight whole words instead of every letter that differs, so a rewritten
+  word is no longer broken into scattered letters. A small edit inside a word, such as `color` to
+  `colour`, still highlights only the letters that changed
+  ([#167](https://github.com/yennster/differentialis/issues/167)).
 - **Added and removed code lines up with its structure.** When a function or block is added or
   removed, text diffs and exported patches now show it whole instead of starting at the previous
   one's closing brace
   ([#166](https://github.com/yennster/differentialis/issues/166)).
 
 ### Fixed
+- The text diff's previous and next change buttons have tooltips and VoiceOver labels, like the other
+  toolbar buttons.
 - **The "changed on disk" banner stays up when a diff option changes.** With unsaved edits to a
   file that another app has since changed, toggling Ignore Whitespace, Ignore Case, or another
   option in a text diff hid the warning. It now stays until you press **Keep Edits**, save, or

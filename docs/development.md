@@ -40,7 +40,7 @@ Differentialis/
 ```
 
 The diff and merge engines have **no dependencies**: `MyersDiff` powers both
-line- and character-level diffs, and a diff3 algorithm drives the 3-way merge. Git runs through the
+line- and word-level diffs, and a diff3 algorithm drives the 3-way merge. Git runs through the
 system `git` binary.
 
 ## Tests

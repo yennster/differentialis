@@ -1239,12 +1239,12 @@ struct MergeReviewDisplayTests {
         #expect(highlights.left == ThreeWayMerge.conflictHighlights(
             left: ["let total = 1 + 2", "shared"], right: ["let value = 1 + 3", "shared", "added"]).left)
         // Each side shows only its own edit.
-        #expect(highlights.leftFromBase[0] == [4..<7])
+        #expect(highlights.leftFromBase[0] == [4..<9])
         #expect(highlights.rightFromBase[0] == [16..<17])
         #expect(highlights.rightFromBase[2] == [0..<5])
         #expect(highlights.leftFromBase[1] == nil)
         // Base marks what both sides changed, merged and in order.
-        #expect(highlights.base[0] == [4..<5, 7..<9, 16..<17])
+        #expect(highlights.base[0] == [4..<9, 16..<17])
         #expect(highlights.base[1] == nil)
 
         // An add/add conflict has no Base, so it gets none against it: Left vs Right says more.

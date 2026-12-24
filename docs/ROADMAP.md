@@ -7,7 +7,7 @@ _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the c
 
 ## Where we are (v0.7.0)
 
-Shipped: Myers text diff with character-level highlights and syntax highlighting (split/unified),
+Shipped: Myers text diff with word-level highlights and syntax highlighting (split/unified),
 Find and Go to Line, ignore whitespace/case/blank lines, Show Invisibles, a change overview ruler, copying changes into
 files on disk and saving them, Paste Text comparisons
 with per-change copy and unified patch export, image diff (Two-Up / One-Up / Split / Difference, with a changed-pixel
@@ -60,7 +60,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | R-003 | M | Shipped (next version) | **Moved-line detection**: mark deleted/added lines that moved rather than changed. | `Diff/` (new pure-Swift pass over `LineDiff` output); engine tests. |
 | R-004 | S | Open | **Large-file notice and cancel**: the text diff already loads and diffs off-main (`offMain`) with a bounded Myers fallback; add a size/line threshold notice, a Cancel button, and a clear "approximate diff" indicator when the fallback triggers. | `Features/Text/TextComparisonView.swift`, `Diff/MyersDiff.swift`; test the threshold/fallback-flag helper. |
 | R-005 | S | Open | **Show detected text encoding** (UTF-8/BOM, UTF-16, Latin-1 fallback already decoded by `loadText`) in File Properties, and warn when a merge save will convert to UTF-8 (its sources' encodings differ). | `Models/ComparisonSource.swift`, `FilePropertiesView`; tests in `Tests/FolderAndFilterTests.swift`. |
-| R-006 | S | Open | **Word-level diff granularity** option for intra-line highlights (word vs character). | `Diff/CharDiff.swift`; engine tests. |
+| R-006 | S | Shipped (next version) | **Word-level diff granularity** for intra-line highlights, as the default. | `Diff/WordDiff.swift`; engine tests. |
 
 ### Navigation & review
 

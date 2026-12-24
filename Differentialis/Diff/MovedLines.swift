@@ -3,7 +3,7 @@ import Foundation
 extension DiffRow {
     /// Where a deleted or inserted line went: it belongs to a block of lines that moved rather
     /// than being removed in one place and written anew in another. Views tint the line and its
-    /// character highlights show only what changed against `counterpart`.
+    /// highlights show only what changed against `counterpart`.
     struct Move: Hashable, Sendable {
         /// Which moved block, numbered from 0 in A's line order. Both ends share the number.
         var block: Int
@@ -18,14 +18,14 @@ extension DiffRow {
 
 /// Finds code that moved: a run of deleted lines that reappears, perhaps edited, as a run of
 /// inserted lines in another change. A pass over `LineDiff.rows` output that annotates rows
-/// (`DiffRow.move` and the character highlights of the paired lines). Rows keep their order and
+/// (`DiffRow.move` and the highlights of the paired lines). Rows keep their order and
 /// line numbers, and deleted and inserted rows keep their kind. A `.modified` row whose line moved
 /// away (or arrived from elsewhere) is split into the deletion and insertion it really is, since
 /// its two sides were only paired for being alike: moving `greet` down and writing `greetAll` in
 /// its place is a move plus a new line, not an edit of `greet`.
 ///
 /// Lines match by their comparison key with edge whitespace ignored, so a re-indented block still
-/// counts as moved; a pair whose text differs then gets character highlights against its partner,
+/// counts as moved; a pair whose text differs then gets highlights against its partner,
 /// as a modified row would. A block must have at least `minimumLines` non-blank paired lines, at
 /// least half of them (and two or more) unchanged, and `minimumAlphanumerics` letters and digits
 /// among its unchanged lines, so runs of braces or `end` don't count as a move. Both ends must be
@@ -405,28 +405,27 @@ enum MovedLines {
         guard !a.isEmpty, !b.isEmpty else { return false }
         let (shorter, longer) = (min(a.count, b.count), max(a.count, b.count))
         guard Double(shorter) >= Double(longer) * pairSimilarity else { return false }
-        return charDiff(a, b).similarity >= pairSimilarity
+        return similarity(a, b) >= pairSimilarity
     }
 
     /// What changed between a moved line and its partner. Nothing when they match under the
-    /// line-matching options; otherwise the character diff (by case-folded characters with case
+    /// line-matching options; otherwise the changed words (by case-folded characters with case
     /// ignored, as `LineDiff` does), less any text-filter matches.
     private static func highlights(_ a: String, _ b: String,
                                    options: LineMatchOptions) -> (left: [Range<Int>], right: [Range<Int>]) {
         if a.hasSameBytes(as: b) || options.comparisonKey(for: a).hasSameBytes(as: options.comparisonKey(for: b)) {
             return ([], [])
         }
-        var result = charDiff(a, b)
+        var (left, right) = (a, b)
         if options.ignoreCase {
             // Lowercasing can change the character count (rarely), which would misalign the
             // ranges; keep the exact diff then.
             let lowerA = a.lowercased(), lowerB = b.lowercased()
-            if lowerA.count == a.count, lowerB.count == b.count { result = charDiff(lowerA, lowerB) }
+            if lowerA.count == a.count, lowerB.count == b.count { (left, right) = (lowerA, lowerB) }
         }
-        if !options.filters.isEmpty {
-            result.left = TextFilterSet.subtracting(options.filters.characterRanges(in: a), from: result.left)
-            result.right = TextFilterSet.subtracting(options.filters.characterRanges(in: b), from: result.right)
-        }
+        let filters = options.filters
+        let result = charDiff(left, right, excluded: filters.isEmpty ? ([], [])
+            : (filters.characterRanges(in: a), filters.characterRanges(in: b)))
         return (result.left, result.right)
     }
 }

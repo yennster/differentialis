@@ -651,7 +651,7 @@ struct MergeResultLines: Hashable {
     var count: Int
 }
 
-/// Changed characters between the two sides of a conflict, by 0-based line index within each
+/// Changed words between the two sides of a conflict, by 0-based line index within each
 /// side. Ranges are `Character` offsets, the same coordinates as `DiffRow` highlights.
 struct MergeConflictHighlights: Hashable {
     var left: [Int: [Range<Int>]] = [:]
@@ -688,7 +688,7 @@ extension ThreeWayMerge {
     }
 
     /// What differs between a conflict's Left and Right lines. Lines are aligned as the text diff
-    /// aligns them: a similar pair highlights only its changed characters, and a line with no
+    /// aligns them: a similar pair highlights only its changed words, and a line with no
     /// counterpart on the other side is highlighted whole.
     static func conflictHighlights(left: [String], right: [String]) -> MergeConflictHighlights {
         let (left, right) = changedCharacters(left, right)
@@ -696,7 +696,7 @@ extension ThreeWayMerge {
     }
 
     /// What differs between a conflict's sides, Left and Right each against Base as well as
-    /// against each other. Base's highlights are the characters either side changed, merged.
+    /// against each other. Base's highlights are the words either side changed, merged.
     static func conflictHighlights(base: [String], left: [String], right: [String]) -> MergeConflictHighlights {
         var result = conflictHighlights(left: left, right: right)
         guard !base.isEmpty else { return result }
@@ -708,7 +708,7 @@ extension ThreeWayMerge {
         return result
     }
 
-    /// Changed characters between two runs of lines, by 0-based line index within each.
+    /// Changed words between two runs of lines, by 0-based line index within each.
     private static func changedCharacters(_ a: [String], _ b: [String])
         -> (a: [Int: [Range<Int>]], b: [Int: [Range<Int>]]) {
         var resultA: [Int: [Range<Int>]] = [:], resultB: [Int: [Range<Int>]] = [:]

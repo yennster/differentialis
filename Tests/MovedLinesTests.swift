@@ -50,7 +50,7 @@ struct MovedLinesTests {
         #expect(changedRight.map(\.rightNumber) == [8])
         let left = Array(changedLeft[0].leftText!)
         let highlighted = changedLeft[0].leftHighlights.flatMap { left[$0] }
-        #expect(String(highlighted).allSatisfy { "ello".contains($0) })
+        #expect(String(highlighted) == "Hello")
     }
 
     @Test("re-indented moved code still pairs; indentation is highlighted only when it counts")

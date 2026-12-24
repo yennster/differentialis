@@ -93,6 +93,7 @@ includes `Tests/` automatically through XcodeGen.
 | --- | --- |
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, budget-sized working array, opt-in cancellation (`offMainCancellable` vs `offMain`), character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, marks on both sides' edits to neighboring lines, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights (Left vs Right, each against Base, add/add) |
 | `Tests/ChangeSliderTests.swift` | Where added and removed blocks land: functions and SwiftUI blocks between siblings, file start and end, blocks that meet, replacements keeping their line pairs, relaxed matching, the patch agreeing with the diff, randomized invariants, bounded time |
+| `Tests/WordDiffTests.swift` | Highlights inside a changed line: renamed identifiers, typos, parts of names, numbers, punctuation, whitespace, emoji, scripts without spaces, text filters, ignored case, similarity unaffected, randomized invariants |
 | `Tests/MovedLinesTests.swift` | Moved-block detection: unchanged and edited moves (highlights against the original line), re-indented moves and the whitespace option, lines added inside a move, a line removed before an edited one, new code written where a block left (modified row split), in-place rewrites not moves, Ignore Case and text-filter highlights, bounded work on many sharing blocks, randomized invariants, minimum size and trivial lines, unrelated changes left alone, rows/stats/sections unchanged, blocks that swap places, duplicated destinations, NFC vs NFD, ignored blank lines, the size limit |
 | `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji and partial-character matches, the similarity gate and masking with case ignored, invalid/disabled/empty-match filters skipped, built-in patterns and what they must not match, linear time on whitespace runs and the long-line limit, stored-list decoding (built-ins added later, unreadable entries dropped alone) and the compiled-set cache, randomized line-order invariants |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights and Show Base highlights added after a load, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, nearby edits, conflict-marker labels, saving in the sources' encoding, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
@@ -350,8 +351,11 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   front of a replacement (rows pair from the top). The number of unchanged lines never changes.
   `ThreeWayMerge`'s own alignment doesn't use it. The scoring is original: git's is GPL-2.0, so
   don't port it.
-- `CharDiff.swift` computes similarity and intra-line highlights together, with a
-  long-line guard. `LineDiff.swift` builds aligned `DiffRow`s, stats, and collapsible
+- `WordDiff.swift` picks a modified row's highlights: whole changed words (`Token`s), and only the
+  changed letters of a word that is mostly the same. Text filter matches are passed in, so they
+  split words. Its tokens aren't `ThreeWayMerge.tokens`, which decide what merges.
+  `CharDiff.swift` pairs those with a similarity by characters (what decides modified vs. replaced,
+  so keep it apart from highlighting), with a long-line guard. `LineDiff.swift` builds aligned `DiffRow`s, stats, and collapsible
   `DiffDocument` sections. Similar delete/insert pairs become modified rows;
   unrelated pairs remain deletions/insertions. `LineMatchOptions` (whitespace policy,
   ignore case, ignore blank lines, text filters) changes comparison keys, not the displayed source text.
@@ -380,7 +384,7 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   the Highlight Moved Lines setting `MovedLines.storageKey`, default on) that finds runs of changed
   lines reappearing in another change (a run between two unchanged rows; both ends in one run are an
   in-place edit, never a move). Rows keep their order and line numbers, and deleted/inserted rows
-  their kind, gaining `DiffRow.move` plus character highlights against the paired line (case-folded
+  their kind, gaining `DiffRow.move` plus highlights against the paired line (case-folded
   with Ignore Case, filter matches subtracted). A `.modified` row whose side moved is split into the
   deletion and insertion it really is, so stats can shift from ~ to −/+; hunks and patches don't
   change. Lines match by key with edge whitespace ignored; a move needs 3+ non-blank paired lines,
