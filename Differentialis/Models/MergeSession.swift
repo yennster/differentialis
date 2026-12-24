@@ -60,6 +60,8 @@ final class MergeSession {
     @ObservationIgnored private var stateID = 0
     @ObservationIgnored private var nextStateID = 1
     @ObservationIgnored private var savedStateID = 0
+    /// What each hunk took when the merge loaded, to tell whether choices were made since.
+    @ObservationIgnored private var loadedResolutions: [MergeResolution] = []
     @ObservationIgnored private var loadToken: UUID?
     /// `output` as it was when the merge first loaded or the Result was last saved there, so a save
     /// can tell that something else (an editor, `git checkout`, a finished merge) has since written
@@ -189,6 +191,7 @@ final class MergeSession {
         hasUnsavedChanges = false
         stateID = nextStateID; nextStateID += 1
         savedStateID = stateID
+        loadedResolutions = hunks.map(\.resolution)
         loaded = true
     }
 
@@ -336,17 +339,18 @@ final class MergeSession {
     }
 
     /// Runs Mergiraf on the three sources as loaded and returns its merge as a proposal, changing
-    /// nothing here. Choices made in Review aren't part of it. Nil when the merge was reloaded or its
-    /// Result edited meanwhile. Throws when it fails or leaves as many conflicts as there were.
+    /// nothing here. Choices made in Review aren't part of it. Throws when it fails, leaves no fewer
+    /// conflicts than are open now, or the merge changed meanwhile (`SyntaxMerger.Failure`).
     @MainActor
-    func trySyntaxMerge() async throws -> SyntaxMergeProposal? {
-        guard canTrySyntaxMerge, let syntaxMerger else { return nil }
-        let generation = installGeneration
+    func trySyntaxMerge() async throws -> SyntaxMergeProposal {
+        guard canTrySyntaxMerge, let syntaxMerger else { throw SyntaxMerger.Failure.outdated }
+        let state = stateID
         let hunks = hunks, name = defaultSaveName, labels = resultLabels
         let ending = lineEnding, finalNewline = finalNewline, current = resultText
         let newlines = (base: baseLineStyle.finalNewline, left: leftLineStyle.finalNewline,
                         right: rightLineStyle.finalNewline)
-        let conflicts = conflictIDs.count
+        let conflicts = hunks.filter { $0.isConflict && !$0.resolved }.count
+        let replacesChoices = hunks.map(\.resolution) != loadedResolutions
         let outcome: Result<SyntaxMergeProposal, Error> = await offMain {
             Result {
                 func text(_ lines: (MergeHunk) -> [String], _ newline: Bool) -> String {
@@ -358,23 +362,28 @@ final class MergeSession {
                                                     right: text(\.rightLines, newlines.right),
                                                     fileName: name, labels: labels)
                 let remaining = SyntaxMerger.conflictCount(in: merged)
-                guard remaining < conflicts else {
-                    throw SyntaxMerger.Failure.failed("The syntax-aware merge has no fewer conflicts than this one.")
+                guard remaining < conflicts else { throw SyntaxMerger.Failure.noFewerConflicts }
+                var proposed = ThreeWayMerge.normalizingLineEndings(merged, to: ending, finalNewline: finalNewline)
+                // Mergiraf ends the file with a newline even when the merge's style is to have none.
+                if !finalNewline, proposed.unicodeScalars.suffix(ending.unicodeScalars.count).elementsEqual(ending.unicodeScalars) {
+                    proposed.unicodeScalars.removeLast(ending.unicodeScalars.count)
                 }
-                let proposed = ThreeWayMerge.normalizingLineEndings(merged, to: ending, finalNewline: finalNewline)
                 return SyntaxMergeProposal(text: proposed, remainingConflicts: remaining,
-                                           changes: LineDiff.document(current, proposed), generation: generation)
+                                           changes: LineDiff.document(current, proposed),
+                                           replacesChoices: replacesChoices, stateID: state)
             }
         }
-        guard generation == installGeneration, loaded, !resultDirty else { return nil }
+        guard state == stateID, loaded, !resultDirty else { throw SyntaxMerger.Failure.outdated }
         return try outcome.get()
     }
 
     /// Makes a proposal the Result, as a hand edit would: Reset from Review goes back to the choices.
-    func accept(_ proposal: SyntaxMergeProposal) {
-        guard proposal.generation == installGeneration, loaded, !resultDirty else { return }
+    /// False when the merge has changed since, and the proposal no longer applies.
+    func accept(_ proposal: SyntaxMergeProposal) -> Bool {
+        guard proposal.stateID == stateID, loaded, !resultDirty else { return false }
         editResult(proposal.text)
         presentation = .result
+        return true
     }
 
     /// The current Result has been written to disk.

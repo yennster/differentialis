@@ -3,12 +3,12 @@ import SwiftUI
 /// Mergiraf's merge as a proposal: what it would change in the Result, to use or turn down.
 struct SyntaxMergeProposalView: View {
     let proposal: SyntaxMergeProposal
-    /// Choices were made in Review, which the proposal doesn't include.
-    let hasChoices: Bool
     let accept: () -> Void
     @Environment(\.dismiss) private var dismiss
     /// Unchanged stretches the person opened.
     @State private var expandedGaps: Set<UUID> = []
+    /// Sideways scrolling while Wrap Lines is off.
+    @State private var horizontalScroll = HorizontalScroll()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,7 +56,7 @@ struct SyntaxMergeProposalView: View {
         let count = proposal.remainingConflicts
         let conflicts = count == 0 ? "No conflicts are left."
             : "\(count) conflict\(count == 1 ? " is" : "s are") left, marked in the text."
-        let choices = hasChoices ? " It starts from the three files, so your choices in Review aren’t included." : ""
+        let choices = proposal.replacesChoices ? " It starts from the three files, so your choices in Review aren’t included." : ""
         return "Mergiraf merged the files by their syntax. \(conflicts)\(choices) Check it before you use it: "
             + "it can combine edits that don’t work together. Reset from Review undoes it."
     }
@@ -82,6 +82,7 @@ struct SyntaxMergeProposalView: View {
             }
             .padding(.vertical, 6)
         }
+        .horizontalLineScrolling(horizontalScroll, content: proposal.id)
         .background(Theme.well)
     }
 

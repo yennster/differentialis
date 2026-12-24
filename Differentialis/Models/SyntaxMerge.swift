@@ -10,12 +10,22 @@ struct SyntaxMerger: Hashable, Sendable {
 
     enum Failure: LocalizedError, Equatable {
         case timedOut
-        case failed(String)
+        case failed
+        case notStarted(String)
+        /// It gave up on the syntax (a file doesn't parse) and merged line by line.
+        case mergedByLine
+        case noFewerConflicts
+        /// The merge was reloaded or changed while it ran.
+        case outdated
 
         var errorDescription: String? {
             switch self {
             case .timedOut: "Mergiraf took too long, so it was stopped."
-            case .failed(let message): message.isEmpty ? "Mergiraf couldn’t merge these files." : message
+            case .failed: "Mergiraf couldn’t merge these files."
+            case .notStarted(let reason): "Mergiraf couldn’t be started: \(reason)"
+            case .mergedByLine: "Mergiraf couldn’t merge these files by their syntax. One of them may have a syntax error or conflict markers in it."
+            case .noFewerConflicts: "Mergiraf’s merge has no fewer conflicts than are open now."
+            case .outdated: "The merge changed in the meantime. Try again."
             }
         }
     }
@@ -43,6 +53,8 @@ struct SyntaxMerger: Hashable, Sendable {
 
     /// Whether the installed version knows the language of a file with this name.
     func supports(fileName: String) -> Bool {
+        // To Mergiraf these are MATLAB; on a Mac they are far more likely Objective-C.
+        guard !fileName.lowercased().hasSuffix(".m") else { return false }
         guard let run = try? run(["languages", "--gitattributes"], timeout: 10), run.status == 0 else { return false }
         return Self.patterns(run.output).contains { Self.matches(fileName, pattern: $0) }
     }
@@ -63,14 +75,19 @@ struct SyntaxMerger: Hashable, Sendable {
     /// the language.
     func merge(base: String, left: String, right: String, fileName: String,
                labels: (left: String, right: String), timeout: TimeInterval = 30) throws -> String {
-        let result = try run(["merge", "--path-name=\(fileName)", "--left-name=\(labels.left)",
+        // Verbose, to learn which way of merging it picked.
+        let result = try run(["merge", "--verbose", "--path-name=\(fileName)", "--left-name=\(labels.left)",
                               "--right-name=\(labels.right)", "--base-name=Base", "base", "left", "right"],
                              files: ["base": base, "left": left, "right": right], timeout: timeout)
         // 0: merged. 1: conflicts remain, marked in the output, or the files couldn't be merged at
         // all, with nothing marked. Anything else is an error.
         guard result.status == 0 || (result.status == 1 && containsConflictMarkers(result.output)) else {
-            throw Failure.failed(result.errors.trimmingCharacters(in: .whitespacesAndNewlines))
+            throw Failure.failed
         }
+        // "falling back to Git": markers in a source, or its own time limit. Without these lines (they
+        // are only log messages) the result is taken as it is.
+        guard !result.errors.contains("Selected best merge: line_based"),
+              !result.errors.contains("falling back to Git") else { throw Failure.mergedByLine }
         return result.output
     }
 
@@ -85,6 +102,17 @@ struct SyntaxMerger: Hashable, Sendable {
         var status: Int32
         var output: String
         var errors: String
+    }
+
+    /// The app's environment, changed for a run in `folder`.
+    static func environment(_ inherited: [String: String], folder: URL) -> [String: String] {
+        var environment = GitRepository.withoutRepositoryVariables(inherited)
+        environment["PATH"] = GitRepository.appendingSearchPaths(GitRepository.filterSearchPaths, to: environment["PATH"])
+        // Mergiraf keeps copies of the files it merged for `mergiraf review`; they go too.
+        environment["XDG_DATA_HOME"] = folder.path
+        // `mergiraf=0` turns it off for git; this run was asked for.
+        environment["mergiraf"] = nil
+        return environment
     }
 
     /// Runs Mergiraf in a new temporary folder holding `files`. Its output goes to files there, so
@@ -116,13 +144,7 @@ struct SyntaxMerger: Hashable, Sendable {
         process.arguments = arguments
         // Not the repository: its attributes and Mergiraf's debris stay out of this.
         process.currentDirectoryURL = folder
-        var environment = GitRepository.withoutRepositoryVariables(ProcessInfo.processInfo.environment)
-        environment["PATH"] = GitRepository.appendingSearchPaths(GitRepository.filterSearchPaths, to: environment["PATH"])
-        // Mergiraf keeps copies of the files it merged for `mergiraf review`; they go too.
-        environment["XDG_DATA_HOME"] = folder.path
-        // `mergiraf=0` turns it off for git; this run was asked for.
-        environment["mergiraf"] = nil
-        process.environment = environment
+        process.environment = Self.environment(ProcessInfo.processInfo.environment, folder: folder)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output.handle
         process.standardError = errors.handle
@@ -132,14 +154,14 @@ struct SyntaxMerger: Hashable, Sendable {
         do {
             try process.run()
         } catch {
-            throw Failure.failed("Mergiraf couldn’t be started: \(error.localizedDescription)")
+            throw Failure.notStarted(error.localizedDescription)
         }
         if finished.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             if finished.wait(timeout: .now() + 1) == .timedOut { kill(process.processIdentifier, SIGKILL) }
             throw Failure.timedOut
         }
-        guard process.terminationReason == .exit else { throw Failure.failed("Mergiraf stopped unexpectedly.") }
+        guard process.terminationReason == .exit else { throw Failure.failed }
         return Run(status: process.terminationStatus,
                    output: String(decoding: try Data(contentsOf: output.url), as: UTF8.self),
                    errors: String(decoding: try Data(contentsOf: errors.url), as: UTF8.self))
@@ -155,6 +177,8 @@ struct SyntaxMergeProposal: Identifiable {
     let remainingConflicts: Int
     /// The Result as it was, against `text`.
     let changes: DiffDocument
-    /// The merge it was made from (`MergeSession.install`), so a reload outdates it.
-    let generation: Int
+    /// Choices made in Review, which it doesn't include, are in the Result now.
+    let replacesChoices: Bool
+    /// The Review state it was made from (`MergeSession.stateID`): a reload or a choice outdates it.
+    let stateID: Int
 }

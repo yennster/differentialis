@@ -99,7 +99,14 @@ struct MergeView: View {
         }
         .onSourceFilesChange([session.base, session.left, session.right]) { await sourcesChangedOnDisk() }
         // Any reload (⌘R, the banner, a change on disk) answers the banner.
-        .onChange(of: session.loaded) { _, loaded in if loaded { sourcesChanged = false } }
+        .onChange(of: session.loaded) { _, loaded in
+            if loaded {
+                sourcesChanged = false
+            } else {
+                // A proposal from before a reload can't be used any more.
+                syntaxProposal = nil
+            }
+        }
         .onAppear { session.undoManager = undoManager }
         .onChange(of: undoManager) { old, new in
             old?.removeAllActions(withTarget: session)
@@ -113,10 +120,12 @@ struct MergeView: View {
         }
         .task(id: findKey) { await search() }
         // Offered only once a merge with conflicts is on screen and Mergiraf is found.
-        .task(id: session.loaded) { await session.findSyntaxMerger() }
+        .task(id: session.loaded && !session.conflictIDs.isEmpty) { await session.findSyntaxMerger() }
         .sheet(item: $syntaxProposal) { proposal in
-            SyntaxMergeProposalView(proposal: proposal, hasChoices: session.hasUnsavedChanges) {
-                session.accept(proposal)
+            SyntaxMergeProposalView(proposal: proposal) {
+                if !session.accept(proposal) {
+                    syntaxMergeError = SyntaxMerger.Failure.outdated.localizedDescription
+                }
             }
         }
         .alert("No syntax-aware merge", isPresented: Binding(get: { syntaxMergeError != nil },
@@ -602,7 +611,7 @@ struct MergeView: View {
                 }
             }
         } label: {
-            Label("Resolve All", systemImage: "checklist")
+            Label(syntaxMergeRunning ? "Merging…" : "Resolve All", systemImage: "checklist")
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

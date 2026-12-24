@@ -96,7 +96,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji and partial-character matches, the similarity gate and masking with case ignored, invalid/disabled/empty-match filters skipped, built-in patterns and what they must not match, linear time on whitespace runs and the long-line limit, stored-list decoding (built-ins added later, unreadable entries dropped alone) and the compiled-set cache, randomized line-order invariants |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights and Show Base highlights added after a load, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, nearby edits, conflict-marker labels, saving in the sources' encoding, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
 | `Tests/MergeEncodingTests.swift` | The encoding a merge is saved in: shared encodings and BOMs, sides that differ, empty and ASCII sides, bytes that don't round-trip |
-| `Tests/SyntaxMergeTests.swift` | Mergiraf through a stand-in script: finding it, supported file names, arguments and exact output, exit statuses, timeout, large output, and (Mac only) proposals: nothing changes until accepted, Reset from Review, reloads |
+| `Tests/SyntaxMergeTests.swift` | Mergiraf through a stand-in script: finding it, supported file names, arguments and exact output, exit statuses, timeout, large output, the private temporary folder and its removal, and (Mac only) proposals: nothing changes until accepted, Reset from Review, final newlines, choices made before or during a run, reloads |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts, Show Base's Base column and anchors in it), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card, a taller Base column with Show Base) items, merge Review's row split and per-row viewport parts |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice, stepping through nearby edits |
@@ -451,7 +451,8 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   usual package folders) and lists the file's language. It is GPLv3: only ever run it as a separate
   process on temporary copies, never bundle or link it. `MergeSession.trySyntaxMerge()` returns a
   `SyntaxMergeProposal` made from the loaded sources (not the Review choices) and changes nothing;
-  `accept` makes it the Result as a hand edit, so Reset from Review undoes it. It is offered only with
+  any choice or reload since outdates it. `accept` makes it the Result as a hand edit, so Reset from
+  Review undoes it. It is offered only with
   conflicts open and no hand edits.
 
 - `OverviewRuler.swift` is the change overview ruler's position math, in *units* (about one per
