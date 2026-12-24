@@ -139,10 +139,13 @@ struct BinarySummaryTests {
         #expect(format("SQLite format 3\0") == "SQLite 3 database")
         #expect(format("%PDF-1.7") == "PDF document")
         #expect(format([0x1F, 0x8B, 0x08]) == "Gzip archive")
-        #expect(format("BZh9") == "Bzip2 archive")
+        #expect(format("BZh91AY&SY") == "Bzip2 archive")
         #expect(format("RIFF\0\0\0\0WEBPVP8 ") == "WebP image")
         #expect(format("\0\0\0\u{14}ftypqt  ") == "QuickTime movie")
         #expect(format("\0\0\0\u{14}ftypisom") == "MPEG-4 media")
+        #expect(format("\0\0\0\u{18}ftypcrx ") == "ISO media file")
+        #expect(format("ID3\u{4}\0") == "MP3 audio")
+        #expect(format("OTTO\0\u{c}") == "OpenType font")
         #expect(format([UInt8](repeating: 0x61, count: 257) + Array("ustar\0".utf8)) == "Tar archive")
     }
 
@@ -173,7 +176,9 @@ struct BinarySummaryTests {
         exe.replaceSubrange(0x3C..<0x40, with: [0xFF, 0xFF, 0xFF, 0xFF])
         #expect(format(exe) == nil)
         #expect(format("") == nil)
-        #expect(format("Plain text") == nil)
+        for text in ["Plain text", "ID3,name", "OTTO,1", "icns files", "ttcf", "xar! ", "BZh1 is a level", "MZ"] {
+            #expect(format(text) == nil)
+        }
         #expect(format([0xCA, 0xFE, 0xBA, 0xBE]) == nil)
         #expect(format([0xCF, 0xFA, 0xED, 0xFE]) == nil)
         #expect(format("ftyp") == nil)
@@ -227,9 +232,22 @@ struct BinarySummaryTests {
     @Test("a small file standing for an enormous one is refused quickly")
     func repeatedReferences() throws {
         // Each of 40 arrays holds the next one twice: a trillion strings, written out.
+        // Refused without expanding it, which would take the memory it stands for.
         var objects: [[UInt8]] = (1...40).map { [0xA2, UInt8($0), UInt8($0)] }
         objects.append([0x51, 0x78])
         #expect(throws: PropertyListText.Failure.tooLarge) { try PropertyListText.xml(from: propertyList(objects)) }
+    }
+
+    @Test("a property list that holds itself, nests too deeply, or points outside the file fails")
+    func malformed() {
+        let deep = (1...2_000).map { [0xA1, UInt8($0 >> 8), UInt8($0 & 0xFF)] as [UInt8] } + [[0x51, 0x78]]
+        let hugeCount: [UInt8] = [0x5F, 0x13] + [UInt8](repeating: 0x7F, count: 8)
+        let lists = [propertyList([[0xA1, 1], [0xA1, 0]]), propertyList([[0xA1, 9]]), propertyList([hugeCount]),
+                     propertyList([[0xDF, 0x12, 0xFF, 0xFF, 0xFF, 0xFF]]), propertyList([[0x70]]),
+                     propertyList(deep, referenceSize: 2)]
+        for list in lists {
+            #expect(throws: PropertyListText.Failure.invalid) { try PropertyListText.xml(from: list) }
+        }
     }
 
     @Test("the length limit covers long strings and data")
@@ -241,9 +259,35 @@ struct BinarySummaryTests {
         #expect(throws: PropertyListText.Failure.tooLarge) { try PropertyListText.xml(from: data, maxTextSize: 4_000) }
     }
 
-    /// A binary property list of already encoded objects, the first the root, with one-byte
-    /// references and two-byte offsets.
-    private func propertyList(_ objects: [[UInt8]]) -> Data {
+    @Test("the length limit counts escaped characters, object references, and indentation")
+    func lengthLimitMatchesOutput() throws {
+        let archive = propertyList([[0xAF, 0x10, 200] + [UInt8](repeating: 1, count: 200), [0x80, 5]])
+        var nested: Any = [String](repeating: "&<>", count: 100)
+        for _ in 0..<20 { nested = ["a&b": nested] }
+        let lists = [archive, try binary(nested), try binary([String(repeating: "&é😀", count: 2_000), Data(count: 5_000)] as [Any]),
+                     try binary(["list": (0..<200).map { ["n": $0, "on": true, "x": 0.5] as [String: Any] }])]
+        for list in lists {
+            let size = try PropertyListText.xml(from: list).utf8.count
+            #expect(throws: PropertyListText.Failure.tooLarge) {
+                try PropertyListText.xml(from: list, maxTextSize: size - 1)
+            }
+            // The estimate that runs first is close enough not to refuse lists well within the limit.
+            #expect(try PropertyListText.xml(from: list, maxTextSize: size * 3 / 2).utf8.count == size)
+        }
+    }
+
+    @Test("a cancelled task stops")
+    func cancellation() async throws {
+        let list = try binary(["a": 1])
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try PropertyListText.xml(from: list)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    /// A binary property list of already encoded objects, the first the root, with two-byte offsets.
+    private func propertyList(_ objects: [[UInt8]], referenceSize: UInt8 = 1) -> Data {
         var data = Data("bplist00".utf8)
         var offsets: [Int] = []
         for object in objects {
@@ -252,7 +296,7 @@ struct BinarySummaryTests {
         }
         let table = data.count
         for offset in offsets { data.append(contentsOf: [UInt8(offset >> 8), UInt8(offset & 0xFF)]) }
-        data.append(contentsOf: [0, 0, 0, 0, 0, 0, 2, 1])
+        data.append(contentsOf: [0, 0, 0, 0, 0, 0, 2, referenceSize])
         for value in [objects.count, 0, table] {
             data.append(contentsOf: (0..<8).reversed().map { UInt8((value >> ($0 * 8)) & 0xFF) })
         }

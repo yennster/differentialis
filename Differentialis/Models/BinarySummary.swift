@@ -104,11 +104,20 @@ struct ByteChunks {
         case .file(let handle):
             var chunk = Data()
             while chunk.count < chunkSize,
-                  let more = try handle.read(upToCount: chunkSize - chunk.count), !more.isEmpty {
+                  let more = try Self.read(handle, chunkSize - chunk.count), !more.isEmpty {
                 if chunk.isEmpty { chunk = more } else { chunk.append(more) }
             }
             return chunk
         }
+    }
+
+    private static func read(_ handle: FileHandle, _ count: Int) throws -> Data? {
+        #if canImport(ObjectiveC)
+        // Keeps the pieces of a huge file from piling up until the whole read is over.
+        return try autoreleasepool { try handle.read(upToCount: count) }
+        #else
+        return try handle.read(upToCount: count)
+        #endif
     }
 }
 

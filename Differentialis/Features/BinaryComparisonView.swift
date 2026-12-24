@@ -25,6 +25,8 @@ struct BinaryComparisonView: View {
         /// Carries both hashes, so files that reload to the same bytes keep their text.
         var result: BinaryComparisonResult?
         var isShown: Bool
+        /// Goes up when a refresh follows a failure, so the same bytes are tried again.
+        var attempt: Int
     }
 
     private struct LoadedContents {
@@ -40,6 +42,7 @@ struct BinaryComparisonView: View {
     /// The sources Contents was chosen for. Other files start in Summary.
     @State private var contentsSources: [ComparisonSource]?
     @State private var contents: LoadedContents?
+    @State private var contentsAttempt = 0
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
 
@@ -52,7 +55,7 @@ struct BinaryComparisonView: View {
     }
 
     private var contentsKey: ContentsKey {
-        ContentsKey(a: a, b: b, result: result, isShown: showsContents)
+        ContentsKey(a: a, b: b, result: result, isShown: showsContents, attempt: contentsAttempt)
     }
 
     var body: some View {
@@ -247,6 +250,7 @@ struct BinaryComparisonView: View {
         guard !Task.isCancelled, request == loadRequest, key == loadKey, let loaded else { return }
         result = loaded
         loadedSources = [a, b]
+        if case .failure? = contents?.lists { contentsAttempt += 1 }
     }
 
     /// Makes the property lists' text once Contents shows them. The last text stays up while files
@@ -260,7 +264,7 @@ struct BinaryComparisonView: View {
         let sizes = [key.result?.a, key.result?.b].map { side -> Int64 in
             if case .present(let size, _, _)? = side { return size } else { return 0 }
         }
-        let loaded = await offMain { () -> Result<PropertyListPair, Error> in
+        let loaded = await offMainCancellable { () -> Result<PropertyListPair, Error> in
             Result {
                 guard sizes.allSatisfy({ $0 <= Int64(PropertyListText.maxFileSize) }) else {
                     throw PropertyListText.Failure.tooLarge

@@ -6,7 +6,8 @@ struct BinaryFormat: Equatable, Sendable {
 
     static let binaryPropertyList = BinaryFormat(name: "Binary property list")
 
-    /// How many leading bytes `detect` can use: the farthest it looks is a tar header's `ustar`.
+    /// How many leading bytes `detect` looks at. Enough for all but a Windows executable whose PE
+    /// header comes unusually late, which then has no format.
     static let prefixLength = 4096
 
     /// The format of a file starting with `prefix`; nil when nothing matches.
@@ -20,9 +21,12 @@ struct BinaryFormat: Equatable, Sendable {
         if let name = machO(bytes) ?? mediaContainer(bytes) { return name }
         for (magic, name) in signatures where bytes.starts(with: magic) { return name }
         if has("ustar", in: bytes, at: 257) { return "Tar archive" }
-        if bytes.starts(with: [0x42, 0x5A, 0x68]), bytes.count > 3, (0x31...0x39).contains(bytes[3]) {
+        // Signatures made of letters could start a text file, so check what follows them.
+        if has("BZh", in: bytes, at: 0),
+           has("1AY&SY", in: bytes, at: 4) || bytes.dropFirst(4).starts(with: [0x17, 0x72, 0x45, 0x38, 0x50, 0x90]) {
             return "Bzip2 archive"
         }
+        if has("ID3", in: bytes, at: 0), bytes.count > 3, (2...4).contains(bytes[3]) { return "MP3 audio" }
         // "MZ" alone is only two letters, so follow it to the PE header.
         if has("MZ", in: bytes, at: 0), let header = littleEndian32(bytes, at: 0x3C),
            has("PE\0\0", in: bytes, at: Int(header)) {
@@ -42,15 +46,15 @@ struct BinaryFormat: Equatable, Sendable {
         ([0x28, 0xB5, 0x2F, 0xFD], "Zstandard archive"),
         ([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C], "7-Zip archive"),
         (Array("Rar!".utf8) + [0x1A, 0x07], "RAR archive"),
-        (Array("xar!".utf8), "XAR archive"),
+        (Array("xar!\0".utf8), "XAR archive"),
         (Array("!<arch>\n".utf8), "Ar archive"),
         (Array("BOMStore".utf8), "BOM store"),
         (Array("NIBArchive".utf8), "Compiled nib"),
         ([0x7F, 0x45, 0x4C, 0x46], "ELF binary"),
         ([0x00, 0x61, 0x73, 0x6D], "WebAssembly module"),
-        (Array("OTTO".utf8), "OpenType font"),
+        (Array("OTTO\0".utf8), "OpenType font"),
         ([0x00, 0x01, 0x00, 0x00, 0x00], "TrueType font"),
-        (Array("ttcf".utf8), "Font collection"),
+        (Array("ttcf\0".utf8), "Font collection"),
         (Array("wOFF".utf8), "WOFF font"),
         (Array("wOF2".utf8), "WOFF2 font"),
         ([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "PNG image"),
@@ -59,8 +63,7 @@ struct BinaryFormat: Equatable, Sendable {
         (Array("GIF89a".utf8), "GIF image"),
         ([0x49, 0x49, 0x2A, 0x00], "TIFF image"),
         ([0x4D, 0x4D, 0x00, 0x2A], "TIFF image"),
-        (Array("icns".utf8), "Icon image"),
-        (Array("ID3".utf8), "MP3 audio"),
+        (Array("icns\0".utf8), "Icon image"),
         (Array("fLaC".utf8), "FLAC audio"),
         (Array("OggS".utf8), "Ogg media"),
         ([0x1A, 0x45, 0xDF, 0xA3], "Matroska or WebM video"),
@@ -79,7 +82,9 @@ struct BinaryFormat: Equatable, Sendable {
         if has("M4A ", in: bytes, at: 8) { return "MPEG-4 audio" }
         if has("avif", in: bytes, at: 8) { return "AVIF image" }
         if ["heic", "heix", "mif1"].contains(where: { has($0, in: bytes, at: 8) }) { return "HEIF image" }
-        return "MPEG-4 media"
+        if ["isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ", "dash"]
+            .contains(where: { has($0, in: bytes, at: 8) }) { return "MPEG-4 media" }
+        return "ISO media file"
     }
 
     /// Mach-O files with their architectures, and Java classes, which share a universal binary's

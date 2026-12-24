@@ -174,8 +174,9 @@ Differentialis uses the system `git`. To launch it from git, see
 **Binary files**
 - See each file's size, format (recognized from its contents), and SHA-256, plus how much the size
   changed and where the first different byte is.
-- Compare two binary property lists as XML with **Contents**. In a comparison of two commits, a
-  property list opens as text; choose **Binary** from View As first.
+- Compare two binary property lists as XML with **Contents**. If they open as
+  text (compiled `.strings` files, or any property list compared between two commits), choose
+  **Binary** from View As first.
 
 **File details**
 - The ⓘ button shows the properties of the files being compared.

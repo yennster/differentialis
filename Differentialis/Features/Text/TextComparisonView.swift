@@ -229,6 +229,8 @@ struct TextComparisonView: View {
         let edits: Int
         /// The Edit presentation, whose loads also make the editors' analysis.
         let editing: Bool
+        /// The files `a` and `b` are text made from, if they are (`TextRendition`).
+        let renditionOf: [ComparisonSource]?
 
         /// The same comparison, differing at most in its edits and presentation.
         func sameComparison(as other: LoadKey) -> Bool {
@@ -236,8 +238,9 @@ struct TextComparisonView: View {
         }
 
         /// The same files and options, at most refreshed (`revision`) or edited.
+        /// New text made from the same files is those files refreshed.
         func sameFiles(as other: LoadKey) -> Bool {
-            a == other.a && b == other.b && options == other.options && detectMoves == other.detectMoves
+            renditionOf == other.renditionOf && (renditionOf != nil || (a == other.a && b == other.b)) && options == other.options && detectMoves == other.detectMoves
         }
 
         /// The same files, refreshed and edited no further: only options or the presentation
@@ -283,7 +286,8 @@ struct TextComparisonView: View {
 
     private var taskKey: LoadKey {
         LoadKey(a: a, b: b, options: matchOptions, detectMoves: detectMoves, revision: changesetRevision,
-                edits: model.fileEdits.revision, editing: editing)
+                edits: model.fileEdits.revision, editing: editing,
+                renditionOf: rendition.map { [$0.a, $0.b] })
     }
 
     private var matchOptions: LineMatchOptions {
@@ -327,11 +331,14 @@ struct TextComparisonView: View {
     }
 
     /// Showing an identical or format-only file's lines rather than its summary.
-    private var viewingUnchangedFile: Bool { unchangedFileSources == [a, b] }
+    private var viewingUnchangedFile: Bool { unchangedFileSources == shownFiles }
+
+    /// The files being compared, which the header names.
+    private var shownFiles: [ComparisonSource] { [rendition?.a ?? a, rendition?.b ?? b] }
 
     /// Shows an identical or format-only file's lines, all unfolded.
     private func viewUnchangedFile() {
-        unchangedFileSources = [a, b]
+        unchangedFileSources = shownFiles
         expandAllGaps()
     }
 
