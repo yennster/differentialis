@@ -61,6 +61,9 @@ struct ImageAlignmentTests {
     func canvasAndScale() {
         let layout = AlignedCanvasLayout([CGSize(width: 40, height: 30), CGSize(width: 50, height: 20)])
         #expect(layout.canvas == CGSize(width: 50, height: 30))
+        #expect(layout.overlap == CGSize(width: 40, height: 20))
+        #expect(layout.overlapShift == CGSize(width: 5, height: 5))
+        #expect(AlignedCanvasLayout([CGSize(width: 7, height: 4)]).overlapShift == .zero)
         #expect(layout.fitScale(in: CGSize(width: 100, height: 300)) == 2)
         #expect(layout.fitScale(in: CGSize(width: 500, height: 60)) == 2)
         #expect(layout.fitScale(in: .zero) == 0)
@@ -113,5 +116,148 @@ struct ImageAlignmentTests {
                         "pixel (\(x), \(y)) should be hatched: \(p)")
             }
         }
+    }
+
+    @MainActor
+    private func render(_ view: some View, displayScale: CGFloat) throws -> [[RGBA]] {
+        let renderer = ImageRenderer(content: view.environment(\.displayScale, displayScale))
+        renderer.scale = displayScale
+        return pixels(of: try #require(renderer.cgImage))
+    }
+
+    private func isClose(_ p: RGBA, _ q: RGBA) -> Bool {
+        abs(Int(p.r) - Int(q.r)) <= 3 && abs(Int(p.g) - Int(q.g)) <= 3 && abs(Int(p.b) - Int(q.b)) <= 3
+    }
+
+    /// Checks that every screen pixel has the color of the image pixel under it, for an image drawn
+    /// from the top-left corner at one screen pixel per image pixel.
+    private func expectSamePixels(_ rendered: [[RGBA]], _ source: [[RGBA]],
+                                  sourceLocation: SourceLocation = #_sourceLocation) {
+        var wrong: [String] = []
+        for y in 0..<source.count {
+            for x in 0..<source[0].count
+            where !isClose(rendered[y][x], source[y][x]) {
+                wrong.append("(\(x), \(y)) is \(rendered[y][x]), not \(source[y][x])")
+            }
+        }
+        #expect(wrong.isEmpty, "\(wrong.count) wrong pixels: \(wrong.prefix(5).joined(separator: "; "))",
+                sourceLocation: sourceLocation)
+    }
+
+    // ImageRenderer smooths images whatever interpolation they ask for, unlike a window, so this
+    // checks what is asked for rather than rendered pixels.
+    @Test("Enlarged pixels are drawn as squares; shrunk ones and vector images are smoothed")
+    func enlargedPixelInterpolation() throws {
+        let bitmap = makeImage(width: 4, height: 4)
+        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 2) == .none)
+        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 1) == .high)
+        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 0.5, displayScale: 2) == .high)
+
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 2, y: 2, width: 9, height: 9))
+        context.endPDFPage()
+        context.closePDF()
+        let pdf = try #require(NSImage(data: data as Data))
+        #expect(ScaledImage.interpolation(for: pdf, pointsPerPixel: 8, displayScale: 2) == .high)
+    }
+
+    @Test("1:1 copies image pixels to screen pixels exactly", arguments: [1, 2] as [CGFloat])
+    @MainActor
+    func actualPixels(displayScale: CGFloat) throws {
+        let image = makeImage(width: 41, height: 23)
+        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        let layout = AlignedCanvasLayout([image.pixelSize])
+        let viewSize = CGSize(width: 41 / displayScale, height: 23 / displayScale)
+        expectSamePixels(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
+                                    displayScale: displayScale), source)
+        expectSamePixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
+                                    displayScale: displayScale), source)
+    }
+
+    @Test("At 1:1, Two-Up panes put the same pixel in the same place when sizes differ")
+    @MainActor
+    func twoUpAlignmentAtActualPixels() throws {
+        let a = makeImage(width: 40, height: 60), b = makeImage(width: 30, height: 20)
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        let viewSize = CGSize(width: 60, height: 80)   // the shared 30 x 20 is centered, from (15, 30)
+        for (image, other) in [(a, b), (b, a)] {
+            let out = try render(ZoomableImageLayer(image: image, alignedWith: other, zoom: zoom, viewSize: viewSize),
+                                 displayScale: 1)
+            let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+            for (x, y) in [(0, 0), (29, 19), (13, 7)] {
+                #expect(isClose(out[30 + y][15 + x], source[y][x]), "(\(x), \(y))")
+            }
+        }
+    }
+
+    @Test("Split shows the background, not B, through A's transparent areas")
+    @MainActor
+    func splitTransparency() throws {
+        let clear = NSImage(size: NSSize(width: 40, height: 30))
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        clear.addRepresentation(rep)
+        let b = makeImage(width: 40, height: 30)
+        func split(_ a: NSImage, _ b: NSImage) throws -> [[RGBA]] {
+            try render(SplitImageView(a: a, b: b, fraction: .constant(0.5), zoom: ZoomPanState())
+                .frame(width: 400, height: 300), displayScale: 1)
+        }
+        let withB = try split(clear, b), without = try split(clear, clear)
+        // Clear of the labels at the top and the divider in the middle.
+        for x in stride(from: 10, to: 180, by: 17) { #expect(withB[250][x] == without[250][x], "x \(x)") }
+        for x in stride(from: 220, to: 390, by: 17) { #expect(withB[250][x] != without[250][x], "x \(x)") }
+    }
+
+    @Test("A file with several sizes is reduced to its largest")
+    func largestVersion() throws {
+        let reps = try [(32, 8), (32, 64), (16, 16)].map { size in
+            NSBitmapImageRep(cgImage: try #require(ImageDiffRenderer.cgImage(from: makeImage(width: size.0, height: size.1))))
+        }
+        let tiff = try #require(NSBitmapImageRep.representationOfImageReps(in: reps, using: .tiff, properties: [:]))
+        #expect(try #require(NSImage(data: tiff)).representations.count == 3)
+        let image = try #require(ImageDecoder.image(from: tiff))
+        #expect(image.representations.map(\.pixelsWide) == [32])
+        #expect(image.pixelSize == CGSize(width: 32, height: 64))
+        #expect(image.size.height == image.size.width * 2)   // not the shape of the first version
+
+        let icns = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(icns, "com.apple.icns" as CFString, 3, nil))
+        for side in [16, 128, 32] {
+            CGImageDestinationAddImage(destination, try #require(ImageDiffRenderer.cgImage(from: makeImage(width: side, height: side))), nil)
+        }
+        #expect(CGImageDestinationFinalize(destination))
+        let icon = try #require(ImageDecoder.image(from: icns as Data))
+        #expect(icon.representations.map(\.pixelsWide) == [128])
+    }
+
+    @Test("At 1:1 the hatch still covers exactly the part an image lacks")
+    @MainActor
+    func hatchAtActualPixels() throws {
+        let a = makeImage(width: 40, height: 60), b = makeImage(width: 40, height: 20)
+        let layout = AlignedCanvasLayout([a.pixelSize, b.pixelSize])
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        // Twice the canvas, so Fit (2x) and 1:1 differ. The shared top 20 rows are centered, which
+        // puts the canvas at (20, 50).
+        let out = try render(AlignedImageLayer(image: b, layout: layout, zoom: zoom,
+                                               viewSize: CGSize(width: 80, height: 120)), displayScale: 1)
+        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: b)))
+        #expect(isClose(out[50 + 5][20 + 5], source[5][5]))
+        #expect((0..<40).allSatisfy { isClose(out[50 + 19][20 + $0], source[19][$0]) })
+        for y in (50 + 22)..<(50 + 58) {
+            for x in 22..<58 {
+                let p = out[y][x]
+                #expect(p.a == 255 && p.b > p.g && p.r > p.g && p.b < 170, "(\(x), \(y)) should be hatched: \(p)")
+            }
+        }
+        #expect(out[50 + 62][40].a == 0 && out[80][16].a == 0 && out[80][64].a == 0)
     }
 }

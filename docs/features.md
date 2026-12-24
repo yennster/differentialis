@@ -78,7 +78,12 @@ changelog aren't in the download yet.
 | **Split** | `⌘3` | A draggable divider that reveals one image over the other |
 | **Difference** | `⌘4` | Only the pixels that changed |
 
-- Zoom and pan stay in sync, with zoom and Fit controls, and pixel dimensions are always shown.
+- Zoom and pan stay in sync, and pixel dimensions are always shown. **Fit** fills the pane; **1:1** shows
+  one image pixel per screen pixel, on both sides even when their sizes differ.
+- At twice actual size or more, including small images enlarged by Fit, pixels are drawn as crisp
+  squares instead of being smoothed.
+- The canvas menu in the bottom bar puts a checkerboard, black, white, or gray behind the images, for
+  judging transparent, light, or dark artwork.
 - **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
   Its tolerance slider hides compression noise.
 

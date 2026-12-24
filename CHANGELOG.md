@@ -138,6 +138,12 @@ When cutting a release, add a section here and use it as the release notes:
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
+- **Sharp pixels when you zoom into an image.** Once an image pixel covers two or more screen pixels, it's
+  drawn as a crisp square instead of a blur, in every image mode. That includes small images such as
+  icons, which Fit already enlarges. A new **1:1** button beside **Fit** shows actual pixels on both
+  sides, lined up with each other, and a canvas menu puts a checkerboard (the default), black, white, or
+  gray behind the images. Split no longer shows B through the transparent parts of A, and files with
+  several sizes, such as `.icns`, show the largest ([#105](https://github.com/yennster/differentialis/issues/105)).
 
 ### Changed
 - **Whole changed words are highlighted.** Inside a changed line, text diffs, merge conflicts, and
