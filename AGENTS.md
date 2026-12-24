@@ -96,9 +96,10 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/WordDiffTests.swift` | Highlights inside a changed line: renamed identifiers, typos, parts of names, numbers, punctuation, whitespace, emoji, scripts without spaces, text filters, ignored case, similarity unaffected, randomized invariants |
 | `Tests/MovedLinesTests.swift` | Moved-block detection: unchanged and edited moves (highlights against the original line), re-indented moves and the whitespace option, lines added inside a move, a line removed before an edited one, new code written where a block left (modified row split), in-place rewrites not moves, Ignore Case and text-filter highlights, bounded work on many sharing blocks, randomized invariants, minimum size and trivial lines, unrelated changes left alone, rows/stats/sections unchanged, blocks that swap places, duplicated destinations, NFC vs NFD, ignored blank lines, the size limit |
 | `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji and partial-character matches, the similarity gate and masking with case ignored, invalid/disabled/empty-match filters skipped, built-in patterns and what they must not match, linear time on whitespace runs and the long-line limit, stored-list decoding (built-ins added later, unreadable entries dropped alone) and the compiled-set cache, randomized line-order invariants |
-| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights and Show Base highlights added after a load, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, nearby edits, conflict-marker labels, saving in the sources' encoding, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
+| `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights and Show Base highlights added after a load, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, nearby edits, conflict-marker labels, saving in the sources' encoding, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it), code colors' language and reset on reload |
 | `Tests/MergeEncodingTests.swift` | The encoding a merge is saved in: shared encodings and BOMs, sides that differ, empty and ASCII sides, bytes that don't round-trip |
 | `Tests/SyntaxMergeTests.swift` | Mergiraf through a stand-in script: finding it, supported file names, arguments and exact output, exit statuses, timeout, large output, the private temporary folder and its removal, and (Mac only) proposals: nothing changes until accepted, Reset from Review, final newlines, choices made before or during a run, reloads |
+| `Tests/MergeSyntaxTests.swift` | Merge Review's code colors: languages borrowed between sides, state carried across hunks per side, tokens following each choice, word-level merges, size limit |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts, Show Base's Base column and anchors in it), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card, a taller Base column with Show Base) items, merge Review's row split and per-row viewport parts |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice, stepping through nearby edits |
@@ -108,6 +109,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ComparisonSourcePathTests.swift` | Path bar text per source kind: name and snapshot label, on-disk vs repository path (what Copy Path copies, whether Reveal in Finder shows), tooltip; the folder revealed for a deleted file |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, `%D` decoration labels and lazily read message bodies, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
 | `Tests/ReviewMarksTests.swift` | Reviewed marks: cleared by new content and restored by the old, kept across staging and committing the same change (not a partly staged one), rechecking one row, refused for a file changed since the list loaded, deletions/renames/links/layered rows, only marked files read; Next Unreviewed order; Largest Change and Tests First, test-file names, working rows' line counts |
+| `Tests/CheckpointTests.swift` | Checkpoints: only what changed after one is listed, staging and committing add no rows, moves, links, ignored files, deletions, size limits and skipped files, un-ignored files, sparse checkouts and submodules, overlapping sets, private copies, pruning, a missing base commit, line counts, patches with file modes; the repository isn't written to |
+| `Tests/FilesScopeTests.swift` | The Files list's scope titles fit its narrowest width |
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Folder rows' reviewed marks and Tests First, Package traversal, scan errors (including unreadable subfolders), stable identities, folder list contents, counts, and empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
@@ -120,7 +123,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side |
-| `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), Character offsets, size limits |
+| `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), code inside Markdown fences and HTML scripts and styles, diffs (hunk counts, merge hunks, mail patches), Character offsets, size limits |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, waiting count, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
@@ -510,20 +513,26 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 
 `Syntax/` is a dependency-free tokenizer, kept free of SwiftUI/AppKit like `Diff/`.
 `SyntaxHighlighter` runs a per-line state machine (block comments, multi-line strings with their
-`\(…)`/`${…}` interpolation depth, shell here-documents, YAML block scalars, and Markdown fences
-carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
+`\(…)`/`${…}` interpolation depth, shell here-documents, YAML block scalars, Markdown fences, and
+a diff's hunks carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
 language there plus an extension in `SyntaxLanguage`. What word lists and string rules can't express
 is in `SyntaxLineLexers.swift`: whole-line lexers for HTML/XML and CSS/SCSS, and single-language
 constructs (Rust lifetimes, Ruby symbols and `%w[]`, TOML keys, Dockerfile instructions, makefile
-rules). Each side's language comes from its file name, then its `#!` line, then the other side
+rules). `SyntaxEmbedding.swift` has the code inside a document (`EmbeddedSyntax`: Markdown fences by
+their info string, HTML `<script>`/`<style>` by `type`/`lang`), which runs its own grammar and state
+within the outer one's (a Markdown fence inside a Markdown fence embeds nothing, so nesting is bounded),
+and the diff/patch lexer, which counts hunk lines to tell a removed `-- x` from a `--- file` header.
+Each side's language comes from its file name, then its `#!` line, then the other side
 (`SyntaxLanguage.forSides`). Tokens are **Character** offsets, the same
 coordinates as `DiffRow` highlights, and lines are split by `LineDiff.split` so token arrays index
 by row line number. `TextComparisonView` tokenizes both sides inside its off-main load (skipped while highlighting is
 off; `tokenizeIfNeeded` makes them if it's turned on over a shown diff); texts over
 `maxTextLength` and lines over `maxLineLength` stay plain. Colors come from
 `ColorTheme.resolvedSyntax` (`DesignSystem/SyntaxPalette.swift`), and the Settings toggle is
-`ThemeManager.syntaxHighlighting`. The merge Result editor and Paste Text editors are not
-highlighted yet.
+`ThemeManager.syntaxHighlighting`. Merge Review takes its tokens from `MergeSyntax`, which tokenizes each
+side whole and hands them out by hunk (an unchanged line follows the side whose edits above recolored
+it); `MergeSession.loadSyntax()` makes them once per load, off-main after it. Conflict cards, which
+aren't lazy, go without colors past `maxColoredCardLines`. The merge Result editor and Paste Text are not highlighted yet.
 
 ### Feature owners
 
@@ -703,6 +712,14 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   a row being opened and, in an open changeset (whose list isn't watched), at marked files on disk changes. Folder rows go through
   the same types with SHA-256 (`Features/Folder/FolderReview.swift`). The view owning a list publishes
   `reviewCommands`, separate from the diff's `diffCommands`.
+- **Checkpoints** (`Git/Checkpoint.swift`): one per repository, in `Caches/Differentialis/Checkpoints`, never in
+  the repository. `CheckpointStore.set` records HEAD's commit and copies every file that differs from it;
+  `changes(since:in:)` lists what the working copy holds differently now, whatever was staged or committed
+  meanwhile. Its rows carry their own endpoints: `.checkpoint(url)` for a copy, `.ref(base)` for a file that
+  matched the commit. A copy is a `.gitBlob` whose ref is a sentinel, so check `ComparisonSource.checkpointFile`
+  before handing a blob's ref to git. `changedPaths` compares with the commit, so what git leaves out of `git diff`
+  (outside a sparse checkout, uninitialized submodules) has to be kept from reading as deleted (`pathsNotCheckedOut`). The Files list's scope is `FilesScope`; `WorkingScope` is saved with
+  custom comparisons and stays git's layers only.
 - **File order** (`GitFileSort`, `Models/ChangedFileOrder.swift`) is one app-wide setting. Largest Change needs
   counts, so a first load in that order waits for them instead of reordering on screen; working rows read them
   (`lineStats(for:a:b:)`) only for that order.

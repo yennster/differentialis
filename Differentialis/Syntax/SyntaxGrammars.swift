@@ -20,7 +20,7 @@ extension SyntaxGrammar {
         case .kotlin: return kotlin
         case .ruby: return ruby
         case .sql: return sql
-        case .html, .xml, .css, .scss: return SyntaxGrammar(language: language)
+        case .html, .xml, .css, .scss, .diff: return SyntaxGrammar(language: language)
         case .toml: return toml
         case .dockerfile: return dockerfile
         case .makefile: return makefile

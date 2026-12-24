@@ -51,6 +51,7 @@ mac_only=(
     FileDropTests
     FileEditTests
     FileWatcherTests
+    FilesScopeTests
     FolderAndFilterTests
     HorizontalScrollTests
     ImageAlignmentTests

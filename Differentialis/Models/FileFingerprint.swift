@@ -2,7 +2,7 @@ import Foundation
 
 /// What a save checks to notice that a file changed underneath it: existence, file number (an
 /// atomic rewrite replaces it), size, and modification date.
-struct FileFingerprint: Equatable {
+struct FileFingerprint: Equatable, Codable {
     var exists: Bool
     var fileNumber: UInt64?
     var size: UInt64?

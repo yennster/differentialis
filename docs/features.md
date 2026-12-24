@@ -13,6 +13,9 @@
 Drop files anywhere on the window, or pick a comparison on the Welcome screen. The app is native
 SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 
+This guide follows the latest code. Features listed under [Unreleased](../CHANGELOG.md#unreleased) in the
+changelog aren't in the download yet.
+
 ![The welcome screen with text, pasted text, image, folder, merge, and repository comparisons](../site/assets/screens/welcome.webp)
 
 ## Text diff
@@ -21,11 +24,14 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 
 **Reading a diff**
 - **Split or unified** layout (`⌘U`). Unified shows both old and new line numbers.
-- **Word-level highlights** inside changed lines (a small edit inside a word marks only its letters), change bars beside them, and live counts of
-  inserted, deleted, and modified lines.
+- **Word-level highlights** inside changed lines. A small edit inside a word marks only its letters.
+- **Whole blocks** line up with the code's structure, so an added function is shown from its first line to
+  its closing brace.
+- **Change bars** beside changed lines, and live counts of inserted, deleted, and modified lines.
 - **Syntax highlighting**, colored by your theme: Swift, JavaScript/TypeScript, Python, Ruby, Go, Rust,
-  Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile, and
-  Makefile. The language comes from the file name or a script's `#!` line.
+  Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile,
+  Makefile, and diffs and patches. Code blocks in Markdown and scripts and styles in HTML are colored in
+  their own language. The language comes from the file name or a script's `#!` line.
 - **Moved code** is tinted at both ends and labeled with where it went. Edits made inside a moved block
   are still highlighted. Turn it off with **Highlight Moved Lines**.
 - **Show Invisibles** (`⇧⌘I`) marks spaces, tabs, and `LF`/`CRLF` line endings. Line-ending and
@@ -51,7 +57,8 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 
 **Sharing**
 - **Copy as Patch** and **Export ▸ Unified Diff…** produce a patch that `git apply` accepts, for the
-  whole comparison. You can also copy just the current change.
+  whole comparison or just the current change. For files in a repository, the whole patch keeps symbolic
+  links and any permission change made along with edits.
 
 ## Paste Text
 
@@ -104,10 +111,12 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
   [Mergiraf](https://mergiraf.org) when it's installed (`brew install mergiraf`) and knows the file's
   language. It shows what it would change before you use it. Swift isn't supported.
 - **Show Base** puts the common ancestor between Left and Right, with each side's own edit highlighted.
+- Code is colored by syntax in Review, as in text diffs.
 - Changed words are highlighted inside each conflict, and line numbers match the result.
 - Step between unresolved conflicts with `⌘]` / `⌘[`. An overview ruler marks where they are.
 - Undo and redo choices with `⌘Z` / `⇧⌘Z`.
 - Line-ending conflicts are resolved too, and you can change the output's line endings at any time.
+- Saving keeps the encoding the three files share, or uses UTF-8 when they differ.
 - Edit the result by hand before you save it. **Find** and **Go to Line** work here too.
 
 ## Git
@@ -119,9 +128,14 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
   status.
 - **Reviewed files:** tick a file once you've read it (`⌥⌘R`), see "5 of 12 reviewed", and go to the next
   unreviewed one (`⌥⌘]`). The mark clears if the file changes again, but not when you stage or commit
-  that same change.
-  Marks last until you quit. On a conflict, the mark is for its two sides, not for how you resolve it.
+  that same change. Marks last until you quit. On a conflict, the mark is for its two sides, not for
+  how you resolve it.
 - **Sort files** by name, largest change, or tests first.
+- **Checkpoints:** choose **Set Checkpoint** (the flag in the toolbar) once you've reviewed the working
+  copy, and the Checkpoint list shows only what has been saved since. The checkpoint stays until you set a
+  new one or remove it, or the cache gets too large. It is kept in the app's cache, never in the repository,
+  and the list says so when a file was too large to keep. A submodule is listed when
+  it moves to another commit, not for edits inside it.
 - **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
   to the file.
 - **File history:** follow one file across renames, and compare any revision with the previous one or

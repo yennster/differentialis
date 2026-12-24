@@ -101,7 +101,7 @@ enum FilePropertiesBuilder {
         if case .empty = source { return }
 
         // Git can report a stored blob's size without transferring the blob into this process.
-        if case let .gitBlob(repo, ref, path, _) = source {
+        if source.checkpointFile == nil, case let .gitBlob(repo, ref, path, _) = source {
             let repository = GitRepository(url: repo)
             let object = ComparisonSource.isIndexReference(ref) ? ":\(path)" : "\(ref):\(path)"
             if let entry = repository.entry(ref: ref, path: path),

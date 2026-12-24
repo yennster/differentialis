@@ -31,6 +31,27 @@ struct MergeSessionTests {
         #expect(session.resultText.contains("<<<<<<< left"))
     }
 
+    @Test("Review's code colors come from the output's name when no source has one, and reset on reload")
+    func syntaxTokens() async throws {
+        let session = MergeSession(base: .text(content: "let a = 1", name: "base"),
+                                   left: .text(content: "let a = 2", name: "left"),
+                                   right: .text(content: "let a = 3", name: "right"),
+                                   output: URL(fileURLWithPath: "/nonexistent/a.swift"))
+        await session.loadSyntax()
+        #expect(session.syntax == nil)
+        await session.load(againstBase: false)
+        #expect(session.syntax == nil)
+        await session.loadSyntax()
+        let conflict = try #require(firstConflict(session))
+        #expect(session.syntax?.tokens(for: conflict, part: .right, line: 0).map(\.kind) == [.keyword, .number])
+        await session.load(againstBase: false)
+        #expect(session.syntax == nil)
+
+        let plain = await loadedSession()
+        await plain.loadSyntax()
+        #expect(plain.syntax == nil)
+    }
+
     @Test("resolving a conflict marks unsaved work and regenerates the Result")
     func resolveConflict() async throws {
         let session = await loadedSession()

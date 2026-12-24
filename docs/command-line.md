@@ -2,6 +2,8 @@
 
 [← README](../README.md)
 
+Features listed under [Unreleased](../CHANGELOG.md#unreleased) in the changelog aren't in the download yet.
+
 ## Install the launcher
 
 A thin `differentialis` shell script is bundled inside the app and opens a diff from any
@@ -45,9 +47,9 @@ Put this in `~/.gitconfig`:
   comparison). `git difftool --dir-diff` opens one folder comparison. Added and deleted files show
   their missing side as absent.
 - `git mergetool` opens a 3-way merge whose **Save** writes the result straight to the conflicted
-  file (in the encoding the files share, or as UTF-8 when they differ). Once no conflict markers are left, saving also closes the merge and git marks the
-  file resolved; a save that still has markers keeps the merge open. **Cancel Merge** (or closing
-  without a resolved save) leaves the file unresolved.
+  file, in the encoding the files share or as UTF-8 when they differ. Once no conflict markers are left,
+  saving also closes the merge and git marks the file resolved; a save that still has markers
+  keeps the merge open. **Cancel Merge** (or closing without a resolved save) leaves the file unresolved.
 - git waits until you finish, even if you close the window; reopen it from the Dock to carry on.
 - If the app menu offers **Update Command Line Tool…**, choose it to get `--wait` and `--output`.
 

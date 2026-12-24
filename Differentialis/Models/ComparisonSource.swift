@@ -30,6 +30,23 @@ enum ComparisonSource: Hashable {
         ref == indexReference
     }
 
+    private static let checkpointPrefix = "\u{1f}differentialis-checkpoint\u{1f}"
+
+    /// `path` as a checkpoint kept it, in `file`. A git snapshot in all but where its bytes are, so
+    /// it is one here too, like the index: read-only, and patched and labeled by its path.
+    static func checkpoint(_ file: URL, repo: URL, path: String) -> ComparisonSource {
+        .gitBlob(repo: repo, ref: checkpointPrefix + file.path, path: path, label: "Checkpoint")
+    }
+
+    /// Where a checkpoint's copy is, for a source made by `checkpoint(_:repo:path:)`.
+    var checkpointFile: URL? {
+        guard case .gitBlob(_, let ref, _, _) = self, ref.hasPrefix(Self.checkpointPrefix) else { return nil }
+        return URL(fileURLWithPath: String(ref.dropFirst(Self.checkpointPrefix.count)))
+    }
+
+    /// The git mode the file had at the checkpoint.
+    var checkpointMode: String? { checkpointFile?.pathExtension }
+
     enum ContentKind { case text, image, folder, binary }
 
     /// True when this side represents an absent file (added/deleted) rather than an empty file.
@@ -113,6 +130,7 @@ enum ComparisonSource: Hashable {
             return "Pasted text · \(lines) line\(lines == 1 ? "" : "s")"
         case .gitBlob(_, let ref, let path, let label):
             if Self.isIndexReference(ref) { return "Index · \(path)" }
+            if checkpointFile != nil { return "Checkpoint · \(path)" }
             if ref == ":1" || ref == ":2" || ref == ":3" { return "\(label) · \(path)" }
             return "\(ref):\(path)"
         case .workingCopy(_, let path): return path
@@ -161,6 +179,11 @@ enum ComparisonSource: Hashable {
         -> (left: SyntaxLanguage, right: SyntaxLanguage)? {
         SyntaxLanguage.forSides(left: (a.syntaxLanguage, a.allowsShebangDetection ? aText : nil),
                                 right: (b.syntaxLanguage, b.allowsShebangDetection ? bText : nil))
+    }
+
+    /// The language of this source on its own: from its file name, else `text`'s `#!` line.
+    func syntaxLanguage(text: String) -> SyntaxLanguage? {
+        syntaxLanguage ?? (allowsShebangDetection ? SyntaxLanguage(shebangOf: text) : nil)
     }
 
     /// Whether a `#!` line in this source's content may pick its language: only for files, not a
@@ -365,7 +388,7 @@ enum ComparisonSource: Hashable {
         switch self {
         case .file(let url): return url
         case .workingCopy(let repo, let path): return URL(fileURLWithPath: Self.workingCopyPath(repo: repo, path: path))
-        default: return nil
+        default: return checkpointFile
         }
     }
 
@@ -384,6 +407,12 @@ enum ComparisonSource: Hashable {
         case .gitBlob(let repo, let ref, let path, _):
             if Self.isIndexReference(ref) {
                 return try GitRepository(url: repo).indexData(path: path)
+            }
+            if let checkpointFile {
+                guard let data = try? Data(contentsOf: checkpointFile) else {
+                    throw GitError.commandFailed("The checkpoint this was compared with has been replaced or removed.")
+                }
+                return data
             }
             return try GitRepository(url: repo).blobData(ref: ref, path: path)
         case .workingCopy(let repo, let path):
