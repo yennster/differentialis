@@ -167,6 +167,10 @@ When cutting a release, add a section here and use it as the release notes:
   the divider now stay in place. A repository's All changes list scans the working tree with
   `git status` once instead of twice
   ([#102](https://github.com/yennster/differentialis/issues/102)).
+- **Smoother scrolling and resizing in long diffs.** The side-by-side editors look up only the
+  changes on screen as they scroll, instead of checking every change in the file, and dragging a
+  diff's column divider no longer restyles each visible line
+  ([#102](https://github.com/yennster/differentialis/issues/102)).
 - **Drop files on any screen, not just Welcome.** Dragging files or folders onto the sidebar, a
   comparison, a repository, or a text editor now opens them like the command line does
   (one repository, two items to compare, three files to merge), with the dashed drop highlight

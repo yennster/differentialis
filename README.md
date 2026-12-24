@@ -24,7 +24,8 @@ Apple silicon or Intel. The app is notarized by Apple and updates itself after t
 
 ## Features
 
-Each heading links to the details in the [feature guide](docs/features.md).
+Each heading links to the details in the [feature guide](docs/features.md). Features listed under
+[Unreleased](CHANGELOG.md#unreleased) in the changelog aren't in the download yet.
 
 **[Text diff](docs/features.md#text-diff)**
 - Side-by-side or unified, with word-level highlights and syntax highlighting for 20+ languages
@@ -42,13 +43,16 @@ Each heading links to the details in the [feature guide](docs/features.md).
 
 **[Folder diff](docs/features.md#folder-diff)**
 - Added, removed, modified, and identical files, with filters, sorting, ignore patterns, and `.gitignore` support
+- Mark files as reviewed as you go
 
 **[3-way merge](docs/features.md#3-way-merge)**
 - Take left, right, both, or base for each conflict, by mouse or keyboard, with undo
 - Resolve All, Resolve Simple Conflicts, Show Base, and an editable result
+- Syntax-aware merging when [Mergiraf](https://mergiraf.org) is installed
 
 **[Git](docs/features.md#git)**
 - Commit history, file history across renames, and staged and unstaged changes
+- Mark files as reviewed, and set a checkpoint to see only what changed since
 - Compare any branch, tag, commit, or your working copy, and save comparisons for later
 - Resolve conflicts in the app, or use it as your [`git difftool` and `git mergetool`](docs/command-line.md#git-difftool-and-git-mergetool)
 

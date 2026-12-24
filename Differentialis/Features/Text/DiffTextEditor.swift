@@ -432,8 +432,9 @@ final class DiffTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard let style else { return }
+        let length = textStorage?.length ?? 0
         let visible = visibleCharacterRange(in: rect)
-        for fill in decorations.lineFills where rangesTouch(fill.range, visible) {
+        for fill in decorations.lineFills(touching: visible) {
             guard let color = style.fills[fill.kind] else { continue }
             color.setFill()
             for lineRect in lineRects(for: fill.range) where lineRect.intersects(rect) {
@@ -442,7 +443,14 @@ final class DiffTextView: NSTextView {
         }
         if let currentRange, currentRange.length > 0 {
             style.current.setFill()
-            for lineRect in lineRects(for: currentRange) { lineRect.fill(using: .sourceOver) }
+            // Only the lines on screen: a change can be most of the file. A range an edit has
+            // left past the end of the text (until the next diff) goes to `lineRects` as it is.
+            let onScreen = currentRange.location < length
+                ? NSIntersectionRange(NSIntersectionRange(currentRange, NSRange(location: 0, length: length)), visible)
+                : currentRange
+            if onScreen.length > 0 {
+                for lineRect in lineRects(for: onScreen) { lineRect.fill(using: .sourceOver) }
+            }
         }
         func drawMarker(at location: Int, isCurrent: Bool) {
             (isCurrent ? style.currentMarker : style.insertionMarker).setFill()
@@ -451,8 +459,13 @@ final class DiffTextView: NSTextView {
             NSRect(x: 0, y: y - thickness / 2, width: bounds.width, height: thickness)
                 .fill(using: .sourceOver)
         }
-        for (index, range) in decorations.hunkRanges.enumerated() where range.length == 0 && index != currentHunk {
-            drawMarker(at: range.location, isCurrent: false)
+        // A marker straddles the top of its line, so look a little past `rect` for it. Markers at the
+        // end of the text sit below the last line, where no characters are, so they're always drawn.
+        let nearby = decorations.hunkIndices(touching: visibleCharacterRange(in: rect.insetBy(dx: 0, dy: -2)))
+        let atEnd = decorations.hunkIndices(from: length)
+        for index in [nearby, max(nearby.upperBound, atEnd.lowerBound)..<atEnd.upperBound].joined() {
+            let range = decorations.hunkRanges[index]
+            if range.length == 0, index != currentHunk { drawMarker(at: range.location, isCurrent: false) }
         }
         // Last, so another insertion point at the same offset can't paint over it.
         if let currentRange, currentRange.length == 0 {
@@ -515,10 +528,6 @@ final class DiffTextView: NSTextView {
         return NSRange(location: characters.location, length: characters.length + 1)
     }
 
-    func rangesTouch(_ range: NSRange, _ visible: NSRange) -> Bool {
-        range.location <= NSMaxRange(visible) && NSMaxRange(range) >= visible.location
-    }
-
     // MARK: Line geometry (scroll sync and reveal)
 
     /// The index of the line containing `location`.
@@ -579,6 +588,12 @@ final class DiffTextView: NSTextView {
     func scrollToY(_ y: CGFloat, x: CGFloat? = nil) {
         guard let scrollView = enclosingScrollView else { return }
         let clip = scrollView.contentView
+        // The frame is only as tall as the text laid out so far, and drawing lays out no further than
+        // what's on screen. Lay out the whole pane it'll show, so the scroll isn't cut short.
+        if let layoutManager, let textContainer {
+            let pane = NSRect(x: 0, y: max(0, y), width: textContainer.size.width, height: clip.bounds.height)
+            layoutManager.ensureLayout(forBoundingRect: pane, in: textContainer)
+        }
         let maxY = max(0, frame.height - clip.bounds.height)
         let maxX = max(0, frame.width - clip.bounds.width)
         let newX = x.map { min(max(0, $0), maxX) } ?? clip.bounds.minX
@@ -622,7 +637,7 @@ final class LineNumberRulerView: NSRulerView {
         let characters = textView.visibleCharacterRange(in: textView.visibleRect)
 
         // Change tint and bar, matching DiffRowView's gutter.
-        for fill in textView.decorations.lineFills where textView.rangesTouch(fill.range, characters) {
+        for fill in textView.decorations.lineFills(touching: characters) {
             for lineRect in textView.lineRects(for: fill.range) {
                 let local = convert(lineRect, from: textView)
                 guard local.intersects(rect) else { continue }

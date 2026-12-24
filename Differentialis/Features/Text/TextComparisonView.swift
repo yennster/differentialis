@@ -1729,11 +1729,9 @@ struct UnifiedRowView: View {
             Text(marker)
                 .font(Theme.codeFont).foregroundStyle(accent == .clear ? .secondary : accent)
                 .frame(width: 14)
-            CodeLineText(text: text ?? "",
-                         attributed: highlightedLine(text ?? "", ranges: highlights,
-                                                     color: kind == .deleted ? Theme.removedHighlight : Theme.addedHighlight,
-                                                     tokens: tokens, palette: Theme.syntax, find: find),
-                         ending: ending)
+            DiffLineText(text: text ?? "", highlights: highlights, isRemoved: kind == .deleted,
+                         tokens: tokens, find: find, ending: ending)
+                .equatable()
         }
         .padding(.leading, 2.5)  // the change bar
         .padding(.vertical, 1.5)
