@@ -114,4 +114,103 @@ struct ImageAlignmentTests {
             }
         }
     }
+
+    @MainActor
+    private func render(_ view: some View, displayScale: CGFloat) throws -> [[RGBA]] {
+        let renderer = ImageRenderer(content: view.environment(\.displayScale, displayScale))
+        renderer.scale = displayScale
+        return pixels(of: try #require(renderer.cgImage))
+    }
+
+    private func isClose(_ p: RGBA, _ q: RGBA) -> Bool {
+        abs(Int(p.r) - Int(q.r)) <= 3 && abs(Int(p.g) - Int(q.g)) <= 3 && abs(Int(p.b) - Int(q.b)) <= 3
+    }
+
+    /// The first screen pixel, if any, that isn't the exact color of the image pixel under it,
+    /// for an image drawn from the top-left corner with `size` screen pixels per image pixel.
+    private func firstBlurred(_ rendered: [[RGBA]], _ source: [[RGBA]], size: Int) -> String? {
+        for y in 0..<(source.count * size) {
+            for x in 0..<(source[0].count * size)
+            where !isClose(rendered[y][x], source[y / size][x / size]) {
+                return "(\(x), \(y)): \(rendered[y][x]), expected \(source[y / size][x / size])"
+            }
+        }
+        return nil
+    }
+
+    @Test("Enlarged pixels are solid squares, whether Fit or zooming enlarged them", arguments: [1, 2] as [CGFloat])
+    @MainActor
+    func sharpEnlargedPixels(displayScale: CGFloat) throws {
+        let image = makeImage(width: 10, height: 8)
+        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+        let layout = AlignedCanvasLayout([image.pixelSize])
+        let viewSize = CGSize(width: 40, height: 32)   // 4 points per pixel at Fit
+
+        let fit = ZoomPanState()
+        #expect(firstBlurred(try render(ZoomableImageLayer(image: image, zoom: fit, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 4 * Int(displayScale)) == nil)
+        #expect(firstBlurred(try render(AlignedImageLayer(image: image, layout: layout, zoom: fit, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 4 * Int(displayScale)) == nil)
+
+        // Zoomed from 1:1 to four screen pixels per image pixel, filling the view exactly.
+        let zoomed = ZoomPanState()
+        zoomed.showActualPixels()
+        zoomed.zoom(by: 4)
+        let small = CGSize(width: 40 / displayScale, height: 32 / displayScale)
+        #expect(firstBlurred(try render(ZoomableImageLayer(image: image, zoom: zoomed, viewSize: small),
+                                        displayScale: displayScale), source, size: 4) == nil)
+        #expect(firstBlurred(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoomed, viewSize: small),
+                                        displayScale: displayScale), source, size: 4) == nil)
+    }
+
+    @Test("1:1 copies image pixels to screen pixels exactly", arguments: [1, 2] as [CGFloat])
+    @MainActor
+    func actualPixels(displayScale: CGFloat) throws {
+        let image = makeImage(width: 41, height: 23)
+        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        let layout = AlignedCanvasLayout([image.pixelSize])
+        let viewSize = CGSize(width: 41 / displayScale, height: 23 / displayScale)
+        #expect(firstBlurred(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 1) == nil)
+        #expect(firstBlurred(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 1) == nil)
+    }
+
+    @Test("At 1:1 the hatch still covers exactly the part an image lacks")
+    @MainActor
+    func hatchAtActualPixels() throws {
+        let a = makeImage(width: 40, height: 60), b = makeImage(width: 40, height: 20)
+        let layout = AlignedCanvasLayout([a.pixelSize, b.pixelSize])
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        // Twice the canvas, so Fit (2x) and 1:1 differ: the canvas is centered at (20, 30).
+        let out = try render(AlignedImageLayer(image: b, layout: layout, zoom: zoom,
+                                               viewSize: CGSize(width: 80, height: 120)), displayScale: 1)
+        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: b)))
+        #expect(isClose(out[30 + 5][20 + 5], source[5][5]))
+        #expect(isClose(out[30 + 18][20 + 38], source[18][38]))
+        for y in (30 + 22)..<(30 + 58) {
+            for x in 22..<58 {
+                let p = out[y][x]
+                #expect(p.a == 255 && p.b > p.g && p.r > p.g && p.b < 170, "(\(x), \(y)) should be hatched: \(p)")
+            }
+        }
+        #expect(out[30 + 62][40].a == 0 && out[60][16].a == 0 && out[60][64].a == 0)
+    }
+
+    @Test("Vector images have no pixels to sharpen")
+    func vectorImages() throws {
+        #expect(makeImage(width: 4, height: 4).hasPixels)
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 2, y: 2, width: 9, height: 9))
+        context.endPDFPage()
+        context.closePDF()
+        #expect(try #require(NSImage(data: data as Data)).hasPixels == false)
+    }
 }

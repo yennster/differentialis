@@ -58,6 +58,7 @@ struct ImageComparisonView: View {
     @State private var loadedBImage: NSImage?
     @State private var diffState = DiffRenderState.idle
     @AppStorage("imageDiffMode") private var mode = ImageMode.twoUp
+    @AppStorage(CanvasBackground.storageKey) private var canvasBackground = CanvasBackground.checkerboard
     @State private var horizontal = true
     @State private var showB = false
     @State private var blinking = false
@@ -270,6 +271,8 @@ struct ImageComparisonView: View {
             .foregroundStyle(active ? Theme.badgeForeground : Color.secondary)
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(active ? color : Theme.wellStrong, in: Capsule())
+            // Keeps the inactive badge readable on any canvas background.
+            .background(.regularMaterial, in: Capsule())
     }
 
     // MARK: - Toolbar
@@ -375,6 +378,8 @@ struct ImageComparisonView: View {
             differenceSummary
             Spacer()
             HStack(spacing: 6) {
+                canvasBackgroundMenu
+
                 Button { zoom.zoom(by: 0.8) } label: {
                     Image(systemName: "minus.magnifyingglass")
                 }
@@ -386,7 +391,8 @@ struct ImageComparisonView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 42)
-                    .accessibilityLabel("Zoom \(Int(zoom.scale * 100)) percent of fit")
+                    .accessibilityLabel("Zoom \(Int(zoom.scale * 100)) percent of \(zoom.basis == .fit ? "fit" : "actual pixels")")
+                    .help(zoom.basis == .fit ? "Zoom, relative to Fit" : "Zoom, relative to actual pixels (1:1)")
 
                 Button { zoom.zoom(by: 1.25) } label: {
                     Image(systemName: "plus.magnifyingglass")
@@ -396,15 +402,39 @@ struct ImageComparisonView: View {
                 .accessibilityLabel("Zoom in")
 
                 Button("Fit") { zoom.reset() }
-                    .disabled(zoom.scale == 1 && zoom.offset == .zero)
+                    .disabled(zoom.isAtStart(of: .fit))
                     .help("Fit images in the available space (⌘0)")
+
+                Button("1:1") { zoom.showActualPixels() }
+                    .disabled(zoom.isAtStart(of: .actualPixels))
+                    .help("Actual pixels: one image pixel per screen pixel")
+                    .accessibilityLabel("Actual pixels")
             }
             .buttonStyle(.borderless)
             .controlSize(.small)
+            .fixedSize()
         }
+        .lineLimit(1)
         .font(.system(size: 11, weight: .medium))
         .padding(.horizontal, 16).padding(.vertical, 7)
         .background(.ultraThinMaterial)
+    }
+
+    /// The color behind images, for judging transparent, light, or dark artwork.
+    private var canvasBackgroundMenu: some View {
+        Menu {
+            Picker("Canvas Background", selection: $canvasBackground) {
+                ForEach(CanvasBackground.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "checkerboard.rectangle")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Canvas background: \(canvasBackground.title)")
+        .accessibilityLabel("Canvas background")
+        .accessibilityValue(canvasBackground.title)
     }
 
     // MARK: - Loading
@@ -575,7 +605,7 @@ struct SplitImageView: View {
                 .font(.system(size: 10, weight: .bold))
                 .padding(10)
             }
-            .background(CheckerboardBackground())
+            .background(CanvasBackgroundView())
             .clipped()
         }
     }

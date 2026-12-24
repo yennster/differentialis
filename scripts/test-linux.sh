@@ -22,6 +22,7 @@ sources=(
     App/CommandLineToolStatus.swift
     App/Concurrency.swift
     App/SidebarOrder.swift
+    Features/Image/ImageZoom.swift
     Features/Image/PixelDifference.swift
     Features/Text/PastedTextAnalysis.swift
     Models/AvailableUpdate.swift

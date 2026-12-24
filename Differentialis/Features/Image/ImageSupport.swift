@@ -1,27 +1,7 @@
 import SwiftUI
-import Observation
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import ImageIO
-
-/// Shared zoom/pan state so two image panes stay in sync.
-@Observable
-final class ZoomPanState {
-    static let minimumScale: CGFloat = 0.1
-    static let maximumScale: CGFloat = 24
-
-    var scale: CGFloat = 1
-    var offset: CGSize = .zero
-
-    func reset() {
-        scale = 1
-        offset = .zero
-    }
-
-    func zoom(by factor: CGFloat) {
-        scale = min(Self.maximumScale, max(Self.minimumScale, scale * factor))
-    }
-}
 
 /// A zoomable, pannable image that drives a shared `ZoomPanState`.
 struct ZoomableImageView: View {
@@ -30,18 +10,58 @@ struct ZoomableImageView: View {
 
     var body: some View {
         GeometryReader { geo in
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .scaleEffect(zoom.scale)
-                .offset(zoom.offset)
-                .frame(width: geo.size.width, height: geo.size.height)
+            ZoomableImageLayer(image: image, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
         }
-        .background(CheckerboardBackground())
+        .background(CanvasBackgroundView())
         .clipped()
+    }
+}
+
+/// One image centered in `viewSize` with the shared zoom and pan applied. Gestures are left to
+/// the caller.
+struct ZoomableImageLayer: View {
+    let image: NSImage
+    let zoom: ZoomPanState
+    let viewSize: CGSize
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let pixels = image.pixelSize
+        let base = baseSize(pixels: pixels)
+        ScaledImage(image: image, size: base,
+                    pointsPerPixel: pixels.width > 0 ? base.width / pixels.width * zoom.scale : 0)
+            .scaleEffect(zoom.scale)
+            .offset(zoom.offset)
+            .frame(width: viewSize.width, height: viewSize.height)
+    }
+
+    /// The image's size in points before zooming. Fitting uses the image's own proportions, which
+    /// differ from its pixel dimensions when its horizontal and vertical DPI differ.
+    private func baseSize(pixels: CGSize) -> CGSize {
+        let shape = zoom.basis == .fit && image.size.width > 0 && image.size.height > 0 ? image.size : pixels
+        let scale = zoom.baseScale(fitScale: AlignedCanvasLayout([shape]).fitScale(in: viewSize),
+                                   displayScale: displayScale)
+        return CGSize(width: shape.width * scale, height: shape.height * scale)
+    }
+}
+
+/// `image` drawn at `size`: smoothed, or as crisp squares once its pixels are enlarged enough.
+private struct ScaledImage: View {
+    let image: NSImage
+    let size: CGSize
+    /// The final on-screen size of one image pixel, with any zoom the caller applies on top.
+    let pointsPerPixel: CGFloat
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let sharp = image.hasPixels
+            && PixelSharpness.isSharp(pointsPerPixel: pointsPerPixel, displayScale: displayScale)
+        Image(nsImage: image)
+            .resizable()
+            .interpolation(sharp ? .none : .high)
+            .frame(width: size.width, height: size.height)
     }
 }
 
@@ -106,6 +126,19 @@ private struct ZoomPanGestureModifier: ViewModifier {
 extension View {
     func zoomPanGestures(_ zoom: ZoomPanState) -> some View {
         modifier(ZoomPanGestureModifier(zoom: zoom))
+    }
+}
+
+/// The chosen canvas background: the checkerboard, or a solid color.
+struct CanvasBackgroundView: View {
+    @AppStorage(CanvasBackground.storageKey) private var background = CanvasBackground.checkerboard
+
+    var body: some View {
+        if let level = background.grayLevel {
+            Color(.sRGB, white: level)
+        } else {
+            CheckerboardBackground()
+        }
     }
 }
 
@@ -183,18 +216,22 @@ struct AlignedImageLayer: View {
     let layout: AlignedCanvasLayout
     let zoom: ZoomPanState
     let viewSize: CGSize
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let scale = layout.fitScale(in: viewSize)
+        let fitScale = layout.fitScale(in: viewSize)
+        let scale = zoom.baseScale(fitScale: fitScale, displayScale: displayScale)
         let pixels = image.pixelSize
         ZStack(alignment: .topLeading) {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: pixels.width * scale, height: pixels.height * scale)
+            ScaledImage(image: image, size: CGSize(width: pixels.width * scale, height: pixels.height * scale),
+                        pointsPerPixel: scale * zoom.scale)
             let uncovered = layout.uncoveredRects(for: pixels)
-            if !uncovered.isEmpty {
-                SizeMismatchHatch(rects: uncovered, stripeWidth: layout.hatchStripeWidth, scale: scale)
+            if !uncovered.isEmpty, fitScale > 0 {
+                // Drawn at the fit size and enlarged from there: at actual pixels a large canvas
+                // would otherwise need a drawing surface as big as the image itself.
+                SizeMismatchHatch(rects: uncovered, stripeWidth: layout.hatchStripeWidth, scale: fitScale)
+                    .frame(width: layout.canvas.width * fitScale, height: layout.canvas.height * fitScale)
+                    .scaleEffect(scale / fitScale, anchor: .topLeading)
             }
         }
         .frame(width: layout.canvas.width * scale, height: layout.canvas.height * scale,
@@ -218,7 +255,7 @@ struct AlignedImageView: View {
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
         }
-        .background(CheckerboardBackground())
+        .background(CanvasBackgroundView())
         .clipped()
     }
 }
@@ -632,6 +669,12 @@ extension NSImage {
             .max { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }
         guard let best else { return size }
         return CGSize(width: best.pixelsWide, height: best.pixelsHigh)
+    }
+
+    /// Whether the image is made of pixels, unlike a PDF or other vector image, which has none to
+    /// show as squares.
+    var hasPixels: Bool {
+        representations.contains { $0.pixelsWide > 0 && $0.pixelsHigh > 0 && !($0 is NSPDFImageRep) }
     }
 
     var pixelDescription: String {
