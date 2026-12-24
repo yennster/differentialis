@@ -697,6 +697,13 @@ struct GitParsingTests {
         #expect(files[3].status == .untracked && files[3].path == "untracked1.txt")
     }
 
+    @Test("porcelain paths that start with a combining mark are read whole")
+    func porcelainCombiningMark() {
+        let files = repo.parsePorcelain("?? \u{301}a.txt\u{0} M \u{301}\u{0}")
+        #expect(files.map(\.path) == ["\u{301}a.txt", "\u{301}"])
+        #expect(files.map(\.status) == [.untracked, .modified])
+    }
+
     @Test("changed-file identity is stable across reparses")
     func stableIdentity() {
         let out = "M\u{0}a.txt\u{0}"

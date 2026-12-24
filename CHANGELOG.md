@@ -147,6 +147,10 @@ When cutting a release, add a section here and use it as the release notes:
   text filter on, matching files could be reported as "A uses LF; B uses LF". Lines that start
   with a combining character, or have one right after a tab, are also split and highlighted correctly
   ([#176](https://github.com/yennster/differentialis/issues/176)).
+- **Exported patches keep file permissions and links.** **Copy as Patch** and **Export ▸ Unified
+  Diff…** wrote every new or deleted file as an ordinary one, so applying the patch lost a script's
+  executable bit or turned a symbolic link into a text file. A permission change made along with
+  edits is now included too ([#178](https://github.com/yennster/differentialis/issues/178)).
 
 ## [0.7.0] — 2026-12-18
 

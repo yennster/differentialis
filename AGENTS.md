@@ -399,7 +399,10 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   their lines, and keeps a UTF-8 BOM (`UnifiedPatch.text(from:)`), because any normalization would
   make the patch fail to apply. `Models/ComparisonPatch.swift` picks a git header (`a/`/`b/`
   repository-relative paths, `/dev/null` plus `new file`/`deleted file` for an absent side,
-  `rename from`/`to`) when both sides come from one repository, else a plain header.
+  `rename from`/`to`) when both sides come from one repository, else a plain header. It fills in
+  each side's file mode (`GitRepository.entry` / `workingCopyMode`), so an executable or link stays
+  one; a file that became a link is a deletion plus an addition, as in `git diff`. A change of mode
+  alone still counts as identical in the view (`isEmpty`).
   `Tests/UnifiedPatchTests.swift` round-trips patches through `git apply`; keep it passing.
 - `ThreeWayMerge.swift` merges base/left/right, deduplicates identical edits, and
   allows compatible adjacent edits without falsely conflicting. Same-length multi-line
