@@ -59,6 +59,7 @@ mac_only=(
     ImageOrientationTests
     MenuCommandTests
     MergeSessionTests
+    PathBarControlsTests
     ThemeImportTests
 )
 

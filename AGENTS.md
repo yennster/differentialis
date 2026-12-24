@@ -110,6 +110,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, `%D` decoration labels and lazily read message bodies, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
 | `Tests/ReviewMarksTests.swift` | Reviewed marks: cleared by new content and restored by the old, kept across staging and committing the same change (not a partly staged one), rechecking one row, refused for a file changed since the list loaded, deletions/renames/links/layered rows, only marked files read; Next Unreviewed order; Largest Change and Tests First, test-file names, working rows' line counts |
 | `Tests/CheckpointTests.swift` | Checkpoints: only what changed after one is listed, staging and committing add no rows, moves, links, ignored files, deletions, size limits and skipped files, un-ignored files, sparse checkouts and submodules, overlapping sets, private copies, pruning, a missing base commit, line counts, patches with file modes; the repository isn't written to |
+| `Tests/PathBarControlsTests.swift` | Comparison header controls in a narrow pane: symbols without titles are narrower, wrapping never exceeds the width, one row when there's room |
 | `Tests/FilesScopeTests.swift` | The Files list's scope titles fit its narrowest width |
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
@@ -803,7 +804,8 @@ session-only.
 - Corrective assignments inside `@Observable` `didSet` must be conditional:
   assigning the same property unconditionally re-enters the generated accessor
   and can overflow the stack. Preserve the clamp-and-return pattern.
-- Reuse `GlassModifiers`, `GlassSegmentedControl`, and `PathBar` for chrome.
+- Reuse `GlassModifiers`, `GlassSegmentedControl`, and `PathBar` for chrome. In a narrow pane
+  `PathBar` hides segment titles (`showsSegmentTitles`) and then wraps its controls onto more rows.
   `SemitransientPopoverPresenter` keeps work-in-progress popovers open across app
   switches. Its synchronous programmatic close and callback invalidation during
   teardown prevent callbacks into dismantled SwiftUI bindings.
