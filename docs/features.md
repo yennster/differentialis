@@ -168,8 +168,15 @@ Differentialis uses the system `git`. To launch it from git, see
 - Turn it off in **Settings ▸ Files**.
 
 **View As**
-- Override the detected type from a file comparison's header: **Text**, **Binary** (size and SHA-256), or
+- Override the detected type from a file comparison's header: **Text**, **Binary** (format, size, and SHA-256), or
   **Image** for a file detected as an image or binary.
+
+**Binary files**
+- See each file's size, format (recognized from its contents), and SHA-256, plus how much the size
+  changed and where the first different byte is.
+- Compare two binary property lists as XML with **Contents**. If they open as
+  text (compiled `.strings` files, or any property list compared between two commits), choose
+  **Binary** from View As first.
 
 **File details**
 - The ⓘ button shows the properties of the files being compared.
