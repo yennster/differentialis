@@ -1,0 +1,15 @@
+name: tmp probe
+on:
+  push:
+    branches: [claude/project-thread-aozt30]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          swiftc -O tmpprobe/probe.swift -o /tmp/probe
+          /tmp/probe || echo "EXIT $?"
