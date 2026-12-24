@@ -258,6 +258,14 @@ struct CheckpointStore: Sendable {
         }
         let moved = Set(origins.values.map(\.path))
 
+        // A file the checkpoint didn't have may have been committed since.
+        var sinceHead: [String: GitRepository.PathChange]? = [:]
+        if candidates.contains(where: { $0.before == nil && origins[$0.path] == nil }) {
+            let head = try? repo.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            sinceHead = head == checkpoint.base ? sinceBase : head.flatMap { try? repo.changedPaths(since: $0) }
+        }
+
         return candidates.filter { !moved.contains($0.path) }.map { file in
             let origin = origins[file.path]
             let before = origin?.before ?? file.before
@@ -273,7 +281,8 @@ struct CheckpointStore: Sendable {
                     a: origin?.side ?? file.side, aPath: origin?.path ?? file.path, aLabel: "Checkpoint",
                     b: file.exists ? .workingCopy : nil, bPath: file.path, bLabel: "Working Copy"),
                 isLinkOrSubmodule: isLink || before.map { $0.isSymlink || $0.isSubmodule } ?? false,
-                entries: GitEntryPair(before: before, after: file.exists ? GitEntry(mode: "", object: "") : nil))
+                entries: GitEntryPair(before: before, after: file.exists ? GitEntry(mode: "", object: "") : nil),
+                isNewSinceHead: before == nil && (sinceHead.map { $0[file.path].map { $0.before == nil } ?? false } ?? true))
         }
     }
 

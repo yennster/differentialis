@@ -200,7 +200,8 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   snapshot endpoints**, not a `Comparison`; selecting a file produces one.
 - `App/AppCommands.swift` defines `DiffCommandActions`. Active views publish their
   supported actions via `.focusedSceneValue(\.diffCommands, ...)`, and menus use
-  `@FocusedValue` to enable commands for the focused scene. Wire new shortcuts here
+  `@FocusedValue` to enable commands for the focused scene. The outermost view's value wins, so a view
+  that contains a comparison sets its own only on its placeholders. Wire new shortcuts here
   and in `Features/KeyboardShortcutsView.swift`, rather than global key handlers.
   The Edit ▸ Find submenu is replaced (`CommandGroup(replacing: .textEditing)`) so `⌘F`/`⌘G`
   reach views that publish `find`/`findNext`/`findPrevious`. A view hosting a text editor publishes
@@ -304,7 +305,8 @@ normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `Aut
   bumps `changesetRevision` right away so the open file reloads even with automatic refresh off and
   without waiting for the scan. The open file's ⌘R comes here through `changesetRefresh`, but a change
   to it on disk only reloads it (`ChangesetRefreshAction.coversDiskChanges`): the folders are watched
-  already.
+  already. A save does ask for the rescan, since the watch is off without automatic refresh and misses
+  link targets outside the folders.
 - `RepositoryView` watches the working tree and git directory (`RepositoryWatch`, read from `.git`
   without running git, including linked worktrees) and sets `filesWatchedByAncestor` so its diffs
   don't watch too. `RepositoryDiskChange` sorts events: refs/HEAD/config (or lost events) run the
@@ -813,6 +815,8 @@ session-only.
   a stale Debug install). `AppModel.open(urls:)` handles one repository, two files
   or two folders, or three files ordered **base, left, right**; invalid combinations
   produce an in-app error. Launch arguments and Apple Events share that routing.
+  `DifferentialisApp.init` turns off AppKit's own handling of path arguments
+  (`NSTreatUnknownArgumentsAsOpen`), which would start the app without its window.
 - `--wait` (for `git difftool` / `git mergetool`) is a file handshake, owned by
   `App/CommandLineWait.swift`: the launcher writes a NUL-delimited request into
   `<getconf DARWIN_USER_TEMP_DIR>/differentialis-wait/<token>.differentialis-wait` and opens it;

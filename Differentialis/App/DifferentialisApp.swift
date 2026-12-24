@@ -8,6 +8,9 @@ struct DifferentialisApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     init() {
+        // Paths given as launch arguments are the app's to open (`AppModel.openFromLaunchArguments`).
+        // AppKit otherwise takes them for documents to open and skips the main window.
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
         // Applies the persisted appearance (via NSApp.appearance) before any window appears,
         // so AppKit-hosted chrome — popovers, menus, alerts — matches from the first frame.
         _ = ThemeManager.shared

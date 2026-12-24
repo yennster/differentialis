@@ -495,63 +495,125 @@ struct MergeView: View {
         scrollRequest &+= 1
     }
 
+    /// One row, or two (without the color legend) in a window too narrow for that: every control
+    /// keeps its full width, so a row that's too wide would push Save and the sidebar out of view.
     private var header: some View {
-        HStack(spacing: 12) {
-            Label("3-Way Merge", systemImage: "arrow.triangle.merge")
-                .font(.system(size: 13, weight: .semibold))
-            HStack(spacing: 6) {
-                legend("Base", .secondary)
-                legend("Left", Theme.removed)
-                legend("Right", Theme.modified)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                headerTitle
+                legends
+                Spacer()
+                presentationPicker
+                statusChips
+                reviewControls()
+                if canEditMerge { lineEndingMenu }
+                saveButton
             }
-            Spacer()
-            if session.loaded {
-                GlassSegmentedControl(
-                    selection: $session.presentation,
-                    options: [
-                        .init(value: .review, title: "Review", systemImage: "list.bullet.rectangle"),
-                        .init(value: .result, title: "Result", systemImage: "square.and.pencil"),
-                    ],
-                    compact: true)
-                .fixedSize()
-            }
-            if session.unresolvedConflicts > 0 {
-                let count = session.unresolvedConflicts
-                Button(action: jumpToFirstConflict) {
-                    StatChip(text: "\(count) conflict\(count == 1 ? "" : "s")",
-                             color: Theme.conflict, systemImage: "exclamationmark.triangle.fill")
+            // About the width with every control showing, so that resolving a conflict or editing the
+            // Result doesn't change the number of rows.
+            .frame(minWidth: session.conflictIDs.isEmpty ? 1_060 : 1_400)
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    headerTitle
+                    Spacer(minLength: 0)
+                    presentationPicker
+                    if canEditMerge { lineEndingMenu }
+                    saveButton
                 }
-                .buttonStyle(.plain)
-                .help("Show the first unresolved conflict (⌘] for the next)")
-                .accessibilityLabel("\(count) unresolved conflict\(count == 1 ? "" : "s")")
-                .accessibilityHint("Shows the first unresolved conflict")
-            } else if session.loaded {
-                StatChip(text: "Resolved", color: Theme.added, systemImage: "checkmark.seal.fill")
-            }
-            if session.loaded, session.nearbyEdits > 0 { nearbyEditsButton }
-            if session.resultDirty {
-                StatChip(text: "Edited", color: Theme.brandAlt, systemImage: "pencil")
-            }
-            if session.loaded && session.loadError == nil {
-                // Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text
-                // wouldn't change to match.
-                if session.presentation == .review {
-                    // Kept while any card that was a conflict could come back (undo), so the
-                    // header doesn't shift as the last conflict is resolved.
-                    if !session.conflictIDs.isEmpty { showBaseToggle }
-                    if session.simpleConflicts > 0 { resolveSimpleButton }
-                    if session.unresolvedConflicts > 0 { resolveAllMenu }
+                // The full text fits the smallest window except with everything showing at once.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        statusChips
+                        Spacer(minLength: 0)
+                        reviewControls()
+                    }
+                    HStack(spacing: 12) {
+                        statusChips
+                        Spacer(minLength: 0)
+                        reviewControls(shortTitles: true)
+                    }
                 }
-                lineEndingMenu
             }
-            Button { save() } label: {
-                Label(session.savesToOutput ? "Save" : "Save Merged…", systemImage: "square.and.arrow.down")
-            }
-            .help("Save the merged result (⌘S)")
-            .buttonStyle(.glass)
-            .disabled(!session.loaded)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    private var canEditMerge: Bool { session.loaded && session.loadError == nil }
+
+    private var headerTitle: some View {
+        Label("3-Way Merge", systemImage: "arrow.triangle.merge")
+            .font(.system(size: 13, weight: .semibold))
+            .fixedSize()
+    }
+
+    private var legends: some View {
+        HStack(spacing: 6) {
+            legend("Base", .secondary)
+            legend("Left", Theme.removed)
+            legend("Right", Theme.modified)
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var presentationPicker: some View {
+        if session.loaded {
+            GlassSegmentedControl(
+                selection: $session.presentation,
+                options: [
+                    .init(value: .review, title: "Review", systemImage: "list.bullet.rectangle"),
+                    .init(value: .result, title: "Result", systemImage: "square.and.pencil"),
+                ],
+                compact: true)
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private var statusChips: some View {
+        if session.unresolvedConflicts > 0 {
+            let count = session.unresolvedConflicts
+            Button(action: jumpToFirstConflict) {
+                StatChip(text: "\(count) conflict\(count == 1 ? "" : "s")",
+                         color: Theme.conflict, systemImage: "exclamationmark.triangle.fill")
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("Show the first unresolved conflict (⌘] for the next)")
+            .accessibilityLabel("\(count) unresolved conflict\(count == 1 ? "" : "s")")
+            .accessibilityHint("Shows the first unresolved conflict")
+        } else if session.loaded {
+            StatChip(text: "Resolved", color: Theme.added, systemImage: "checkmark.seal.fill")
+                .fixedSize()
+        }
+        if session.loaded, session.nearbyEdits > 0 { nearbyEditsButton }
+        if session.resultDirty {
+            StatChip(text: "Edited", color: Theme.brandAlt, systemImage: "pencil")
+                .fixedSize()
+        }
+    }
+
+    /// Review only: in Result, ⌘Z belongs to the editor, and with hand edits the text wouldn't
+    /// change to match.
+    @ViewBuilder
+    private func reviewControls(shortTitles: Bool = false) -> some View {
+        if canEditMerge, session.presentation == .review {
+            // Kept while any card that was a conflict could come back (undo), so it doesn't
+            // come and go as the last conflict is resolved.
+            if !session.conflictIDs.isEmpty { showBaseToggle }
+            if session.simpleConflicts > 0 { resolveSimpleButton(shortTitle: shortTitles) }
+            if session.unresolvedConflicts > 0 { resolveAllMenu }
+        }
+    }
+
+    private var saveButton: some View {
+        Button { save() } label: {
+            Label(session.savesToOutput ? "Save" : "Save Merged…", systemImage: "square.and.arrow.down")
+        }
+        .help("Save the merged result (⌘S)")
+        .buttonStyle(.glass)
+        .fixedSize()
+        .disabled(!session.loaded)
     }
 
     /// How many places both sides edited nearby lines (`MergeSession.nearbyEdits`); steps through them.
@@ -587,11 +649,12 @@ struct MergeView: View {
 
     /// Takes the word-level merge of every conflict whose sides change different parts of the same
     /// lines, as one undo step. Offered, never applied on open.
-    private var resolveSimpleButton: some View {
+    private func resolveSimpleButton(shortTitle: Bool) -> some View {
         let count = session.simpleConflicts
         let summary = "\(count) conflict\(count == 1 ? "" : "s") can be resolved automatically"
         return Button { session.resolveSimpleConflicts() } label: {
-            Label(count == 1 ? "Resolve 1 Simple Conflict" : "Resolve \(count) Simple Conflicts",
+            Label(shortTitle ? "Resolve \(count) Simple"
+                      : count == 1 ? "Resolve 1 Simple Conflict" : "Resolve \(count) Simple Conflicts",
                   systemImage: "wand.and.stars")
         }
         .buttonStyle(.borderless)

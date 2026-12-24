@@ -53,9 +53,11 @@ struct FolderComparisonView: View {
             Divider().opacity(0.4)
             if scanning {
                 ProgressView("Scanning folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             } else if list.entries.isEmpty, let issue = scanIssues.first {
                 ContentUnavailableView("Couldn’t scan folders", systemImage: "folder.badge.questionmark",
                                        description: Text(issue))
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             } else {
                 HSplitView {
                     fileList
@@ -74,7 +76,6 @@ struct FolderComparisonView: View {
             }
             await scan()
         }
-        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refreshRequests.request() }))
         .focusedSceneValue(\.reviewCommands, reviewCommands)
         .onChange(of: selection) { _, _ in recheckShownEntry() }
         .onChange(of: refreshRequests.count) { _, _ in refresh() }
@@ -405,6 +406,12 @@ struct FolderComparisonView: View {
         pasteboard.setString(string, forType: .string)
     }
 
+    /// ⌘R while no file is open. An open file publishes its own commands, which these would replace if
+    /// they were set on a view around it.
+    private var refreshCommands: DiffCommandActions {
+        DiffCommandActions(refresh: { refreshRequests.request() })
+    }
+
     // ZStack-wrapped so the HSplitView pane keeps one stable view identity while its
     // contents change — otherwise every selection replaces the pane's NSView and resets
     // the divider the user dragged (same fix as RepositoryView's detail panes).
@@ -421,15 +428,18 @@ struct FolderComparisonView: View {
                     ContentUnavailableView("No File Selected", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("No files match the current filters."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .focusedSceneValue(\.diffCommands, refreshCommands)
                 } else {
                     ContentUnavailableView("Nothing to Compare", systemImage: "equal.circle",
                                            description: Text("There are no differences to show."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .focusedSceneValue(\.diffCommands, refreshCommands)
                 }
             } else {
                 ContentUnavailableView("Select a file", systemImage: "sidebar.left",
                                        description: Text("Choose a file to see its differences."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusedSceneValue(\.diffCommands, refreshCommands)
             }
         }
     }

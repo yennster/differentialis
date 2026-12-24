@@ -11,12 +11,19 @@ struct RowReview {
 /// The check at the end of a changed file's row.
 struct ReviewToggle: View {
     let review: RowReview
+    /// Increased on a selected row, whose background is the color the check normally has.
+    @Environment(\.backgroundProminence) private var prominence
+
+    private var tint: Color {
+        if prominence == .increased { return .white }
+        return review.isReviewed ? Theme.brand : Color.secondary.opacity(0.6)
+    }
 
     var body: some View {
         Button(action: review.toggle) {
             Image(systemName: review.isReviewed ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 13))
-                .foregroundStyle(review.isReviewed ? Theme.brand : Color.secondary.opacity(0.6))
+                .foregroundStyle(tint)
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
@@ -30,7 +37,17 @@ struct ReviewToggle: View {
 extension View {
     /// Quiets a reviewed row, so what's left stands out.
     func dimmed(whenReviewed review: RowReview?) -> some View {
-        opacity(review?.isReviewed == true ? 0.5 : 1)
+        modifier(ReviewedDimming(isReviewed: review?.isReviewed == true))
+    }
+}
+
+private struct ReviewedDimming: ViewModifier {
+    let isReviewed: Bool
+    @Environment(\.backgroundProminence) private var prominence
+
+    /// Dimmed text would be hard to read on the selection color a list has while it's focused.
+    func body(content: Content) -> some View {
+        content.opacity(isReviewed && prominence != .increased ? 0.5 : 1)
     }
 }
 

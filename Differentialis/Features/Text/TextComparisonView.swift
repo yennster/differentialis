@@ -797,13 +797,13 @@ struct TextComparisonView: View {
     }
 
     /// File ▸ Save (⌘S) and the toolbar's Save: writes each edited side in its own encoding and
-    /// line endings. In a changeset or repository, the file list refreshes too.
+    /// line endings. The file list it's in refreshes too. A folder comparison
+    /// can't count on its watch for that: it's off without Refresh Automatically, and doesn't see a file
+    /// outside the folders that a link in them leads to.
     private func save() {
         let buffers = editedBuffers
         guard !buffers.isEmpty else { return }
-        if model.fileEdits.saveInteractively(buffers), let changesetRefresh, changesetRefresh.coversDiskChanges {
-            changesetRefresh()
-        }
+        if model.fileEdits.saveInteractively(buffers) { changesetRefresh?() }
     }
 
     /// The toolbar's Edited badge, Save, and a lock naming a side that can't be edited, shown
