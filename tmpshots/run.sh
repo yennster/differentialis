@@ -38,4 +38,6 @@ start() { open -a "$BUNDLE" "$@"; sleep 5; front; }
 probe() { echo "== probe $1"; shift; "$@"; sleep 12; PID=$(pgrep -x Differentialis | head -1); /tmp/ax $PID dump | head -4; stop; }
 stop() { kill -9 $PID; sleep 1; }
 defaults write com.apple.dock autohide -bool true; killall Dock
+probe "warm up" open -a "$BUNDLE"
+sleep 15; probe "warm up" open -a "$BUNDLE"
 source "$ROOT/tmpshots/scenes.sh"
