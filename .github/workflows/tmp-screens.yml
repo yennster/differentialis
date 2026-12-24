@@ -20,7 +20,7 @@ jobs:
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
       - if: matrix.task == 'tests'
-        run: xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet -only-testing:DifferentialisTests/ImageAlignmentTests -only-testing:DifferentialisTests/ImageZoomTests -only-testing:DifferentialisTests/ImageDiffTests CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet -only-testing:DifferentialisTests/ImageAlignmentTests -only-testing:DifferentialisTests/ImageZoomTests -only-testing:DifferentialisTests/ImageDiffTests -resultBundlePath build/T.xcresult || { xcrun xcresulttool get test-results summary --path build/T.xcresult | grep -i failureText; exit 1; }
       - if: matrix.task == 'shots'
         run: |
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet

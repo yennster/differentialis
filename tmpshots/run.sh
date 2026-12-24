@@ -38,14 +38,13 @@ start() { open -a "$BUNDLE" "$@"; sleep 14; PID=$(pgrep -x Differentialis | head
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to set position of window 1 to {8, 34}"; size 1400 860; sleep 1; }
 stop() { kill -9 $PID; sleep 1; }
 bg() { stop; defaults write app.differentialis.Differentialis imageCanvasBackground "$1"; }
-start $D/icon-a.png $D/icon-b.png
-shot 01-icon-twoup-fit; ax press "Actual pixels"; shot 02-icon-1to1
-key 'keystroke "=" using command down'; key 'keystroke "=" using command down'; key 'keystroke "=" using command down'; key 'keystroke "=" using command down'; key 'keystroke "=" using command down'
-shot 03-icon-zoomed-from-1to1
-ax press "Canvas background"; shot 04-menu; key 'key code 53'
-key 'keystroke "2" using command down'; shot 05-oneup
-bg white; start $D/icon-a.png $D/icon-b.png; key 'keystroke "2" using command down'; shot 06-oneup-white; size 900 640; shot 07-narrow-white
-bg black; start $D/big-a.png $D/big-b.png; key 'keystroke "1" using command down'; shot 10-big-fit; ax press "Actual pixels"; shot 11-big-1to1
-key 'keystroke "3" using command down'; shot 12-split-1to1; key 'keystroke "0" using command down'; shot 13-split-fit
-bg gray; start $D/big-a.png $D/big-b.png; key 'keystroke "4" using command down'; shot 14-diff 3; ax press "Actual pixels"; for i in 1 2 3 4 5 6 7; do key 'keystroke "=" using command down'; done; shot 15-diff-zoomed; size 900 640; shot 16-diff-narrow
+start $D/icon-a.png $D/icon-b.png; stop
+start $D/icon-a.png $D/icon-b.png; key 'keystroke "1" using command down'
+ax press "Actual pixels"; shot 02-icon-1to1
+key 'keystroke "=" using command down'; key 'keystroke "=" using command down'; shot 03-cmd-equals
+key 'keystroke "+" using command down'; key 'keystroke "+" using command down'; shot 04-cmd-plus
+for i in 1 2 3 4 5; do ax press "Zoom in"; done; shot 05-buttons
+key 'keystroke "0" using command down'; ax press "Zoom in"; ax press "Zoom in"; shot 06-fit-zoomed
+ax click "Canvas background"; shot 07-menu; key 'key code 125'; key 'key code 125'; key 'key code 36'; shot 08-picked
+key 'keystroke "2" using command down'; shot 09-oneup
 stop; exit 0
