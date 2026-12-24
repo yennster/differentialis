@@ -938,7 +938,7 @@ struct GitRepository: Sendable {
     /// Resolves HEAD to this repository's empty-tree object when it has no commits yet. Asking Git
     /// to hash empty tree input derives the correct object ID for both SHA-1 and SHA-256 repos.
     /// Other references retain normal Git error behavior rather than becoming an empty tree.
-    private func diffBase(for ref: String) throws -> String {
+    func diffBase(for ref: String) throws -> String {
         guard ref == "HEAD" else { return ref }
         guard (try? run(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"])) != nil else {
             let hash = try run(["hash-object", "-t", "tree", "--stdin"])
@@ -1093,12 +1093,18 @@ struct GitRepository: Sendable {
 
         // Drain both pipes without deadlocking: a large diff can fill the stdout pipe buffer and
         // block git before it ever writes stderr, while the old code sat reading stderr first.
-        // Read stderr concurrently and stdout on this thread, then join.
+        // Read stderr concurrently and stdout on this thread, then join. Each is closed once read: the
+        // watchdog (until its deadline) and the autorelease pool of a caller's loop both keep the
+        // process, and with it two open files per call.
         let errSink = ByteSink()
         let stderrHandle = stderr.fileHandleForReading
         let queue = DispatchQueue(label: "app.differentialis.git.stderr")
-        queue.async { errSink.data = stderrHandle.readDataToEndOfFile() }
+        queue.async {
+            errSink.data = stderrHandle.readDataToEndOfFile()
+            try? stderrHandle.close()
+        }
         let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+        try? stdout.fileHandleForReading.close()
         process.waitUntilExit()
         if running.timedOut, process.terminationReason == .uncaughtSignal {
             // A filter git started (git-lfs, a smudge command) inherits stderr and can outlive the

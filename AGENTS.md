@@ -107,6 +107,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ComparisonSourcePathTests.swift` | Path bar text per source kind: name and snapshot label, on-disk vs repository path (what Copy Path copies, whether Reveal in Finder shows), tooltip; the folder revealed for a deleted file |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, `%D` decoration labels and lazily read message bodies, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
 | `Tests/ReviewMarksTests.swift` | Reviewed marks: cleared by new content and restored by the old, kept across staging and committing the same change (not a partly staged one), rechecking one row, refused for a file changed since the list loaded, deletions/renames/links/layered rows, only marked files read; Next Unreviewed order; Largest Change and Tests First, test-file names, working rows' line counts |
+| `Tests/CheckpointTests.swift` | Checkpoints: only what changed after one is listed, staging and committing add no rows, moves, links, ignored files, deletions, size limits and skipped files, un-ignored files, sparse checkouts and submodules, overlapping sets, private copies, pruning, a missing base commit, line counts, patches with file modes; the repository isn't written to |
+| `Tests/FilesScopeTests.swift` | The Files list's scope titles fit its narrowest width |
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Folder rows' reviewed marks and Tests First, Package traversal, scan errors (including unreadable subfolders), stable identities, folder list contents, counts, and empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
@@ -706,6 +708,14 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   a row being opened and, in an open changeset (whose list isn't watched), at marked files on disk changes. Folder rows go through
   the same types with SHA-256 (`Features/Folder/FolderReview.swift`). The view owning a list publishes
   `reviewCommands`, separate from the diff's `diffCommands`.
+- **Checkpoints** (`Git/Checkpoint.swift`): one per repository, in `Caches/Differentialis/Checkpoints`, never in
+  the repository. `CheckpointStore.set` records HEAD's commit and copies every file that differs from it;
+  `changes(since:in:)` lists what the working copy holds differently now, whatever was staged or committed
+  meanwhile. Its rows carry their own endpoints: `.checkpoint(url)` for a copy, `.ref(base)` for a file that
+  matched the commit. A copy is a `.gitBlob` whose ref is a sentinel, so check `ComparisonSource.checkpointFile`
+  before handing a blob's ref to git. `changedPaths` compares with the commit, so what git leaves out of `git diff`
+  (outside a sparse checkout, uninitialized submodules) has to be kept from reading as deleted (`pathsNotCheckedOut`). The Files list's scope is `FilesScope`; `WorkingScope` is saved with
+  custom comparisons and stays git's layers only.
 - **File order** (`GitFileSort`, `Models/ChangedFileOrder.swift`) is one app-wide setting. Largest Change needs
   counts, so a first load in that order waits for them instead of reordering on screen; working rows read them
   (`lineStats(for:a:b:)`) only for that order.

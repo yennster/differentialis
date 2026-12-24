@@ -123,6 +123,10 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
   that same change.
   Marks last until you quit. On a conflict, the mark is for its two sides, not for how you resolve it.
 - **Sort files** by name, largest change, or tests first.
+- **Checkpoints:** choose **Set Checkpoint** (the flag in the toolbar) once you've reviewed the working
+  copy, and the Checkpoint list shows only what has been saved since. The checkpoint stays until you set a
+  new one or remove it. It is kept in the app's cache, never in the repository. A submodule is listed when
+  it moves to another commit, not for edits inside it.
 - **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
   to the file.
 - **File history:** follow one file across renames, and compare any revision with the previous one or

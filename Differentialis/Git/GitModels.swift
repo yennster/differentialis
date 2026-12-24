@@ -181,7 +181,7 @@ extension GitChangedFile {
 }
 
 /// One tree or index entry, as `git ls-tree` / `git ls-files --stage` list it.
-struct GitEntry: Hashable {
+struct GitEntry: Hashable, Codable {
     static let fileMode = "100644"
     static let executableMode = "100755"
     static let symlinkMode = "120000"
@@ -295,6 +295,8 @@ enum GitSide: Hashable {
     case index              // the staged snapshot (stage-0 entries)
     case indexStage(Int)    // an unmerged index stage (2 = ours, 3 = theirs)
     case workingCopy
+    /// The copy a checkpoint kept of a working-copy file, at this location in the app's cache.
+    case checkpoint(URL)
 }
 
 /// Which working-copy changes to include in a comparison.
