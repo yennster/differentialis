@@ -1,10 +1,10 @@
 defaults write $P appearanceMode light
 start /tmp/demo/old.md /tmp/demo/new.md; preview
-screencapture -x -v -V 16 "$OUT/demo.mov" & 
+( for i in $(seq 1 60); do screencapture -x -t jpg "$OUT/f$(printf %03d $i).jpg"; done ) &
 sleep 2; ax press "Next change"; ax press "Next change"; ax press Unified; sleep 1
 ax click "Show Changes As"; key 'keystroke "Tracked"'; key 'key code 36'; sleep 1
 ax click "Show Changes As"; key 'keystroke "Labeled"'; key 'key code 36'; sleep 1
-wait %1; stop; defaults delete $P markdownPreviewStyle; defaults delete $P diffLayoutUnified
+kill $!; stop; defaults delete $P markdownPreviewStyle; defaults delete $P diffLayoutUnified
 defaults write $P appearanceMode light
 WAIT=25 start /tmp/demo/a/wrap.md /tmp/demo/b/wrap.md; stop
 WAIT=8 start $D; sleep 3
