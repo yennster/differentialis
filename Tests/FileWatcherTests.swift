@@ -275,6 +275,8 @@ struct FileWatcherTests {
         #expect(change([gitDirectory + "/HEAD"], in: watch).refs)
         #expect(change([gitDirectory + "/index"], in: watch) == RepositoryDiskChange(index: true))
         #expect(change([main + "/.git/refs/heads/feature"], in: watch).refs)
+        #expect(change([main + "/.git/reftable/tables.list"], in: watch).refs)
+        #expect(change([main + "/.git/reftable/tables.list.lock"], in: watch).isEmpty)
         // The main working tree's own HEAD, index, and files aren't this worktree's.
         #expect(change([main + "/.git/HEAD", main + "/.git/index", main + "/src/a.c"], in: watch).isEmpty)
         #expect(change([worktree + "/.git"], in: watch).isEmpty)

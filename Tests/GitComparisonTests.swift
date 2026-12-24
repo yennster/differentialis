@@ -850,8 +850,81 @@ struct GitComparisonTests {
                 == "Index ↔ Working Copy · Unstaged")
         #expect(CustomSide.title(a: .reference("refs/heads/main"), b: .reference("refs/remotes/origin/x"),
                                  sinceMergeBase: true) == "main…origin/x")
-        #expect(CustomSide.title(a: .reference("refs/tags/v1"), b: .commit("0123456789abcdef"),
+        #expect(CustomSide.title(a: .reference("refs/tags/v1"), b: .commit("0123456789abcdef0123456789abcdef01234567"),
                                  sinceMergeBase: false) == "v1 ↔ 0123456")
+    }
+
+    @Test("commit sides shorten hashes but not other revisions")
+    func commitSideLabels() {
+        #expect(CustomSide.commit("0123456789abcdef0123456789abcdef01234567").label == "0123456")
+        #expect(CustomSide.commit("20261224").label == "20261224")
+        #expect(CustomSide.commit("abc1").label == "abc1")
+        #expect(CustomSide.commit("origin/main").label == "origin/main")
+        #expect(CustomSide.commit("v1.2.3-beta").label == "v1.2.3-beta")
+        #expect(CustomSide.commit("abcdef0~10").label == "abcdef0~10")
+    }
+
+    @Test("a repository git refuses to read keeps git's reason")
+    func repositoryStatusKeepsReason() throws {
+        let fixture = try TemporaryGitRepository()
+        #expect(GitRepository.repositoryStatus(fixture.directory) == .repository)
+        #expect(GitRepository.repositoryStatus(fixture.directory.appendingPathComponent(".git"))
+                == .notARepository)
+        #expect(GitRepository.repositoryStatus(fixture.directory.appendingPathComponent("missing"))
+                == .notARepository)
+
+        try fixture.write("[core\n", to: ".git/config")
+        guard case .failed(let reason) = GitRepository.repositoryStatus(fixture.directory) else {
+            Issue.record("a broken config file should be reported")
+            return
+        }
+        #expect(reason.contains("config"))
+        #expect(!reason.hasPrefix("fatal:"))
+        #expect(!GitRepository.isRepository(fixture.directory))
+
+        #expect(GitRepository.repositoryStatus(
+            failureMessage: "fatal: not a git repository (or any of the parent directories): .git")
+                == .notARepository)
+        let owned = "detected dubious ownership in repository at '/Volumes/Disk/repo'"
+        #expect(GitRepository.repositoryStatus(failureMessage: "fatal: \(owned)") == .failed(owned))
+        let orphaned = "not a git repository: /Volumes/Disk/main/.git/worktrees/wt"
+        #expect(GitRepository.repositoryStatus(failureMessage: "fatal: \(orphaned)") == .failed(orphaned))
+        let denied = "cannot change to '/Users/me/Documents/repo': Operation not permitted"
+        #expect(GitRepository.repositoryStatus(failureMessage: "fatal: \(denied)") == .failed(denied))
+    }
+
+    @Test("a repository folder whose name ends in a space opens")
+    func rootKeepsTrailingSpace() throws {
+        let fixture = try TemporaryGitRepository()
+        let nested = fixture.directory.appendingPathComponent("project ", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try fixture.git(["init", "--quiet", "project "])
+        #expect(try GitRepository(url: nested).root().lastPathComponent == "project ")
+    }
+
+    @Test("history reads as UTF-8 whatever git's log encoding is")
+    func logOutputEncoding() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.git(["config", "i18n.logOutputEncoding", "ISO-8859-1"])
+        try fixture.git(["config", "user.name", "Zoë"])
+        try fixture.write("a\n", to: "file.txt")
+        try fixture.commitAll("Café\n\nDéjà vu")
+        let commit = try #require(try fixture.repository.commits().first)
+        #expect(commit.author == "Zoë")
+        #expect(commit.summary == "Café")
+        #expect(try fixture.repository.messageBody(of: commit.id) == "Déjà vu")
+        #expect(try fixture.repository.fullMessage(of: commit.id) == "Café\n\nDéjà vu")
+        let history = try fixture.repository.fileHistoryPage(path: "file.txt", from: commit.id, limit: 5)
+        #expect(history.revisions.first?.commit.summary == "Café")
+    }
+
+    @Test("conflicts whose names differ only in Unicode normalization don't crash the list")
+    func conflictsWithEquivalentNames() {
+        let composed = GitChangedFile(path: "caf\u{e9}.txt", oldPath: nil, status: .conflicted)
+        let decomposed = GitChangedFile(path: "cafe\u{301}.txt", oldPath: nil, status: .conflicted)
+        let modified = GitChangedFile(path: "caf\u{e9}.txt", oldPath: nil, status: .modified)
+        let files = GitRepository.applying(conflicts: [composed, decomposed], to: [modified])
+        #expect(files.map(\.status) == [.conflicted])
     }
 
     @Test("full ref names keep a branch and a tag with the same name apart")

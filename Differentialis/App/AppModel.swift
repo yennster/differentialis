@@ -112,7 +112,7 @@ final class AppModel {
 
         switch urls.count {
         case 1:
-            // openRepositoryImpl re-checks isRepository and surfaces "'X' is not a git
+            // openRepositoryImpl re-checks the path and surfaces "'X' is not a git
             // repository." as an in-app error, so CLI users get feedback instead of a
             // silent no-op on a single non-repo path.
             openRepository(at: urls[0])
@@ -558,9 +558,14 @@ final class AppModel {
     }
 
     private func openRepositoryImpl(at url: URL, request: UUID) async {
-        guard await offMain({ GitRepository.isRepository(url) }) else {
+        let status = await offMain { GitRepository.repositoryStatus(url) }
+        guard status == .repository else {
             guard request == repositoryOpenRequest else { return }
-            errorMessage = "“\(url.lastPathComponent)” is not a git repository."
+            if case .failed(let reason) = status {
+                errorMessage = "“\(url.lastPathComponent)” could not be opened. \(reason)"
+            } else {
+                errorMessage = "“\(url.lastPathComponent)” is not a git repository."
+            }
             return
         }
         guard request == repositoryOpenRequest else { return }
@@ -638,9 +643,14 @@ final class AppModel {
 
     private func openSavedImpl(_ saved: SavedComparison, request: UUID) async {
         let probe = GitRepository(url: saved.repoURL)
-        guard await offMain({ GitRepository.isRepository(saved.repoURL) }) else {
+        let status = await offMain { GitRepository.repositoryStatus(saved.repoURL) }
+        guard status == .repository else {
             guard request == repositoryOpenRequest else { return }
-            errorMessage = "The repository for “\(saved.name)” could not be found."
+            if case .failed(let reason) = status {
+                errorMessage = "The repository for “\(saved.name)” could not be opened. \(reason)"
+            } else {
+                errorMessage = "The repository for “\(saved.name)” could not be found."
+            }
             return
         }
         guard request == repositoryOpenRequest else { return }

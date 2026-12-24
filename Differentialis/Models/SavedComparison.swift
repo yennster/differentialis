@@ -22,8 +22,17 @@ enum CustomSide: Codable, Hashable {
         switch self {
         case .reference(let name):
             return refs.first { $0.fullName == name }?.name ?? Self.displayName(forReference: name)
-        case .commit(let sha): return String(sha.prefix(7))
+        case .commit(let sha): return Self.isFullHash(sha) ? String(sha.prefix(7)) : sha
         case .workingCopy(let scope): return "Working Copy · \(scope.label)"
+        }
+    }
+
+    /// Whether a commit side holds a whole SHA-1 or SHA-256 hash. The commit field also takes any
+    /// other revision (`origin/main`, `HEAD~10`, a date tag like `20261224`), shown as typed.
+    private static func isFullHash(_ revision: String) -> Bool {
+        [40, 64].contains(revision.utf8.count) && revision.utf8.allSatisfy { byte in
+            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+                || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte | 0x20)
         }
     }
 

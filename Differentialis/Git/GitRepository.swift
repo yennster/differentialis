@@ -12,14 +12,42 @@ struct GitRepository: Sendable {
         var untracked: GitChangedFile?
     }
 
-    static func isRepository(_ url: URL) -> Bool {
-        (try? GitRepository(url: url).run(["rev-parse", "--is-inside-work-tree"]))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+    static func isRepository(_ url: URL) -> Bool { repositoryStatus(url) == .repository }
+
+    enum RepositoryStatus: Equatable {
+        case repository
+        /// No working tree there: an ordinary, missing or unmounted folder, or a bare repository.
+        case notARepository
+        /// Git refused or couldn't run, with its own explanation: a repository owned by another
+        /// user (`safe.directory`), a broken config file, command line tools that need setting up.
+        case failed(String)
+    }
+
+    /// Whether `url` is inside a git working tree, and git's reason when it can't tell.
+    static func repositoryStatus(_ url: URL) -> RepositoryStatus {
+        do {
+            let answer = try GitRepository(url: url).run(["rev-parse", "--is-inside-work-tree"])
+            return answer.trimmingCharacters(in: .whitespacesAndNewlines) == "true" ? .repository : .notARepository
+        } catch {
+            return repositoryStatus(failureMessage: error.localizedDescription)
+        }
+    }
+
+    /// Git's messages are in English here (`LC_ALL=C`, see `runData`). A folder that exists but
+    /// can't be entered (macOS privacy settings, permissions) is a failure, not a missing one, and so
+    /// is a `.git` file whose repository is gone ("not a git repository: <path>").
+    static func repositoryStatus(failureMessage message: String) -> RepositoryStatus {
+        let isMissing = message.isEmpty || message.contains("not a git repository (or any")
+            || (message.contains("cannot change to")
+                && (message.hasSuffix("No such file or directory") || message.hasSuffix("Not a directory")))
+        guard !isMissing else { return .notARepository }
+        return .failed(message.hasPrefix("fatal: ") ? String(message.dropFirst("fatal: ".count)) : message)
     }
 
     func root() throws -> URL {
-        let path = try run(["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(fileURLWithPath: path)
+        // Only git's own line ending goes: a folder's name can itself end in a space.
+        let path = try run(["rev-parse", "--show-toplevel"]).unicodeScalars
+        return URL(fileURLWithPath: String(path.last == "\n" ? path.dropLast() : path[...]))
     }
 
     func displayName() -> String {
@@ -69,12 +97,16 @@ struct GitRepository: Sendable {
         return GitHistoryPage(commits: Array(read.prefix(limit)), hasMore: read.count > limit)
     }
 
+    /// Output is read as UTF-8, whatever `i18n.logOutputEncoding` or `i18n.commitEncoding` says.
+    private static let logEncoding = "--encoding=UTF-8"
+
     /// `git log` from an already resolved, non-option `start`.
     private func log(from start: String, skip: Int, limit: Int) throws -> [GitCommit] {
         // Suppress signature verification output when the user has log.showSignature = true,
         // otherwise git prepends gpg lines before %H and corrupts commit.id. `--decorate=full`
         // makes `%D` name refs in full, so branches, remote branches, and tags can be told apart.
-        let out = try run(["log", "--no-show-signature", "--decorate=full", "--pretty=tformat:\(Self.logFormat)",
+        let out = try run(["log", "--no-show-signature", Self.logEncoding, "--decorate=full",
+                           "--pretty=tformat:\(Self.logFormat)",
                            "--skip=\(max(skip, 0))", "-n", "\(limit)", "--end-of-options", start, "--"])
         return Self.parseLog(out)
     }
@@ -159,8 +191,8 @@ struct GitRepository: Sendable {
         let skip = max(skip, 0)
         // A header record (RS, then fields separated by US) before each commit's raw diff entries.
         let format = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s"
-        let out = try run(["--literal-pathspecs", "log", "--follow", "--no-show-signature", "--no-color",
-                           "--root", "--date-order", "--raw", "-z",
+        let out = try run(["--literal-pathspecs", "log", "--follow", "--no-show-signature", Self.logEncoding,
+                           "--no-color", "--root", "--date-order", "--raw", "-z",
                            "--pretty=tformat:\(format)", "-n", "\(skip + limit + 1)",
                            "--end-of-options", start, "--", path])
         let read = parseFileHistory(out, path: path)
@@ -232,7 +264,8 @@ struct GitRepository: Sendable {
     /// the subject: the paragraphs after the first, with blank lines and trailing whitespace
     /// trimmed but the first line's indentation kept. Empty for a one-line message.
     func messageBody(of sha: String) throws -> String {
-        let body = try run(["log", "-1", "--no-show-signature", "--format=%b", "--end-of-options", sha, "--"])
+        let body = try run(["log", "-1", "--no-show-signature", Self.logEncoding, "--format=%b",
+                            "--end-of-options", sha, "--"])
         var lines = body.components(separatedBy: "\n")
         while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
         while let last = lines.last, last.allSatisfy(\.isWhitespace) { lines.removeLast() }
@@ -243,7 +276,8 @@ struct GitRepository: Sendable {
 
     /// A commit's whole message (subject and body), as written.
     func fullMessage(of sha: String) throws -> String {
-        try run(["log", "-1", "--no-show-signature", "--format=%B", "--end-of-options", sha, "--"])
+        try run(["log", "-1", "--no-show-signature", Self.logEncoding, "--format=%B",
+                 "--end-of-options", sha, "--"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -946,9 +980,11 @@ struct GitRepository: Sendable {
     /// `git diff <ref>` may report a conflicted path as merely modified and `git diff` can emit both
     /// U and M records. Replace all records for a conflicted path with exactly one conflicted entry,
     /// and include index-only conflicts that a net reference-to-worktree diff might otherwise omit.
-    private static func applying(conflicts: [GitChangedFile], to files: [GitChangedFile]) -> [GitChangedFile] {
+    static func applying(conflicts: [GitChangedFile], to files: [GitChangedFile]) -> [GitChangedFile] {
         guard !conflicts.isEmpty else { return files }
-        let conflictsByPath = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.path, $0) })
+        // Git can list two paths that are equal as Swift strings: names that differ only in Unicode
+        // normalization, or in bytes that aren't UTF-8. One entry stands for both.
+        let conflictsByPath = Dictionary(conflicts.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var emitted = Set<String>()
         var result: [GitChangedFile] = []
         result.reserveCapacity(files.count + conflicts.count)
