@@ -495,8 +495,8 @@ struct MergeView: View {
         scrollRequest &+= 1
     }
 
-    /// One row, or two while the controls shown don't fit in one: every control keeps its full width,
-    /// so a row that's too wide would push Save and the sidebar out of the window.
+    /// One row, or two (without the color legend) in a window too narrow for that: every control
+    /// keeps its full width, so a row that's too wide would push Save and the sidebar out of view.
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
@@ -509,6 +509,9 @@ struct MergeView: View {
                 if canEditMerge { lineEndingMenu }
                 saveButton
             }
+            // About the width with every control showing, so that resolving a conflict or editing the
+            // Result doesn't change the number of rows.
+            .frame(minWidth: session.conflictIDs.isEmpty ? 1_060 : 1_400)
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
                     headerTitle

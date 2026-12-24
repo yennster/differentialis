@@ -5,6 +5,7 @@ import SwiftUI
 struct ComparisonDetailView: View {
     let comparison: Comparison
     @Environment(AppModel.self) private var model
+    @Environment(\.changesetRefresh) private var changesetRefresh
 
     var body: some View {
         let mode = model.modeOverrides.mode(for: comparison)
@@ -64,6 +65,7 @@ struct ComparisonDetailView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: changesetRefresh.map { refresh in { refresh() } }))
     }
 
     /// A source's size when a cheap file-system lookup knows it (no reads, no git), else nil.

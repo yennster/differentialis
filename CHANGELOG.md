@@ -222,12 +222,13 @@ When cutting a release, add a section here and use it as the release notes:
   ([#187](https://github.com/yennster/differentialis/issues/187)).
 - **Menu commands and shortcuts work on a file opened in a folder comparison.** Save, Next Change,
   Copy Change, Find, and the others were disabled there; only Refresh worked.
-- **Saving an edit updates a folder comparison's list with automatic refresh off.** The file kept its
-  old status until ⌘R.
+- **Saving an edit always updates a folder comparison's list.** With automatic refresh off, or for a
+  link to a file outside the folders, the file kept its old status until ⌘R.
 - **`open Differentialis.app --args …` opens a window.** Launched that way with paths, the app
   started without one.
 - **The merge toolbar fits smaller windows.** Its controls ran past the edge, hiding Save and
-  pushing the sidebar out of view; they now move to a second row.
+  pushing the sidebar out of view; they now take two rows there, without the Base,
+  Left, and Right color key.
 
 ## [0.7.0] — 2026-12-18
 

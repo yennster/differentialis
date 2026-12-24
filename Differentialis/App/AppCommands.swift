@@ -141,18 +141,12 @@ struct ChangesetRefreshAction: Equatable {
         target = .folder(requests)
     }
 
-    /// Whether a change to the open file on disk (another app's, or a save here) goes through this
-    /// refresh too. A folder comparison watches its folders itself, so there the open file only
+    /// Whether a change another app makes to the open file goes through this refresh too. A folder comparison watches its folders itself, so there the open file only
     /// reloads itself; asking for a refresh as well would scan both folders twice.
     var coversDiskChanges: Bool {
         if case .folder = target { return false }
         return true
     }
-
-    /// Whether a save here goes through this refresh. With Refresh Automatically off a folder
-    /// comparison isn't watching either, and its row and reviewed mark would still describe the file
-    /// as it was.
-    func coversSaves(autoRefresh: Bool) -> Bool { coversDiskChanges || !autoRefresh }
 
     @MainActor func callAsFunction() {
         switch target {

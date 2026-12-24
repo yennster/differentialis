@@ -6,8 +6,6 @@ import CoreServices
 enum AutoRefresh {
     static let key = "autoRefreshOnFileChange"
     static let defaultEnabled = true
-
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? defaultEnabled }
 }
 
 // MARK: - Events
