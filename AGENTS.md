@@ -812,6 +812,8 @@ session-only.
   a stale Debug install). `AppModel.open(urls:)` handles one repository, two files
   or two folders, or three files ordered **base, left, right**; invalid combinations
   produce an in-app error. Launch arguments and Apple Events share that routing.
+  `DifferentialisApp.init` turns off AppKit's own handling of path arguments
+  (`NSTreatUnknownArgumentsAsOpen`), which would start the app without its window.
 - `--wait` (for `git difftool` / `git mergetool`) is a file handshake, owned by
   `App/CommandLineWait.swift`: the launcher writes a NUL-delimited request into
   `<getconf DARWIN_USER_TEMP_DIR>/differentialis-wait/<token>.differentialis-wait` and opens it;
