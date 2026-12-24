@@ -82,7 +82,7 @@ request changes nothing the app is built from; a new file that can't affect the 
 minutes with no step run; `retry-ci.yml` re-runs those, on an Intel Mac every other attempt (to try one: run CI by hand with `intel` on).
 
 A Linux job runs `scripts/test-linux.sh` on every push too. A new test file is included unless the
-script's `mac_only` lists it; code in `Diff/`, `Git/`, and `Syntax/` must build without Apple's
+script's `mac_only` lists it; code in `Diff/`, `Git/`, `Markdown/`, and `Syntax/` must build without Apple's
 frameworks, and a test there that needs one goes in `#if canImport(AppKit)`.
 
 Tests use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) with
@@ -125,6 +125,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` and `moved` colors, hex colors, observable settings clamping |
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
+| `Tests/MarkdownDiffTests.swift` | Rendered Markdown diff: pairing edited blocks, highlights (words, style, links, checkboxes, table cells/rows/columns, code lines), list renumbering, front matter, byte equality, tracked-changes weaving that reduces to either version, excerpts of enormous blocks, column widths, bounded time |
+| `Tests/MarkdownParserTests.swift` | (Mac only) What Foundation's Markdown parser gives for the constructs the preview shows, links that may open, HTML kept as text, deep nesting, the size limit |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), code inside Markdown fences and HTML scripts and styles, diffs (hunk counts, merge hunks, mail patches), Character offsets, size limits |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, waiting count, request-to-comparison routing, merge save result |
@@ -151,6 +153,7 @@ not exercise them end to end.
 Differentialis/
 ├── App/          Lifecycle, AppModel routing, focused menu commands, concurrency, CLI installer
 ├── Diff/         Pure Swift Myers, line/character diff, two-way edits, three-way merge, unified patch
+├── Markdown/     Markdown blocks, their diff, and tracked-changes weaving; parsing uses Foundation
 ├── Syntax/       Pure Swift, dependency-free syntax tokenizer and per-language grammar data
 ├── Git/          Process runner, git models/parsers, changeset-to-comparison bridge
 ├── Models/       Comparison sources, pasted document, merge session, JSON stores, Sparkle bridge
@@ -246,7 +249,7 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
   comparisons, image presentation, and `FilePropertiesView`.
 - `Comparison.mode(for:_:)` checks folder, then image, then binary, otherwise text. That is the
   **detected** mode; the header's View As menu can override it. `Comparison.viewAsModes(detected:)`
-  lists what each mode offers (text offers binary; binary and image offer text/image/binary;
+  lists what each mode offers (text offers binary, and a preview when either name is a Markdown file's; binary and image offer text/image/binary;
   folder, merge, and pasted offer nothing) and `resolvedMode(detected:override:)` applies a choice.
   Choices live in `AppModel.modeOverrides` (`Models/ComparisonModeOverrides.swift`) for the whole
   session, keyed by the two sources rather than the `Comparison`, because repository, changeset,
@@ -541,12 +544,27 @@ side whole and hands them out by hunk (an unchanged line follows the side whose 
 it); `MergeSession.loadSyntax()` makes them once per load, off-main after it. Conflict cards, which
 aren't lazy, go without colors past `maxColoredCardLines`. The merge Result editor and Paste Text are not highlighted yet.
 
+### Markdown preview
+
+`MarkdownParser` turns Foundation's `AttributedString(markdown:)` runs into a flat list of
+`MarkdownBlock`s, each with the quotes and list items around it; Foundation on Linux has no Markdown
+parser, so that file is Mac only and everything after it builds on both. `MarkdownDiff` aligns blocks by
+`key` (what a reader sees, by bytes; list numbers left out), pairs edited ones by shared words, and
+gives `MarkdownMarks` in **Character** offsets into a block's text. `MarkdownWoven` writes a changed
+pair as one block for tracked changes in Unified. Line-matching options don't apply here.
+
+A document is untrusted: the preview never uses a web view, runs HTML, or loads an image, and only
+`MarkdownLink.openable` links (web and mail) can be clicked. Keep it so. Foundation's parser is slow on
+large files and can't be cancelled, hence `MarkdownParser.maximumBytes`; blocks are laid out whole, hence
+`MarkdownExcerpt`.
+
 ### Feature owners
 
 | Feature | Owning code and responsibilities |
 | --- | --- |
 | Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines, text filters; `LineMatchingMenu`, with the list in `Features/Settings/TextFiltersSettings.swift`), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds; each line is an equatable `DiffLineText`, so pass it whatever changes its look, except theme settings, which it reads itself); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
-| Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
+| Markdown preview | `Features/Markdown/MarkdownPreviewView.swift`: load, split/unified rows, the three `MarkdownPreviewStyle`s; `MarkdownBlockView.swift`: one block as styled text; `MarkdownTableLayout.swift`; see Markdown preview below |
+| Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff/preview presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo; `FileTextEditPane.swift`: a file diff's Edit presentation |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), syntax-aware proposals (`SyntaxMergeProposalView.swift`), save warnings and atomic save in the sources' shared encoding |
 | Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, canvas background, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up; `ImageZoom.swift`: `ZoomPanState` (scale relative to Fit or to actual pixels), the sharp-pixel threshold, and canvas background choices; `PixelDifference.swift`: the per-pixel change test, tolerance threshold, and changed-pixel stats the renderer and Difference's info bar share |
