@@ -16,3 +16,8 @@ defaults write $P appearanceMode light
 start; ax click "Paste Text"; sleep 2
 pbcopy < $D/README.md; ax click "Paste" 2; shot 20-paste
 ax press Preview; shot 21-paste-preview; stop
+for s in tracked cards; do defaults write $P markdownPreviewStyle $s
+  start /tmp/demo/old.md /tmp/demo/new.md; preview; shot 30-$s-split; ax press Unified; shot 31-$s-unified; ax press Split; stop; done
+defaults delete $P markdownPreviewStyle
+start /tmp/demo/old.md /tmp/demo/new.md; preview; ax click "Show Changes As"; shot 40-style-menu; key 'key code 53'
+key 'keystroke "," using command down'; sleep 2; shot 41-settings; stop

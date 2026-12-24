@@ -5,7 +5,7 @@ swiftc -O tmpshots/ax.swift -o /tmp/ax || exit 1
 defaults write com.apple.universalaccess reduceTransparency -bool false; killall cfprefsd universalaccessd; defaults write com.apple.dock autohide -bool true; killall Dock
 D=/tmp/demo/docs; mkdir -p $D; cp "$ROOT"/tmpshots/old.md $D/README.md; cd $D
 git init -q -b main; git config user.name Demo; git config user.email demo@example.com; git add .; git commit -qm "Describe the shop"; cp "$ROOT"/tmpshots/new.md README.md
-cd /tmp/demo; mkdir a b; cp $ROOT/README.md a/README.md; sed 's/diff/DIFF/' $ROOT/README.md > b/README.md; cp $ROOT/CHANGELOG.md a/CHANGELOG.md; tail -n +12 $ROOT/CHANGELOG.md > b/CHANGELOG.md
+cd /tmp/demo; cp "$ROOT"/tmpshots/{old,new}.md .; mkdir a b; cp $ROOT/README.md a/README.md; sed 's/diff/DIFF/' $ROOT/README.md > b/README.md; cp $ROOT/CHANGELOG.md a/CHANGELOG.md; tail -n +12 $ROOT/CHANGELOG.md > b/CHANGELOG.md
 printf 'one\ntwo\n' > a/wrap.md; printf 'one two\n' > b/wrap.md; printf '' > a/empty.md; cp a/empty.md b/empty.md
 python3 -c "print('text '*150000)" > a/big.md; cp a/big.md b/big.md
 PID=
