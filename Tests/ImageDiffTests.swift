@@ -143,7 +143,7 @@ struct ImageDiffTests {
     @Test("The rendered image reports its real pixel size, not one scaled for a Retina screen")
     func renderedImageKeepsItsPixelSize() throws {
         let cg = makeImage(width: 12, height: 8, patternWidth: 12, patternHeight: 8)
-        let image = NSImage(cgImage: cg, size: CGSize(width: 12, height: 8))
+        let image = ImageDiffRenderer.bitmapImage(cg)
         let rendered = try #require(ImageDiffRenderer.difference(image, image))
         #expect(rendered.pixelSize == CGSize(width: 12, height: 8))
         // Only a bitmap rep keeps that size on a 2x screen, which the CI Mac doesn't have.
