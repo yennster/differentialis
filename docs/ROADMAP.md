@@ -72,7 +72,7 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | R-013 | S | Shipped (v0.6.0) | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |
 | R-014 | S | Shipped (v0.6.0) | **Folder diff: ignore patterns** (e.g. `.git`, `.DS_Store`, `node_modules`) editable in Settings. | `Features/Folder/FolderScanner.swift`; `Tests/FolderAndFilterTests.swift`. |
 | R-015 | S | Open | **Folder diff: compare by content hash vs. size+mtime** toggle. | `FolderScanner.swift`; scanner tests. |
-| R-016 | S | Open | **Mark file as reviewed** in folder and git changeset lists (session-only checkmark and progress count). | `Features/Folder/`, `Features/Repo/`. |
+| R-016 | S | Shipped (next version) | **Mark file as reviewed** in folder and git changeset lists (session-only checkmark and progress count). | `Features/Folder/`, `Features/Repo/`. |
 
 ### Git tool integration & depth
 

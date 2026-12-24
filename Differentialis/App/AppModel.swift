@@ -85,6 +85,8 @@ final class AppModel {
     let openStore = OpenChangesetStore()
     /// Unsaved edits to files in text comparisons (Copy Change to A / B), by file.
     let fileEdits = FileEditStore()
+    /// Files marked as reviewed in changed-file lists. Session-only.
+    let reviewed = ReviewMarks()
     let updater = SparkleUpdater()
     var openRepoPath: String?
     private var didProcessLaunchArguments = false

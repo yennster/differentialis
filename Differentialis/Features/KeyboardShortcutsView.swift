@@ -38,6 +38,10 @@ struct KeyboardShortcutsView: View {
             Shortcut(label: "Decrease font size", keys: ["⌘", "−"]),
             Shortcut(label: "Reset font size", keys: ["⌘", "0"]),
         ]),
+        Group(title: "Changed Files", items: [
+            Shortcut(label: "Mark file as reviewed / not reviewed", keys: ["⌥", "⌘", "R"]),
+            Shortcut(label: "Next unreviewed file", keys: ["⌥", "⌘", "]"]),
+        ]),
         Group(title: "3-Way Merge", items: [
             Shortcut(label: "Take Left (selected conflict)", keys: ["⌃", "⌘", "1"]),
             Shortcut(label: "Take Right (selected conflict)", keys: ["⌃", "⌘", "2"]),

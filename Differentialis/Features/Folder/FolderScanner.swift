@@ -387,6 +387,12 @@ extension FolderEntry {
         }
     }
 
+    /// What the row compares on each side; nil for an absent one.
+    var reviewSources: (a: ComparisonSource?, b: ComparisonSource?) {
+        (aURL.map { Self.source(at: $0, isSymlink: aIsSymlink, otherIsSymlink: bIsSymlink) },
+         bURL.map { Self.source(at: $0, isSymlink: bIsSymlink, otherIsSymlink: aIsSymlink) })
+    }
+
     fileprivate static func source(at url: URL, isSymlink: Bool, otherIsSymlink: Bool) -> ComparisonSource {
         guard isSymlink else { return .file(url) }
         if !otherIsSymlink {

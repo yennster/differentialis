@@ -84,7 +84,8 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 - A recursive scan marks every file **Added**, **Removed**, **Modified**, or **Identical**, or **Unknown**
   when the other side's subfolder can't be read.
 - Filter by name or status, or show only changes.
-- Sort by name, status, size, or date.
+- Sort by name, status, size, or date, or put tests first.
+- Mark files as reviewed as you go, as in a [git file list](#git).
 - Skip noise like `node_modules` with ignore patterns, and optionally follow `.gitignore`.
 - Select a file to open the right diff for it.
 
@@ -111,6 +112,10 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 - **History:** browse commits on any branch or tag, with branch and tag labels and full commit messages.
 - **Changed files:** All, Staged, or Unstaged, grouped by folder and filterable by name, extension, or
   status.
+- **Reviewed files:** tick a file once you've read it (`⌥⌘R`), see "5 of 12 reviewed", and go to the next
+  unreviewed one (`⌥⌘]`). The mark clears if the file changes again, but not when you stage or commit it.
+  Marks last until you quit.
+- **Sort files** by name, largest change, or tests first.
 - **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
   to the file.
 - **File history:** follow one file across renames, and compare any revision with the previous one or

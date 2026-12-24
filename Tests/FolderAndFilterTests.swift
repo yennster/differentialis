@@ -660,6 +660,67 @@ struct FolderListTests {
     }
 }
 
+@Suite("Folder reviewed marks")
+@MainActor
+struct FolderReviewTests {
+    @Test("a row stays reviewed until either side's content changes")
+    func contentKeyed() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DifferentialisReview-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("a"), b = root.appendingPathComponent("b")
+        for folder in [a, b] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try "same".write(to: folder.appendingPathComponent("same.txt"), atomically: true, encoding: .utf8)
+            try folder.lastPathComponent.write(to: folder.appendingPathComponent("changed.txt"), atomically: true,
+                                               encoding: .utf8)
+        }
+        try "new".write(to: b.appendingPathComponent("added.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: b.appendingPathComponent("link").path,
+                                                   withDestinationPath: "nowhere")
+
+        let reader = FolderReviewReader(aRoot: a, bRoot: b)
+        let marks = ReviewMarks(), list = ReviewList()
+        func load() -> [String: ReviewItem] {
+            var items: [String: ReviewItem] = [:]
+            for entry in FolderScanner.scan(a: a, b: b) { items[entry.relativePath] = entry.reviewItem }
+            list.adopt(ReviewSnapshot.take(Array(items.values), reader: reader,
+                                           marked: marks.markedPaths(in: reader.reviewScope), reusing: list.snapshot))
+            return items
+        }
+        func isReviewed(_ item: ReviewItem?) -> Bool {
+            item.map { list.isReviewed($0, scope: reader.reviewScope, marks: marks) } ?? false
+        }
+        var items = load()
+        // An identical file has nothing to review.
+        #expect(Set(items.keys) == ["changed.txt", "added.txt", "link"])
+        for item in items.values {
+            #expect(await list.setReviewed(true, item, reader: reader, marks: marks))
+        }
+        items = load()
+        #expect(items.values.allSatisfy { isReviewed($0) })
+
+        // The same bytes again keep the mark; side A changing clears it.
+        try "new".write(to: b.appendingPathComponent("added.txt"), atomically: true, encoding: .utf8)
+        try "edited".write(to: a.appendingPathComponent("changed.txt"), atomically: true, encoding: .utf8)
+        items = load()
+        #expect(isReviewed(items["added.txt"]))
+        #expect(isReviewed(items["link"]))
+        #expect(!isReviewed(items["changed.txt"]))
+    }
+
+    @Test("Tests First puts tests on top, by path, and last when reversed")
+    func testsFirst() {
+        let entries = ["src/b.swift", "Tests/z.swift", "src/a_test.go", "a.txt"].map {
+            FolderEntry(relativePath: $0, status: .modified, isImage: false)
+        }
+        #expect(FolderEntry.sorted(entries, by: .tests, ascending: true).map(\.relativePath)
+                == ["Tests/z.swift", "src/a_test.go", "a.txt", "src/b.swift"])
+        #expect(FolderEntry.sorted(entries, by: .tests, ascending: false).map(\.relativePath)
+                == ["a.txt", "src/b.swift", "Tests/z.swift", "src/a_test.go"])
+    }
+}
+
 @Suite("Changeset filtering")
 struct GitFileFilterTests {
     private let files = [

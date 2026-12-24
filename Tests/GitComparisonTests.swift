@@ -1627,7 +1627,7 @@ extension GitComparisonTests {
     }
 }
 
-private final class TemporaryGitRepository {
+final class TemporaryGitRepository {
     let directory: URL
     let repository: GitRepository
 

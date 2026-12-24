@@ -36,6 +36,7 @@ struct GitFileFilterBar: View {
     @Binding var filter: GitFileFilter
     let files: [GitChangedFile]
     let resultCount: Int
+    @AppStorage(GitFileSort.key) private var sort = GitFileSort.name
 
     private let statusOrder: [GitFileStatus] = [
         .conflicted, .modified, .added, .deleted, .renamed, .copied, .typeChanged, .untracked,
@@ -67,6 +68,7 @@ struct GitFileFilterBar: View {
 
             statusMenu
             typeMenu
+            sortMenu
 
             if filter.isActive {
                 Button {
@@ -136,6 +138,24 @@ struct GitFileFilterBar: View {
         .help(filter.fileExtension.map { $0.isEmpty ? "Type: no extension" : "Type: .\($0)" }
               ?? "Filter by file type")
         .accessibilityLabel("Filter by file type")
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(GitFileSort.allCases) { choice in
+                Button { sort = choice } label: {
+                    if sort == choice { Label(choice.label, systemImage: "checkmark") } else { Text(choice.label) }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .foregroundStyle(sort == .name ? Color.gray : Theme.brand)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Sort: \(sort.label)")
+        .accessibilityLabel("Sort files")
+        .accessibilityValue(sort.label)
     }
 
     private func statusSymbol(_ status: GitFileStatus) -> String {

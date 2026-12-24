@@ -165,7 +165,7 @@ struct GitIgnoredPaths: Sendable, Equatable {
 }
 
 enum FolderSortKey: String, CaseIterable, Identifiable, Sendable {
-    case path, name, status, size, modified
+    case path, name, status, size, modified, tests
 
     var id: String { rawValue }
 
@@ -176,6 +176,7 @@ enum FolderSortKey: String, CaseIterable, Identifiable, Sendable {
         case .status: return "Status"
         case .size: return "Size"
         case .modified: return "Date Modified"
+        case .tests: return "Tests First"
         }
     }
 
@@ -223,10 +224,19 @@ extension FolderEntry {
             }
         }
 
+        if key == .tests {
+            // Named once per file rather than once per comparison. Descending puts tests last.
+            let byPath = entries.sorted { $0.relativePath < $1.relativePath }
+            let tests = Set(byPath.map(\.relativePath).filter(TestFile.isTest))
+            let isTest = byPath.filter { tests.contains($0.relativePath) }
+            let isNot = byPath.filter { !tests.contains($0.relativePath) }
+            return ascending ? isTest + isNot : isNot + isTest
+        }
+
         return entries.sorted { lhs, rhs in
             let primary: ComparisonResult
             switch key {
-            case .path:
+            case .path, .tests:
                 return ascending ? lhs.relativePath < rhs.relativePath : lhs.relativePath > rhs.relativePath
             case .name:
                 primary = directed(lhs.name.localizedStandardCompare(rhs.name))

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A thin wrapper that drives the system `git` binary via `Process`.
-struct GitRepository {
+struct GitRepository: Sendable {
     let url: URL          // working directory (any path inside the repo)
 
     static let gitPath = "/usr/bin/git"
@@ -177,7 +177,7 @@ struct GitRepository {
             return nil
         }
         if try treeEntry(ref: "HEAD", path: path) != nil { return path }
-        let staged = parseNameStatus(try run(["diff", "--raw", "-M", "-z", "--cached", "HEAD", "--"]))
+        let staged = parseNameStatus(try run(["diff", "--raw", "--no-abbrev", "-M", "-z", "--cached", "HEAD", "--"]))
         return staged.first { $0.path == path && $0.status == .renamed }?.oldPath
     }
 
@@ -288,6 +288,50 @@ struct GitRepository {
         parseNumstat(try run(["diff", "--numstat", "-M", "-z", "--end-of-options", from, to, "--"]))
     }
 
+    /// Line counts for a changeset's rows between `a` and `b`, by path, each for the two sides its
+    /// row compares (see `changedFilesAcrossWorkingLayers`). Conflicts have none. Untracked files,
+    /// which git leaves out of its counts, are counted here.
+    func lineStats(for files: [GitChangedFile], a: GitSide, b: GitSide) throws -> [String: GitLineStat] {
+        if case .ref(let from) = a, case .ref(let to) = b { return try lineStats(from: from, to: to) }
+        var staged: [String: GitLineStat] = [:]
+        if case .ref(let ref) = a {
+            staged = parseNumstat(try run(["diff", "--numstat", "-M", "-z", "--cached", "--end-of-options",
+                                           try diffBase(for: ref), "--"]))
+        }
+        guard b == .workingCopy else { return staged }
+        let unstaged = parseNumstat(try run(["diff", "--numstat", "-M", "-z", "--"]))
+        var result: [String: GitLineStat] = [:]
+        for file in files where file.status != .conflicted {
+            if Task.isCancelled { break }
+            if file.status == .untracked {
+                result[file.path] = untrackedLineStat(path: file.path)
+            } else {
+                result[file.path] = file.layer == .staged ? staged[file.path] : unstaged[file.path]
+            }
+        }
+        return result
+    }
+
+    /// Every line of an untracked file is an addition. Nil for one too large to read just for a count.
+    private func untrackedLineStat(path: String) -> GitLineStat? {
+        let fullPath = ComparisonSource.workingCopyPath(repo: url, path: path)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fullPath) else { return nil }
+        switch attributes[.type] as? FileAttributeType {
+        case .typeSymbolicLink: return GitLineStat(added: 1, deleted: 0)
+        case .typeRegular: break
+        default: return nil
+        }
+        guard let size = (attributes[.size] as? NSNumber)?.intValue, size <= Self.untrackedCountLimit,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: fullPath)) else { return nil }
+        // Git's own test for a binary file: a NUL in the first 8000 bytes.
+        if data.prefix(8_000).contains(0) { return GitLineStat(added: nil, deleted: nil) }
+        let newlines = data.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        let unterminated = data.last.map { $0 != 0x0A } ?? false
+        return GitLineStat(added: newlines + (unterminated ? 1 : 0), deleted: 0)
+    }
+
+    private static let untrackedCountLimit = 8 * 1_024 * 1_024
+
     /// The best common ancestor of two revisions, as `git diff A...B` uses it. With several
     /// candidates (criss-cross merges) git picks one, like the three-dot diff does. Histories that
     /// share no commit throw `noCommonAncestor` (named with `aLabel`/`bLabel` when given) instead
@@ -314,7 +358,7 @@ struct GitRepository {
 
     func changedFiles(from: String, to: String) throws -> [GitChangedFile] {
         // `--` also keeps a ref that shares its name with a tracked file from being "ambiguous".
-        let out = try run(["diff", "--raw", "-M", "-z", "--end-of-options", from, to, "--"])
+        let out = try run(["diff", "--raw", "--no-abbrev", "-M", "-z", "--end-of-options", from, to, "--"])
         return parseNameStatus(out)
     }
 
@@ -322,7 +366,9 @@ struct GitRepository {
     func untrackedFiles() throws -> [GitChangedFile] {
         let out = try run(["ls-files", "--others", "--exclude-standard", "-z"])
         return out.split(separator: "\u{0}", omittingEmptySubsequences: true).map {
-            GitChangedFile(path: String($0), oldPath: nil, status: .untracked, layer: .unstaged)
+            // Its mode and object are read only when something needs them (`ReviewItem`).
+            GitChangedFile(path: String($0), oldPath: nil, status: .untracked, layer: .unstaged,
+                           entries: GitEntryPair(before: nil, after: GitEntry(mode: "", object: "")))
         }
     }
 
@@ -348,7 +394,7 @@ struct GitRepository {
     private func stagedDiff(from ref: String) throws -> [GitChangedFile] {
         let base = try diffBase(for: ref)
         return parseNameStatus(try run([
-            "diff", "--raw", "-M", "-z", "--cached", "--end-of-options", base, "--",
+            "diff", "--raw", "--no-abbrev", "-M", "-z", "--cached", "--end-of-options", base, "--",
         ])).map { file -> GitChangedFile in
             var file = file
             file.layer = .staged
@@ -365,7 +411,7 @@ struct GitRepository {
     /// The index → working tree diff as git lists it, before conflicted paths are normalized.
     private func unstagedDiff() throws -> [GitChangedFile] {
         parseNameStatus(try run([
-            "diff", "--raw", "-M", "-z", "--",
+            "diff", "--raw", "--no-abbrev", "-M", "-z", "--",
         ])).map { file -> GitChangedFile in
             var file = file
             file.layer = .unstaged
@@ -441,7 +487,8 @@ struct GitRepository {
                     a: indexSide, aPath: indexPath, aLabel: "Index",
                     b: workingSide, bPath: workLayer.path, bLabel: "Working Copy"),
                 layer: .stagedAndUnstaged,
-                isLinkOrSubmodule: staged.isLinkOrSubmodule || workLayer.isLinkOrSubmodule)
+                isLinkOrSubmodule: staged.isLinkOrSubmodule || workLayer.isLinkOrSubmodule,
+                entries: workLayer.entries)
         }
 
         if var staged = layers.staged {
@@ -599,6 +646,63 @@ struct GitRepository {
         try runData(["show", "--end-of-options", object])
     }
 
+    /// What `git add` would record for working-copy files, by path; nothing is written. Clean filters
+    /// (line endings, Git LFS) apply, so an unmodified file has the object the index already holds.
+    /// A path that is gone or can't be read is left out.
+    func workingEntries(paths: [String]) -> [String: GitEntry] {
+        var result: [String: GitEntry] = [:]
+        var files: [(path: String, mode: String)] = []
+        // Git records no executable bit where the volume doesn't keep one.
+        lazy var keepsModes = (try? run(["config", "--type=bool", "--get", "core.fileMode"]))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) != "false" } ?? true
+        for path in paths {
+            let fullPath = ComparisonSource.workingCopyPath(repo: url, path: path)
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: fullPath) else { continue }
+            switch attributes[.type] as? FileAttributeType {
+            case .typeSymbolicLink:
+                // `hash-object <path>` would follow the link.
+                guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: fullPath),
+                      let out = try? runData(["hash-object", "--stdin"], input: Data(destination.utf8)) else { continue }
+                result[path] = GitEntry(mode: GitEntry.symlinkMode, object: Self.trimmed(out))
+            case .typeDirectory:
+                guard let text = try? Self.submoduleWorkingData(at: URL(fileURLWithPath: fullPath, isDirectory: true))
+                else { continue }
+                let commit = Self.trimmed(text).split(separator: " ").last.map(String.init) ?? ""
+                result[path] = GitEntry(mode: GitEntry.submoduleMode, object: commit)
+            case .typeRegular:
+                let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
+                files.append((path, keepsModes && permissions & 0o100 != 0 ? "100755" : "100644"))
+            default: continue
+            }
+        }
+        var start = 0
+        while start < files.count {
+            let chunk = Array(files[start..<min(start + 100, files.count)])
+            start += chunk.count
+            let objects = hashObjects(chunk.map(\.path))
+            if let objects, objects.count == chunk.count {
+                for (file, object) in zip(chunk, objects) { result[file.path] = GitEntry(mode: file.mode, object: object) }
+            } else {
+                // One unreadable file fails the whole command.
+                for file in chunk {
+                    if let object = hashObjects([file.path])?.first {
+                        result[file.path] = GitEntry(mode: file.mode, object: object)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private func hashObjects(_ paths: [String]) -> [String]? {
+        guard let out = try? runData(["hash-object", "--"] + paths, timeout: Self.filteredReadTimeout) else { return nil }
+        return Self.trimmed(out).split(separator: "\n").map(String.init)
+    }
+
+    private static func trimmed(_ data: Data) -> String {
+        String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Reads a blob the way `git checkout` would write it to the working tree, using the working
     /// tree's current `.gitattributes`: eol/`text`/`core.autocrlf`, `ident`, `working-tree-encoding`,
     /// and smudge filters such as Git LFS are applied. The working-copy side is read straight from
@@ -649,7 +753,8 @@ struct GitRepository {
     /// without it git C-quotes any non-ASCII or whitespace-containing filename, and tab-splitting
     /// breaks on those. For a rename/copy, `-z` emits `STATUS\0oldpath\0newpath\0` (old before new).
     /// A `--raw` status token is `:<old mode> <new mode> <old object> <new object> <STATUS>`; its
-    /// modes mark rows whose either side is a symbolic link or a submodule.
+    /// modes mark rows whose either side is a symbolic link or a submodule, and modes and objects
+    /// (in full, with `--no-abbrev`) are kept as the row's `entries`.
     func parseNameStatus(_ out: String) -> [GitChangedFile] {
         var files: [GitChangedFile] = []
         let tokens = out.split(separator: "\u{0}", omittingEmptySubsequences: false).map(String.init)
@@ -658,11 +763,13 @@ struct GitRepository {
             var code = Substring(tokens[i])
             i += 1
             var isLinkOrSubmodule = false
+            var entries: GitEntryPair?
             if code.hasPrefix(":") {
                 let fields = code.dropFirst().split(separator: " ")
                 guard fields.count >= 5 else { continue }
                 isLinkOrSubmodule = GitEntry.isLinkOrSubmoduleMode(fields[0])
                     || GitEntry.isLinkOrSubmoduleMode(fields[1])
+                entries = GitEntryPair(rawFields: fields)
                 code = fields[fields.count - 1]
             }
             guard let letter = code.first else { continue }   // skips the trailing empty token
@@ -670,7 +777,7 @@ struct GitRepository {
             if status == .renamed || status == .copied {
                 guard i + 1 < tokens.count else { break }
                 files.append(GitChangedFile(path: tokens[i + 1], oldPath: tokens[i], status: status,
-                                            isLinkOrSubmodule: isLinkOrSubmodule))
+                                            isLinkOrSubmodule: isLinkOrSubmodule, entries: entries))
                 i += 2
             } else {
                 guard i < tokens.count else { break }
@@ -678,7 +785,7 @@ struct GitRepository {
                 i += 1
                 if !path.isEmpty {
                     files.append(GitChangedFile(path: path, oldPath: nil, status: status,
-                                                isLinkOrSubmodule: isLinkOrSubmodule))
+                                                isLinkOrSubmodule: isLinkOrSubmodule, entries: entries))
                 }
             }
         }
@@ -775,21 +882,22 @@ struct GitRepository {
         let status = try run(["status", "--porcelain", "-uall", "-z"])
         let parsedConflicts = parsePorcelain(status).filter { $0.status == .conflicted }
         guard !parsedConflicts.isEmpty else { return [] }
-        let (stagesByPath, linkPaths) = try unmergedStages()
+        let stagesByPath = try unmergedStages()
         return parsedConflicts.map { file -> GitChangedFile in
             var file = file
-            let stages = stagesByPath[file.path, default: []]
+            let stages = stagesByPath[file.path, default: [:]]
             // Porcelain has no modes; a conflicted link or submodule still opens as text.
-            file.isLinkOrSubmodule = linkPaths.contains(file.path)
+            file.isLinkOrSubmodule = stages.values.contains { $0.isSymlink || $0.isSubmodule }
             file.comparison = GitFileComparison(
-                a: stages.contains(2) ? .indexStage(2) : nil,
+                a: stages[2] != nil ? .indexStage(2) : nil,
                 aPath: file.path,
                 aLabel: "Ours",
-                b: stages.contains(3) ? .indexStage(3) : nil,
+                b: stages[3] != nil ? .indexStage(3) : nil,
                 bPath: file.path,
                 bLabel: "Theirs",
-                base: stages.contains(1) ? .indexStage(1) : nil)
+                base: stages[1] != nil ? .indexStage(1) : nil)
             file.layer = .conflict
+            file.entries = GitEntryPair(before: stages[2], after: stages[3])
             return file
         }
     }
@@ -817,23 +925,21 @@ struct GitRepository {
         return result
     }
 
-    /// Index stages present for each unresolved path. Stage 1 is the common ancestor (absent for
+    /// The index entry at each stage of every unresolved path. Stage 1 is the common ancestor (absent for
     /// add/add), stage 2 is ours and stage 3 is theirs; a missing stage represents a deletion and is intentionally modeled as an empty comparison
     /// source rather than making `git show :path` fail on the absent stage-0 entry.
-    private func unmergedStages() throws -> (stages: [String: Set<Int>], linkPaths: Set<String>) {
+    private func unmergedStages() throws -> [String: [Int: GitEntry]] {
         let out = try run(["ls-files", "--unmerged", "-z", "--"])
-        var result: [String: Set<Int>] = [:]
-        var linkPaths: Set<String> = []
+        var result: [String: [Int: GitEntry]] = [:]
         for record in out.split(separator: "\u{0}", omittingEmptySubsequences: true) {
             // `<mode> SP <object> SP <stage> TAB <path>`
             guard let tab = record.firstIndex(of: "\t") else { continue }
             let fields = record[..<tab].split(separator: " ")
-            guard let stageText = fields.last, let stage = Int(stageText) else { continue }
+            guard fields.count == 3, let stage = Int(fields[2]) else { continue }
             let path = String(record[record.index(after: tab)...])
-            result[path, default: []].insert(stage)
-            if let mode = fields.first, GitEntry.isLinkOrSubmoduleMode(mode) { linkPaths.insert(path) }
+            result[path, default: [:]][stage] = GitEntry(mode: String(fields[0]), object: String(fields[1]))
         }
-        return (result, linkPaths)
+        return result
     }
 
     // MARK: - Process
@@ -866,8 +972,9 @@ struct GitRepository {
     }
 
     /// Runs git and returns its stdout. With a `timeout`, git is terminated if it is still running
-    /// after that many seconds, which surfaces as a `commandFailed` error.
-    func runData(_ args: [String], timeout: TimeInterval? = nil) throws -> Data {
+    /// after that many seconds, which surfaces as a `commandFailed` error. `input` is git's stdin; it
+    /// is written before git starts, so it has to fit in a pipe's buffer (a link's destination does).
+    func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.gitPath)
         process.arguments = ["-C", url.path] + args
@@ -878,7 +985,14 @@ struct GitRepository {
         env["GIT_OPTIONAL_LOCKS"] = "0"    // read-only ops shouldn't contend for the index lock
         env["LC_ALL"] = "C"                // stable, non-localized output for parsing
         process.environment = env
-        process.standardInput = FileHandle.nullDevice
+        if let input {
+            let stdin = Pipe()
+            try stdin.fileHandleForWriting.write(contentsOf: input)
+            try stdin.fileHandleForWriting.close()
+            process.standardInput = stdin
+        } else {
+            process.standardInput = FileHandle.nullDevice
+        }
 
         let stdout = Pipe()
         let stderr = Pipe()

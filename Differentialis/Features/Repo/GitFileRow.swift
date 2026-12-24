@@ -11,8 +11,18 @@ struct GitFileRow: View {
     /// Shows the Staged / Unstaged pill. Off where every row is in the same layer; a conflict's
     /// pill shows regardless.
     var showsLayer = false
+    /// Nil hides the reviewed check.
+    var review: RowReview? = nil
 
     var body: some View {
+        HStack(spacing: 8) {
+            details.dimmed(whenReviewed: review)
+            if let review { ReviewToggle(review: review) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var details: some View {
         HStack(spacing: 8) {
             Text(file.status.letter)
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -38,7 +48,6 @@ struct GitFileRow: View {
                 lineStatLabel(stat)
             }
         }
-        .accessibilityElement(children: .combine)
     }
 
     private var name: String { (file.path as NSString).lastPathComponent }
@@ -91,6 +100,7 @@ struct GitFileMenu: View {
     let file: GitChangedFile
     /// Where Show File History starts (see `GitRepository.fileHistoryTarget`); nil hides it.
     var history: FileHistoryTarget? = nil
+    var review: RowReview? = nil
     /// The file's diff, as shown beside the list, for Open in New Tab.
     let comparison: () -> Comparison
     @Environment(AppModel.self) private var model
@@ -103,6 +113,10 @@ struct GitFileMenu: View {
         Button("Open in New Tab") { model.open(comparison()) }
         if let history {
             Button("Show File History") { model.showFileHistory(repo: repo, target: history) }
+        }
+        if let review {
+            Divider()
+            Button(review.menuTitle) { review.toggle() }
         }
         Divider()
         Button("Copy Name") { Pasteboard.copy((file.path as NSString).lastPathComponent) }
