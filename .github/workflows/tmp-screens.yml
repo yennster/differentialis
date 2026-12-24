@@ -20,7 +20,7 @@ jobs:
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
-      - run: which mergiraf || brew install mergiraf || true
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --force-bottle mergiraf || true
       - run: bash tmpshots/run.sh
       - uses: actions/upload-artifact@v7
         if: always()
