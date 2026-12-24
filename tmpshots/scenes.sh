@@ -1,0 +1,18 @@
+defaults write $P appearanceMode light
+WAIT=15 start $D; sleep 2
+ax click "README.md"; sleep 2; shot 01-text
+preview; shot 02-split
+key 'keystroke "]" using command down'; key 'keystroke "]" using command down'; shot 03-current
+ax press Unified; shot 04-unified
+size 900 700; shot 05-unified-narrow
+ax press Split; shot 06-split-narrow
+stop
+defaults write $P appearanceMode dark
+start /tmp/demo/a/README.md /tmp/demo/b/README.md; preview; shot 10-readme-dark
+ax press Unified; shot 11-readme-unified-dark; ax press Split; stop
+start /tmp/demo/a/CHANGELOG.md /tmp/demo/b/CHANGELOG.md; preview; shot 12-changelog 5; stop
+for f in wrap empty big; do start /tmp/demo/a/$f.md /tmp/demo/b/$f.md; preview; shot 13-$f; stop; done
+defaults write $P appearanceMode light
+start; ax click "Paste Text"; sleep 2
+pbcopy < $D/README.md; ax click "Paste" 2; shot 20-paste
+ax press Preview; shot 21-paste-preview; stop
