@@ -1,30 +1,29 @@
+
+size() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to set size of window 1 to {$1, $2}"; }
+key() { osascript -e "tell application \"System Events\" to $1"; sleep 1; }
 start $D/shop
-shot 01-repo
-ax press Files; shot 02-files
-ax click Cart.swift; shot 03-word-highlights 3
-ax menu View "Mark as Reviewed"; shot 04-reviewed
-ax menu View "Next Unreviewed File"; shot 05-next-unreviewed 3
-ax press "Sort files"; shot 06-sort-menu
-osascript -e 'tell application "System Events" to key code 53'; sleep 1
-ax press "Set Checkpoint"; shot 07-checkpoint-empty 3
+ax press "Changed files"; size 1500 800; shot 02-files 3
+ax click "Cart.swift"; shot 03-word-highlights 3
+ax press "Set Checkpoint"; sleep 6
 printf 'struct Later {}\n' > $D/shop/Sources/Later.swift; (cd $D/shop && git add Sources/Later.swift && git commit -qm "Add later" -- Sources/Later.swift)
-printf 'more\n' >> $D/shop/notes.txt
-shot 08-checkpoint-changes 4
-ax click Later.swift; shot 09-checkpoint-file 3
-ax menu File "Show File History"; shot 10-checkpoint-history 3
+sleep 5; ax click Later.swift; sleep 2; ax showmenu Later.swift; shot 09-checkpoint-row-menu
+key 'key code 125'; key 'key code 125'; shot 10-menu-moved 1
 stop
+defaults write app.differentialis.Differentialis autoRefreshOnFileChange -bool false
 start $D/a $D/b
-shot 20-folders 2
-ax press "Mark as Reviewed"; ax click config.toml; shot 21-folder-reviewed 3
+ax click config.toml; sleep 2; ax menu View "Mark as Reviewed"; ax menu View "Next Change"; shot 21-before-save 1
+ax menu View "Copy Change to B"; ax menu File Save; shot 22-after-save 4
 stop
+for w in "980 640" "1200 700" "1500 700"; do
 start $D/m/base.swift $D/m/left.swift $D/m/right.swift
-shot 30-merge 3
-osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to set size of window 1 to {980, 640}"; shot 31-merge-narrow 2
+size $w; shot "30-merge-${w% *}" 3
 stop
+done
 start $D/m/base.py $D/m/left.py $D/m/right.py
-shot 40-py-merge 3
+ax press "Resolve All"; key 'keystroke "Try"'; shot 41-resolve-menu 1; key 'key code 36'; shot 42-mergiraf 6
 stop
-start $D/m/b.txt $D/m/l.txt $D/m/r.txt
-shot 50-latin1 3
+start $D/m/e1.txt $D/m/e2.txt $D/m/e3.txt
+ax press Result; ax click "one"; printf '\360\237\230\200' | pbcopy; key 'keystroke "v" using command down'; shot 51-typed 1
+ax press "Save Merged"; shot 52-save 3
 stop
 exit 0

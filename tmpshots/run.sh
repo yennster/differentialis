@@ -22,6 +22,7 @@ printf 'struct Cart {\n    var a = 1\n    var b = 2\n    var c = 3\n    // one\n
 sed 's/var a = 1/var a = 10/;s/a + b }/a + b + c }/;s/"cart"/"left cart"/' base.swift > left.swift
 sed 's/var b = 2/var b = 20/;s/a + b }/a * b }/;s/"cart"/"right cart"/' base.swift > right.swift
 printf 'caf\351 one\ntwo\nthree\n' > b.txt; printf 'caf\351 one\ntwo left\nthree\n' > l.txt; printf 'caf\303\251 one\ntwo \360\237\230\200\nthree\n' > r.txt
+printf 'caf\351\none\ntwo\n' > $D/m/e1.txt; printf 'caf\351 l\none\ntwo\n' > $D/m/e2.txt; cp $D/m/e1.txt $D/m/e3.txt
 printf 'import a\n\nx = {\n  "k": 1,\n}\n' > base.py; printf 'import a\nimport b\n\nx = {\n  "k": 1,\n}\n' > left.py; printf 'import a\nimport c\n\nx = {\n  "k": 1,\n}\n' > right.py
 PID=
 shot() { sleep "${2:-1.5}"; screencapture -x "$OUT/$1.png"; /tmp/ax $PID dump > "$OUT/$1.txt" 2>&1; }
@@ -33,10 +34,11 @@ set position to {8, 34}
 set size to {1010, 660}
 end tell"; sleep 1; }
 start() { open -a "$BUNDLE" "$@"; sleep 5; front; }
-probe() { echo "== probe $1"; shift; "$@"; sleep 5; PID=$(pgrep -x Differentialis | head -1); /tmp/ax $PID dump | head -4; stop; }
+probe() { echo "== probe $1"; shift; "$@"; sleep 12; PID=$(pgrep -x Differentialis | head -1); /tmp/ax $PID dump | head -4; stop; }
 stop() { kill -9 $PID; sleep 1; }
 defaults write com.apple.dock autohide -bool true; killall Dock
 probe "no arguments" open -a "$BUNDLE"
+probe "no arguments again" open -a "$BUNDLE"
 probe "open --args repo" open "$BUNDLE" --args $D/shop
 probe "open --args two folders" open "$BUNDLE" --args $D/a $D/b
 probe "open -a repo" open -a "$BUNDLE" $D/shop

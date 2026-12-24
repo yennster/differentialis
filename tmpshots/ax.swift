@@ -43,7 +43,8 @@ default:
         n -= 1; if n == 0 { found = e; return true }; return false } }
     guard let e = found else { print("MISSING \(args[3])"); exit(1) }
     let f = frame(e); print(role(e), text(e), f)
-    if args[2] == "press" { print("press", AXUIElementPerformAction(e, "AXPress" as CFString).rawValue) }
+    if args[2] == "showmenu" { print("showmenu", AXUIElementPerformAction(e, "AXShowMenu" as CFString).rawValue) }
+    else if args[2] == "press" { print("press", AXUIElementPerformAction(e, "AXPress" as CFString).rawValue) }
     else { let p = CGPoint(x: f.midX, y: f.midY)
         for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(80_000) } }
 }
