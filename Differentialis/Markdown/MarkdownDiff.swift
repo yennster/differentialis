@@ -419,7 +419,7 @@ private struct MarkdownSimilarity {
 
     /// Letter by letter comparisons left for the whole document.
     final class Budget {
-        var comparisons = 4_000
+        var comparisons = 1_500
     }
 
     private struct Words {
