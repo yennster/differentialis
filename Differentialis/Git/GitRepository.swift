@@ -624,14 +624,17 @@ struct GitRepository: Sendable {
     }
 
     /// The mode `git add` would record for the file at `path` in the working copy, or nil when
-    /// nothing is there. Where git ignores the executable bit (`core.fileMode` off, as on a volume
+    /// nothing (or a plain folder) is there. Where git ignores the executable bit (`core.fileMode` off, as on a volume
     /// that doesn't keep it), a tracked file has the index's mode, as in `git diff`.
     func workingCopyMode(path: String) -> String? {
         let fullPath = ComparisonSource.workingCopyPath(repo: url, path: path)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: fullPath) else { return nil }
         switch attributes[.type] as? FileAttributeType {
         case .typeSymbolicLink: return GitEntry.symlinkMode
-        case .typeDirectory: return GitEntry.submoduleMode
+        case .typeDirectory:
+            // Any other folder means the file is gone, as in `git diff`.
+            let isRepository = FileManager.default.fileExists(atPath: (fullPath as NSString).appendingPathComponent(".git"))
+            return isRepository ? GitEntry.submoduleMode : nil
         case .typeRegular: break
         default: return nil
         }

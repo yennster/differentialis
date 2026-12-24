@@ -45,6 +45,7 @@ struct BinaryComparisonView: View {
     @State private var contentsAttempt = 0
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
+    @Environment(\.fileModeStatus) private var fileModeStatus
 
     private var loadKey: LoadKey {
         LoadKey(a: a, b: b, revision: changesetRevision)
@@ -72,6 +73,7 @@ struct BinaryComparisonView: View {
             if let changesetRefresh, changesetRefresh.coversDiskChanges {
                 changesetRefresh()
             } else {
+                fileModeStatus?.refresh()
                 await load()
             }
         }
@@ -79,7 +81,7 @@ struct BinaryComparisonView: View {
 
     /// Inside an open changeset, its refresh also reloads this file (see loadKey).
     private func refresh() {
-        if let changesetRefresh { changesetRefresh() } else { Task { await load() } }
+        if let changesetRefresh { changesetRefresh() } else { fileModeStatus?.refresh(); Task { await load() } }
     }
 
     private var summary: some View {
@@ -122,7 +124,7 @@ struct BinaryComparisonView: View {
             a: .text(content: lists.a, name: a.name), b: .text(content: lists.b, name: b.name),
             rendition: TextRendition(
                 a: a, b: b, language: .xml,
-                matchMessage: result?.verdict == .identical ? "A and B are identical."
+                matchMessage: result?.verdict == .identical ? "A and B have the same contents."
                     : "A and B read as the same XML, but the files’ bytes differ.",
                 refresh: { refresh() }),
             accessory: AnyView(contentsSwitch))

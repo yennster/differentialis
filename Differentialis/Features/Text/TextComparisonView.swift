@@ -22,6 +22,7 @@ struct TextComparisonView: View {
     var accessory: AnyView? = nil
     @Environment(\.changesetRefresh) private var changesetRefresh
     @Environment(\.changesetRevision) private var changesetRevision
+    @Environment(\.fileModeStatus) private var fileModeStatus
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
 
@@ -44,6 +45,8 @@ struct TextComparisonView: View {
     /// There's no patch to make: the sides are byte-for-byte the same, and not an added, deleted,
     /// or renamed file (whose patch is just its header).
     @State private var textsIdentical = false
+    /// Both sides exist and hold the same bytes; unlike `textsIdentical`, also for a renamed file.
+    @State private var bytesIdentical = false
     @State private var loadRequest: UUID?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages, and until needed
     /// (`needsSyntax`) while syntax highlighting is off.
@@ -300,7 +303,16 @@ struct TextComparisonView: View {
 
     /// A patch needs a loaded diff that changes something. That's exact, not by the line-matching
     /// options: a whitespace-only change hidden by Ignore Whitespace still makes a patch.
-    private var canPatch: Bool { document != nil && !textsIdentical && rendition == nil }
+    /// So does a change of file mode with no edits.
+    private var canPatch: Bool {
+        document != nil && (!textsIdentical || fileModeChange != nil) && rendition == nil
+    }
+
+    /// Of the files themselves: the text a rendition shows has no mode.
+    private var fileModeChange: FileModeChange? { fileModeStatus?.change(shownFiles[0], shownFiles[1]) }
+
+    /// Whether it's known if the file modes match, so "No differences" isn't said too early.
+    private var modesKnown: Bool { fileModeStatus?.isLoaded(shownFiles[0], shownFiles[1]) ?? true }
 
     /// Find and Go to Line work on a loaded diff that has rows to show.
     private var canSearch: Bool {
@@ -373,7 +385,12 @@ struct TextComparisonView: View {
         guard model.fileEdits.confirmDiscarding(edited, before: .reload) else { return }
         // Saved or discarded: either way the copies are no longer this diff's to undo.
         if !edited.isEmpty { undoManager?.removeAllActions(withTarget: model.fileEdits) }
-        if let changesetRefresh { changesetRefresh() } else { Task { await load(rereading: true) } }
+        if let changesetRefresh {
+            changesetRefresh()
+        } else {
+            fileModeStatus?.refresh()
+            Task { await load(rereading: true) }
+        }
     }
 
     /// A side's file changed on disk. A side with unsaved edits keeps showing them (the load reads
@@ -383,6 +400,7 @@ struct TextComparisonView: View {
         if let changesetRefresh, changesetRefresh.coversDiskChanges {
             changesetRefresh()
         } else {
+            fileModeStatus?.refresh()
             await load(rereading: true)
         }
     }
@@ -419,7 +437,11 @@ struct TextComparisonView: View {
             if isEmptyFileChange(document) {
                 emptyFileState(added: a.isAbsent)
             } else if document.isIdentical && !viewingUnchangedFile && formatDifferences.isEmpty {
-                identicalState
+                if modesKnown {
+                    identicalState
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if document.isIdentical && !viewingUnchangedFile {
                 formatOnlyState
             } else {
@@ -448,16 +470,26 @@ struct TextComparisonView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// The files' own bytes match, which matching text made from them doesn't show.
+    private var sameContents: Bool { bytesIdentical && rendition == nil }
+
     private var identicalState: some View {
         ContentUnavailableView {
-            Label("No differences", systemImage: "checkmark.seal.fill")
+            if fileModeChange != nil {
+                // `FileModeBanner` says how. Matching options may be hiding edits too.
+                Label(sameContents ? "Same contents, different file mode" : "Different file mode",
+                      systemImage: "lock.doc")
+            } else {
+                Label("No differences", systemImage: "checkmark.seal.fill")
+            }
         } description: {
-            Text(matchOptions.ignoredSummary.map { "A and B match when \($0)." }
-                 ?? rendition?.matchMessage ?? "A and B are identical.")
+            Text(fileModeChange != nil && sameContents ? "Every line of A and B matches."
+                 : matchOptions.ignoredSummary.map { "A and B match when \($0)." }
+                    ?? rendition?.matchMessage ?? "A and B are identical.")
         } actions: {
             viewFileButton
         }
-        .foregroundStyle(Theme.added)
+        .foregroundStyle(fileModeChange != nil ? Theme.modified : Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -485,6 +517,10 @@ struct TextComparisonView: View {
             if isEmptyFileChange(document) {
                 StatChip(text: a.isAbsent ? "Empty file added" : "Empty file removed",
                          color: a.isAbsent ? Theme.added : Theme.removed)
+            } else if document.isIdentical && formatDifferences.isEmpty && !modesKnown {
+                EmptyView()
+            } else if document.isIdentical && formatDifferences.isEmpty && fileModeChange != nil {
+                StatChip(text: "Mode changed", color: Theme.modified)
             } else {
                 StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
                          ? "Formatting differs" : document.stats.summary,
@@ -1300,6 +1336,7 @@ struct TextComparisonView: View {
             loadError = nil
             formatDifferences = []
             textsIdentical = false
+            bytesIdentical = false
             syntax = nil
             lineEndings = ([], [])
             maxLineNumber = 0
@@ -1369,6 +1406,7 @@ struct TextComparisonView: View {
             var formatDifferences: [String]
             var syntax: SyntaxLines?
             var identical: Bool
+            var sameBytes: Bool
             var leftEndings: [LineEnding?]
             var rightEndings: [LineEnding?]
             var a: LoadedTextSide
@@ -1424,6 +1462,7 @@ struct TextComparisonView: View {
                               formatDifferences: textFormatDifferences(aText, bText,
                                                                        leftAbsent: aAbsent, rightAbsent: bAbsent),
                               syntax: syntax, identical: identical,
+                              sameBytes: !aAbsent && !bAbsent && aSide.data == bSide.data,
                               leftEndings: aAbsent ? [] : LineEnding.endings(in: aText),
                               rightEndings: bAbsent ? [] : LineEnding.endings(in: bText),
                               a: aSide, b: bSide,
@@ -1456,6 +1495,7 @@ struct TextComparisonView: View {
             formatDifferences = loaded.formatDifferences
             syntax = loaded.syntax
             textsIdentical = loaded.identical
+            bytesIdentical = loaded.sameBytes
             lineEndings = (loaded.leftEndings, loaded.rightEndings)
             sides = (loaded.a, loaded.b)
             readSides = ReadSides(key: key, a: loaded.a, b: loaded.b, syntax: loaded.syntax)

@@ -6,10 +6,17 @@ struct ComparisonDetailView: View {
     let comparison: Comparison
     @Environment(AppModel.self) private var model
     @Environment(\.changesetRefresh) private var changesetRefresh
+    @Environment(\.changesetRevision) private var changesetRevision
+    @State private var fileModes = FileModeStatus()
 
     var body: some View {
         let mode = model.modeOverrides.mode(for: comparison)
-        Group {
+        VStack(spacing: 0) {
+            // Up here so it covers the text, image, and binary views alike.
+            if showsFileModes, let change = fileModes.change(comparison.a, comparison.b) {
+                FileModeBanner(change: fileModes.swapped ? change.reversed : change)
+                Divider().opacity(0.4)
+            }
             // Mode checks first, so the size lookups only run for a forced view.
             if Comparison.isForcedWholeFileView(detected: comparison.mode, shown: mode),
                !model.modeOverrides.isLargeFileConfirmed(comparison),
@@ -24,6 +31,27 @@ struct ComparisonDetailView: View {
         // Set for every mode (nil where nothing can be overridden), so a folder comparison
         // doesn't leak an outer comparison's menu into its own header.
         .environment(\.comparisonViewAs, viewAs(showing: mode))
+        .environment(\.fileModeStatus, showsFileModes ? fileModes : nil)
+        .task(id: FileModeKey(a: comparison.a, b: comparison.b, revision: changesetRevision,
+                              refreshes: fileModes.refreshes, compares: showsFileModes)) {
+            if showsFileModes { await fileModes.load(comparison.a, comparison.b) }
+        }
+    }
+
+    private struct FileModeKey: Equatable {
+        let a: ComparisonSource
+        let b: ComparisonSource
+        let revision: Int
+        let refreshes: Int
+        let compares: Bool
+    }
+
+    /// Whether this compares two versions of one file.
+    private var showsFileModes: Bool {
+        switch comparison.mode {
+        case .text, .image, .binary: return true
+        case .folder, .merge, .pasted: return false
+        }
     }
 
     @ViewBuilder

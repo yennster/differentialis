@@ -36,6 +36,7 @@ sources=(
     Models/ChangedFileOrder.swift
     Models/DiffStats.swift
     Models/FileFingerprint.swift
+    Models/FileModeChange.swift
     Models/OpenChangesetStore.swift
     Models/PastedTextDocument.swift
     Models/PropertyListText.swift

@@ -326,7 +326,20 @@ struct WatchedFiles: Sendable {
     /// `FilePaths.key` of every path, to drop other events early (`DirectoryWatcher.batches`).
     let pathKeys: Set<String>
     private let keys: [String: [String]]
-    private var fingerprints: [String: FileFingerprint]
+    private var states: [String: State]
+
+    /// A file's fingerprint plus its permissions: a chmod changes no other part of it, but the file
+    /// mode banner shows it. Not in `FileFingerprint`, where a save would take it for new content.
+    private struct State: Equatable {
+        var fingerprint: FileFingerprint
+        var permissions: Int?
+
+        init(path: String) {
+            fingerprint = FileFingerprint(of: URL(fileURLWithPath: path))
+            permissions = ((try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
+                as? NSNumber)?.intValue
+        }
+    }
 
     /// Takes each file's fingerprint (a stat), so call it off the main actor.
     init(paths candidates: [String]) {
@@ -338,8 +351,7 @@ struct WatchedFiles: Sendable {
             .filter { !$0.isEmpty && directorySeen.insert($0).inserted }
         pathKeys = Set(paths.map(FilePaths.key))
         keys = Dictionary(grouping: paths, by: FilePaths.key)
-        fingerprints = Dictionary(paths.map { ($0, FileFingerprint(of: URL(fileURLWithPath: $0))) },
-                                  uniquingKeysWith: { first, _ in first })
+        states = Dictionary(paths.map { ($0, State(path: $0)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Whether `batch` changed a watched file since the last update (or since these were taken),
@@ -353,9 +365,9 @@ struct WatchedFiles: Sendable {
         }
         var changed = false
         for path in touched {
-            let now = FileFingerprint(of: URL(fileURLWithPath: path))
-            if fingerprints[path] != now {
-                fingerprints[path] = now
+            let now = State(path: path)
+            if states[path] != now {
+                states[path] = now
                 changed = true
             }
         }

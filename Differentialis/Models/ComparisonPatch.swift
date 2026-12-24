@@ -16,7 +16,7 @@ enum ComparisonPatch {
     /// Whether `make` gives an empty patch for sides holding these bytes, without formatting one:
     /// the bytes match and the header doesn't describe a change on its own. An added or deleted
     /// empty file, or a rename, still makes a header-only patch git can apply. Modes aren't looked up
-    /// (that runs git), so a change of permissions alone counts as empty here.
+    /// (that runs git), so a change of permissions alone counts as empty here: ask `modeChange` too.
     static func isEmpty(aData: Data, bData: Data, a: ComparisonSource, b: ComparisonSource) -> Bool {
         guard aData == bData else { return false }
         if case let .git(oldPath, newPath, _, _) = header(a: a, b: b), oldPath != newPath { return false }
@@ -69,6 +69,13 @@ enum ComparisonPatch {
         return .git(oldPath: oldPath, newPath: newPath, oldMode: mode(a), newMode: mode(b))
     }
 
+    /// The change of git file mode between two sides of one repository; nil when the modes match or
+    /// aren't known, or a side is absent. Runs git, so call it off the main actor.
+    static func modeChange(a: ComparisonSource, b: ComparisonSource) -> FileModeChange? {
+        guard case let .git(_?, _?, oldMode, newMode) = headerWithModes(a: a, b: b) else { return nil }
+        return FileModeChange(old: oldMode, new: newMode)
+    }
+
     private static func plainLabel(_ source: ComparisonSource) -> String {
         switch source {
         case .file(let url), .symlink(let url): return url.path
@@ -88,7 +95,7 @@ enum ComparisonPatch {
     /// The patch text, empty when A and B are byte-for-byte the same text (and, in a repository, the
     /// same path and file mode). `line` keeps only the
     /// hunk covering that 1-based A or B line (the current change), numbered as the diff view
-    /// numbers lines. Throws `NotUTF8` for a side that isn't UTF-8.
+    /// numbers lines. Throws `NotUTF8` for a side that isn't UTF-8, unless no line of it is in the patch.
     static func make(a: ComparisonSource, b: ComparisonSource,
                      onlyHunkCovering line: (old: Int?, new: Int?)? = nil) throws -> String {
         try make(a: a, b: b, aData: try a.loadData(), bData: try b.loadData(), onlyHunkCovering: line)
@@ -98,13 +105,18 @@ enum ComparisonPatch {
     /// passes the edited bytes rather than the file's.
     static func make(a: ComparisonSource, b: ComparisonSource, aData: Data, bData: Data,
                      onlyHunkCovering line: (old: Int?, new: Int?)? = nil) throws -> String {
+        let header = headerWithModes(a: a, b: b)
+        if aData == bData, !UnifiedPatch.replacesFile(header) {
+            // Only the header can say anything (a rename, new permissions), whatever the encoding.
+            return line == nil ? UnifiedPatch.format("", "", header: header) : ""
+        }
         guard let old = UnifiedPatch.text(from: aData) else { throw NotUTF8(name: a.displayName) }
         guard let new = UnifiedPatch.text(from: bData) else { throw NotUTF8(name: b.displayName) }
         let patchLine = line.map { line in
             (old: line.old.map { UnifiedPatch.patchLine(forViewLine: $0, in: old) },
              new: line.new.map { UnifiedPatch.patchLine(forViewLine: $0, in: new) })
         }
-        return UnifiedPatch.format(old, new, header: headerWithModes(a: a, b: b), onlyHunkCovering: patchLine)
+        return UnifiedPatch.format(old, new, header: header, onlyHunkCovering: patchLine)
     }
 
     /// A file name for the save panel: the compared file's name with `.patch` added.

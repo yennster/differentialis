@@ -58,7 +58,7 @@ changelog aren't in the download yet.
 **Sharing**
 - **Copy as Patch** and **Export ▸ Unified Diff…** produce a patch that `git apply` accepts, for the
   whole comparison or just the current change. For files in a repository, the whole patch keeps symbolic
-  links and any permission change made along with edits.
+  links and any change of file mode (such as `chmod +x`), with or without edits.
 
 ## Paste Text
 
