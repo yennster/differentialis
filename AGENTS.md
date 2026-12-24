@@ -116,7 +116,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side |
-| `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), Character offsets, size limits |
+| `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), code inside Markdown fences and HTML scripts and styles, diffs (hunk counts, merge hunks, mail patches), Character offsets, size limits |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, waiting count, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
@@ -489,12 +489,16 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
 
 `Syntax/` is a dependency-free tokenizer, kept free of SwiftUI/AppKit like `Diff/`.
 `SyntaxHighlighter` runs a per-line state machine (block comments, multi-line strings with their
-`\(…)`/`${…}` interpolation depth, shell here-documents, YAML block scalars, and Markdown fences
-carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
+`\(…)`/`${…}` interpolation depth, shell here-documents, YAML block scalars, Markdown fences, and
+a diff's hunks carry across lines) driven by `SyntaxGrammar` data in `SyntaxGrammars.swift`; add a
 language there plus an extension in `SyntaxLanguage`. What word lists and string rules can't express
 is in `SyntaxLineLexers.swift`: whole-line lexers for HTML/XML and CSS/SCSS, and single-language
 constructs (Rust lifetimes, Ruby symbols and `%w[]`, TOML keys, Dockerfile instructions, makefile
-rules). Each side's language comes from its file name, then its `#!` line, then the other side
+rules). `SyntaxEmbedding.swift` has the code inside a document (`EmbeddedSyntax`: Markdown fences by
+their info string, HTML `<script>`/`<style>` by `type`/`lang`), which runs its own grammar and state
+within the outer one's (a Markdown fence inside a Markdown fence embeds nothing, so nesting is bounded),
+and the diff/patch lexer, which counts hunk lines to tell a removed `-- x` from a `--- file` header.
+Each side's language comes from its file name, then its `#!` line, then the other side
 (`SyntaxLanguage.forSides`). Tokens are **Character** offsets, the same
 coordinates as `DiffRow` highlights, and lines are split by `LineDiff.split` so token arrays index
 by row line number. `TextComparisonView` tokenizes both sides inside its off-main load (skipped while highlighting is

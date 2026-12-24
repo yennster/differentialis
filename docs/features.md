@@ -24,8 +24,9 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
 - **Character-level highlights** inside changed lines, change bars beside them, and live counts of
   inserted, deleted, and modified lines.
 - **Syntax highlighting**, colored by your theme: Swift, JavaScript/TypeScript, Python, Ruby, Go, Rust,
-  Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile, and
-  Makefile. The language comes from the file name or a script's `#!` line.
+  Java, Kotlin, C-family, HTML, XML, CSS/SCSS/Less, SQL, JSON, YAML, TOML, Markdown, shell, Dockerfile,
+  Makefile, and diffs and patches. Code blocks in Markdown and scripts and styles in HTML are colored in
+  their own language. The language comes from the file name or a script's `#!` line.
 - **Moved code** is tinted at both ends and labeled with where it went. Edits made inside a moved block
   are still highlighted. Turn it off with **Highlight Moved Lines**.
 - **Show Invisibles** (`⇧⌘I`) marks spaces, tabs, and `LF`/`CRLF` line endings. Line-ending and
