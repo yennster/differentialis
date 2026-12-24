@@ -105,6 +105,7 @@ SwiftUI, with Liquid Glass toolbars, popovers, and panels.
   [Mergiraf](https://mergiraf.org) when it's installed (`brew install mergiraf`) and knows the file's
   language. It shows what it would change before you use it. Swift isn't supported.
 - **Show Base** puts the common ancestor between Left and Right, with each side's own edit highlighted.
+- Code is colored by syntax in Review, as in text diffs.
 - Changed words are highlighted inside each conflict, and line numbers match the result.
 - Step between unresolved conflicts with `⌘]` / `⌘[`. An overview ruler marks where they are.
 - Undo and redo choices with `⌘Z` / `⇧⌘Z`.

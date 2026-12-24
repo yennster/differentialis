@@ -99,6 +99,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights and Show Base highlights added after a load, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, nearby edits, conflict-marker labels, saving in the sources' encoding, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
 | `Tests/MergeEncodingTests.swift` | The encoding a merge is saved in: shared encodings and BOMs, sides that differ, empty and ASCII sides, bytes that don't round-trip |
 | `Tests/SyntaxMergeTests.swift` | Mergiraf through a stand-in script: finding it, supported file names, arguments and exact output, exit statuses, timeout, large output, the private temporary folder and its removal, and (Mac only) proposals: nothing changes until accepted, Reset from Review, final newlines, choices made before or during a run, reloads |
+| `Tests/MergeSyntaxTests.swift` | Merge Review's code colors: languages borrowed between sides, state carried across hunks per side, tokens following each choice, word-level merges, size limit |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts, Show Base's Base column and anchors in it), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card, a taller Base column with Show Base) items, merge Review's row split and per-row viewport parts |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice, stepping through nearby edits |
@@ -525,8 +526,9 @@ by row line number. `TextComparisonView` tokenizes both sides inside its off-mai
 off; `tokenizeIfNeeded` makes them if it's turned on over a shown diff); texts over
 `maxTextLength` and lines over `maxLineLength` stay plain. Colors come from
 `ColorTheme.resolvedSyntax` (`DesignSystem/SyntaxPalette.swift`), and the Settings toggle is
-`ThemeManager.syntaxHighlighting`. The merge Result editor and Paste Text editors are not
-highlighted yet.
+`ThemeManager.syntaxHighlighting`. Merge Review takes its tokens from `MergeSyntax`, which tokenizes each
+side whole and hands them out by hunk; `MergeSession.loadSyntax()` makes them off-main after a load, so
+colors never hold up a merge. The merge Result editor and Paste Text are not highlighted yet.
 
 ### Feature owners
 

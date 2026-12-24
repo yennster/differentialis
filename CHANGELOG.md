@@ -29,6 +29,9 @@ When cutting a release, add a section here and use it as the release notes:
   Markdown that name a language, and scripts and styles in HTML, are colored in that language, and
   `.diff` and `.patch` files have their headers, added lines, and removed lines colored
   ([#107](https://github.com/yennster/differentialis/issues/107)).
+- **Syntax highlighting in merges.** Review colors code the way text diffs do, in conflict cards, merged
+  changes, and unchanged lines (faded there)
+  ([#107](https://github.com/yennster/differentialis/issues/107)).
 - **Colorblind themes.** Settings ▸ Theme has a new **Colorblind** theme for Dark and one for
   Light that don't rely on red vs. green: added lines are blue, removed ones orange (rust in
   Light), modified ones pink (purple in Light), and conflicts yellow (olive in Light). Moved
