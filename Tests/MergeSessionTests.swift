@@ -216,6 +216,41 @@ struct MergeSessionTests {
         #expect(session.outputChangedOnDisk)
     }
 
+    @Test("saving over a script through a link keeps it executable and the link a link")
+    func saveKeepsPermissionsAndLinks() async throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("merge-save-\(UUID().uuidString)",
+                                                                          isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("run.sh")
+        try "old\n".write(to: script, atomically: true, encoding: .utf8)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let link = directory.appendingPathComponent("link.sh")
+        try manager.createSymbolicLink(at: link, withDestinationURL: script)
+
+        let session = await loadedSession()
+        session.resolveAllRemaining(as: .takeLeft)
+        try session.write(to: link)
+        #expect(try String(contentsOf: script, encoding: .utf8) == "value = 2\nshared")
+        #expect(ComparisonSource.itemType(atPath: link.path) == .typeSymbolicLink)
+        let permissions = try manager.attributesOfItem(atPath: script.path)[.posixPermissions] as? NSNumber
+        #expect(permissions?.intValue == 0o755)
+
+        // So does a link to a file that isn't there (yet): the file is made, not a copy at the link.
+        let missing = directory.appendingPathComponent("missing.txt")
+        let dangling = directory.appendingPathComponent("dangling.txt")
+        try manager.createSymbolicLink(atPath: dangling.path, withDestinationPath: "missing.txt")
+        try session.write(to: dangling)
+        #expect(try String(contentsOf: missing, encoding: .utf8) == "value = 2\nshared")
+        #expect(ComparisonSource.itemType(atPath: dangling.path) == .typeSymbolicLink)
+
+        // A file that doesn't exist yet is created.
+        let new = directory.appendingPathComponent("new.txt")
+        try session.write(to: new)
+        #expect(try String(contentsOf: new, encoding: .utf8) == "value = 2\nshared")
+    }
+
     @Test("a source changed on disk is noticed, but not the merge's own save over it")
     func sourcesChangedOnDisk() async throws {
         let directory = FileManager.default.temporaryDirectory

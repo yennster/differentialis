@@ -125,6 +125,28 @@ When cutting a release, add a section here and use it as the release notes:
   (one repository, two items to compare, three files to merge), with the dashed drop highlight
   around the window. Before, drops only worked on the Welcome screen
   ([#30](https://github.com/yennster/differentialis/issues/30)).
+- **Files with thousands of scattered edits diff and merge correctly.** Past about 2,000 changed
+  lines, a text diff showed nearly the whole file as modified, and a merge could turn changes that
+  don't touch each other into one huge conflict. Unchanged lines between the edits are now matched
+  ([#165](https://github.com/yennster/differentialis/issues/165)).
+- **Repositories show their own changes after a `git difftool` launch.** When `git difftool` started
+  the app, repositories opened later could show the history and changes of the one it ran in
+  ([#172](https://github.com/yennster/differentialis/issues/172)).
+- **Unsaved edits are no longer skipped.** **Close All** now asks about edits that several of the
+  closing items show, or that only a closing changeset shows, and closing any item asks about edits
+  made with **View As ▸ Text** to a file detected as an image or binary; before, they stayed out of
+  sight. **Reload from Disk…**, Refresh, and Save also work while a diff option is still loading
+  ([#173](https://github.com/yennster/differentialis/issues/173)).
+- **⌘R in a folder comparison rescans the folders with a file open.** It reloaded only the open file,
+  so with automatic refresh off, added and removed files didn't show up
+  ([#174](https://github.com/yennster/differentialis/issues/174)).
+- **Saving a merge over a script keeps it executable**, and saving over a symbolic link writes the
+  file it points to instead of replacing the link
+  ([#175](https://github.com/yennster/differentialis/issues/175)).
+- **No more "Formatting differs" for files with the same line endings.** With Ignore Blank Lines or a
+  text filter on, matching files could be reported as "A uses LF; B uses LF". Lines that start
+  with a combining character, or have one right after a tab, are also split and highlighted correctly
+  ([#176](https://github.com/yennster/differentialis/issues/176)).
 
 ## [0.7.0] — 2026-12-18
 

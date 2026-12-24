@@ -26,9 +26,11 @@ func textFormatDifferences(_ a: String, _ b: String,
         if aStyle.finalNewline { aEndings.removeLast() }
         if bStyle.finalNewline { bEndings.removeLast() }
     }
-    if aEndings != bEndings {
-        let aKinds = Set(aEndings)
-        let bKinds = Set(bEndings)
+    let aKinds = Set(aEndings)
+    let bKinds = Set(bEndings)
+    // Files that use one ending throughout can still differ in how many lines they have (blank lines
+    // or filtered text being ignored); that isn't a difference in line endings.
+    if aEndings != bEndings, aKinds.union(bKinds).count > 1 {
         if aKinds.count == 1, bKinds.count == 1,
            let aEnding = aKinds.first, let bEnding = bKinds.first {
             differences.append("Line endings: A uses \(lineEndingName(aEnding)); B uses \(lineEndingName(bEnding)).")

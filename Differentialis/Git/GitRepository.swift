@@ -847,6 +847,24 @@ struct GitRepository {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Variables that point git at one repository or change what it reads there, whatever `-C` says:
+    /// `git rev-parse --local-env-vars`, plus the pathspec and external-diff ones.
+    static let repositoryVariables = [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+        "GIT_NAMESPACE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+    ]
+
+    /// `environment` without `repositoryVariables`. Git sets some of them for the tools it runs, so
+    /// an app started by `git difftool` (or a hook) can inherit them, and every repository opened
+    /// afterwards would show that one's history and changes.
+    static func withoutRepositoryVariables(_ environment: [String: String]) -> [String: String] {
+        environment.filter { !repositoryVariables.contains($0.key) }
+    }
+
     /// Runs git and returns its stdout. With a `timeout`, git is terminated if it is still running
     /// after that many seconds, which surfaces as a `commandFailed` error.
     func runData(_ args: [String], timeout: TimeInterval? = nil) throws -> Data {
@@ -854,7 +872,7 @@ struct GitRepository {
         process.executableURL = URL(fileURLWithPath: Self.gitPath)
         process.arguments = ["-C", url.path] + args
 
-        var env = ProcessInfo.processInfo.environment
+        var env = Self.withoutRepositoryVariables(ProcessInfo.processInfo.environment)
         env["PATH"] = Self.appendingSearchPaths(Self.filterSearchPaths, to: env["PATH"])
         env["GIT_TERMINAL_PROMPT"] = "0"   // never block waiting for credentials on stdin
         env["GIT_OPTIONAL_LOCKS"] = "0"    // read-only ops shouldn't contend for the index lock

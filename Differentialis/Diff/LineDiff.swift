@@ -103,14 +103,30 @@ enum LineDiff {
     /// Collapse a run of equal lines only when it is longer than this.
     static let collapseThreshold = context * 2 + 1
 
+    /// The lines of `text`, without their LF, CRLF or CR endings. The final newline every
+    /// well-formed text file ends with doesn't start another line, so the diff has no phantom blank
+    /// row at the end of the file. An empty input is one empty line.
+    ///
+    /// Reads bytes, as `TwoWayMerge.lineSpans` and `LineEnding.endings` do, so all three find the
+    /// same lines: matching strings can miss a line break followed by a combining mark.
     static func split(_ text: String) -> [String] {
-        // Normalize CR/CRLF to LF, then split. A single trailing empty component (the final
-        // newline every well-formed text file ends with) is dropped so the diff doesn't show a
-        // phantom blank numbered row at the end of the file. An empty input stays one empty line.
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        var lines = normalized.components(separatedBy: "\n")
-        if lines.count > 1 && lines.last == "" { lines.removeLast() }
+        var text = text
+        text.makeContiguousUTF8()
+        let bytes = text.utf8
+        var lines: [String] = []
+        var start = bytes.startIndex
+        var index = start
+        while index < bytes.endIndex {
+            let byte = bytes[index]
+            var next = bytes.index(after: index)
+            if byte == 0x0A || byte == 0x0D {
+                lines.append(String(text[start..<index]))
+                if byte == 0x0D, next < bytes.endIndex, bytes[next] == 0x0A { next = bytes.index(after: next) }
+                start = next
+            }
+            index = next
+        }
+        if start < bytes.endIndex || lines.isEmpty { lines.append(String(text[start...])) }
         return lines
     }
 

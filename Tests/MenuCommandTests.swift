@@ -62,6 +62,19 @@ struct MenuCommandTests {
         #expect(ChangesetRefreshAction(repository: requests) != ChangesetRefreshAction(repository: RefreshRequests()))
     }
 
+    /// ⌘R in a folder comparison's open file rescans the folders; a change on disk doesn't ask for
+    /// that, since the folder comparison is already watching.
+    @Test func folderRefreshActionRequestsAScan() {
+        let requests = RefreshRequests()
+        let action = ChangesetRefreshAction(folder: requests)
+        action()
+        #expect(requests.count == 1)
+        #expect(!action.coversDiskChanges)
+        #expect(ChangesetRefreshAction(repository: requests).coversDiskChanges)
+        #expect(action == ChangesetRefreshAction(folder: requests))
+        #expect(action != ChangesetRefreshAction(repository: requests))
+    }
+
     /// Welcome publishes nothing; images, folders, and binary publish actions without Find. The
     /// Find menu was enabled (and did nothing) on all of them.
     @Test func findMenuIsOffWithoutFind() {

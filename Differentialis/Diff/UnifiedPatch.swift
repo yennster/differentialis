@@ -24,7 +24,7 @@ enum UnifiedPatch {
     }
 
     /// One line of a text, without its terminator.
-    struct Line: Equatable {
+    struct Line: Hashable {
         var text: Substring
         /// False only for a final line that doesn't end with a newline.
         var hasNewline: Bool

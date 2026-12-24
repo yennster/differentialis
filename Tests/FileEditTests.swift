@@ -512,12 +512,54 @@ struct FileEditStoreTests {
         #expect(store.dirtyBuffers(under: [sibling]).isEmpty)
         let comparison = Comparison.make(a: .empty(name: "old"), b: .file(url))
         #expect(store.dirtyBuffers(for: comparison).count == 1)
+        // Edited through View As ▸ Text.
+        for mode in [Comparison.Mode.image, .binary] {
+            let viewedAsText = Comparison(mode: mode, title: "file", a: .empty(name: "old"), b: .file(url))
+            #expect(store.dirtyBuffers(for: viewedAsText).count == 1)
+        }
         let folders = Comparison(mode: .folder, title: "folders", a: .file(inside), b: .file(sibling))
         #expect(store.dirtyBuffers(for: folders).count == 1)
 
         store.discard(store.dirtyBuffers)
         #expect(store.dirtyBuffers.isEmpty)
         #expect(try String(contentsOf: url, encoding: .utf8) == "one\n")
+    }
+
+    @Test("unsaved files are found by source before anything has loaded, each once")
+    func dirtyBuffersBeforeLoad() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let clean = try write(Data("one\n".utf8), "clean.txt", in: directory)
+        let store = FileEditStore()
+        let file = try editableFile(.file(url))
+        try store.edit(file, to: "two\n", undoManager: nil, actionName: "Edit")
+
+        // While an option change loads, nothing is shown: Refresh must still find the edits.
+        let sources: [ComparisonSource] = [.file(url), .file(clean)]
+        #expect(store.dirtyBuffers(for: sources, shown: []).map(\.url) == [file.url])
+        #expect(store.dirtyBuffers(for: sources, shown: [file.url]).map(\.url) == [file.url])
+        // A deleted working copy is no longer its source's edit target, but is still shown.
+        #expect(store.dirtyBuffers(for: [], shown: [file.url]).map(\.url) == [file.url])
+        try store.save(try #require(store.buffer(for: file.url)))
+        #expect(store.dirtyBuffers(for: sources, shown: [file.url]).isEmpty)
+    }
+
+    @Test("edits two tabs show are lost only once both are closing")
+    func buffersLostByClosing() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try write(Data("one\n".utf8), "file.txt", in: directory)
+        let store = FileEditStore()
+        try store.edit(try editableFile(.file(url)), to: "two\n", undoManager: nil, actionName: "Edit")
+        let first = Comparison.make(a: .empty(name: "old"), b: .file(url))
+        let second = Comparison.make(a: .file(url), b: .empty(name: "new"))
+        let edited = store.dirtyBuffers(for: second)
+        #expect(edited.count == 1)
+
+        #expect(store.buffers(edited, notShownIn: [first], orUnder: []).isEmpty)
+        #expect(store.buffers(edited, notShownIn: [], orUnder: []).count == 1)
+        #expect(store.buffers(edited, notShownIn: [], orUnder: [directory]).isEmpty)
     }
 
     @Test("typing keeps an unsaved buffer with no undo step, and the editor shows it")

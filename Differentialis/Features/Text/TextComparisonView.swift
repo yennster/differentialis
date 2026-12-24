@@ -348,7 +348,11 @@ struct TextComparisonView: View {
     /// its buffer, not the file), so only the other side really reloads, and the load raises the
     /// banner. Inside an open changeset its file list refreshes too.
     private func reloadAfterDiskChange() async {
-        if let changesetRefresh { changesetRefresh() } else { await load(rereading: true) }
+        if let changesetRefresh, changesetRefresh.coversDiskChanges {
+            changesetRefresh()
+        } else {
+            await load(rereading: true)
+        }
     }
 
     private func changedUnderEditsBanner(_ changed: [ChangedUnderEdits]) -> some View {
@@ -730,9 +734,10 @@ struct TextComparisonView: View {
             .filter { seen.insert($0).inserted }
     }
 
-    /// This comparison's files with unsaved edits.
+    /// This comparison's files with unsaved edits. Found by source as well as by what's loaded:
+    /// `sides` is empty while an option change loads, and Refresh and Save must still see them.
     private var editedBuffers: [FileEditBuffer] {
-        editableURLs.compactMap { model.fileEdits.buffer(for: $0) }.filter { $0.isDirty }
+        model.fileEdits.dirtyBuffers(for: [a, b], shown: editableURLs)
     }
 
     /// The file a change copied in `direction` would go to, when the loaded diff is current (not
@@ -792,7 +797,7 @@ struct TextComparisonView: View {
     private func save() {
         let buffers = editedBuffers
         guard !buffers.isEmpty else { return }
-        if model.fileEdits.saveInteractively(buffers), let changesetRefresh {
+        if model.fileEdits.saveInteractively(buffers), let changesetRefresh, changesetRefresh.coversDiskChanges {
             changesetRefresh()
         }
     }
@@ -1311,7 +1316,7 @@ struct TextComparisonView: View {
             ? loadedContent : nil
         // Files with unsaved edits, and what they looked like when read, to tell whether they have
         // changed on disk underneath (checked off the main actor with the load). By source, as the
-        // load picks the text to show: `editedBuffers` needs `sides`, which an option change clears.
+        // load picks the text to show, since an option change clears `sides`.
         let edited = sourceBuffers.filter { $0.isDirty }.map { $0.file }
         // The editors aren't highlighted, so typing doesn't tokenize.
         let highlights = Theme.syntaxHighlighting && !editing

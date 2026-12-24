@@ -71,7 +71,11 @@ struct BinaryComparisonView: View {
         }
         .task(id: loadKey) { await load() }
         .onSourceFilesChange([a, b]) {
-            if let changesetRefresh { changesetRefresh() } else { await load() }
+            if let changesetRefresh, changesetRefresh.coversDiskChanges {
+                changesetRefresh()
+            } else {
+                await load()
+            }
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: {
             // Inside an open changeset, its refresh also reloads this file (see loadKey).

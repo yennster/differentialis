@@ -67,6 +67,66 @@ struct MyersDiffTests {
         }
     }
 
+    @Test("more edits than one search explores still match the unchanged lines around them")
+    func overBudgetEditsStaySeparate() {
+        // 2,100 edited lines need an edit distance of 4,200, past the 4,096 budget.
+        let a = Array(0..<12_600)
+        let b = a.map { $0 % 6 == 1 ? -$0 : $0 }
+        let edits = myersDiff(a, b)
+        #expect(edits.filter { if case .equal = $0 { return true } else { return false } }.count == 10_500)
+        #expect(reconstructs(a, b))
+    }
+
+    @Test("over-budget inputs with repeats, moves, and few unique elements stay valid")
+    func overBudgetReconstruction() {
+        let a = Array(0..<6_000)
+        #expect(reconstructs(a, a.reversed()))
+        #expect(reconstructs(a, a.shuffled()))
+        // Nothing unique to split at: a block replacement.
+        #expect(reconstructs(a.map { $0 % 7 == 0 ? 0 : -1 - $0 % 40 }, a.map { $0 % 5 + 1 }))
+        // Unique elements amid text that differs throughout.
+        #expect(reconstructs(a.map { $0 % 1_000 == 0 ? $0 : -$0 - 1 }, a.map { $0 % 1_000 == 0 ? $0 : $0 + 10_000 }))
+    }
+
+    @Test("edits in repetitive data after an over-budget stretch stay separate")
+    func overBudgetRepetitiveData() {
+        // 2,250 edited lines among unique ones exceed the budget; the records after them share no
+        // unique line, so their 300 edits need more than the least a part may explore.
+        let unique = Array(0..<9_000)
+        let records = (0..<2_000).flatMap { [-1, -10 - $0 % 50, -100 - ($0 * 7) % 50, -2] }
+        var edited = unique.map { $0 % 4 == 1 ? $0 + 100_000 : $0 } + records
+        for record in stride(from: 0, to: 1_800, by: 6) { edited[9_000 + record * 4 + 1] = -200 - record % 9 }
+        let edits = myersDiff(unique + records, edited)
+        let equal = edits.filter { if case .equal = $0 { return true } else { return false } }.count
+        #expect(equal == 17_000 - 2_250 - 300)
+        #expect(reconstructs(unique + records, edited))
+    }
+
+    @Test("a rewritten file with many unchanged section headers matches the headers")
+    func rewrittenSections() {
+        // Each section differs throughout, so its search is hopeless.
+        let a = (0..<20_000).map { $0 % 1_000 == 0 ? $0 : -$0 - 1 }
+        let b = (0..<20_000).map { $0 % 1_000 == 0 ? $0 : $0 + 100_000 }
+        let edits = myersDiff(a, b)
+        #expect(edits.filter { if case .equal = $0 { return true } else { return false } }.count == 20)
+        #expect(reconstructs(a, b))
+    }
+
+    @Test("a merge with thousands of edits on one side has no conflict with a separate edit")
+    func overBudgetMerge() {
+        let base = (0..<8_400).map { "line \($0)" }
+        var left = base
+        for index in stride(from: 1, to: base.count, by: 4) { left[index] = "left \(index)" }
+        var right = base
+        right[4_002] = "right"
+        let hunks = ThreeWayMerge.merge(base: base.joined(separator: "\n"), left: left.joined(separator: "\n"),
+                                        right: right.joined(separator: "\n"))
+        #expect(ThreeWayMerge.conflictCount(hunks) == 0)
+        var expected = left
+        expected[4_002] = "right"
+        #expect(ThreeWayMerge.mergedText(hunks) == expected.joined(separator: "\n"))
+    }
+
     @Test("large dissimilar inputs stay valid and bounded")
     func largeDissimilar() {
         // Two wholly-dissimilar 20k-element sequences. Before the budget/band fix this allocated
@@ -225,6 +285,7 @@ struct LineDiffTests {
         #expect(LineDiff.split("a\nb") == ["a", "b"])
         #expect(LineDiff.split("") == [""])
         #expect(LineDiff.split("a\n\n") == ["a", ""])   // genuine blank line before EOF is kept
+        #expect(LineDiff.split("a\r\nb\rc\n\rd\r") == ["a", "b", "c", "", "d"])
         let doc = LineDiff.document("a\nb\n", "a\nb\n")
         #expect(doc.isIdentical)
         #expect(doc.allRows.count == 2)
@@ -400,6 +461,26 @@ struct LineDiffTests {
         #expect(LineMatchOptions(ignoreCase: true).ignoredSummary == "ignoring case")
         #expect(LineMatchOptions(whitespace: .trimEdges, ignoreCase: true, ignoreBlankLines: true)
             .ignoredSummary == "ignoring edge whitespace, case and blank lines")
+    }
+
+    @Test("a line starting with a combining mark is still its own line", arguments: ["\n", "\r\n", "\r"])
+    func combiningMarkStartsALine(_ ending: String) {
+        // String matching sees "\r\n" or "\n" joined to what follows and can miss the break.
+        for mark in ["\u{301}", "\u{93F}", "\u{200D}"] {
+            let text = "a" + ending + mark + "b" + ending
+            #expect(ExactText.equal(LineDiff.split(text), ["a", mark + "b"]))
+            #expect(TwoWayMerge.lineSpans(in: text).count == 2)
+            #expect(LineEnding.endings(in: text).count == 2)
+        }
+    }
+
+    @Test("a different number of lines isn't a difference in line endings")
+    func formatDiagnosticsIgnoreLineCount() {
+        // Ignoring blank lines, these match; both use the same ending throughout.
+        #expect(textFormatDifferences("a\nb\n", "a\n\nb\n").isEmpty)
+        #expect(textFormatDifferences("a\r\nb\r\n", "a\r\n\r\nb\r\n").isEmpty)
+        #expect(textFormatDifferences("a", "a\n\n") == ["B has a final newline; A does not."])
+        #expect(textFormatDifferences("a\nb\n", "a\r\n\r\nb\r\n") == ["Line endings: A uses LF; B uses CRLF."])
     }
 
     @Test("format diagnostics catch mixed line endings and final newlines")

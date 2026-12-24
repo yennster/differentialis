@@ -39,7 +39,9 @@ struct DisplayLine: Equatable, Sendable {
             trailingMarks = []
             return
         }
-        let hasTabs = line.contains("\t")
+        // By Character: `contains("\t")` searches for a string, which misses a tab followed by a
+        // combining mark.
+        let hasTabs = line.contains { $0 == "\t" }
         // Where trailing whitespace starts, in source Characters.
         var trailingStart = line.count
         for character in line.reversed() {
@@ -53,7 +55,12 @@ struct DisplayLine: Equatable, Sendable {
         var trailing: [Range<Int>] = []
         if hasTabs { offsets.reserveCapacity(line.count + 1) }
         var column = 0
+        var afterTab = false
         for (index, character) in line.enumerated() {
+            // A combining mark right after a tab joins the expansion's last column when drawn, so
+            // it takes no column of its own.
+            if afterTab, character != "\t", character != " ", "\(Self.spaceMark)\(character)".count == 1 { column -= 1 }
+            afterTab = character == "\t"
             if hasTabs { offsets.append(column) }
             switch character {
             case "\t":

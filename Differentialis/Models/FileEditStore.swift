@@ -273,6 +273,15 @@ final class FileEditStore {
             .compactMap { buffers[$0] }
     }
 
+    /// The unsaved buffers for the files `sources` edit and the files at `shown` (what a comparison
+    /// has loaded, which still names a file since deleted), each once.
+    func dirtyBuffers(for sources: [ComparisonSource], shown: [URL]) -> [FileEditBuffer] {
+        guard !buffers.isEmpty else { return [] }
+        var seen = Set<URL>()
+        return (shown.compactMap { buffers[$0] } + buffers(for: sources))
+            .filter { $0.isDirty && seen.insert($0.url).inserted }
+    }
+
     var dirtyBuffers: [FileEditBuffer] {
         buffers.values.filter { $0.isDirty }.sorted { $0.url.path < $1.url.path }
     }
@@ -290,7 +299,8 @@ final class FileEditStore {
     /// either folder.
     func dirtyBuffers(for comparison: Comparison) -> [FileEditBuffer] {
         switch comparison.mode {
-        case .text:
+        // View As ▸ Text can edit a file detected as an image or binary.
+        case .text, .image, .binary:
             var seen = Set<URL>()
             return [comparison.a, comparison.b].compactMap { dirtyBuffer(for: $0) }
                 .filter { seen.insert($0.url).inserted }
@@ -300,9 +310,17 @@ final class FileEditStore {
                 return nil
             }
             return dirtyBuffers(under: folders)
-        case .image, .merge, .binary, .pasted:
+        case .merge, .pasted:
             return []
         }
+    }
+
+    /// Those of `buffers` that neither `comparisons` nor anything under `folders` shows.
+    func buffers(_ buffers: [FileEditBuffer], notShownIn comparisons: [Comparison],
+                 orUnder folders: [URL]) -> [FileEditBuffer] {
+        var shown = Set(dirtyBuffers(under: folders).map(\.url))
+        for comparison in comparisons { shown.formUnion(dirtyBuffers(for: comparison).map(\.url)) }
+        return buffers.filter { !shown.contains($0.url) }
     }
 
     // MARK: - Editing
