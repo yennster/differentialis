@@ -443,8 +443,8 @@ final class DiffTextView: NSTextView {
         }
         if let currentRange, currentRange.length > 0 {
             style.current.setFill()
-            // Only the lines on screen: a change can be most of the file. A range left past the end by
-            // an edit (until the next diff) has none, and is painted on the last line as it is.
+            // Only the lines on screen: a change can be most of the file. A range an edit has
+            // left past the end of the text (until the next diff) goes to `lineRects` as it is.
             let onScreen = currentRange.location < length
                 ? NSIntersectionRange(NSIntersectionRange(currentRange, NSRange(location: 0, length: length)), visible)
                 : currentRange
