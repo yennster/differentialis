@@ -364,8 +364,15 @@ enum ImageDiffRenderer {
         guard let ca = cgImage(from: a), let cb = cgImage(from: b), !shouldStop(),
               let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
                                                shouldStop: shouldStop) else { return nil }
-        let image = NSImage(cgImage: result.image, size: CGSize(width: result.image.width, height: result.image.height))
-        return (image, result.stats)
+        return (bitmapImage(result.image), result.stats)
+    }
+
+    /// One point per pixel, held as a bitmap: `NSImage(cgImage:size:)` reports its pixel dimensions
+    /// at the main screen's scale, so `pixelSize` came out doubled on Retina Macs.
+    static func bitmapImage(_ cgImage: CGImage) -> NSImage {
+        let image = NSImage(size: CGSize(width: cgImage.width, height: cgImage.height))
+        image.addRepresentation(NSBitmapImageRep(cgImage: cgImage))
+        return image
     }
 
     /// Zero-preserving monotonic lift (`d^0.45`) so subtle 1–16/255 changes glow clearly without
@@ -601,10 +608,7 @@ enum ImageDecoder {
            let orientation = orientation(of: source), orientation != .up,
            let stored = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil),
            let upright = upright(stored, orientation: orientation) {
-            let rep = NSBitmapImageRep(cgImage: upright)
-            let image = NSImage(size: CGSize(width: upright.width, height: upright.height))
-            image.addRepresentation(rep)
-            return image
+            return ImageDiffRenderer.bitmapImage(upright)
         }
         guard let image = NSImage(data: data) else { return nil }
         keepLargestBitmap(of: image)
