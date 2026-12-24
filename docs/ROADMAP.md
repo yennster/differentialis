@@ -5,19 +5,20 @@ one at a time. Read [AGENTS.md](../AGENTS.md#autonomous-roadmap-work) before cla
 
 _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the code and confirmed not yet implemented._
 
-## Where we are (v0.7.0)
+## Where we are (v0.8.0)
 
-Shipped: Myers text diff with character-level highlights and syntax highlighting (split/unified),
-Find and Go to Line, ignore whitespace/case/blank lines, Show Invisibles, a change overview ruler, copying changes into
-files on disk and saving them, Paste Text comparisons
-with per-change copy and unified patch export, image diff (Two-Up / One-Up / Split / Difference, with a changed-pixel
-count and tolerance), View As overrides, recursive folder diff
-with ignore patterns, `.gitignore` support, and sorting,
-three-way merge with conflict navigation, keyboard choices, undo/redo, Resolve All, and word-level Resolve Simple Conflicts,
-git history (paged, any branch or tag) and changed-files views (All / Staged / Unstaged, conflicts open in 3-way merge),
+Shipped: Myers text diff with word-level highlights and syntax highlighting (split/unified), moved-block detection,
+Wrap Lines, Find and Go to Line, ignore whitespace/case/blank lines, regex text filters, Show Invisibles, a change
+overview ruler, copying changes into files on disk or typing in either file with a live re-diff, Paste Text comparisons
+with per-change copy and unified patch export (with file modes), image diff (Two-Up / One-Up / Split / Difference, with a
+changed-pixel count and tolerance, sharp pixels, 1:1, and canvas backgrounds), rendered Markdown preview, binary summaries and property lists as
+text, View As overrides, recursive folder diff with ignore patterns, `.gitignore` support, and sorting,
+three-way merge with conflict navigation, Show Base, syntax colors, keyboard choices, undo/redo, Resolve All, word-level
+Resolve Simple Conflicts, and optional Mergiraf merges, git history (paged, any branch or tag, with ref labels) and
+changed-files views (All / Staged / Unstaged, checkpoints, reviewed marks, conflicts open in 3-way merge),
 file history across renames, Custom Comparison (ref/commit/working copy, since common ancestor,
-saved), themes and fonts, a bundled `differentialis` CLI launcher that also works as git difftool/mergetool (`--wait`,
-`--output`), and Sparkle self-update.
+saved), automatic refresh when files change on disk, themes (including colorblind ones) and fonts, a bundled
+`differentialis` CLI launcher that also works as git difftool/mergetool (`--wait`, `--output`), and Sparkle self-update.
 See the [changelog](../CHANGELOG.md). Bugs and committed work are tracked as GitHub issues; this file is the feature backlog.
 
 ## Product direction
@@ -57,10 +58,10 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | --- | --- | --- | --- | --- |
 | R-001 | S | Shipped (v0.5.0) | **Ignore case** option for text diff (alongside whitespace-insensitive matching). | `Diff/LineDiff.swift`, `TextComparisonView`; unit tests in `Tests/DiffTests.swift` (Swift Testing). |
 | R-002 | S | Shipped (v0.5.0) | **Ignore blank lines** option for text diff. | `Diff/LineDiff.swift`; engine tests. |
-| R-003 | M | Shipped (next version) | **Moved-line detection**: mark deleted/added lines that moved rather than changed. | `Diff/` (new pure-Swift pass over `LineDiff` output); engine tests. |
+| R-003 | M | Shipped (v0.8.0) | **Moved-line detection**: mark deleted/added lines that moved rather than changed. | `Diff/` (new pure-Swift pass over `LineDiff` output); engine tests. |
 | R-004 | S | Open | **Large-file notice and cancel**: the text diff already loads and diffs off-main (`offMain`) with a bounded Myers fallback; add a size/line threshold notice, a Cancel button, and a clear "approximate diff" indicator when the fallback triggers. | `Features/Text/TextComparisonView.swift`, `Diff/MyersDiff.swift`; test the threshold/fallback-flag helper. |
 | R-005 | S | Open | **Show detected text encoding** (UTF-8/BOM, UTF-16, Latin-1 fallback already decoded by `loadText`) in File Properties, and warn when a merge save will convert to UTF-8 (its sources' encodings differ). | `Models/ComparisonSource.swift`, `FilePropertiesView`; tests in `Tests/FolderAndFilterTests.swift`. |
-| R-006 | S | Shipped (next version) | **Word-level diff granularity** for intra-line highlights, as the default. | `Diff/WordDiff.swift`; engine tests. |
+| R-006 | S | Shipped (v0.8.0) | **Word-level diff granularity** for intra-line highlights, as the default. | `Diff/WordDiff.swift`; engine tests. |
 
 ### Navigation & review
 
@@ -72,13 +73,13 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 | R-013 | S | Shipped (v0.6.0) | **Folder diff: sort** by name/status/size/modified date. | `Features/Folder/`; test sort comparator. |
 | R-014 | S | Shipped (v0.6.0) | **Folder diff: ignore patterns** (e.g. `.git`, `.DS_Store`, `node_modules`) editable in Settings. | `Features/Folder/FolderScanner.swift`; `Tests/FolderAndFilterTests.swift`. |
 | R-015 | S | Open | **Folder diff: compare by content hash vs. size+mtime** toggle. | `FolderScanner.swift`; scanner tests. |
-| R-016 | S | Shipped (next version) | **Mark file as reviewed** in folder and git changeset lists (session-only checkmark and progress count). | `Features/Folder/`, `Features/Repo/`. |
+| R-016 | S | Shipped (v0.8.0) | **Mark file as reviewed** in folder and git changeset lists (session-only checkmark and progress count). | `Features/Folder/`, `Features/Repo/`. |
 
 ### Git tool integration & depth
 
 | ID | Size | Status | Feature | Where / Tests |
 | --- | --- | --- | --- | --- |
-| R-020 | S | Shipped (next version) | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
+| R-020 | S | Shipped (v0.8.0) | **`differentialis --help` / `--version`** for the bundled CLI launcher. | `Differentialis/Resources/differentialis` launcher script, `CommandLineToolInstaller.swift`. |
 | R-021 | M | Open | **Git difftool/mergetool setup**: a Settings button (and documented snippet) that writes `difftool.differentialis` / `mergetool.differentialis` into global git config; show current status. | `Git/`, `Features/Settings/`; test config-argument builder with a temp `GIT_CONFIG_GLOBAL`. |
 | R-022 | M | Open | **`differentialis://` URL scheme** to open a path or comparison. Update `docs/command-line.md` and site copy. | `App/`, `project.yml` (then `xcodegen generate`); test URL parsing. |
 | R-023 | S | Shipped (v0.7.0) | **Compare with previous version of a file** (file history list for one path via `git log --follow`). | `Git/GitRepository.swift`, `Features/Repo/`; temp-repo tests in `Tests/GitComparisonTests.swift`. |
@@ -106,9 +107,9 @@ claimed is not recorded here** — it is determined by branches and PRs (see AGE
 
 | ID | Status | Epic |
 | --- | --- | --- |
-| R-100 | Epic | Syntax highlighting inside diffs. Text diff shipped (v0.5.0) with a no-dependency tokenizer (`Syntax/`); more languages, `#!` detection, merge Review colors, and languages embedded in Markdown and HTML shipped (next version); still open: the merge Result editor, Paste Text editors, a language picker. |
+| R-100 | Epic | Syntax highlighting inside diffs. Text diff shipped (v0.5.0) with a no-dependency tokenizer (`Syntax/`); more languages, `#!` detection, merge Review colors, and languages embedded in Markdown and HTML shipped (v0.8.0); still open: the merge Result editor, Paste Text editors, a language picker. |
 | R-101 | Epic | Directory/package (`.app`, `.xcassets`) aware folder diff. |
-| R-102 | Epic | Editable text diff (edit either side with live re-diff, save). Copy Change between files, Save, and typing in either file (Edit presentation, live re-diff) shipped (v0.7.0 for Copy Change and Save; typing in next version). |
+| R-102 | Epic | Editable text diff (edit either side with live re-diff, save). Copy Change between files, Save, and typing in either file (Edit presentation, live re-diff) shipped (v0.7.0 for Copy Change and Save; v0.8.0 for typing). |
 | R-103 | Epic | Shortcuts/App Intents actions ("Compare two files"). |
 | R-104 | Epic | Localization. |
 | R-105 | Epic | Audio/video and PDF-content comparison. |
