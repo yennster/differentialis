@@ -92,10 +92,12 @@ includes `Tests/` automatically through XcodeGen.
 | Test file | Coverage |
 | --- | --- |
 | `Tests/DiffTests.swift` | Myers reconstruction/bounded fallback, budget-sized working array, opt-in cancellation (`offMainCancellable` vs `offMain`), character and line diffs, whitespace/case/blank-line matching, format diagnostics, git parsing, diff3 conflicts and line styles, Both in either order, marks on both sides' edits to neighboring lines, simple-conflict word merges (safe and unsafe cases, exact bytes), conflict-marker labels, merge Review Result line numbers and conflict-card highlights (Left vs Right, each against Base, add/add) |
+| `Tests/ChangeSliderTests.swift` | Where added and removed blocks land: functions and SwiftUI blocks between siblings, file start and end, blocks that meet, replacements keeping their line pairs, relaxed matching, the patch agreeing with the diff, randomized invariants, bounded time |
 | `Tests/MovedLinesTests.swift` | Moved-block detection: unchanged and edited moves (highlights against the original line), re-indented moves and the whitespace option, lines added inside a move, a line removed before an edited one, new code written where a block left (modified row split), in-place rewrites not moves, Ignore Case and text-filter highlights, bounded work on many sharing blocks, randomized invariants, minimum size and trivial lines, unrelated changes left alone, rows/stats/sections unchanged, blocks that swap places, duplicated destinations, NFC vs NFD, ignored blank lines, the size limit |
 | `Tests/TextFilterTests.swift` | Text filters: filtered-only differences match and dim, highlights skip filtered text, comment-only lines skipped like blank lines, combining with whitespace/case and overlapping filters, Character offsets with emoji and partial-character matches, the similarity gate and masking with case ignored, invalid/disabled/empty-match filters skipped, built-in patterns and what they must not match, linear time on whitespace runs and the long-line limit, stored-list decoding (built-ins added later, unreadable entries dropped alone) and the compiled-set cache, randomized line-order invariants |
 | `Tests/MergeSessionTests.swift` | Merge session state: choices, manual Result edits, unsaved-work tracking, reload, ownership by `Comparison`, undo/redo of Review choices and the saved state they return to, per-load conflict highlights and Show Base highlights added after a load, Resolve All Remaining, Resolve Simple Conflicts, line styles per choice and changing them later, nearby edits, conflict-marker labels, saving in the sources' encoding, noticing an output file changed on disk, noticing a source changed on disk (but not the merge's own save over it) |
 | `Tests/MergeEncodingTests.swift` | The encoding a merge is saved in: shared encodings and BOMs, sides that differ, empty and ASCII sides, bytes that don't round-trip |
+| `Tests/SyntaxMergeTests.swift` | Mergiraf through a stand-in script: finding it, supported file names, arguments and exact output, exit statuses, timeout, large output, the private temporary folder and its removal, and (Mac only) proposals: nothing changes until accepted, Reset from Review, final newlines, choices made before or during a run, reloads |
 | `Tests/TextSearchTests.swift` | Find matching (Character offsets, case, changed-only, unified context, merge Review parts, Show Base's Base column and anchors in it), match stepping, Go to Line rows and UTF-16 line ranges |
 | `Tests/OverviewRulerTests.swift` | Change overview ruler math: runs of marks, proportional and minimum-height ticks, bounded merging of overlapping (interleaved) ticks and their drawing order (conflicts on top), viewport from partly visible item frames, grown viewport placement and its drag inverse, strip point → item and fraction, diff (gaps, unified weights) and merge (unresolved vs resolved conflicts, line inside a card, a taller Base column with Show Base) items, merge Review's row split and per-row viewport parts |
 | `Tests/MergeNavigationTests.swift` | Merge Next/Previous Change: conflict-first stops, wraparound, fallback to changes, continuing after a resolve, auto-advance after a choice, stepping through nearby edits |
@@ -341,6 +343,13 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   `DiffCancellation.$enabled.withValue(true)` (what `offMainCancellable` sets up) a cancelled task
   makes it stop the same way; that result is unreliable and must be discarded. It is opt-in
   because most diffs (a merge load) must finish even when the view that started them goes away.
+- `ChangeSlider.swift` is a pass over that edit script, shared by `LineDiff.rows` and `UnifiedPatch`
+  so an exact diff and its patch agree: a block of only additions or only removals slides past identical
+  lines to join a block it can meet, or else to edges with the least indentation and a blank
+  line (or a skipped one), not starting with a closer (`}`, `end`, `#endif`). It compares whole displayed lines by bytes, not match keys, and never puts new lines right in
+  front of a replacement (rows pair from the top). The number of unchanged lines never changes.
+  `ThreeWayMerge`'s own alignment doesn't use it. The scoring is original: git's is GPL-2.0, so
+  don't port it.
 - `CharDiff.swift` computes similarity and intra-line highlights together, with a
   long-line guard. `LineDiff.swift` builds aligned `DiffRow`s, stats, and collapsible
   `DiffDocument` sections. Similar delete/insert pairs become modified rows;
@@ -447,6 +456,13 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   cards and a header count that steps through the places. They are never conflicts (saving and `--wait`'s status
   ignore them), and `MergeSession.resolve` clears a place once the person
   chooses there, also when they pick what was already taken.
+- `Models/SyntaxMerge.swift` runs [Mergiraf](https://mergiraf.org) when it is installed (PATH, then the
+  usual package folders) and lists the file's language. It is GPLv3: only ever run it as a separate
+  process on temporary copies, never bundle or link it. `MergeSession.trySyntaxMerge()` returns a
+  `SyntaxMergeProposal` made from the loaded sources (not the Review choices) and changes nothing;
+  any choice or reload since outdates it. `accept` makes it the Result as a hand edit, so Reset from
+  Review undoes it. It is offered only with
+  conflicts open and no hand edits.
 
 - `OverviewRuler.swift` is the change overview ruler's position math, in *units* (about one per
   drawn line: a collapsed gap is one, a unified modified row two, a merge card its lines plus
@@ -515,7 +531,7 @@ highlighted yet.
 | Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines, text filters; `LineMatchingMenu`, with the list in `Features/Settings/TextFiltersSettings.swift`), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo; `FileTextEditPane.swift`: a file diff's Edit presentation |
-| Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), save warnings and atomic save in the sources' shared encoding |
+| Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), syntax-aware proposals (`SyntaxMergeProposalView.swift`), save warnings and atomic save in the sources' shared encoding |
 | Images | `Features/Image/ImageComparisonView.swift`: Two-Up, One-Up/blink, Split, Difference; `ImageSupport.swift`: `ImageDecoder` (orientation-aware upright decoding), shared zoom/pan gestures, checkerboard, difference renderer (16-bit per-channel deltas in a shared or Display P3 working space, top-left-aligned canvas, hatched size mismatch) and `AlignedCanvasLayout`/`AlignedImageLayer`, the same canvas for Split and One-Up; `PixelDifference.swift`: the per-pixel change test, tolerance threshold, and changed-pixel stats the renderer and Difference's info bar share |
 | Folders | `Features/Folder/FolderScanner.swift`: inventory and byte comparison; `FolderComparisonView.swift`: filtering (`FolderList` works out the visible rows, counts, and empty state once per change), issues, selection, embedded file comparison |
 | Git | `Features/Repo/RepositoryView.swift`: history/working changes, scope switch, conflict banner, commit context menu; `GitFileRow.swift`: shared file row and file context menu; `GitChangesetView.swift` and `ChangesetDetailView.swift`: file lists/detail; `CustomComparisonPopover.swift`: endpoint selection; `GitFileFilterBar.swift`: shared path/type/status filtering; `FileHistoryView.swift`: one file's revisions (Show File History), previous-version and two-revision diffs |

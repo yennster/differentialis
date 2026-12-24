@@ -111,9 +111,21 @@ When cutting a release, add a section here and use it as the release notes:
   changes now say **Both sides edited nearby lines**, and a count in the header steps through them.
   They don't block saving, and making a choice there, even keeping what was taken, clears the note
   ([#168](https://github.com/yennster/differentialis/issues/168)).
+- **Syntax-aware merges with Mergiraf.** If [Mergiraf](https://mergiraf.org) is installed
+  (`brew install mergiraf`), a merge with conflicts in a language it knows offers **Resolve All ▸
+  Try Syntax-Aware Merge…**. It can combine edits that only look like conflicts, such as two added
+  imports or JSON keys. You see what it would change first and choose whether to use it, and
+  **Reset from Review** undoes it. Mergiraf doesn't support Swift
+  ([#171](https://github.com/yennster/differentialis/issues/171)).
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
+
+### Changed
+- **Added and removed code lines up with its structure.** When a function or block is added or
+  removed, text diffs and exported patches now show it whole instead of starting at the previous
+  one's closing brace
+  ([#166](https://github.com/yennster/differentialis/issues/166)).
 
 ### Fixed
 - **The "changed on disk" banner stays up when a diff option changes.** With unsaved edits to a

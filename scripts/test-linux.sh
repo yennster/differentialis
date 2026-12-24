@@ -38,6 +38,7 @@ sources=(
     Models/ReviewMarks.swift
     Models/SavedComparison.swift
     Models/SkippedUpdate.swift
+    Models/SyntaxMerge.swift
     Models/TextFileEncoding.swift
 )
 

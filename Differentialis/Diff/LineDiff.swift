@@ -164,8 +164,17 @@ enum LineDiff {
         let bLines = options.skipsLines ? b.indices.filter { !bSkipped[$0] } : Array(b.indices)
         // Keys compare by bytes, so canonically equivalent but differently encoded lines (NFC vs
         // NFD) are a change, as they are to git and to Copy as Patch.
-        let edits = myersDiff(aLines.map { ExactText(options.key(forFiltered: filtered(a, aFiltered, $0))) },
+        let matched = myersDiff(aLines.map { ExactText(options.key(forFiltered: filtered(a, aFiltered, $0))) },
                               bLines.map { ExactText(options.key(forFiltered: filtered(b, bFiltered, $0))) })
+        // Line blocks up with the code's structure, comparing the lines as they are shown: a block
+        // only slides past exact copies, so relaxed matching keeps its best pairs.
+        let edits = ChangeSlider.slide(matched, aLines.map { ExactText(a[$0]) }, bLines.map { ExactText(b[$0]) },
+                                       gapAbove: { inA, index in
+                                           let lines = inA ? aLines : bLines
+                                           return index < lines.count
+                                               && lines[index] > (index > 0 ? lines[index - 1] + 1 : 0)
+                                       },
+                                       text: { $0.text[...] })
 
         var rows: [DiffRow] = []
         var pendingDeletes: [(Int, String)] = []
