@@ -1,5 +1,6 @@
 defaults write $P appearanceMode light
-WAIT=15 start $D; sleep 2
+WAIT=25 start /tmp/demo/a/wrap.md /tmp/demo/b/wrap.md; stop
+WAIT=8 start $D; sleep 3
 ax click "README.md"; sleep 2; shot 01-text
 preview; shot 02-split
 key 'keystroke "]" using command down'; key 'keystroke "]" using command down'; shot 03-current
@@ -14,7 +15,7 @@ start /tmp/demo/a/CHANGELOG.md /tmp/demo/b/CHANGELOG.md; preview; shot 12-change
 for f in wrap empty big; do start /tmp/demo/a/$f.md /tmp/demo/b/$f.md; preview; shot 13-$f; stop; done
 defaults write $P appearanceMode light
 start; ax click "Paste Text"; sleep 2
-pbcopy < $D/README.md; ax click "Paste" 2; shot 20-paste
+pbcopy < $D/README.md; ax press "Replace B with the clipboard"; pbcopy < $ROOT/tmpshots/old.md; ax press "Replace A with the clipboard"; shot 20-paste
 ax press Preview; shot 21-paste-preview; stop
 for s in tracked cards; do defaults write $P markdownPreviewStyle $s
   start /tmp/demo/old.md /tmp/demo/new.md; preview; shot 30-$s-split; ax press Unified; shot 31-$s-unified; ax press Split; stop; done
