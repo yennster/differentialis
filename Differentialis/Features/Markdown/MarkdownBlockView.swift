@@ -94,7 +94,7 @@ struct MarkdownBlockView: View, Equatable {
                 .accessibilityLabel(isChecked ? "Done" : "Not done")
         } else {
             Text(verbatim: item.number.map { "\($0)." } ?? (depth.isMultiple(of: 2) ? "•" : "◦"))
-                .font(.system(size: size))
+                .font(.system(size: size, weight: item.number == nil ? .bold : .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -114,8 +114,8 @@ struct MarkdownBlockView: View, Equatable {
             code(text)
         case .html(let text):
             excerpted(count: text.count) { range in
-                Text(styled(MarkdownText([MarkdownSpan(text: text, style: .html)]),
-                            changes: changes(removed.text, added.text, count: text.count), size: size, range: range))
+                styled(MarkdownText([MarkdownSpan(text: text, style: .html)]),
+                       changes: changes(removed.text, added.text, count: text.count), size: size, range: range)
             }
         case .rule:
             Rectangle().fill(.secondary.opacity(0.35)).frame(height: 2).padding(.vertical, 8)
@@ -128,8 +128,8 @@ struct MarkdownBlockView: View, Equatable {
     private func paragraph(_ text: MarkdownText, size: CGFloat, weight: Font.Weight = .regular) -> some View {
         let count = text.plain.count
         return excerpted(count: count) { range in
-            Text(styled(text, changes: changes(removed.text, added.text, count: count),
-                        size: size, weight: weight, range: range))
+            styled(text, changes: changes(removed.text, added.text, count: count),
+                   size: size, weight: weight, range: range)
                 .lineSpacing(size * 0.18)
         }
     }
@@ -198,8 +198,8 @@ struct MarkdownBlockView: View, Equatable {
         case .center: (.top, .center)
         case .right: (.topTrailing, .trailing)
         }
-        return Text(styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
-                           range: MarkdownExcerpt.characters(count: count, marks: ranges.removed + ranges.added)))
+        return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
+                      range: MarkdownExcerpt.characters(count: count, marks: ranges.removed + ranges.added))
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
             .padding(.horizontal, 11).padding(.vertical, 6)
@@ -236,7 +236,8 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func styled(_ text: MarkdownText, changes: [ChangedRange], size: CGFloat, weight: Font.Weight = .regular,
-                        range: Range<Int>) -> AttributedString {
+                        range: Range<Int>) -> Text {
+        var parts: [Text] = []
         var result = AttributedString()
         var offset = 0
         for span in text.spans {
@@ -261,12 +262,22 @@ struct MarkdownBlockView: View, Equatable {
             if span.image != nil {
                 attributes.foregroundColor = .secondary
                 if shown.lowerBound == offset {
-                    result.append(AttributedString("\u{25A8}\u{00A0}", attributes: attributes))
+                    parts.append(Text(result))
+                    parts.append(Text(Image(systemName: "photo")).font(font).foregroundStyle(.secondary))
+                    result = AttributedString("\u{00A0}", attributes: attributes)
                 }
             }
             append(characters, from: offset, shown, changes, attributes, inCode: false, to: &result)
         }
-        return result
+        parts.append(Text(result))
+        return Self.joined(parts[...])
+    }
+
+    /// Joined in halves, so a paragraph of a thousand images doesn't nest a thousand deep.
+    private static func joined(_ parts: ArraySlice<Text>) -> Text {
+        guard parts.count > 1 else { return parts.first ?? Text(verbatim: "") }
+        let middle = parts.startIndex + parts.count / 2
+        return Text("\(joined(parts[..<middle]))\(joined(parts[middle...]))")
     }
 
     /// Appends the `shown` characters, with those in `changes` marked.

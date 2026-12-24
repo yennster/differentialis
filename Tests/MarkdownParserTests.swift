@@ -36,7 +36,7 @@ struct MarkdownParserTests {
 
     @Test("Lists, tasks, and quotes")
     func lists() throws {
-        let blocks = try MarkdownParser.blocks("- [ ] todo\n- [x] done\n\n  more\n  3. nested\n  4. next\n\n> quote\n> - in\n")
+        let blocks = try MarkdownParser.blocks("- [ ] todo\n- [x] done\n\n  more\n\n  3. nested\n  4. next\n\n> quote\n> - in\n")
         #expect(blocks.map(\.plain) == ["todo", "done", "more", "nested", "next", "quote", "in"])
         #expect(blocks[0].containers == [.item(.init(number: nil, isStart: true, startsList: true, isChecked: false))])
         #expect(blocks[1].containers == [.item(.init(number: nil, isStart: true, startsList: false, isChecked: true))])
