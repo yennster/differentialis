@@ -46,15 +46,17 @@ struct FileHistoryView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 } else {
                     revisionColumn
-                        .frame(minWidth: 240, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
+                        .frame(minWidth: 270, idealWidth: 320, maxWidth: 460, maxHeight: .infinity)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)   // The list opens narrow, so the diff gets the room.
             }
         }
         .toolbar {
             // Trailing, like the other detail views' toolbars.
+            ToolbarSpacer(.flexible, placement: .automatic)
             ToolbarItem(placement: .automatic) {
                 Button { refreshRequests.request() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh file history (⌘R)")

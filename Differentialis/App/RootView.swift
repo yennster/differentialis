@@ -22,7 +22,7 @@ struct RootView: View {
                 SidebarView()
                     .frame(width: 272)
                     .transition(.move(edge: .leading))
-                Divider()
+                Divider().ignoresSafeArea(edges: .top)
             }
             NavigationStack {
                 detail
@@ -35,6 +35,20 @@ struct RootView: View {
                                 Image(systemName: "sidebar.left")
                             }
                             .help("Toggle Sidebar")
+                        }
+                        // The system title would sit at the leading edge, across the sidebar's
+                        // divider (the toolbar doesn't know about the sidebar pane), so the scene
+                        // hides it and this one is centered. Welcome shows the app's name itself.
+                        if model.route != .welcome {
+                            ToolbarItem(placement: .principal) {
+                                Text(windowTitle)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: 320)
+                                    .help(windowTitle)
+                            }
+                            .sharedBackgroundVisibility(.hidden)
                         }
                     }
             }
@@ -246,7 +260,6 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .background(Theme.canvasTop)
-        .safeAreaInset(edge: .top) { sidebarHeader }
     }
 
     private func changesetRow(_ changeset: OpenChangeset, inOpenSection: Bool = false) -> some View {
@@ -303,22 +316,6 @@ struct SidebarView: View {
     private var orphanedSaved: [SavedComparison] {
         let projectPaths = Set(model.projects.projects.map(\.path))
         return model.store.saved.filter { !projectPaths.contains($0.repoPath) }
-    }
-
-    private var sidebarHeader: some View {
-        HStack(spacing: 10) {
-            DiffMarkView(size: 26)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Differentialis")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                Text("Compare · Merge")
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
     }
 }
 

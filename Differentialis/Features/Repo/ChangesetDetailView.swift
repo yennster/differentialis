@@ -29,6 +29,7 @@ struct ChangesetDetailView: View {
         }
         .toolbar {
             // Trailing, like RepositoryView's toolbar: a leading item would sit over the sidebar.
+            ToolbarSpacer(.flexible, placement: .automatic)
             ToolbarItem(placement: .automatic) {
                 let id = changeset.id
                 Button { Task { await model.refreshChangeset(id) } } label: {

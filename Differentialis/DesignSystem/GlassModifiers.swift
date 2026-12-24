@@ -17,6 +17,26 @@ extension View {
         glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
     }
 
+    /// The glass capsule around a filter bar's controls, for `floatingBottomBar`.
+    func floatingBarStyle() -> some View {
+        padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .glassEffect(.regular, in: .capsule)
+    }
+
+    /// Floats a glass bar over the bottom of a list, which scrolls underneath it: the list's last
+    /// row can still be scrolled clear of the bar, and rows fade out as they pass below it.
+    ///
+    /// The ZStack keeps one bar while the list comes and goes. On a bare `Group` or `if`, SwiftUI
+    /// gives each branch a bar of its own, so a filter that matches nothing would replace the field
+    /// being typed in, and a split view would replace the pane and forget its dragged width.
+    func floatingBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        ZStack { self }
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                bar().padding(.horizontal, 10).padding(.vertical, 8)
+            }
+    }
+
     /// Tinted, interactive glass — used for accent chips and active controls.
     func tintedGlass(_ color: Color, cornerRadius: CGFloat = 12) -> some View {
         glassEffect(.regular.tint(color.opacity(0.55)).interactive(),

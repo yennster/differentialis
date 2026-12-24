@@ -151,6 +151,10 @@ When cutting a release, add a section here and use it as the release notes:
   several sizes, such as `.icns`, show the largest ([#105](https://github.com/yennster/differentialis/issues/105)).
 
 ### Changed
+- **A calmer window that follows macOS 26's design.** The toolbar shows what's open. File lists
+  float their filter bar on glass above the rows, and comparison headers are
+  plain content instead of glass on glass. The sidebar no longer repeats the app's name, and file
+  and commit lists open narrower, leaving more room for the diff.
 - **Whole changed words are highlighted.** Inside a changed line, text diffs, merge conflicts, and
   pasted-text editors now highlight whole words instead of every letter that differs, so a rewritten
   word is no longer broken into scattered letters. A small edit inside a word, such as `color` to
@@ -245,6 +249,8 @@ When cutting a release, add a section here and use it as the release notes:
   old status until ⌘R.
 - **`open Differentialis.app --args …` opens a window.** Launched that way with paths, the app
   started without one.
+- **Toolbar buttons stay clear of the sidebar.** A repository's Refresh, Set Checkpoint, and Compare…
+  buttons sat across the sidebar's edge; they are at the right of the window again.
 - **Comparison controls are no longer cut off in narrow panes.** Beside a file list, the header's
   first controls could slide out of view. They now shorten to symbols, then wrap onto another row
   ([#197](https://github.com/yennster/differentialis/issues/197)).

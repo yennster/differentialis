@@ -8,9 +8,9 @@ import SwiftUI
 private struct PathBarLayout: Layout {
     /// Fraction of the FULL comparison width where the columns split (0.5 = centered).
     var fraction: CGFloat = 0.5
-    /// The bar's total horizontal inset from the comparison's edges (card + inner padding),
+    /// The bar's horizontal inset from each of the comparison's edges,
     /// used to convert `fraction` from window coordinates into this layout's bounds.
-    var horizontalInset: CGFloat = 28
+    var horizontalInset: CGFloat = 16
     var minimumSideWidth: CGFloat = 160
     var horizontalSpacing: CGFloat = 16
     var rowSpacing: CGFloat = 10
@@ -149,7 +149,8 @@ struct TrailingRowsLayout: Layout {
     }
 }
 
-/// The A ↔ B header shown above a comparison, styled as floating glass.
+/// The A ↔ B header shown above a comparison. It belongs to the content, so it has no glass of its
+/// own: the controls in it do.
 struct PathBar<Trailing: View>: View {
     let a: ComparisonSource
     let b: ComparisonSource
@@ -179,9 +180,6 @@ struct PathBar<Trailing: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .glassCard(cornerRadius: 16)
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
     }
 
     /// In a narrow pane the segmented controls drop their titles, and then the controls wrap onto
