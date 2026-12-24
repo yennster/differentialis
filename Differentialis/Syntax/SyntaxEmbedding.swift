@@ -133,6 +133,10 @@ extension SyntaxGrammar {
             c.isEmpty ? [] : [SyntaxToken(range: 0..<c.count, kind: kind)]
         }
         func starts(_ prefix: String) -> Bool { Self.matches(c, 0, Array(prefix)) }
+        /// The line is `dashes` and nothing else but trailing whitespace.
+        func isDashes(_ dashes: String) -> Bool {
+            starts(dashes) && c[dashes.count...].allSatisfy(\.isWhitespace)
+        }
 
         switch state {
         case .diffHunk(let old, let new):
@@ -156,8 +160,11 @@ extension SyntaxGrammar {
             }
             state = .normal
         case .diffMessage:
-            // A commit message, whose `- item` lines remove nothing.
-            guard starts("---") || starts("diff ") else { return [] }
+            // A commit message, and any notes after its `---`, whose `- item` lines remove nothing.
+            // Only a file header ends it: prose can start with "diff " or be underlined with dashes.
+            guard starts("diff -") || starts("Index: ") || starts("--- ") && !isDashes("---") else {
+                return isDashes("---") ? whole(.comment) : []
+            }
             state = .normal
         default:
             break
@@ -170,12 +177,11 @@ extension SyntaxGrammar {
         if Self.diffFileHeaders.contains(where: starts) { return whole(.heading) }
         if Self.diffNotes.contains(where: starts) { return whole(.comment) }
         // `git format-patch`: a message, `---`, the patch, then `-- ` and git's version.
-        if starts("From "), c.count > 45, c[5..<45].allSatisfy({ $0.isASCII && $0.isHexDigit }), c[45] == " " {
+        if Self.diffMessageStarts.contains(where: starts) {
             state = .diffMessage
             return whole(.comment)
         }
-        let trimmed = String(c.prefix(5)).trimmingCharacters(in: .whitespaces)
-        if trimmed == "---" || trimmed == "--" { return whole(.comment) }
+        if isDashes("---") || isDashes("--") { return whole(.comment) }
         switch c.first {
         case "+", ">": return whole(.string)
         case "-", "<": return whole(.literal)
@@ -183,7 +189,9 @@ extension SyntaxGrammar {
         }
     }
 
-    private static let diffFileHeaders = ["diff ", "Index: ", "--- ", "+++ ", "*** "]
+    private static let diffFileHeaders = ["diff -", "Index: ", "--- ", "+++ ", "*** "]
+    /// First lines of mail, Mercurial, and Debian patches, which describe the change in prose.
+    private static let diffMessageStarts = ["From ", "From: ", "Subject: ", "Description: ", "# HG changeset patch"]
     private static let diffNotes = [
         "index ", "old mode ", "new mode ", "new file mode ", "deleted file mode ", "similarity index ",
         "dissimilarity index ", "rename from ", "rename to ", "copy from ", "copy to ", "Binary files ",

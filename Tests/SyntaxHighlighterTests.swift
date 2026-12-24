@@ -767,6 +767,21 @@ struct SyntaxHighlighterTests {
         #expect(mail[4]["---"] == .comment)
         #expect(mail[9]["-b"] == .literal)
         #expect(mail[11]["-- "] == .comment)
+        // Dash rules, prose, and notes after `---` don't end the message; a file header does.
+        for start in ["From \(sha) Mon", "From mboxrd@z Thu", "# HG changeset patch", "Description: x"] {
+            let notes = lines("\(start)\n---------\ndiff depending on\n- item\n---\n- v2\n> said\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-b\n+c", .diff)
+            #expect(notes[1...3].allSatisfy { $0.isEmpty }, "\(start)")
+            #expect(notes[4]["---"] == .comment)
+            #expect(notes[5...6].allSatisfy { $0.isEmpty }, "\(start)")
+            #expect(notes[7]["--- a/x"] == .heading)
+            #expect(notes[10]["-b"] == .literal)
+        }
+        // Only a line of nothing but dashes is a separator.
+        let bare = lines("--    old\n  -- context\n -- \n-- ", .diff)
+        #expect(bare[0]["--    old"] == .literal)
+        #expect(bare[1].isEmpty)
+        #expect(bare[2].isEmpty)
+        #expect(bare[3]["-- "] == .comment)
         // README snippets often have no headers at all.
         #expect(lines("```diff\n- a\n+ b\n```", .markdown)[1...2] == [["- a": .literal], ["+ b": .string]])
     }

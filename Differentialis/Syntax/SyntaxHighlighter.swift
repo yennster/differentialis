@@ -270,7 +270,7 @@ enum SyntaxLineState: Hashable, Sendable {
     case diffHunk(old: Int, new: Int)
     /// Inside a hunk of a merge's combined diff, whose lines start with a marker per parent.
     case diffMergeHunk(parents: Int)
-    /// Inside the commit message of a `git format-patch` file.
+    /// Inside the prose before a patch, such as the commit message in a `git format-patch` file.
     case diffMessage
 
     /// What may precede a here-document's terminator.
