@@ -21,10 +21,14 @@ extension GitRepository {
         }
     }
 
+    /// The label of the side before a root commit.
+    private static let noParentLabel = "—"
+
     private func source(_ side: GitSide?, path: String, label: String) -> ComparisonSource {
         guard let side else {
             let name = (path as NSString).lastPathComponent
-            return .empty(name: "\(name) — \(label) (absent)")
+            // A root commit has no parent to name.
+            return .empty(name: label == Self.noParentLabel ? "\(name) (absent)" : "\(name) — \(label) (absent)")
         }
         return source(side, path: path, label: label)
     }
@@ -76,7 +80,7 @@ extension GitRepository {
     /// no previous version and a deleted one no new version; each reads as an absent side. Like
     /// `makeComparison`, called from view bodies, so it runs no git.
     func makeComparison(previousVersionOf revision: GitFileRevision) -> Comparison {
-        let parentLabel = revision.commit.firstParent.map { String($0.prefix(7)) } ?? "—"
+        let parentLabel = revision.commit.firstParent.map { String($0.prefix(7)) } ?? Self.noParentLabel
         var comparison = Comparison.make(
             a: source(revision.parentSide, path: revision.parentPath, label: parentLabel),
             b: source(revision.side, path: revision.path, label: revision.commit.shortSHA),
@@ -256,7 +260,7 @@ extension GitRepository {
             files = try changedFiles(inCommit: commit.id)
         }
         let a: GitSide = .ref(parent ?? "\(commit.id)^")
-        let aLabel = parent.map { String($0.prefix(7)) } ?? "—"
+        let aLabel = parent.map { String($0.prefix(7)) } ?? Self.noParentLabel
         return (files, a, .ref(commit.id), aLabel, commit.shortSHA)
     }
 }

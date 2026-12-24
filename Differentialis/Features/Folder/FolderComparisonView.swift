@@ -49,7 +49,7 @@ struct FolderComparisonView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar(a: a, b: b, leftAccent: Theme.brandAlt, rightAccent: Theme.brandAlt) { toolbar }
+            PathBar(a: a, b: b) { toolbar }
             Divider().opacity(0.4)
             if scanning {
                 ProgressView("Scanning folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -209,7 +209,8 @@ struct FolderComparisonView: View {
             Text("\(ignored.count) item\(ignored.count == 1 ? "" : "s") ignored")
                 .font(.system(size: 11))
             Spacer()
-            SettingsLink { Text("Edit…").font(.system(size: 11)) }
+            EditInSettingsButton(title: "Edit…", tab: .folders)
+                .font(.system(size: 11))
                 .buttonStyle(.borderless)
                 .help("Change ignore patterns in Settings ▸ Folders")
         }

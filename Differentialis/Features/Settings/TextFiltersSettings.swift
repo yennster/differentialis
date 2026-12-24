@@ -11,56 +11,46 @@ struct TextFiltersSettings: View {
 
     var body: some View {
         let filters = TextFilter.decode(stored)
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(spacing: 0) {
-                ForEach(Array(filters.enumerated()), id: \.element.id) { index, filter in
-                    if index > 0 { Divider() }
-                    if filter.isBuiltIn {
-                        builtInRow(filter)
-                    } else {
-                        CustomTextFilterRow(filter: filter,
-                                            commit: { edited in replace(edited) },
-                                            remove: { update { $0.removeAll { $0.id == filter.id } } })
-                    }
+        Section {
+            ForEach(filters) { filter in
+                if filter.isBuiltIn {
+                    builtInRow(filter)
+                } else {
+                    CustomTextFilterRow(filter: filter,
+                                        commit: { edited in replace(edited) },
+                                        remove: { update { $0.removeAll { $0.id == filter.id } } })
                 }
             }
-            .padding(.vertical, 2)
-            .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Text a filter matches doesn't count as a difference: lines that differ only there match and are drawn dimmed, and a line left blank by a filter (such as a comment-only line) is treated like a blank line. Each pattern is a regular expression matched within one line. The filters apply to every text comparison, whatever the file type; turn them on and off here or from a comparison's line-matching menu.")
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+        } header: {
+            Text("Ignore in Text Comparisons")
+            Text("Text a filter matches doesn't count as a difference. Each pattern is a regular expression matched within one line.")
+        } footer: {
+            HStack(alignment: .top, spacing: 10) {
+                Text("Lines that differ only in filtered text are drawn dimmed, and a line a filter leaves blank counts as a blank line. A comparison's line-matching menu turns filters on and off too.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Add Filter") {
                     // Off until its pattern is written, so a half-typed one never applies.
                     update { $0.append(TextFilter(name: "Custom filter", pattern: "", isEnabled: false)) }
                 }
-                .controlSize(.small)
             }
         }
     }
 
     private func builtInRow(_ filter: TextFilter) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Toggle(filter.name, isOn: Binding(
-                get: { filter.isEnabled },
-                set: { enabled in replace(with: filter.id) { $0.isEnabled = enabled } }))
-                .labelsHidden()
-                .toggleStyle(.checkbox)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(filter.name)
-                Text(filter.pattern)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(filter.pattern)
-            }
-            Spacer()
+        Toggle(isOn: Binding(
+            get: { filter.isEnabled },
+            set: { enabled in replace(with: filter.id) { $0.isEnabled = enabled } })) {
+            // Built-in names are noun phrases ("ignoring memory addresses"); a row starts a line.
+            Text(filter.name.prefix(1).uppercased() + filter.name.dropFirst())
+            Text(filter.pattern)
+                .monospaced()
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(filter.pattern)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
     }
 
     private func replace(_ filter: TextFilter) {
@@ -99,27 +89,19 @@ private struct CustomTextFilterRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Toggle(filter.name, isOn: Binding(
-                get: { filter.isEnabled },
-                set: { enabled in
-                    var edited = drafted
-                    edited.isEnabled = enabled
-                    commit(edited)
-                }))
-                .labelsHidden()
-                .toggleStyle(.checkbox)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    TextField("Name", text: $name)
+                    TextField("Name", text: $name, prompt: Text("Name"))
                         .frame(width: 150)
                         .focused($focused, equals: .name)
                         .accessibilityLabel("Filter name")
-                    TextField("Regular expression", text: $pattern)
+                    TextField("Regular expression", text: $pattern, prompt: Text("Regular expression"))
                         .font(.system(size: 12, design: .monospaced))
                         .autocorrectionDisabled()
                         .focused($focused, equals: .pattern)
                         .accessibilityLabel("Filter pattern")
                 }
+                .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { commit(drafted) }
                 if let draftError {
@@ -134,9 +116,15 @@ private struct CustomTextFilterRow: View {
             .buttonStyle(.borderless)
             .help("Remove Filter")
             .accessibilityLabel("Remove \(filter.displayName)")
+            Toggle(filter.displayName, isOn: Binding(
+                get: { filter.isEnabled },
+                set: { enabled in
+                    var edited = drafted
+                    edited.isEnabled = enabled
+                    commit(edited)
+                }))
+                .labelsHidden()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
         .onAppear { name = filter.name; pattern = filter.pattern }
         // Closing Settings, or going back to a comparison while a field is focused, doesn't
         // move focus within this window, so save then too. A commit after Remove finds no row

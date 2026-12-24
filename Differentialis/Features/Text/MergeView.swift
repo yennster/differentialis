@@ -1102,7 +1102,7 @@ private struct HunkBlock: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.conflict)
-                Text("Conflict — choose a side").font(.system(size: 11.5, weight: .semibold))
+                Text("Conflict: choose a side").font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Theme.conflict)
             }
             HStack(alignment: .top, spacing: 8) {
@@ -1179,7 +1179,8 @@ private struct HunkBlock: View {
             HStack {
                 Text(title).font(.system(size: 10.5, weight: .bold)).foregroundStyle(color)
                 Spacer()
-                Button("Use") { choose() }.buttonStyle(.borderless).controlSize(.small).foregroundStyle(color)
+                Button("Use \(title)") { choose() }
+                    .buttonStyle(.bordered).controlSize(.small)
                     .help("Use \(title)’s lines (⌃⌘\(shortcut) when selected)")
             }
             VStack(alignment: .leading, spacing: 0) {

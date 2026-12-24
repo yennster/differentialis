@@ -154,8 +154,6 @@ struct TrailingRowsLayout: Layout {
 struct PathBar<Trailing: View>: View {
     let a: ComparisonSource
     let b: ComparisonSource
-    var leftAccent: Color = Theme.removed
-    var rightAccent: Color = Theme.modified
     /// Where the comparison's columns split (fraction of the full width); the B heading
     /// tracks it so a dragged split keeps the headings over their columns.
     var splitFraction: CGFloat = 0.5
@@ -165,7 +163,7 @@ struct PathBar<Trailing: View>: View {
 
     var body: some View {
         PathBarLayout(fraction: splitFraction) {
-            sideChip(a, accent: leftAccent, label: "A")
+            sideChip(a, accent: Theme.removed, label: "A")
             // The arrow leads the B group so the whole B heading starts flush with the
             // right column's left edge instead of the arrow dangling over the left column.
             HStack(spacing: 12) {
@@ -173,7 +171,7 @@ struct PathBar<Trailing: View>: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                sideChip(b, accent: rightAccent, label: "B")
+                sideChip(b, accent: Theme.modified, label: "B")
             }
             controls
         }
@@ -257,8 +255,7 @@ struct PathBar<Trailing: View>: View {
 }
 
 extension PathBar where Trailing == EmptyView {
-    init(a: ComparisonSource, b: ComparisonSource,
-         leftAccent: Color = Theme.removed, rightAccent: Color = Theme.modified) {
-        self.init(a: a, b: b, leftAccent: leftAccent, rightAccent: rightAccent) { EmptyView() }
+    init(a: ComparisonSource, b: ComparisonSource) {
+        self.init(a: a, b: b) { EmptyView() }
     }
 }

@@ -162,9 +162,10 @@ enum FilePropertiesBuilder {
     }
 
     private static func formattedSize(_ count: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return "\(formatter.string(fromByteCount: count)) (\(count.formatted()) bytes)"
+        let exact = BinaryComparisonResult.byteCount(count)
+        // Below that, the rounded size only says the same again.
+        guard count >= 1_000 else { return exact }
+        return "\(ByteCountFormatter.string(fromByteCount: count, countStyle: .file)) (\(exact))"
     }
 
     private static func add(image: (dimensions: String, format: String, colorSpace: String),
@@ -234,7 +235,6 @@ struct FilePropertiesView: View {
         }
         .frame(width: 540)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Theme.canvas)
         .task {
             rows = await Task.detached { FilePropertiesBuilder.rows(a: a, b: b) }.value
             loaded = true
@@ -246,14 +246,12 @@ struct FilePropertiesView: View {
             Text("File Properties").font(.system(size: 14, weight: .semibold))
             HStack(spacing: 0) {
                 Color.clear.frame(width: 124)
-                badge("A", Theme.brand).frame(maxWidth: .infinity, alignment: .leading)
+                badge("A", Theme.removed).frame(maxWidth: .infinity, alignment: .leading)
                 badge("B", Theme.modified).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
         }
         .padding(.top, 14).padding(.bottom, 12)
-        .background(LinearGradient(colors: [Theme.brand.opacity(0.30), .clear],
-                                   startPoint: .top, endPoint: .bottom))
     }
 
     private func badge(_ text: String, _ color: Color) -> some View {

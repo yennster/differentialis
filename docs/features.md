@@ -170,7 +170,7 @@ Differentialis uses the system `git`. To launch it from git, see
 - Open comparisons, folders, and repositories update when files change on disk, such as after an editor
   save or a commit.
 - A merge with unsaved work offers a Reload button instead of discarding it.
-- Turn it off in **Settings ▸ Files**.
+- Turn it off in **Settings ▸ General**.
 
 **View As**
 - Override the detected type from a file comparison's header: **Text**, **Binary** (format, size, and SHA-256), or
@@ -191,5 +191,5 @@ Differentialis uses the system `git`. To launch it from git, see
 **Updates**
 - A banner offers new versions (**Skip**, **Later**, or **Update**) and installs them in place, or choose
   **Check for Updates…** in the app menu. Each download's signature is verified first.
-- **Settings ▸ Updates** controls automatic checks and downloads, and clears a skipped version. Powered
+- **Settings ▸ General** controls automatic checks and downloads, and clears a skipped version. Powered
   by [Sparkle](https://sparkle-project.org).

@@ -477,10 +477,10 @@ struct TextComparisonView: View {
         ContentUnavailableView {
             if fileModeChange != nil {
                 // `FileModeBanner` says how. Matching options may be hiding edits too.
-                Label(sameContents ? "Same contents, different file mode" : "Different file mode",
-                      systemImage: "lock.doc")
+                summaryLabel(sameContents ? "Same contents, different file mode" : "Different file mode",
+                             systemImage: "lock.doc", color: Theme.modified)
             } else {
-                Label("No differences", systemImage: "checkmark.seal.fill")
+                summaryLabel("No differences", systemImage: "checkmark.seal.fill", color: Theme.added)
             }
         } description: {
             Text(fileModeChange != nil && sameContents ? "Every line of A and B matches."
@@ -489,13 +489,21 @@ struct TextComparisonView: View {
         } actions: {
             viewFileButton
         }
-        .foregroundStyle(fileModeChange != nil ? Theme.modified : Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Only the symbol takes the color; the words stay as readable as any other text.
+    private func summaryLabel(_ title: String, systemImage: String, color: Color) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(color)
+        }
     }
 
     private var formatOnlyState: some View {
         ContentUnavailableView {
-            Label("Text matches, formatting differs", systemImage: "textformat")
+            summaryLabel("Text matches, formatting differs", systemImage: "textformat", color: Theme.modified)
         } description: {
             // Name the ignored differences too, so a match under the options isn't mistaken for
             // text that differs only in formatting.
@@ -505,7 +513,6 @@ struct TextComparisonView: View {
             // With Show Invisibles on, the lines show each one's ending.
             viewFileButton
         }
-        .foregroundStyle(Theme.modified)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1680,9 +1687,7 @@ struct LineMatchingMenu: View {
                     Toggle(TextFilter.validationError(for: filter.pattern) == nil
                            ? filter.displayName : "\(filter.displayName) (Invalid)", isOn: isEnabled(filter))
                 }
-                SettingsLink {
-                    Text("Edit Text Filters…")
-                }
+                EditInSettingsButton(title: "Edit Text Filters…", tab: .filters)
             }
         } label: {
             Image(systemName: options.isExact ? "space" : "space.circle.fill")

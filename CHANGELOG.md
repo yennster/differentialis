@@ -44,7 +44,7 @@ When cutting a release, add a section here and use it as the release notes:
 - **Syntax highlighting in merges.** Review colors code the way text diffs do, in conflict cards, merged
   changes, and unchanged lines (faded there)
   ([#107](https://github.com/yennster/differentialis/issues/107)).
-- **Colorblind themes.** Settings ▸ Theme has a new **Colorblind** theme for Dark and one for
+- **Colorblind themes.** Settings ▸ Appearance has a new **Colorblind** theme for Dark and one for
   Light that don't rely on red vs. green: added lines are blue, removed ones orange (rust in
   Light), modified ones pink (purple in Light), and conflicts yellow (olive in Light). Moved
   lines are near-white (navy in Light) instead of violet, which can look the same as blue. Change
@@ -56,7 +56,7 @@ When cutting a release, add a section here and use it as the release notes:
   Right in every conflict card. With it on, Left and Right each highlight what they changed from
   Base rather than from each other, and Base marks the characters either side replaced or deleted,
   so you can see each side's own edit. An add/add conflict, which has no Base, keeps the Left
-  against Right highlights. The Base column's **Use** button takes the place of Use Base, and Find
+  against Right highlights. **Use Base** moves to that column, and Find
   searches Base while it's shown. Off by default; the choice is remembered
   ([#58](https://github.com/yennster/differentialis/issues/58)).
 - **Moved code is highlighted.** When a block of lines moves (a function moved further down, a
@@ -113,7 +113,7 @@ When cutting a release, add a section here and use it as the release notes:
   discarding them, and saving the merge over one of its own files doesn't count as a change. A text
   diff with unsaved copied changes keeps showing them and says when that file changed on disk,
   with **Reload from Disk…** to save or discard them first. Turn
-  it off with **Settings ▸ Files ▸ Refresh automatically when files change**
+  it off with **Settings ▸ General ▸ Refresh automatically when files change**
   ([#25](https://github.com/yennster/differentialis/issues/25)).
 - **Full paths in the comparison header.** Hover a side's name to see its full path, or right-click
   it for **Copy Path**, **Copy File Name**, and **Reveal in Finder**. A git snapshot isn't a file on
@@ -155,6 +155,11 @@ When cutting a release, add a section here and use it as the release notes:
   float their filter bar on glass above the rows, and comparison headers are
   plain content instead of glass on glass. The sidebar no longer repeats the app's name, and file
   and commit lists open narrower, leaving more room for the diff.
+- **Settings has tabs.** General, Appearance, Text, Text Filters, and Folders replace one long page,
+  and links such as **Edit Text Filters…** open the right one.
+- **Tidier pop-ups and summaries.** Keyboard Shortcuts, File Properties, the theme editor, and the "No
+  differences" and binary file summaries follow macOS 26's standard styles, and a merge conflict's
+  buttons say **Use Left** and **Use Right**.
 - **Whole changed words are highlighted.** Inside a changed line, text diffs, merge conflicts, and
   pasted-text editors now highlight whole words instead of every letter that differs, so a rewritten
   word is no longer broken into scattered letters. A small edit inside a word, such as `color` to

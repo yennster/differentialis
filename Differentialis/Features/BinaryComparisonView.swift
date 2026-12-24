@@ -235,7 +235,7 @@ struct BinaryComparisonView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .glassCard(cornerRadius: 14)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
         .padding(8)
     }
 

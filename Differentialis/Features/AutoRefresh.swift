@@ -8,7 +8,7 @@ extension EnvironmentValues {
 
 extension View {
     /// Runs `onChange` after one of `sources`' files changes on disk (editor saves, `git checkout`),
-    /// while Settings ▸ Files ▸ Refresh Automatically is on. Sources without a file (git blobs,
+    /// while Settings ▸ General ▸ Refresh Automatically is on. Sources without a file (git blobs,
     /// pasted text, an absent side) aren't watched. Several quick writes run it once.
     func onSourceFilesChange(_ sources: [ComparisonSource],
                              perform onChange: @escaping @MainActor @Sendable () async -> Void) -> some View {
