@@ -547,10 +547,18 @@ struct GitRepository {
         case .typeRegular: break
         default: return nil
         }
-        let fileMode = try? run(["config", "--type=bool", "--get", "core.fileMode"])
-        if fileMode?.trimmingCharacters(in: .whitespacesAndNewlines) == "false" {
-            let tracked = try? indexEntry(path: path)
-            return tracked.flatMap { $0.isSymlink || $0.isSubmodule ? nil : $0.mode } ?? GitEntry.fileMode
+        func isOff(_ setting: String) -> Bool {
+            let value = try? run(["config", "--type=bool", "--get", setting])
+            return value?.trimmingCharacters(in: .whitespacesAndNewlines) == "false"
+        }
+        // An unmerged path has no stage 0; git goes by ours.
+        func tracked() -> GitEntry? {
+            (try? indexEntry(path: path)) ?? (try? indexEntry(path: path, stage: 2))
+        }
+        // Without links, a tracked one is checked out as a file holding its destination.
+        if isOff("core.symlinks"), tracked()?.isSymlink == true { return GitEntry.symlinkMode }
+        if isOff("core.fileMode") {
+            return tracked().flatMap { $0.isSymlink || $0.isSubmodule ? nil : $0.mode } ?? GitEntry.fileMode
         }
         let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
         return permissions & 0o100 != 0 ? GitEntry.executableMode : GitEntry.fileMode

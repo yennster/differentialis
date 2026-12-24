@@ -1286,7 +1286,7 @@ extension GitComparisonTests {
         #expect(try clone.run(["ls-files", "--stage"]) == fixture.repository.run(["ls-files", "--stage"]))
     }
 
-    @Test("a working file's mode follows core.fileMode")
+    @Test("a working file's mode follows core.fileMode and core.symlinks")
     func workingCopyModeFollowsConfiguration() throws {
         let fixture = try TemporaryGitRepository()
         try fixture.write("x\n", to: "file.txt")
@@ -1297,6 +1297,14 @@ extension GitComparisonTests {
         try fixture.git(["config", "core.fileMode", "false"])
         #expect(fixture.repository.workingCopyMode(path: "file.txt") == "100644")
         #expect(fixture.repository.workingCopyMode(path: "missing.txt") == nil)
+
+        // A tracked link checked out as a file is still a link to git.
+        try link("link", to: "file.txt", in: fixture)
+        try fixture.git(["add", "-A"])
+        try fixture.git(["config", "core.symlinks", "false"])
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("link"))
+        try fixture.write("other.txt", to: "link")
+        #expect(fixture.repository.workingCopyMode(path: "link") == "120000")
     }
 
     @Test("changed symlinks compare their destinations in commits and the working copy")
