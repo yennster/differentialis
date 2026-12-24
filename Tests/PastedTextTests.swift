@@ -161,4 +161,35 @@ struct PastedTextAnalysisTests {
         #expect(analysis.bToA == [LineLink(line: 0, matched: true), LineLink(line: 1, matched: false),
                                   LineLink(line: 1, matched: true)])
     }
+
+    @Test("searching for the decorations on screen finds the same ones as checking them all")
+    func decorationsTouchingVisibleRange() {
+        var random = SeededGenerator(seed: 102)
+        let pool = ["", "", "a", "b", "let x = 1", "let x = 2", "👋 hi", "}"]
+        for _ in 0..<150 {
+            func text() -> String {
+                (0..<Int.random(in: 0...12, using: &random))
+                    .map { _ in pool.randomElement(using: &random)! + ["\n", "\r\n"].randomElement(using: &random)! }
+                    .joined()
+            }
+            let a = text(), b = text()
+            let options = LineMatchOptions(ignoreBlankLines: Bool.random(using: &random))
+            let analysis = PastedTextAnalysis.make(a: a, b: b, options: options)
+            for (decorations, length) in [(analysis.a, a.utf16.count), (analysis.b, b.utf16.count)] {
+                for location in 0...(length + 1) {
+                    for size in [0, 1, 7, length] {
+                        let visible = NSRange(location: location, length: size)
+                        let fills = decorations.lineFills.filter { EditorDecorations.touches($0.range, visible) }
+                        #expect(Array(decorations.lineFills(touching: visible)) == fills)
+                        let hunks = decorations.hunkRanges.indices.filter {
+                            EditorDecorations.touches(decorations.hunkRanges[$0], visible)
+                        }
+                        #expect(Array(decorations.hunkIndices(touching: visible)) == hunks)
+                    }
+                    let after = decorations.hunkRanges.indices.filter { decorations.hunkRanges[$0].location >= location }
+                    #expect(Array(decorations.hunkIndices(from: location)) == after)
+                }
+            }
+        }
+    }
 }
