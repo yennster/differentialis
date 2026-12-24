@@ -14,6 +14,11 @@ struct MarkdownMarks: Equatable, Sendable {
     var marker = false
     /// The code's language is another one.
     var language = false
+    /// Where the first change in the text is, on whichever side has it. All before it is the same on
+    /// both, so both sides of a long block can draw the same part.
+    var focus: Int?
+    /// The same for a table's cells.
+    var cellFocus: [Cell: Int] = [:]
 
     struct Cell: Hashable, Sendable {
         var row: Int
@@ -46,25 +51,36 @@ struct MarkdownDiff: Sendable {
 
     init(_ a: [MarkdownBlock], _ b: [MarkdownBlock]) {
         var removed: [Int] = [], added: [Int] = []
+        var numbering = MarkdownNumbering(a, b)
+        let letters = MarkdownSimilarity.Budget()
+
+        func add(_ i: Int?, _ j: Int?, isEqual: Bool = false) {
+            let isRenumbered = numbering.isRenumbered(i, j)
+            switch (i, j) {
+            case let (i?, j?):
+                var row = MarkdownDiffRow(kind: isEqual && !isRenumbered ? .equal : .modified, left: a[i], right: b[j])
+                if !isEqual {
+                    (row.leftMarks, row.rightMarks) = Self.marks(a[i], b[j])
+                    if !isRenumbered { row.woven = MarkdownWoven(a[i], b[j], (row.leftMarks, row.rightMarks)) }
+                }
+                if isRenumbered {
+                    row.leftMarks.marker = true
+                    row.rightMarks.marker = true
+                }
+                if row.kind.isChange { stats.modifications += 1 }
+                rows.append(row)
+            case let (i?, nil):
+                rows.append(MarkdownDiffRow(kind: .deleted, left: a[i]))
+                stats.deletions += 1
+            case let (nil, j?):
+                rows.append(MarkdownDiffRow(kind: .inserted, right: b[j]))
+                stats.insertions += 1
+            case (nil, nil): break
+            }
+        }
 
         func flush() {
-            Self.align(removed, added, score: MarkdownSimilarity(a, b, removed, added).score) { i, j in
-                switch (i, j) {
-                case let (i?, j?):
-                    let marks = Self.marks(a[i], b[j])
-                    rows.append(MarkdownDiffRow(kind: .modified, left: a[i], right: b[j],
-                                                leftMarks: marks.left, rightMarks: marks.right,
-                                                woven: MarkdownWoven(a[i], b[j], marks)))
-                    stats.modifications += 1
-                case let (i?, nil):
-                    rows.append(MarkdownDiffRow(kind: .deleted, left: a[i]))
-                    stats.deletions += 1
-                case let (nil, j?):
-                    rows.append(MarkdownDiffRow(kind: .inserted, right: b[j]))
-                    stats.insertions += 1
-                case (nil, nil): break
-                }
-            }
+            Self.align(removed, added, score: MarkdownSimilarity(a, b, removed, added, letters).score) { add($0, $1) }
             removed = []
             added = []
         }
@@ -73,16 +89,7 @@ struct MarkdownDiff: Sendable {
             switch edit {
             case .equal(let i, let j):
                 flush()
-                // The one place an item's number counts: where its list starts from.
-                let renumbered = zip(Self.listStarts(a[i]), Self.listStarts(b[j]))
-                    .contains { $0 != nil && $1 != nil && $0 != $1 }
-                var row = MarkdownDiffRow(kind: renumbered ? .modified : .equal, left: a[i], right: b[j])
-                if renumbered {
-                    row.leftMarks.marker = true
-                    row.rightMarks.marker = true
-                    stats.modifications += 1
-                }
-                rows.append(row)
+                add(i, j, isEqual: true)
             case .delete(let i): removed.append(i)
             case .insert(let j): added.append(j)
             }
@@ -90,15 +97,6 @@ struct MarkdownDiff: Sendable {
         flush()
         for (index, row) in rows.enumerated() where row.kind.isChange {
             if index == 0 || !rows[index - 1].kind.isChange { changeIDs.append(row.id) }
-        }
-    }
-
-    /// The first number of each list that starts at this block, by nesting level. Compared only where
-    /// both sides start a list, so an item moved down its list isn't a change.
-    private static func listStarts(_ block: MarkdownBlock) -> [Int?] {
-        block.containers.map { container in
-            guard case .item(let item) = container, item.isStart, item.startsList else { return nil }
-            return item.number
         }
     }
 
@@ -179,6 +177,8 @@ struct MarkdownDiff: Sendable {
             tableMarks(old, new, &left, &right)
         default: break
         }
+        left.focus = (left.text + right.text).map(\.lowerBound).min()
+        right.focus = left.focus
         return (left, right)
     }
 
@@ -195,10 +195,14 @@ struct MarkdownDiff: Sendable {
         let aText = a.characters.map(ExactCharacter.init), bText = b.characters.map(ExactCharacter.init)
         let words = WordDiff.highlights(aText, bText)
         let aKept = unmarked(aText.count, words.left), bKept = unmarked(bText.count, words.right)
-        guard aKept.count == bKept.count else { return (words.left, words.right) }
+        // A highlight can take in the space or symbol beside it on one side only.
+        let oldKept = aKept.map { aText[$0] }, newKept = bKept.map { bText[$0] }
+        let same: [(Int, Int)] = oldKept == newKept ? Array(zip(aKept, bKept)) : myersDiff(oldKept, newKept).compactMap {
+            if case .equal(let i, let j) = $0 { (aKept[i], bKept[j]) } else { nil }
+        }
         let aStyles = looks(a), bStyles = looks(b)
         var left = words.left, right = words.right
-        for (i, j) in zip(aKept, bKept) where aStyles[i] != bStyles[j] {
+        for (i, j) in same where aStyles[i] != bStyles[j] {
             left.append(i..<(i + 1))
             right.append(j..<(j + 1))
         }
@@ -329,14 +333,79 @@ struct MarkdownDiff: Sendable {
                 switch (column.old, column.new) {
                 case let (from?, to?):
                     let marks = textMarks(a.rows[i][from], b.rows[j][to])
-                    if !marks.left.isEmpty { left.cells[.init(row: i, column: from)] = marks.left }
-                    if !marks.right.isEmpty { right.cells[.init(row: j, column: to)] = marks.right }
+                    guard let focus = (marks.left + marks.right).map(\.lowerBound).min() else { continue }
+                    let old = MarkdownMarks.Cell(row: i, column: from), new = MarkdownMarks.Cell(row: j, column: to)
+                    if !marks.left.isEmpty { left.cells[old] = marks.left }
+                    if !marks.right.isEmpty { right.cells[new] = marks.right }
+                    left.cellFocus[old] = focus
+                    right.cellFocus[new] = focus
                 case let (from?, nil): left.wholeCells.insert(.init(row: i, column: from))
                 case let (nil, to?): right.wholeCells.insert(.init(row: j, column: to))
                 case (nil, nil): break
                 }
             }
         }
+    }
+}
+
+/// Tells a list whose numbers changed from one that only counts on past added or removed items.
+private struct MarkdownNumbering {
+    private struct Item {
+        var level: Int
+        var list: Int
+        var number: Int
+    }
+
+    private struct ListPair: Hashable {
+        var old: Int
+        var new: Int
+    }
+
+    private let old: [[Item]]
+    private let new: [[Item]]
+    /// Items of each list that only its side has, so far.
+    private var removed: [Int: Int] = [:]
+    private var added: [Int: Int] = [:]
+    /// How far apart two lists' numbers are, so that a change marks the first item it moves.
+    private var shift: [ListPair: Int] = [:]
+
+    init(_ a: [MarkdownBlock], _ b: [MarkdownBlock]) {
+        old = Self.items(a)
+        new = Self.items(b)
+    }
+
+    /// The numbered items that start at each block.
+    private static func items(_ blocks: [MarkdownBlock]) -> [[Item]] {
+        var lists: [Int: Int] = [:]
+        var next = 0
+        return blocks.map { block in
+            block.containers.enumerated().compactMap { level, container in
+                guard case .item(let item) = container, item.isStart, let number = item.number else { return nil }
+                if item.startsList || lists[level] == nil {
+                    lists[level] = next
+                    next += 1
+                }
+                return Item(level: level, list: lists[level]!, number: number)
+            }
+        }
+    }
+
+    /// Call for every row, in order.
+    mutating func isRenumbered(_ i: Int?, _ j: Int?) -> Bool {
+        let before = i.map { old[$0] } ?? [], after = j.map { new[$0] } ?? []
+        var isRenumbered = false
+        for item in before {
+            guard let other = after.first(where: { $0.level == item.level }) else {
+                removed[item.list, default: 0] += 1
+                continue
+            }
+            let distance = (other.number - added[other.list, default: 0]) - (item.number - removed[item.list, default: 0])
+            let pair = ListPair(old: item.list, new: other.list)
+            if distance != shift[pair, default: 0] { isRenumbered = true }
+            shift[pair] = distance
+        }
+        for item in after where !before.contains(where: { $0.level == item.level }) { added[item.list, default: 0] += 1 }
+        return isRenumbered
     }
 }
 
@@ -347,6 +416,11 @@ private struct MarkdownSimilarity {
     private static let maximumWords = 1_000
     /// Text longer than this isn't compared letter by letter, which is slow.
     private static let maximumLetters = 80
+
+    /// Letter by letter comparisons left for the whole document.
+    final class Budget {
+        var comparisons = 4_000
+    }
 
     private struct Words {
         var counts: [Substring: Int] = [:]
@@ -359,8 +433,10 @@ private struct MarkdownSimilarity {
     private let b: [MarkdownBlock]
     private let aWords: [Int: Words]
     private let bWords: [Int: Words]
+    private let budget: Budget
 
-    init(_ a: [MarkdownBlock], _ b: [MarkdownBlock], _ removed: [Int], _ added: [Int]) {
+    init(_ a: [MarkdownBlock], _ b: [MarkdownBlock], _ removed: [Int], _ added: [Int], _ budget: Budget) {
+        self.budget = budget
         self.a = a
         self.b = b
         // Nothing to pair: skip reading the words.
@@ -379,7 +455,8 @@ private struct MarkdownSimilarity {
         var score = total == 0 ? 0 : 2 * Double(shared) / Double(total)
         // One edited word is all of a short heading, so compare its letters.
         if score < Self.threshold, min(left.total, right.total) <= 3, max(left.total, right.total) <= 8,
-           let old = left.short, let new = right.short {
+           let old = left.short, let new = right.short, budget.comparisons > 0 {
+            budget.comparisons -= 1
             score = similarity(old, new)
             guard score >= 0.5 else { return nil }
         }
@@ -427,11 +504,10 @@ enum MarkdownExcerpt {
     static let maximumCells = 2_000
     static let maximumColumns = 40
 
-    /// The characters to draw, starting near the first change.
-    static func characters(count: Int, marks: [Range<Int>], limit: Int = maximumCharacters) -> Range<Int> {
+    /// The characters to draw, starting near `focus`, the first change.
+    static func characters(count: Int, focus: Int?, limit: Int = maximumCharacters) -> Range<Int> {
         guard count > limit else { return 0..<count }
-        let first = marks.map(\.lowerBound).min() ?? 0
-        let start = min(max(0, first - min(200, limit / 4)), count - limit)
+        let start = min(max(0, (focus ?? 0) - min(200, limit / 4)), count - limit)
         return start..<(start + limit)
     }
 

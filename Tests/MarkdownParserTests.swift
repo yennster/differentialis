@@ -106,11 +106,26 @@ struct MarkdownParserTests {
         }
         #expect(try one(String(repeating: "- ", count: 300)).content == .rule)
         #expect(try one(String(repeating: "* ", count: 300)).content == .rule)
-        // On the small stack of a background thread, as the preview reads files.
-        let nested = (0..<600).map { String(repeating: "  ", count: $0) + "- item" }.joined(separator: "\n")
-        #expect(await offMain { (try? MarkdownParser.blocks(nested))?.isEmpty } == false)
-        let inline = [String(repeating: "[", count: 50_000), String(repeating: "*a **b ", count: 5_000)]
-        #expect(await offMain { inline.allSatisfy { (try? MarkdownParser.blocks($0)) != nil } })
+        // Lists that go on nesting from line to line.
+        let lines = (0..<8).map { String(repeating: "\t", count: 50 * $0) + String(repeating: "- ", count: 100) + "x" }
+        #expect(throws: MarkdownParser.TooComplex.self) { try MarkdownParser.blocks(lines.joined(separator: "\n")) }
+        func steps(_ count: Int, prefix: String = "") -> String {
+            (0..<count).map { prefix + String(repeating: "  ", count: $0) + "- item" }.joined(separator: "\n")
+        }
+        #expect(throws: MarkdownParser.TooComplex.self) { try MarkdownParser.blocks(steps(150, prefix: "> ")) }
+        #expect(try MarkdownParser.blocks(steps(90)).count == 90)
+        #expect(!MarkdownParser.isTooDeep(String(repeating: "- a\n  - b\n\n> c\n\n1. d\n", count: 500)))
+    }
+
+    @Test("Emphasis and links nested as deep as a file can hold don't crash", arguments: [
+        ("*a ", "b* "), ("**a ", "b** "), ("*", "*"), ("[", "](a)"), ("![", "](a)"), ("~~a ", "b~~ "), ("*(", ")*"),
+    ])
+    func deepInline(_ open: String, _ close: String) async {
+        let count = 100_000 / (open.utf8.count + close.utf8.count)
+        let text = String(repeating: open, count: count) + "x" + String(repeating: close, count: count)
+        let start = ContinuousClock.now
+        #expect(await offMain { (try? MarkdownParser.blocks(text))?.isEmpty } == false)
+        print("Markdown: \(count) nested \(open) parsed in \(ContinuousClock.now - start)")
     }
 
     @Test("A small file can't ask for an enormous table")

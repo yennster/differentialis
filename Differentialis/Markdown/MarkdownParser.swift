@@ -9,38 +9,55 @@ enum MarkdownParser {
     /// Quotes and lists nested deeper than this are drawn at this depth.
     private static let maximumDepth = 12
 
-    /// Foundation follows nesting one call inside another, so a line of thousands of `>` could overflow
-    /// the stack.
-    private static let maximumMarkers = 100
+    /// Quotes and lists nested deeper than this aren't read: each piece of text carries all of them.
+    private static let maximumNesting = 100
+    /// Foundation may follow nested emphasis one call inside another, and a background thread's own
+    /// stack is small. Only the part used takes memory.
+    private static let stackSize = 1 << 30
     /// Cells of one table, counting those that rows leave out.
     private static let maximumCells = 500_000
 
     /// Text built to be slow or to crash a parser.
     struct TooComplex: Error {}
 
-    /// Whether a line starts with more quote and list markers than any document needs.
+    /// Whether quotes and lists may nest deeper than any document needs. Counts too many rather than
+    /// too few: a list stays open for every line indented as far as its text.
     static func isTooDeep(_ text: String) -> Bool {
         var text = text
         return text.withUTF8 { bytes in
             func isSpace(_ index: Int) -> Bool { index >= bytes.count || [0x20, 0x09, 0x0A, 0x0D].contains(bytes[index]) }
             func isNewline(_ index: Int) -> Bool { bytes[index] == 0x0A || bytes[index] == 0x0D }
             var index = 0
+            // The column where the text of each open list item starts.
+            var items: [Int] = []
             while index < bytes.count {
-                var markers = 0
+                var quotes = 0, column = 0
+                let before = items
+                func open(_ width: Int) {
+                    while let last = items.last, last > column { items.removeLast() }
+                    column += width
+                    items.append(column + 1)
+                }
                 // A line of one repeated bullet is a rule.
                 var bullet: UInt8?
                 var isRule = true
                 line: while index < bytes.count {
                     let byte = bytes[index]
                     switch byte {
-                    case 0x20, 0x09: index += 1
+                    case 0x20:
+                        column += 1
+                        index += 1
+                    case 0x09:
+                        column = (column / 4 + 1) * 4
+                        index += 1
                     case UInt8(ascii: ">"):
-                        markers += 1
+                        quotes += 1
+                        column += 1
                         isRule = false
                         index += 1
                     case UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"):
                         guard isSpace(index + 1) else { isRule = false; break line }
-                        markers += 1
+                        open(1)
                         if byte == UInt8(ascii: "+") || bullet ?? byte != byte { isRule = false }
                         bullet = byte
                         index += 1
@@ -50,7 +67,7 @@ enum MarkdownParser {
                         while end < bytes.count, end - index < 9, (0x30...0x39).contains(bytes[end]) { end += 1 }
                         guard end < bytes.count, bytes[end] == UInt8(ascii: ".") || bytes[end] == UInt8(ascii: ")"),
                               isSpace(end + 1) else { break line }
-                        markers += 1
+                        open(end + 1 - index)
                         index = end + 1
                     case 0x0A, 0x0D: break line
                     default:
@@ -58,7 +75,7 @@ enum MarkdownParser {
                         break line
                     }
                 }
-                if markers > maximumMarkers, !isRule { return true }
+                if isRule { items = before } else if items.count + quotes > maximumNesting { return true }
                 while index < bytes.count, !isNewline(index) { index += 1 }
                 index += 1
             }
@@ -76,17 +93,36 @@ enum MarkdownParser {
             body = matter.body
         }
         guard !isTooDeep(body) else { throw TooComplex() }
-        let parsed = try AttributedString(markdown: body, options: .init(
-            allowsExtendedAttributes: false, interpretedSyntax: .full,
-            failurePolicy: .returnPartiallyParsedIfPossible))
+        return blocks + (try onLargeStack { [body] in
+            let parsed = try AttributedString(markdown: body, options: .init(
+                allowsExtendedAttributes: false, interpretedSyntax: .full,
+                failurePolicy: .returnPartiallyParsedIfPossible))
+            var builder = Builder()
+            for run in parsed.runs {
+                try builder.add(String(parsed[run.range].characters), run.presentationIntent?.components ?? [],
+                                inline: run.inlinePresentationIntent ?? [], link: run.link, image: run.imageURL)
+            }
+            builder.finish()
+            return builder.blocks
+        })
+    }
 
-        var builder = Builder()
-        for run in parsed.runs {
-            try builder.add(String(parsed[run.range].characters), run.presentationIntent?.components ?? [],
-                        inline: run.inlinePresentationIntent ?? [], link: run.link, image: run.imageURL)
+    private static func onLargeStack(_ work: @escaping @Sendable () throws -> [MarkdownBlock]) throws -> [MarkdownBlock] {
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            box.result = Result { try work() }
+            done.signal()
         }
-        builder.finish()
-        return blocks + builder.blocks
+        thread.stackSize = stackSize
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        done.wait()
+        return try box.result.get()
+    }
+
+    /// Written by one thread before the semaphore, and read by the other after it.
+    private final class Box: @unchecked Sendable {
+        var result: Result<[MarkdownBlock], any Error> = .success([])
     }
 
     /// Collects runs of text into the block each belongs to.

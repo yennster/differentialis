@@ -13,18 +13,24 @@ struct MarkdownLink: Hashable, Sendable {
         return url
     }
 
-    /// The text is itself a web address, on another site than the link goes to.
+    /// The text shows a web address, on another site than the link goes to.
     var isMisleading: Bool {
-        let shown = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let isAddress = shown.hasPrefix("http://") || shown.hasPrefix("https://")
-        guard isAddress || shown.hasPrefix("www.") else { return false }
-        guard let host = Self.host(isAddress ? shown : "https://" + shown) else { return true }
-        return host != Self.host(address)
+        // Invisible characters could break up an address without the reader seeing it.
+        let visible = String(String.UnicodeScalarView(text.lowercased().unicodeScalars.filter {
+            !$0.properties.isDefaultIgnorableCodePoint
+        }))
+        let site = Self.host(address)
+        return visible.split { $0.isWhitespace || "()[]<>\"'“”‘’,;".contains($0) }.contains { word in
+            let start = [word.range(of: "http://"), word.range(of: "https://")].compactMap { $0?.lowerBound }.min()
+            if let start { return Self.host(String(word[start...])) != site || site == nil }
+            guard word.hasPrefix("www.") else { return false }
+            return Self.host("https://" + word) != site || site == nil
+        }
     }
 
     private static func host(_ address: String) -> String? {
-        let word = address.prefix { !$0.isWhitespace }
-        guard let host = URL(string: String(word))?.host()?.lowercased() else { return nil }
+        guard var host = URL(string: address)?.host()?.lowercased() else { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 

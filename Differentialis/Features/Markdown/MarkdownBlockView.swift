@@ -148,7 +148,7 @@ struct MarkdownBlockView: View, Equatable {
 
     /// Text for the part of a block that is drawn, saying so when that isn't all of it.
     private func excerpted(count: Int, @ViewBuilder _ text: (Range<Int>) -> some View) -> some View {
-        let range = MarkdownExcerpt.characters(count: count, marks: removed.text + added.text)
+        let range = MarkdownExcerpt.characters(count: count, focus: removed.focus ?? added.focus)
         return VStack(alignment: .leading, spacing: 6) {
             text(range)
                 .textSelection(.enabled)
@@ -213,7 +213,7 @@ struct MarkdownBlockView: View, Equatable {
         case .right: (.topTrailing, .trailing)
         }
         return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
-                      range: MarkdownExcerpt.characters(count: count, marks: ranges.removed + ranges.added,
+                      range: MarkdownExcerpt.characters(count: count, focus: removed.cellFocus[place] ?? added.cellFocus[place],
                                                         limit: limit))
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)

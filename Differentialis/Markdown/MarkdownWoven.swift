@@ -53,6 +53,7 @@ struct MarkdownWoven: Sendable {
         case (.rule, .rule): break
         default: return nil
         }
+        added.focus = (removed.text + added.text).map(\.lowerBound).min()
     }
 
     /// What is around a block, apart from numbers and whether a checkbox is ticked. A change here can't
@@ -180,6 +181,7 @@ struct MarkdownWoven: Sendable {
                 cells.append(woven?.text ?? newText)
                 if let woven, !woven.removed.isEmpty { removed.cells[place] = woven.removed }
                 if let woven, !woven.added.isEmpty { added.cells[place] = woven.added }
+                if let woven { added.cellFocus[place] = (woven.removed + woven.added).map(\.lowerBound).min() }
             }
             rows.append(cells)
         }

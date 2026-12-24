@@ -261,10 +261,10 @@ struct MarkdownDiffTests {
 
     @Test("Only part of an enormous block is drawn, near its first change")
     func excerpts() {
-        #expect(MarkdownExcerpt.characters(count: 50, marks: []) == 0..<50)
-        let long = MarkdownExcerpt.characters(count: 100_000, marks: [60_000..<60_010])
+        #expect(MarkdownExcerpt.characters(count: 50, focus: nil) == 0..<50)
+        let long = MarkdownExcerpt.characters(count: 100_000, focus: 60_000)
         #expect(long.count == MarkdownExcerpt.maximumCharacters && long.contains(60_005))
-        #expect(MarkdownExcerpt.characters(count: 100_000, marks: [99_990..<100_000]).upperBound == 100_000)
+        #expect(MarkdownExcerpt.characters(count: 100_000, focus: 99_990).upperBound == 100_000)
 
         let rows = (0..<5_000).map { [text("\($0)"), text("v")] }
         let shown = MarkdownExcerpt.rows(MarkdownTable(alignments: [.left, .left], rows: rows),
@@ -382,6 +382,58 @@ struct MarkdownDiffTests {
         #expect(ticked.woven?.added.marker == true)
     }
 
+    @Test("A changed number is a change; counting past an added or removed item isn't")
+    func numbers() {
+        func kinds(_ a: [MarkdownBlock], _ b: [MarkdownBlock]) -> [DiffRow.Kind] { MarkdownDiff(a, b).rows.map(\.kind) }
+        let a = item("Open the box", number: 1, first: true)
+        let b = { item("Take one pill", number: $0, first: $1) }
+        let c = { item("Close it again", number: $0) }
+        // `7)` after `1.` starts another list.
+        #expect(kinds([a, b(2, false), c(3)], [a, b(7, true), c(8)]) == [.equal, .modified, .equal])
+        #expect(kinds([a, b(2, false)], [a, b(1, true)]) == [.equal, .modified])
+        #expect(kinds([a, b(2, false), c(3)], [a, c(2)]) == [.equal, .deleted, .equal])
+        #expect(kinds([b(1, true), c(2)], [a, b(2, false), c(3)]) == [.inserted, .equal, .equal])
+        #expect(kinds([b(1, true), c(2)], [a, b(5, true), c(6)]) == [.inserted, .modified, .equal])
+        #expect(kinds([a, b(2, false)], [item("Open the lid", number: 4, first: true), b(5, false)]) == [.modified, .equal])
+    }
+
+    @Test("A changed link is highlighted whatever else changed beside it")
+    func linkBesideEdit() {
+        func block(_ word: String, _ link: String) -> MarkdownBlock {
+            MarkdownBlock(content: .paragraph(MarkdownText([
+                MarkdownSpan(text: "Use \(word), see "), MarkdownSpan(text: "the site", link: link)])))
+        }
+        let row = MarkdownDiff([block("foo-bar", "https://a.example")], [block("baz-", "https://b.example")]).rows[0]
+        #expect(highlighted("Use foo-bar, see the site", row.leftMarks.text).last == "the site")
+        #expect(highlighted("Use baz-, see the site", row.rightMarks.text).last == "the site")
+    }
+
+    @Test("Both sides of a long block draw the same part")
+    func sharedExcerpt() {
+        let start = String(repeating: "word ", count: 10_000)
+        let row = MarkdownDiff([paragraph(start + "end of it")], [paragraph(start + "new end of it")]).rows[0]
+        #expect(row.leftMarks.text.isEmpty)
+        #expect(row.leftMarks.focus == 50_000 && row.rightMarks.focus == 50_000)
+    }
+
+    @Test("A document of long single words is paired in reasonable time")
+    func manyLongWords() {
+        func words(_ seed: Int) -> [MarkdownBlock] {
+            var value = UInt64(seed)
+            return (0..<2_000).map { index in
+                if index % 51 == 50 { return paragraph("same") }
+                return paragraph(String((0..<78).map { _ -> Character in
+                    value = value &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                    return Character(UnicodeScalar(UInt8(97 + (value >> 33) % 26)))
+                }))
+            }
+        }
+        let a = words(1), b = words(2)
+        let start = ContinuousClock.now
+        _ = MarkdownDiff(a, b)
+        #expect(ContinuousClock.now - start < .seconds(20))
+    }
+
     // MARK: - Links
 
     @Test("A link whose text names another site is misleading")
@@ -394,6 +446,12 @@ struct MarkdownDiffTests {
         #expect(isMisleading("https://bank.example", "mailto:a@evil.example"))
         #expect(!isMisleading("https://bank.example/a", "https://www.bank.example/a?b"))
         #expect(!isMisleading("www.bank.example", "http://www.bank.example"))
+        #expect(isMisleading("Go to https://bank.example.", "https://evil.example"))
+        #expect(isMisleading("ahttps://bank.example", "https://evil.example"))
+        #expect(isMisleading("h\u{200B}ttps://bank.example", "https://evil.example"))
+        #expect(!isMisleading("see https://bank.example.", "https://bank.example"))
+        #expect(!isMisleading("https://archive.example/https://bank.example", "https://archive.example/x"))
+        #expect(!isMisleading("README.md", "https://bank.example/README.md"))
         #expect(!isMisleading("our site", "https://evil.example"))
     }
 
