@@ -10,6 +10,8 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-24
+
 ### Added
 - **File mode changes.** A file in a repository whose permissions changed (`chmod +x`), or that
   became a link, now shows a banner such as "File mode changed: 100644 → 100755" above its diff.
@@ -41,8 +43,8 @@ When cutting a release, add a section here and use it as the release notes:
   Markdown that name a language, and scripts and styles in HTML, are colored in that language, and
   `.diff` and `.patch` files have their headers, added lines, and removed lines colored
   ([#107](https://github.com/yennster/differentialis/issues/107)).
-- **Syntax highlighting in merges.** Review colors code the way text diffs do, in conflict cards, merged
-  changes, and unchanged lines (faded there)
+- **Syntax highlighting in merges.** Review colors code the way text diffs do, in conflict cards,
+  merged changes, and unchanged lines (faded there)
   ([#107](https://github.com/yennster/differentialis/issues/107)).
 - **Colorblind themes.** Settings ▸ Theme has a new **Colorblind** theme for Dark and one for
   Light that don't rely on red vs. green: added lines are blue, removed ones orange (rust in
@@ -87,13 +89,13 @@ When cutting a release, add a section here and use it as the release notes:
   filtered text match and are drawn dimmed rather than hidden, filtered text is never highlighted
   inside a changed line, and a line a filter leaves blank (a comment-only line) is treated like a
   blank line ([#55](https://github.com/yennster/differentialis/issues/55)).
-- **Branch and tag labels and full commit messages in History.** Commit rows show small capsules
-  for the branches, remote branches, and tags pointing at each commit (two, then "+N" with the rest
-  in its tooltip), with the checked-out branch outlined (a detached HEAD gets its own capsule). The selected commit's header shows every label
-  and the whole message under the subject, read only when the commit is selected; a long message
-  starts collapsed behind **Show More**, and the text is selectable. When a rebase or amend moved
-  the commit date, the header shows it beside the author date
-  ([#29](https://github.com/yennster/differentialis/issues/29)).
+- **Branch and tag labels and full commit messages in History.** Commit rows show small capsules for
+  the branches, remote branches, and tags pointing at each commit (two, then "+N" with the rest in
+  its tooltip), with the checked-out branch outlined (a detached HEAD gets its own capsule). The
+  selected commit's header shows every label and the whole message under the subject, read only when
+  the commit is selected; a long message starts collapsed behind **Show More**, and the text is
+  selectable. When a rebase or amend moved the commit date, the header shows it beside the author
+  date ([#29](https://github.com/yennster/differentialis/issues/29)).
 - **Type directly in a file diff.** A text diff where a side is a file on disk now has a
   **Diff / Edit** switch in its toolbar. **Edit** shows both files in editors you can type in,
   re-diffed as you pause, with changed lines and characters highlighted and the two panes
@@ -122,10 +124,10 @@ When cutting a release, add a section here and use it as the release notes:
   branch or revision label can still be shortened, and the tooltip shows it in full
   ([#108](https://github.com/yennster/differentialis/issues/108)).
 - **Merges point out edits on neighboring lines.** When Left changes a line and Right changes the
-  one next to it, the merge keeps both edits without a conflict, although git would report one. Those
-  changes now say **Both sides edited nearby lines**, and a count in the header steps through them.
-  They don't block saving, and making a choice there, even keeping what was taken, clears the note
-  ([#168](https://github.com/yennster/differentialis/issues/168)).
+  one next to it, the merge keeps both edits without a conflict, although git would report one.
+  Those changes now say **Both sides edited nearby lines**, and a count in the header steps through
+  them. They don't block saving, and making a choice there, even keeping what was taken, clears the
+  note ([#168](https://github.com/yennster/differentialis/issues/168)).
 - **Syntax-aware merges with Mergiraf.** If [Mergiraf](https://mergiraf.org) is installed
   (`brew install mergiraf`), a merge with conflicts in a language it knows offers **Resolve All ▸
   Try Syntax-Aware Merge…**. It can combine edits that only look like conflicts, such as two added
@@ -143,12 +145,13 @@ When cutting a release, add a section here and use it as the release notes:
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
-- **Sharp pixels when you zoom into an image.** Once an image pixel covers two or more screen pixels, it's
-  drawn as a crisp square instead of a blur, in every image mode. That includes small images such as
-  icons, which Fit already enlarges. A new **1:1** button beside **Fit** shows actual pixels on both
-  sides, lined up with each other, and a canvas menu puts a checkerboard (the default), black, white, or
-  gray behind the images. Split no longer shows B through the transparent parts of A, and files with
-  several sizes, such as `.icns`, show the largest ([#105](https://github.com/yennster/differentialis/issues/105)).
+- **Sharp pixels when you zoom into an image.** Once an image pixel covers two or more screen
+  pixels, it's drawn as a crisp square instead of a blur, in every image mode. That includes small
+  images such as icons, which Fit already enlarges. A new **1:1** button beside **Fit** shows actual
+  pixels on both sides, lined up with each other, and a canvas menu puts a checkerboard (the
+  default), black, white, or gray behind the images. Split no longer shows B through the transparent
+  parts of A, and files with several sizes, such as `.icns`, show the largest
+  ([#105](https://github.com/yennster/differentialis/issues/105)).
 
 ### Changed
 - **A calmer window that follows macOS 26's design.** The toolbar shows what's open. File lists
@@ -166,8 +169,8 @@ When cutting a release, add a section here and use it as the release notes:
   ([#166](https://github.com/yennster/differentialis/issues/166)).
 
 ### Fixed
-- The text diff's previous and next change buttons have tooltips and VoiceOver labels, like the other
-  toolbar buttons.
+- The text diff's previous and next change buttons have tooltips and VoiceOver labels, like the
+  other toolbar buttons.
 - **The "changed on disk" banner stays up when a diff option changes.** With unsaved edits to a
   file that another app has since changed, toggling Ignore Whitespace, Ignore Case, or another
   option in a text diff hid the warning. It now stays until you press **Keep Edits**, save, or
@@ -175,20 +178,21 @@ When cutting a release, add a section here and use it as the release notes:
   remembered for the file until it changes on disk again
   ([#158](https://github.com/yennster/differentialis/issues/158)).
 - **Large merges open without freezing.** Merge Review used to lay out every line of a long
-  unchanged stretch or resolved change at once, so a 10,000-line file with one conflict froze
-  the window on open. Long stretches are now drawn a few dozen lines at a time as you scroll.
-  When a text diff is superseded (a toggled option, another file picked), its line-matching
-  step now stops early instead of running to the end in the background, and the diff engine no longer sizes a working buffer by the
-  whole file's length ([#102](https://github.com/yennster/differentialis/issues/102)).
+  unchanged stretch or resolved change at once, so a 10,000-line file with one conflict froze the
+  window on open. Long stretches are now drawn a few dozen lines at a time as you scroll. When a
+  text diff is superseded (a toggled option, another file picked), its line-matching step now stops
+  early instead of running to the end in the background, and the diff engine no longer sizes a
+  working buffer by the whole file's length
+  ([#102](https://github.com/yennster/differentialis/issues/102)).
 - **Diff options apply faster.** Changing Ignore Whitespace, Ignore Case, or another line-matching
   option no longer reads both files (or runs git) again when they haven't changed, and syntax
   colors aren't worked out while syntax highlighting is off
   ([#102](https://github.com/yennster/differentialis/issues/102)).
-- **Large folders and repositories respond faster.** A folder comparison filters and counts its files
-  once per change instead of many times per redraw, so typing a filter or picking a file in a folder
-  with thousands of files keeps up. When a refresh rescans the folders, the list, the open file, and
-  the divider now stay in place. A repository's All changes list scans the working tree with
-  `git status` once instead of twice
+- **Large folders and repositories respond faster.** A folder comparison filters and counts its
+  files once per change instead of many times per redraw, so typing a filter or picking a file in a
+  folder with thousands of files keeps up. When a refresh rescans the folders, the list, the open
+  file, and the divider now stay in place. A repository's All changes list scans the working tree
+  with `git status` once instead of twice
   ([#102](https://github.com/yennster/differentialis/issues/102)).
 - **Smoother scrolling and resizing in long diffs.** The side-by-side editors look up only the
   changes on screen as they scroll, instead of checking every change in the file, and dragging a
@@ -211,8 +215,8 @@ When cutting a release, add a section here and use it as the release notes:
   made with **View As ▸ Text** to a file detected as an image or binary; before, they stayed out of
   sight. **Reload from Disk…**, Refresh, and Save also work while a diff option is still loading
   ([#173](https://github.com/yennster/differentialis/issues/173)).
-- **⌘R in a folder comparison rescans the folders with a file open.** It reloaded only the open file,
-  so with automatic refresh off, added and removed files didn't show up
+- **⌘R in a folder comparison rescans the folders with a file open.** It reloaded only the open
+  file, so with automatic refresh off, added and removed files didn't show up
   ([#174](https://github.com/yennster/differentialis/issues/174)).
 - **Saving a merge over a script keeps it executable**, and saving over a symbolic link writes the
   file it points to instead of replacing the link
@@ -222,10 +226,10 @@ When cutting a release, add a section here and use it as the release notes:
   always as plain UTF-8. Files that differ are still merged into UTF-8, and Save asks first when the
   result has a character their encoding can't store
   ([#177](https://github.com/yennster/differentialis/issues/177)).
-- **No more "Formatting differs" for files with the same line endings.** With Ignore Blank Lines or a
-  text filter on, matching files could be reported as "A uses LF; B uses LF". Lines that start
-  with a combining character, or have one right after a tab, are also split and highlighted correctly
-  ([#176](https://github.com/yennster/differentialis/issues/176)).
+- **No more "Formatting differs" for files with the same line endings.** With Ignore Blank Lines or
+  a text filter on, matching files could be reported as "A uses LF; B uses LF". Lines that start
+  with a combining character, or have one right after a tab, are also split and highlighted
+  correctly ([#176](https://github.com/yennster/differentialis/issues/176)).
 - **Exported patches keep file permissions and links.** **Copy as Patch** and **Export ▸ Unified
   Diff…** wrote every new or deleted file as an ordinary one, so applying the patch lost a script's
   executable bit or turned a symbolic link into a text file. A permission change made along with
@@ -239,18 +243,18 @@ When cutting a release, add a section here and use it as the release notes:
   encoding other than UTF-8
   ([#186](https://github.com/yennster/differentialis/issues/186)).
 - **No more crash on conflicts in files with look-alike names**, such as two that differ only in how
-  an accent is stored; the list shows one entry for the two. A branch or tag typed in Custom Comparison's commit field is shown whole in
-  titles instead of cut to seven characters, and linked worktrees of repositories that use git's
-  reftable format refresh when a branch changes
+  an accent is stored; the list shows one entry for the two. A branch or tag typed in Custom
+  Comparison's commit field is shown whole in titles instead of cut to seven characters, and linked
+  worktrees of repositories that use git's reftable format refresh when a branch changes
   ([#187](https://github.com/yennster/differentialis/issues/187)).
 - **Menu commands and shortcuts work on a file opened in a folder comparison.** Save, Next Change,
   Copy Change, Find, and the others were disabled there; only Refresh worked.
-- **Saving an edit updates a folder comparison's list with automatic refresh off.** The file kept its
-  old status until ⌘R.
+- **Saving an edit updates a folder comparison's list with automatic refresh off.** The file kept
+  its old status until ⌘R.
 - **`open Differentialis.app --args …` opens a window.** Launched that way with paths, the app
   started without one.
-- **Toolbar buttons stay clear of the sidebar.** A repository's Refresh, Set Checkpoint, and Compare…
-  buttons sat across the sidebar's edge; they are at the right of the window again.
+- **Toolbar buttons stay clear of the sidebar.** A repository's Refresh, Set Checkpoint, and
+  Compare… buttons sat across the sidebar's edge; they are at the right of the window again.
 - **Comparison controls are no longer cut off in narrow panes.** Beside a file list, the header's
   first controls could slide out of view. They now shorten to symbols, then wrap onto another row
   ([#197](https://github.com/yennster/differentialis/issues/197)).
@@ -996,7 +1000,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/yennster/differentialis/releases/tag/v0.8.0
 [0.7.0]: https://github.com/yennster/differentialis/releases/tag/v0.7.0
 [0.6.0]: https://github.com/yennster/differentialis/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yennster/differentialis/releases/tag/v0.5.0
