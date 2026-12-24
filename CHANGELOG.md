@@ -218,6 +218,8 @@ When cutting a release, add a section here and use it as the release notes:
   ([#187](https://github.com/yennster/differentialis/issues/187)).
 - **Saving an edit updates a folder comparison's list with automatic refresh off.** The file kept its
   old status until ⌘R.
+- **The merge toolbar fits smaller windows.** Its controls ran past the edge, hiding Save and
+  pushing the sidebar out of view; they now move to a second row.
 
 ## [0.7.0] — 2026-12-18
 
