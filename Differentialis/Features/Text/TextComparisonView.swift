@@ -30,6 +30,8 @@ struct TextComparisonView: View {
     /// There's no patch to make: the sides are byte-for-byte the same, and not an added, deleted,
     /// or renamed file (whose patch is just its header).
     @State private var textsIdentical = false
+    /// Both sides exist and hold the same bytes; unlike `textsIdentical`, also for a renamed file.
+    @State private var bytesIdentical = false
     @State private var loadRequest: UUID?
     /// Per-line syntax tokens for both sides; nil for unrecognized languages, and until needed
     /// (`needsSyntax`) while syntax highlighting is off.
@@ -278,8 +280,11 @@ struct TextComparisonView: View {
 
     private var fileModeChange: FileModeChange? { fileModeStatus?.change(a, b) }
 
-    /// The bytes and the path match, but not the file mode (`FileModeBanner` says how).
-    private var onlyModeChanged: Bool { textsIdentical && fileModeChange != nil }
+    /// The contents match, but not the file mode (`FileModeBanner` says how).
+    private var sameBytesOtherMode: Bool { bytesIdentical && fileModeChange != nil }
+
+    /// Whether it's known if the file modes match, so "No differences" isn't said too early.
+    private var modesKnown: Bool { fileModeStatus?.isLoaded(a, b) ?? true }
 
     /// Find and Go to Line work on a loaded diff that has rows to show.
     private var canSearch: Bool {
@@ -400,7 +405,11 @@ struct TextComparisonView: View {
             if isEmptyFileChange(document) {
                 emptyFileState(added: a.isAbsent)
             } else if document.isIdentical && !viewingUnchangedFile && formatDifferences.isEmpty {
-                identicalState
+                if modesKnown {
+                    identicalState
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if document.isIdentical && !viewingUnchangedFile {
                 formatOnlyState
             } else {
@@ -431,18 +440,18 @@ struct TextComparisonView: View {
 
     private var identicalState: some View {
         ContentUnavailableView {
-            if onlyModeChanged {
-                Label("Only the file mode changed", systemImage: "lock.doc")
+            if sameBytesOtherMode {
+                Label("Same contents, different file mode", systemImage: "lock.doc")
             } else {
                 Label("No differences", systemImage: "checkmark.seal.fill")
             }
         } description: {
-            Text(onlyModeChanged ? "A and B have the same contents."
+            Text(sameBytesOtherMode ? "Every line of A and B matches."
                  : matchOptions.ignoredSummary.map { "A and B match when \($0)." } ?? "A and B are identical.")
         } actions: {
             viewFileButton
         }
-        .foregroundStyle(onlyModeChanged ? Theme.modified : Theme.added)
+        .foregroundStyle(sameBytesOtherMode ? Theme.modified : Theme.added)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -470,7 +479,9 @@ struct TextComparisonView: View {
             if isEmptyFileChange(document) {
                 StatChip(text: a.isAbsent ? "Empty file added" : "Empty file removed",
                          color: a.isAbsent ? Theme.added : Theme.removed)
-            } else if onlyModeChanged {
+            } else if document.isIdentical && formatDifferences.isEmpty && !modesKnown {
+                EmptyView()
+            } else if sameBytesOtherMode {
                 StatChip(text: "Mode changed", color: Theme.modified)
             } else {
                 StatChip(text: document.stats.isIdentical && !formatDifferences.isEmpty
@@ -1287,6 +1298,7 @@ struct TextComparisonView: View {
             loadError = nil
             formatDifferences = []
             textsIdentical = false
+            bytesIdentical = false
             syntax = nil
             lineEndings = ([], [])
             maxLineNumber = 0
@@ -1354,6 +1366,7 @@ struct TextComparisonView: View {
             var formatDifferences: [String]
             var syntax: SyntaxLines?
             var identical: Bool
+            var sameBytes: Bool
             var leftEndings: [LineEnding?]
             var rightEndings: [LineEnding?]
             var a: LoadedTextSide
@@ -1409,6 +1422,7 @@ struct TextComparisonView: View {
                               formatDifferences: textFormatDifferences(aText, bText,
                                                                        leftAbsent: aAbsent, rightAbsent: bAbsent),
                               syntax: syntax, identical: identical,
+                              sameBytes: !aAbsent && !bAbsent && aSide.data == bSide.data,
                               leftEndings: aAbsent ? [] : LineEnding.endings(in: aText),
                               rightEndings: bAbsent ? [] : LineEnding.endings(in: bText),
                               a: aSide, b: bSide,
@@ -1441,6 +1455,7 @@ struct TextComparisonView: View {
             formatDifferences = loaded.formatDifferences
             syntax = loaded.syntax
             textsIdentical = loaded.identical
+            bytesIdentical = loaded.sameBytes
             lineEndings = (loaded.leftEndings, loaded.rightEndings)
             sides = (loaded.a, loaded.b)
             readSides = ReadSides(key: key, a: loaded.a, b: loaded.b, syntax: loaded.syntax)

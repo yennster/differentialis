@@ -14,7 +14,7 @@ struct ComparisonDetailView: View {
         VStack(spacing: 0) {
             // Up here so it covers every view. A merge has its own idea of what changed.
             if showsFileModes, let change = fileModes.change(comparison.a, comparison.b) {
-                FileModeBanner(change: change)
+                FileModeBanner(change: fileModes.swapped ? change.reversed : change)
                 Divider().opacity(0.4)
             }
             // Mode checks first, so the size lookups only run for a forced view.
@@ -31,7 +31,7 @@ struct ComparisonDetailView: View {
         // Set for every mode (nil where nothing can be overridden), so a folder comparison
         // doesn't leak an outer comparison's menu into its own header.
         .environment(\.comparisonViewAs, viewAs(showing: mode))
-        .environment(\.fileModeStatus, fileModes)
+        .environment(\.fileModeStatus, showsFileModes ? fileModes : nil)
         .task(id: FileModeKey(a: comparison.a, b: comparison.b, revision: changesetRevision,
                               refreshes: fileModes.refreshes)) {
             if showsFileModes { await fileModes.load(comparison.a, comparison.b) }

@@ -14,6 +14,13 @@ struct FileModeChange: Equatable, Sendable {
         self.new = new
     }
 
+    /// The same change with the sides swapped.
+    var reversed: FileModeChange {
+        var change = self
+        (change.old, change.new) = (new, old)
+        return change
+    }
+
     var title: String { "File mode changed: \(old) → \(new)" }
 
     /// What the two modes mean.

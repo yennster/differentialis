@@ -6,12 +6,17 @@ import SwiftUI
 final class FileModeStatus {
     private var sources: [ComparisonSource] = []
     private var loaded: FileModeChange?
+    /// The view shows A and B swapped (an image's Swap A / B), so the banner must too.
+    var swapped = false
     /// Counts `refresh()` calls; part of the lookup's task key.
     private(set) var refreshes = 0
 
     func change(_ a: ComparisonSource, _ b: ComparisonSource) -> FileModeChange? {
         sources == [a, b] ? loaded : nil
     }
+
+    /// Whether the modes of these sources have been looked up yet.
+    func isLoaded(_ a: ComparisonSource, _ b: ComparisonSource) -> Bool { sources == [a, b] }
 
     /// Looks the modes up again, for a view that reloads its own files (⌘R outside a changeset).
     func refresh() { refreshes &+= 1 }
@@ -28,7 +33,7 @@ final class FileModeStatus {
 }
 
 extension EnvironmentValues {
-    /// Set by `ComparisonDetailView` for the view it shows.
+    /// Set by `ComparisonDetailView` for the view it shows; nil where modes aren't compared.
     @Entry var fileModeStatus: FileModeStatus? = nil
 }
 

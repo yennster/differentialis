@@ -158,6 +158,13 @@ struct FileWatcherTests {
         changed = files.update(with: FileEventBatch(paths: [a]))
         #expect(!changed)
 
+        // A chmod leaves the contents alone, but the file mode banner shows it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: a)
+        changed = files.update(with: FileEventBatch(paths: [a]))
+        #expect(changed)
+        changed = files.update(with: FileEventBatch(paths: [a]))
+        #expect(!changed)
+
         // An atomic save replaces the file: a new file number, even at the same size.
         try Data("b".utf8).write(to: URL(fileURLWithPath: b), options: .atomic)
         changed = files.update(with: FileEventBatch(mustRescan: true))

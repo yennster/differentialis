@@ -131,6 +131,8 @@ struct ImageComparisonView: View {
                 await load(inPlace: true)
             }
         }
+        .onChange(of: swapped, initial: true) { _, swapped in fileModeStatus?.swapped = swapped }
+        .onDisappear { fileModeStatus?.swapped = false }
         .task(id: differenceTaskKey) { await renderDifferenceIfNeeded() }
         .onChange(of: mode) { _, newMode in
             if newMode != .oneUp { blinking = false }

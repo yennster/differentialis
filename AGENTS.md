@@ -426,7 +426,7 @@ git or diff work in `Task { ... }` does **not** move it off the main actor.
   each side's file mode (`GitRepository.entry` / `workingCopyMode`), so an executable or link stays
   one; a file that became a link is a deletion plus an addition, as in `git diff`. `isEmpty` runs no git, so it
   ignores modes. `ComparisonDetailView` looks both up (`FileModeStatus`, off-main, again on each refresh) and
-  shows `FileModeBanner` above any view when they differ; the text diff reads the same status to offer a
+  shows `FileModeBanner` above a text, image, or binary view when they differ; the text diff reads the same status to offer a
   patch for a change of mode alone. A view that reloads its own files calls `fileModeStatus?.refresh()`.
   `Tests/UnifiedPatchTests.swift` round-trips patches through `git apply`; keep it passing.
 - `ThreeWayMerge.swift` merges base/left/right, deduplicates identical edits, and

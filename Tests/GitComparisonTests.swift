@@ -1359,7 +1359,7 @@ extension GitComparisonTests {
         #expect(try clone.run(["ls-files", "--stage"]) == fixture.repository.run(["ls-files", "--stage"]))
     }
 
-    /// Every pair of sides a chmod can show up between, with contents that aren't UTF-8 too: with no
+    /// Between commits, the index, and the working copy, with contents that aren't UTF-8 too: with no
     /// lines in the patch, their encoding doesn't matter.
     @Test("a change of permissions alone is found, and its patch applies")
     func modeOnlyChange() throws {
@@ -1399,6 +1399,11 @@ extension GitComparisonTests {
             try Data(patch.utf8).write(to: file)
             try clone.run(["apply", "--index", file.path])
         }
+        try fixture.git(["add", "-A"])
+        for path in paths {   // Staged: HEAD against the index.
+            #expect(ComparisonPatch.modeChange(a: head(path), b: .gitIndex(repo: repo, path: path))
+                    == FileModeChange(old: "100644", new: "100755"))
+        }
         try fixture.commitAll("chmod")
         #expect(try clone.run(["ls-files", "--stage"]) == fixture.repository.run(["ls-files", "--stage"]))
 
@@ -1406,10 +1411,21 @@ extension GitComparisonTests {
             #expect(ComparisonPatch.modeChange(a: head(path, "HEAD~1"), b: head(path))
                     == FileModeChange(old: "100644", new: "100755"))
             #expect(ComparisonPatch.modeChange(a: head(path), b: head(path, "HEAD~1"))
-                    == FileModeChange(old: "100755", new: "100644"))
+                    == FileModeChange(old: "100644", new: "100755")?.reversed)
             #expect(ComparisonPatch.modeChange(a: .empty(name: path), b: head(path)) == nil)
             #expect(ComparisonPatch.modeChange(a: head(path), b: .empty(name: path)) == nil)
         }
+        // Renamed and made ordinary again, with no edits.
+        try fixture.git(["mv", "run.sh", "renamed.sh"])
+        try chmod("renamed.sh", 0o644)
+        let renamed = ComparisonSource.workingCopy(repo: repo, path: "renamed.sh")
+        #expect(ComparisonPatch.modeChange(a: head("run.sh"), b: renamed) == FileModeChange(old: "100755", new: "100644"))
+        let patch = try ComparisonPatch.make(a: head("run.sh"), b: renamed)
+        #expect(patch.contains("new mode 100644\nrename from run.sh\nrename to renamed.sh\n"))
+        // A plain folder where a file was isn't a submodule.
+        try FileManager.default.removeItem(at: repo.appendingPathComponent("empty"))
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("empty"), withIntermediateDirectories: false)
+        #expect(ComparisonPatch.modeChange(a: head("empty"), b: .workingCopy(repo: repo, path: "empty")) == nil)
         // Outside a repository there are no git modes to compare.
         #expect(ComparisonPatch.modeChange(a: .file(repo.appendingPathComponent("run.sh")),
                                            b: .file(copy.appendingPathComponent("run.sh"))) == nil)
@@ -1426,7 +1442,10 @@ extension GitComparisonTests {
         #expect(ComparisonPatch.modeChange(a: a, b: b)?.explanation == "A is a regular file; B is a symbolic link.")
         let patch = try ComparisonPatch.make(a: a, b: b)
         #expect(patch.contains("deleted file mode 100644") && patch.contains("new file mode 120000"))
-        #expect(patch.contains("-target") && patch.contains("+target"))
+        let file = fixture.directory.appendingPathComponent(".git/change.patch")
+        try Data(patch.utf8).write(to: file)
+        try fixture.git(["apply", "--cached", file.path])
+        #expect(try fixture.git(["ls-files", "--stage", "file"]).hasPrefix("120000 "))
     }
 
     @Test("a working file's mode follows core.fileMode and core.symlinks")
