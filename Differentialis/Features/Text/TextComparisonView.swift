@@ -1,8 +1,23 @@
 import SwiftUI
 
+/// Says what `TextComparisonView` compares when its text was made from files that aren't text (a
+/// binary property list as XML), so its header names those files rather than pasted text.
+struct TextRendition {
+    /// The files the text was made from.
+    let a: ComparisonSource
+    let b: ComparisonSource
+    let language: SyntaxLanguage
+    /// Shown when the text is the same on both sides, since the files may still differ.
+    let matchMessage: String
+    /// ⌘R: reads the files again and passes in new text.
+    let refresh: () -> Void
+}
+
 struct TextComparisonView: View {
     let a: ComparisonSource
     let b: ComparisonSource
+    /// Set when `a` and `b` are text made from other files. Offers no patch: it couldn't be applied.
+    var rendition: TextRendition? = nil
     /// Extra controls appended to the toolbar (the pasted-text comparison's Edit / Diff switch).
     var accessory: AnyView? = nil
     @Environment(\.changesetRefresh) private var changesetRefresh
@@ -132,7 +147,7 @@ struct TextComparisonView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar(a: a, b: b, splitFraction: unified && !editing ? 0.5 : splitFraction) { toolbar }
+            PathBar(a: rendition?.a ?? a, b: rendition?.b ?? b, splitFraction: unified && !editing ? 0.5 : splitFraction) { toolbar }
             Divider().opacity(0.4)
             // Kept up through a reload, so the bars don't flicker or lose what's typed.
             if findVisible {
@@ -214,6 +229,8 @@ struct TextComparisonView: View {
         let edits: Int
         /// The Edit presentation, whose loads also make the editors' analysis.
         let editing: Bool
+        /// The files `a` and `b` are text made from, if they are (`TextRendition`).
+        let renditionOf: [ComparisonSource]?
 
         /// The same comparison, differing at most in its edits and presentation.
         func sameComparison(as other: LoadKey) -> Bool {
@@ -221,8 +238,9 @@ struct TextComparisonView: View {
         }
 
         /// The same files and options, at most refreshed (`revision`) or edited.
+        /// New text made from the same files is those files refreshed.
         func sameFiles(as other: LoadKey) -> Bool {
-            a == other.a && b == other.b && options == other.options && detectMoves == other.detectMoves
+            renditionOf == other.renditionOf && (renditionOf != nil || (a == other.a && b == other.b)) && options == other.options && detectMoves == other.detectMoves
         }
 
         /// The same files, refreshed and edited no further: only options or the presentation
@@ -244,8 +262,17 @@ struct TextComparisonView: View {
     private var needsSyntax: Bool {
         Theme.syntaxHighlighting && document != nil && syntax == nil && loadedKey?.editing == false
             && sides.flatMap {
-                ComparisonSource.syntaxLanguages(a, text: $0.a.text, b, text: $0.b.text)
+                Self.languages(rendition?.language, a, $0.a.text, b, $0.b.text)
             } != nil
+    }
+
+    /// The languages to color the sides in: a rendition's own, else by file name or `#!` line.
+    nonisolated private static func languages(_ rendered: SyntaxLanguage?,
+                                              _ a: ComparisonSource, _ aText: String,
+                                              _ b: ComparisonSource, _ bText: String)
+        -> (left: SyntaxLanguage, right: SyntaxLanguage)? {
+        if let rendered { return (rendered, rendered) }
+        return ComparisonSource.syntaxLanguages(a, text: aText, b, text: bText)
     }
 
     private struct SyntaxKey: Equatable {
@@ -259,7 +286,8 @@ struct TextComparisonView: View {
 
     private var taskKey: LoadKey {
         LoadKey(a: a, b: b, options: matchOptions, detectMoves: detectMoves, revision: changesetRevision,
-                edits: model.fileEdits.revision, editing: editing)
+                edits: model.fileEdits.revision, editing: editing,
+                renditionOf: rendition.map { [$0.a, $0.b] })
     }
 
     private var matchOptions: LineMatchOptions {
@@ -272,7 +300,7 @@ struct TextComparisonView: View {
 
     /// A patch needs a loaded diff that changes something. That's exact, not by the line-matching
     /// options: a whitespace-only change hidden by Ignore Whitespace still makes a patch.
-    private var canPatch: Bool { document != nil && !textsIdentical }
+    private var canPatch: Bool { document != nil && !textsIdentical && rendition == nil }
 
     /// Find and Go to Line work on a loaded diff that has rows to show.
     private var canSearch: Bool {
@@ -303,11 +331,14 @@ struct TextComparisonView: View {
     }
 
     /// Showing an identical or format-only file's lines rather than its summary.
-    private var viewingUnchangedFile: Bool { unchangedFileSources == [a, b] }
+    private var viewingUnchangedFile: Bool { unchangedFileSources == shownFiles }
+
+    /// The files being compared, which the header names.
+    private var shownFiles: [ComparisonSource] { [rendition?.a ?? a, rendition?.b ?? b] }
 
     /// Shows an identical or format-only file's lines, all unfolded.
     private func viewUnchangedFile() {
-        unchangedFileSources = [a, b]
+        unchangedFileSources = shownFiles
         expandAllGaps()
     }
 
@@ -337,6 +368,7 @@ struct TextComparisonView: View {
     /// Inside an open changeset, refreshing the changeset also reloads this file (its revision is
     /// part of `taskKey`); elsewhere this just reloads the file.
     private func refresh() {
+        if let rendition { return rendition.refresh() }
         let edited = editedBuffers
         guard model.fileEdits.confirmDiscarding(edited, before: .reload) else { return }
         // Saved or discarded: either way the copies are no longer this diff's to undo.
@@ -421,7 +453,7 @@ struct TextComparisonView: View {
             Label("No differences", systemImage: "checkmark.seal.fill")
         } description: {
             Text(matchOptions.ignoredSummary.map { "A and B match when \($0)." }
-                 ?? "A and B are identical.")
+                 ?? rendition?.matchMessage ?? "A and B are identical.")
         } actions: {
             viewFileButton
         }
@@ -493,7 +525,7 @@ struct TextComparisonView: View {
             .help(editing ? "Back to the diff" : "Type in the files, re-diffed as you go")
         }
 
-        FilePropertiesButton(a: a, b: b)
+        FilePropertiesButton(a: rendition?.a ?? a, b: rendition?.b ?? b)
 
         if let accessory { accessory }
     }
@@ -1305,7 +1337,8 @@ struct TextComparisonView: View {
         // change with them: an edit's reload keeps it rather than reading it again.
         let keptSides: (a: LoadedTextSide?, b: LoadedTextSide?) = {
             // Only for typing: a save, discard, or Refresh reads every side again.
-            guard inPlace, let loadedKey, key.sameComparison(as: loadedKey), loadedKey.edits != key.edits,
+            guard inPlace, let loadedKey, key.sameComparison(as: loadedKey),
+                  key.a == loadedKey.a, key.b == loadedKey.b, loadedKey.edits != key.edits,
                   key.edits == model.fileEdits.typingRevision, let sides else { return (nil, nil) }
             return (sides.a.editing?.file == nil ? sides.a : nil, sides.b.editing?.file == nil ? sides.b : nil)
         }()
@@ -1324,6 +1357,7 @@ struct TextComparisonView: View {
         let edited = sourceBuffers.filter { $0.isDirty }.map { $0.file }
         // The editors aren't highlighted, so typing doesn't tokenize.
         let highlights = Theme.syntaxHighlighting && !editing
+        let renditionLanguage = rendition?.language
         let aAbsent = a.isAbsent
         let bAbsent = b.isAbsent
         // A file with unsaved edits shows them instead of what's on disk.
@@ -1377,7 +1411,7 @@ struct TextComparisonView: View {
                    earlier.a.data == aSide.data, earlier.b.data == bSide.data {
                     syntax = tokens
                 } else if highlights {
-                    let languages = ComparisonSource.syntaxLanguages(a, text: aText, b, text: bText)
+                    let languages = Self.languages(renditionLanguage, a, aText, b, bText)
                     syntax = SyntaxLines(left: aText, languages?.left, right: bText, languages?.right)
                 }
                 // By bytes, as `ComparisonPatch` reads them: decoded text hides a BOM or encoding
@@ -1480,7 +1514,7 @@ struct TextComparisonView: View {
     private func tokenizeIfNeeded() async {
         guard needsSyntax, let sides else { return }
         let shown = syntaxKey.document
-        let languages = ComparisonSource.syntaxLanguages(a, text: sides.a.text, b, text: sides.b.text)
+        let languages = Self.languages(rendition?.language, a, sides.a.text, b, sides.b.text)
         let left = sides.a.text, right = sides.b.text
         let tokens = await offMain {
             SyntaxLines(left: left, languages?.left, right: right, languages?.right)

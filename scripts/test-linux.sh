@@ -26,6 +26,8 @@ sources=(
     Features/Image/PixelDifference.swift
     Features/Text/PastedTextAnalysis.swift
     Models/AvailableUpdate.swift
+    Models/BinaryFormat.swift
+    Models/BinarySummary.swift
     Models/Comparison.swift
     Models/ComparisonModeOverrides.swift
     Models/ComparisonPatch.swift
@@ -36,6 +38,7 @@ sources=(
     Models/FileFingerprint.swift
     Models/OpenChangesetStore.swift
     Models/PastedTextDocument.swift
+    Models/PropertyListText.swift
     Models/RecentProjectsStore.swift
     Models/ReviewMarks.swift
     Models/SavedComparison.swift

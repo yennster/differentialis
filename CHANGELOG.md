@@ -127,6 +127,14 @@ When cutting a release, add a section here and use it as the release notes:
   imports or JSON keys. You see what it would change first and choose whether to use it, and
   **Reset from Review** undoes it. Mergiraf doesn't support Swift
   ([#171](https://github.com/yennster/differentialis/issues/171)).
+- **More about binary files.** A binary comparison now names each file's format from its contents
+  (a ZIP archive, a SQLite database, a Mach-O binary with its architectures, and so on), and shows
+  exact byte counts, how much the size changed, and the offset of the first byte that differs.
+  A button copies each SHA-256
+  ([#104](https://github.com/yennster/differentialis/issues/104)).
+- **Compare binary property lists as text.** When both files are binary property lists, switch from
+  **Summary** to **Contents** to compare them as XML in the text diff. Keys are sorted, so only
+  real changes show ([#104](https://github.com/yennster/differentialis/issues/104)).
 - **`differentialis --version`** prints the installed command-line launcher's version. If
   the tool is already installed, choose **Update Command Line Tool…** in the app menu to get it
   ([#108](https://github.com/yennster/differentialis/issues/108)).
