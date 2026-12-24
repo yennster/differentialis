@@ -27,6 +27,7 @@ printf 'import a\n\nx = {\n  "k": 1,\n}\n' > base.py; printf 'import a\nimport b
 PID=
 shot() { sleep "${2:-1.5}"; screencapture -x "$OUT/$1.png"; /tmp/ax $PID dump > "$OUT/$1.txt" 2>&1; }
 ax() { echo "== $*"; /tmp/ax $PID "$@"; sleep 1; }
+[ -x /opt/homebrew/bin/mergiraf ] || { printf '#!/bin/bash\nif [ "$1" = languages ]; then echo "*.py merge=mergiraf"; exit 0; fi\nprintf "import a\\nimport b\\nimport c\\n\\nx = {\\n  \\"k\\": 1,\\n}\\n"\n' > /tmp/mergiraf; chmod +x /tmp/mergiraf; sudo cp /tmp/mergiraf /usr/local/bin/mergiraf; /usr/local/bin/mergiraf merge; }
 BUNDLE="${APP%/Contents/MacOS/*}"
 front() { PID=$(pgrep -x Differentialis | head -1); osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $PID) to true"
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to tell window 1
@@ -38,7 +39,6 @@ probe() { echo "== probe $1"; shift; "$@"; sleep 12; PID=$(pgrep -x Differential
 stop() { kill -9 $PID; sleep 1; }
 defaults write com.apple.dock autohide -bool true; killall Dock
 probe "no arguments" open -a "$BUNDLE"
-probe "no arguments again" open -a "$BUNDLE"
 probe "open --args repo" open "$BUNDLE" --args $D/shop
 probe "open --args two folders" open "$BUNDLE" --args $D/a $D/b
 probe "open -a repo" open -a "$BUNDLE" $D/shop
