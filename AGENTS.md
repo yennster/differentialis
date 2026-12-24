@@ -555,7 +555,9 @@ pair as one block for tracked changes in Unified. Line-matching options don't ap
 
 A document is untrusted: the preview never uses a web view, runs HTML, or loads an image, and only
 `MarkdownLink.openable` links (web and mail) can be clicked. Keep it so. Foundation's parser is slow on
-large files and can't be cancelled, hence `MarkdownParser.maximumBytes`; blocks are laid out whole, hence
+large files and can't be cancelled, hence `MarkdownParser.maximumBytes`, and may recurse, hence
+`isTooDeep` and a thread with a large stack; a link whose text shows another site's address can't be
+clicked (`isMisleading`). Blocks are laid out whole, hence
 `MarkdownExcerpt`.
 
 ### Feature owners
