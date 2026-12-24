@@ -160,7 +160,7 @@ When cutting a release, add a section here and use it as the release notes:
   encoding other than UTF-8
   ([#186](https://github.com/yennster/differentialis/issues/186)).
 - **No more crash on conflicts in files with look-alike names**, such as two that differ only in how
-  an accent is stored. A branch or tag typed in Custom Comparison's commit field is shown whole in
+  an accent is stored; the list shows one entry for the two. A branch or tag typed in Custom Comparison's commit field is shown whole in
   titles instead of cut to seven characters, and linked worktrees of repositories that use git's
   reftable format refresh when a branch changes
   ([#187](https://github.com/yennster/differentialis/issues/187)).

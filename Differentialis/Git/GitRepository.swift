@@ -34,9 +34,10 @@ struct GitRepository {
     }
 
     /// Git's messages are in English here (`LC_ALL=C`, see `runData`). A folder that exists but
-    /// can't be entered (macOS privacy settings, permissions) is a failure, not a missing one.
+    /// can't be entered (macOS privacy settings, permissions) is a failure, not a missing one, and so
+    /// is a `.git` file whose repository is gone ("not a git repository: <path>").
     static func repositoryStatus(failureMessage message: String) -> RepositoryStatus {
-        let isMissing = message.isEmpty || message.contains("not a git repository")
+        let isMissing = message.isEmpty || message.contains("not a git repository (or any")
             || (message.contains("cannot change to")
                 && (message.hasSuffix("No such file or directory") || message.hasSuffix("Not a directory")))
         guard !isMissing else { return .notARepository }
@@ -44,10 +45,9 @@ struct GitRepository {
     }
 
     func root() throws -> URL {
-        var path = try run(["rev-parse", "--show-toplevel"])
-        // Only git's own line ending: a folder's name can itself end in a space.
-        if path.hasSuffix("\n") { path.removeLast() }
-        return URL(fileURLWithPath: path)
+        // Only git's own line ending goes: a folder's name can itself end in a space.
+        let path = try run(["rev-parse", "--show-toplevel"]).unicodeScalars
+        return URL(fileURLWithPath: String(path.last == "\n" ? path.dropLast() : path[...]))
     }
 
     func displayName() -> String {

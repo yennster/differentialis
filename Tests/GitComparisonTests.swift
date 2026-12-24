@@ -850,14 +850,14 @@ struct GitComparisonTests {
                 == "Index ↔ Working Copy · Unstaged")
         #expect(CustomSide.title(a: .reference("refs/heads/main"), b: .reference("refs/remotes/origin/x"),
                                  sinceMergeBase: true) == "main…origin/x")
-        #expect(CustomSide.title(a: .reference("refs/tags/v1"), b: .commit("0123456789abcdef"),
+        #expect(CustomSide.title(a: .reference("refs/tags/v1"), b: .commit("0123456789abcdef0123456789abcdef01234567"),
                                  sinceMergeBase: false) == "v1 ↔ 0123456")
     }
 
     @Test("commit sides shorten hashes but not other revisions")
     func commitSideLabels() {
-        #expect(CustomSide.commit("0123456789abcdef").label == "0123456")
-        #expect(CustomSide.commit("0123456789ABCDEF").label == "0123456")
+        #expect(CustomSide.commit("0123456789abcdef0123456789abcdef01234567").label == "0123456")
+        #expect(CustomSide.commit("20261224").label == "20261224")
         #expect(CustomSide.commit("abc1").label == "abc1")
         #expect(CustomSide.commit("origin/main").label == "origin/main")
         #expect(CustomSide.commit("v1.2.3-beta").label == "v1.2.3-beta")
@@ -887,6 +887,8 @@ struct GitComparisonTests {
                 == .notARepository)
         let owned = "detected dubious ownership in repository at '/Volumes/Disk/repo'"
         #expect(GitRepository.repositoryStatus(failureMessage: "fatal: \(owned)") == .failed(owned))
+        let orphaned = "not a git repository: /Volumes/Disk/main/.git/worktrees/wt"
+        #expect(GitRepository.repositoryStatus(failureMessage: "fatal: \(orphaned)") == .failed(orphaned))
         let denied = "cannot change to '/Users/me/Documents/repo': Operation not permitted"
         #expect(GitRepository.repositoryStatus(failureMessage: "fatal: \(denied)") == .failed(denied))
     }

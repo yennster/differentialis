@@ -544,7 +544,7 @@ struct RepositoryWatch: Sendable {
             guard let text = try? String(contentsOfFile: dotGit, encoding: .utf8),
                   let line = text.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("gitdir:") })
             else { return (nil, nil) }
-            let value = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+            let value = String(line.dropFirst("gitdir:".count).drop(while: \.isWhitespace))
             guard !value.isEmpty else { return (nil, nil) }
             git = value.hasPrefix("/") ? value : (root as NSString).appendingPathComponent(value)
         }
@@ -552,7 +552,7 @@ struct RepositoryWatch: Sendable {
         var common = git
         let commonFile = (git as NSString).appendingPathComponent("commondir")
         if let text = try? String(contentsOfFile: commonFile, encoding: .utf8) {
-            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = text.trimmingCharacters(in: .newlines)
             if !value.isEmpty {
                 let path = value.hasPrefix("/") ? value : (git as NSString).appendingPathComponent(value)
                 common = FilePaths.canonical(path, followingFinalLink: true)

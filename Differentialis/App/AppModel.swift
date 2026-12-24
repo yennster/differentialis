@@ -560,7 +560,7 @@ final class AppModel {
         guard status == .repository else {
             guard request == repositoryOpenRequest else { return }
             if case .failed(let reason) = status {
-                errorMessage = "“\(url.lastPathComponent)” could not be opened. Git says: \(reason)"
+                errorMessage = "“\(url.lastPathComponent)” could not be opened. \(reason)"
             } else {
                 errorMessage = "“\(url.lastPathComponent)” is not a git repository."
             }
@@ -645,7 +645,7 @@ final class AppModel {
         guard status == .repository else {
             guard request == repositoryOpenRequest else { return }
             if case .failed(let reason) = status {
-                errorMessage = "The repository for “\(saved.name)” could not be opened. Git says: \(reason)"
+                errorMessage = "The repository for “\(saved.name)” could not be opened. \(reason)"
             } else {
                 errorMessage = "The repository for “\(saved.name)” could not be found."
             }

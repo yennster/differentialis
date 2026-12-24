@@ -624,7 +624,7 @@ sources and resolves custom comparisons. UI-created repositories must be rooted
 at the working-tree root: `makeComparison` is called from view bodies and uses
 `repo.url` directly, never `git rev-parse` during rendering. Output is decoded as UTF-8, so every
 `git log` passes `--encoding=UTF-8`. Opening a path reports `repositoryStatus(_:)`: git's own reason
-when it refused (`.failed`), "not a git repository" only when there is none.
+when it refused (`.failed`), "not a git repository" when there is no working tree there.
 
 - `GitSide` distinguishes reference, stage-0 index, conflict index stage, and
   working copy. **Staged** compares selected reference → index; **Unstaged** compares
