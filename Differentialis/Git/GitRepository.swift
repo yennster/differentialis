@@ -522,14 +522,38 @@ struct GitRepository {
     /// See `checkoutData(object:)`. A symbolic link reads as its stored destination, and a
     /// submodule as `Subproject commit <sha>`: its commit isn't in this repository's objects.
     func blobData(ref: String, path: String) throws -> Data {
-        let object = "\(ref):\(path)"
-        let entry: GitEntry?
+        try data(for: entry(ref: ref, path: path), object: "\(ref):\(path)")
+    }
+
+    /// The entry a `ComparisonSource.gitBlob` with this ref reads: the index, a conflict stage
+    /// (`:2`), or a revision's tree. Nil when there is none or it can't be looked up.
+    func entry(ref: String, path: String) -> GitEntry? {
+        if ComparisonSource.isIndexReference(ref) { return try? indexEntry(path: path) }
         if ref.hasPrefix(":"), let stage = Int(ref.dropFirst()) {
-            entry = try? indexEntry(path: path, stage: stage)
-        } else {
-            entry = try? treeEntry(ref: ref, path: path)
+            return try? indexEntry(path: path, stage: stage)
         }
-        return try data(for: entry, object: object)
+        return try? treeEntry(ref: ref, path: path)
+    }
+
+    /// The mode `git add` would record for the file at `path` in the working copy, or nil when
+    /// nothing is there. Where git ignores the executable bit (`core.fileMode` off, as on a volume
+    /// that doesn't keep it), a tracked file has the index's mode, as in `git diff`.
+    func workingCopyMode(path: String) -> String? {
+        let fullPath = ComparisonSource.workingCopyPath(repo: url, path: path)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fullPath) else { return nil }
+        switch attributes[.type] as? FileAttributeType {
+        case .typeSymbolicLink: return GitEntry.symlinkMode
+        case .typeDirectory: return GitEntry.submoduleMode
+        case .typeRegular: break
+        default: return nil
+        }
+        let fileMode = try? run(["config", "--type=bool", "--get", "core.fileMode"])
+        if fileMode?.trimmingCharacters(in: .whitespacesAndNewlines) == "false" {
+            let tracked = try? indexEntry(path: path)
+            return tracked.flatMap { $0.isSymlink || $0.isSubmodule ? nil : $0.mode } ?? GitEntry.fileMode
+        }
+        let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        return permissions & 0o100 != 0 ? GitEntry.executableMode : GitEntry.fileMode
     }
 
     /// Reads the stage-0 blob for a path directly from the index, independent of both HEAD and the
@@ -730,11 +754,12 @@ struct GitRepository {
         while i < tokens.count {
             let entry = tokens[i]
             i += 1
-            guard entry.count >= 4 else { continue }   // "XY " + at least one path char
-            let chars = Array(entry)
-            let x = chars[0]
-            let y = chars[1]
-            let path = String(entry.dropFirst(3))
+            // By scalar: a path starting with a combining mark forms one Character with the space.
+            let scalars = entry.unicodeScalars
+            guard scalars.count >= 4 else { continue }   // "XY " + at least one path char
+            let x = Character(scalars[scalars.startIndex])
+            let y = Character(scalars[scalars.index(after: scalars.startIndex)])
+            let path = String(scalars.dropFirst(3))
             var oldPath: String? = nil
             if x == "R" || x == "C" || y == "R" || y == "C", i < tokens.count {
                 oldPath = tokens[i]   // the rename/copy origin
