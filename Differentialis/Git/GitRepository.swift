@@ -301,10 +301,11 @@ struct GitRepository: Sendable {
         guard b == .workingCopy else { return staged }
         let unstaged = parseNumstat(try run(["diff", "--numstat", "-M", "-z", "--"]))
         var result: [String: GitLineStat] = [:]
+        var budget = Self.untrackedCountBudget
         for file in files where file.status != .conflicted {
             if Task.isCancelled { break }
             if file.status == .untracked {
-                result[file.path] = untrackedLineStat(path: file.path)
+                result[file.path] = untrackedLineStat(path: file.path, budget: &budget)
             } else {
                 result[file.path] = file.layer == .staged ? staged[file.path] : unstaged[file.path]
             }
@@ -312,8 +313,9 @@ struct GitRepository: Sendable {
         return result
     }
 
-    /// Every line of an untracked file is an addition. Nil for one too large to read just for a count.
-    private func untrackedLineStat(path: String) -> GitLineStat? {
+    /// Every line of an untracked file is an addition. Nil for one too large to read just for a count,
+    /// or once `budget` bytes were read: an unignored build folder holds thousands of files.
+    private func untrackedLineStat(path: String, budget: inout Int) -> GitLineStat? {
         let fullPath = ComparisonSource.workingCopyPath(repo: url, path: path)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: fullPath) else { return nil }
         switch attributes[.type] as? FileAttributeType {
@@ -321,8 +323,9 @@ struct GitRepository: Sendable {
         case .typeRegular: break
         default: return nil
         }
-        guard let size = (attributes[.size] as? NSNumber)?.intValue, size <= Self.untrackedCountLimit,
+        guard let size = (attributes[.size] as? NSNumber)?.intValue, size <= min(Self.untrackedCountLimit, budget),
               let data = try? Data(contentsOf: URL(fileURLWithPath: fullPath)) else { return nil }
+        budget -= data.count
         // Git's own test for a binary file: a NUL in the first 8000 bytes.
         if data.prefix(8_000).contains(0) { return GitLineStat(added: nil, deleted: nil) }
         let newlines = data.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
@@ -331,6 +334,7 @@ struct GitRepository: Sendable {
     }
 
     private static let untrackedCountLimit = 8 * 1_024 * 1_024
+    private static let untrackedCountBudget = 64 * 1_024 * 1_024
 
     /// The best common ancestor of two revisions, as `git diff A...B` uses it. With several
     /// candidates (criss-cross merges) git picks one, like the three-dot diff does. Histories that
@@ -671,7 +675,8 @@ struct GitRepository: Sendable {
                 result[path] = GitEntry(mode: GitEntry.submoduleMode, object: commit)
             case .typeRegular:
                 let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
-                files.append((path, keepsModes && permissions & 0o100 != 0 ? "100755" : "100644"))
+                let mode = permissions & 0o100 != 0 ? "100755" : "100644"
+                files.append((path, keepsModes ? mode : (try? indexEntry(path: path))?.mode ?? "100644"))
             default: continue
             }
         }

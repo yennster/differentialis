@@ -66,11 +66,21 @@ protocol ReviewContentReader: Sendable {
 struct ReviewSnapshot: Sendable {
     struct File: Sendable {
         var fingerprint: FileFingerprint
+        /// Part of a git entry, but changing them leaves the fingerprint as it was.
+        var permissions: Int?
         /// Read only for files with a mark.
         var entry: GitEntry?
+
+        func isSameState(as other: File) -> Bool {
+            fingerprint == other.fingerprint && permissions == other.permissions
+        }
     }
 
     var files: [String: File] = [:]
+
+    private static func permissions(atPath path: String) -> Int? {
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions] as? NSNumber)?.intValue
+    }
 
     /// Fingerprints every file on disk among `items` and reads those on `marked` paths, except where
     /// `previous` already read the same unchanged file.
@@ -84,8 +94,10 @@ struct ReviewSnapshot: Sendable {
                 let fingerprint = FileFingerprint(of: URL(fileURLWithPath: path))
                 // A folder (a submodule) says nothing about its contents.
                 let isFolder = ComparisonSource.itemType(atPath: path) == .typeDirectory
-                let known = isFolder ? nil : previous.files[path].flatMap { $0.fingerprint == fingerprint ? $0.entry : nil }
-                snapshot.files[path] = File(fingerprint: fingerprint, entry: known)
+                var file = File(fingerprint: fingerprint, permissions: Self.permissions(atPath: path))
+                if !isFolder, let old = previous.files[path], old.isSameState(as: file) { file.entry = old.entry }
+                let known = file.entry
+                snapshot.files[path] = file
                 if known == nil, marked.contains(item.path) { unread.append(path) }
             }
         }
@@ -107,27 +119,51 @@ final class ReviewList {
 
     /// Takes the snapshot of a list that just loaded, keeping what was read since that load began.
     func adopt(_ new: ReviewSnapshot) {
+        snapshot = keepingEntries(in: new)
+    }
+
+    /// Looks again at some rows' files without reloading the list: those marked, when files change
+    /// on disk, or the one just opened, whose diff reads the file as it is now.
+    func recheck(_ items: [ReviewItem], reader: some ReviewContentReader, marks: ReviewMarks) async {
+        guard items.contains(where: { !$0.diskPaths.isEmpty }) else { return }
+        let marked = marks.markedPaths(in: reader.reviewScope), previous = snapshot
+        let new = await Task.detached(priority: .userInitiated) {
+            ReviewSnapshot.take(items, reader: reader, marked: marked, reusing: previous)
+        }.value
+        guard !Task.isCancelled else { return }
+        snapshot.files.merge(keepingEntries(in: new).files) { $1 }
+    }
+
+    private func keepingEntries(in new: ReviewSnapshot) -> ReviewSnapshot {
         var new = new
-        for (path, file) in snapshot.files where file.entry != nil {
-            if let loaded = new.files[path], loaded.entry == nil, loaded.fingerprint == file.fingerprint {
-                new.files[path]?.entry = file.entry
+        for (path, file) in new.files where file.entry == nil {
+            if let current = snapshot.files[path], current.isSameState(as: file) {
+                new.files[path]?.entry = current.entry
             }
         }
-        snapshot = new
+        return new
     }
 
     func isReviewed(_ item: ReviewItem, scope: String, marks: ReviewMarks) -> Bool {
         change(for: item, scope: scope).map(marks.contains) ?? false
     }
 
-    /// Marks or unmarks a row. Returns false, marking nothing, when a file on disk isn't what the
-    /// list was loaded with: the person hasn't seen its content yet, so the list needs a refresh.
+    enum Outcome: Equatable {
+        case done
+        /// A file on disk isn't what the list was loaded with. Nothing was marked: the person hasn't
+        /// seen its content yet, so the list needs a refresh.
+        case changedOnDisk
+        /// Nothing was marked, and a refresh won't help.
+        case unreadable
+    }
+
+    /// Marks or unmarks a row.
     func setReviewed(_ reviewed: Bool, _ item: ReviewItem, reader: some ReviewContentReader,
-                     marks: ReviewMarks) async -> Bool {
+                     marks: ReviewMarks) async -> Outcome {
         let scope = reader.reviewScope
         if !reviewed {
             if let change = change(for: item, scope: scope) { marks.set(change, reviewed: false) }
-            return true
+            return .done
         }
         let paths = item.diskPaths
         if !paths.isEmpty {
@@ -136,15 +172,16 @@ final class ReviewList {
                 ReviewSnapshot.take([item], reader: reader, marked: [item.path], reusing: loaded)
             }.value
             for path in paths {
-                guard let file = now.files[path], file.entry != nil,
-                      // Compared with the list on screen now, which may have reloaded meanwhile.
-                      snapshot.files[path]?.fingerprint == file.fingerprint else { return false }
+                // Compared with the list on screen now, which may have reloaded meanwhile.
+                guard let file = now.files[path], let shown = snapshot.files[path],
+                      shown.isSameState(as: file) else { return .changedOnDisk }
+                guard file.entry != nil else { return .unreadable }
             }
             for path in paths { snapshot.files[path]?.entry = now.files[path]?.entry }
         }
-        guard let change = change(for: item, scope: scope) else { return false }
+        guard let change = change(for: item, scope: scope) else { return .unreadable }
         marks.set(change, reviewed: true)
-        return true
+        return .done
     }
 
     private func change(for item: ReviewItem, scope: String) -> ReviewedChange? {
@@ -160,6 +197,19 @@ final class ReviewList {
             return true
         }
         return resolve(item.before, \.before) && resolve(item.after, \.after) ? change : nil
+    }
+}
+
+extension ReviewList.Outcome {
+    /// What to tell the person when the mark they asked for wasn't made.
+    func message(for path: String) -> String? {
+        let name = (path as NSString).lastPathComponent
+        switch self {
+        case .done: return nil
+        case .changedOnDisk:
+            return "“\(name)” changed on disk after it was listed, so it wasn’t marked as reviewed. The list is refreshing; mark it once you’ve seen the new version."
+        case .unreadable: return "“\(name)” couldn’t be read, so it can’t be marked as reviewed."
+        }
     }
 }
 

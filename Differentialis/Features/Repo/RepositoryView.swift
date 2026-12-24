@@ -51,6 +51,16 @@ struct RepositoryView: View {
     /// A commit's files never change, so this one never needs a snapshot.
     @State private var commitReviews = ReviewList()
 
+    @State private var reveal: RevealRequest<GitChangedFile.ID>?
+    @State private var orderedWorking = LastResult<ListInput, [(dir: String, files: [GitChangedFile])]>()
+    @State private var orderedChangeset = LastResult<ListInput, [GitChangedFile]>()
+
+    private struct ListInput: Equatable {
+        var files: [GitChangedFile]
+        var filter: GitFileFilter
+        var sort: GitFileSort
+    }
+
     @State private var showCustom = false
     @State private var leftCollapsed = false
     @State private var changesetFilesCollapsed = false
@@ -93,6 +103,8 @@ struct RepositoryView: View {
         }
         .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
         .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
+        // The file just opened is read as it is on disk now, whatever the list was loaded with.
+        .onChange(of: selectedFile) { _, _ in workingReview.recheck(shownWorkingFile) }
         .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
         // Largest Change needs line counts, which working rows otherwise go without.
         .onChange(of: sort) { _, sort in
@@ -196,11 +208,11 @@ struct RepositoryView: View {
     }
 
     private var workingReview: GitReview {
-        GitReview(repo: repo, list: workingReviews, marks: model.reviewed) { refreshRequests.request() }
+        GitReview(repo: repo, list: workingReviews, model: model) { refreshRequests.request() }
     }
 
     private var commitReview: GitReview {
-        GitReview(repo: repo, list: commitReviews, marks: model.reviewed) { refreshRequests.request() }
+        GitReview(repo: repo, list: commitReviews, model: model) { refreshRequests.request() }
     }
 
     private var reviewCommands: ReviewCommandActions {
@@ -209,11 +221,13 @@ struct RepositoryView: View {
             guard !changesetLoading else { return ReviewCommandActions() }
             return commitReview.commands(current: shownChangesetFile, shown: filteredChangesetFiles) {
                 selectedChangesetFile = $0
+                reveal = RevealRequest($0)
             }
         case .files:
             guard !workingLoading else { return ReviewCommandActions() }
             return workingReview.commands(current: shownWorkingFile, shown: filteredWorkingFiles) {
                 selectedFile = $0
+                reveal = RevealRequest($0)
             }
         }
     }
@@ -423,6 +437,7 @@ struct RepositoryView: View {
                     }
                     .listStyle(.inset)
                     .scrollContentBackground(.hidden)
+                    .scrolls(to: reveal)
                 }
                 GitFileFilterBar(filter: $workingFilter, files: workingFiles,
                                  resultCount: filteredWorkingFiles.count)
@@ -444,12 +459,17 @@ struct RepositoryView: View {
 
     /// In list order, top to bottom.
     private var filteredWorkingFiles: [GitChangedFile] {
-        sort == .name ? groupedWorkingFiles.flatMap(\.files) : sort.apply(to: workingFilter.apply(to: workingFiles))
+        groupedWorkingFiles.flatMap(\.files)
     }
 
+    /// By folder for Name. The other orders cut across folders, so they are one group.
     private var groupedWorkingFiles: [(dir: String, files: [GitChangedFile])] {
-        let groups = Dictionary(grouping: workingFilter.apply(to: workingFiles)) { ($0.path as NSString).deletingLastPathComponent }
-        return groups.keys.sorted().map { (dir: $0, files: groups[$0]!.sorted { $0.path < $1.path }) }
+        orderedWorking(ListInput(files: workingFiles, filter: workingFilter, sort: sort)) { input in
+            let shown = input.filter.apply(to: input.files)
+            guard input.sort == .name else { return [(dir: "", files: input.sort.apply(to: shown))] }
+            let groups = Dictionary(grouping: shown) { ($0.path as NSString).deletingLastPathComponent }
+            return groups.keys.sorted().map { (dir: $0, files: groups[$0]!.sorted { $0.path < $1.path }) }
+        }
     }
 
     // MARK: - Detail
@@ -488,7 +508,9 @@ struct RepositoryView: View {
     }
 
     private var filteredChangesetFiles: [GitChangedFile] {
-        sort.apply(to: changesetFilter.apply(to: changeset?.files ?? []))
+        orderedChangeset(ListInput(files: changeset?.files ?? [], filter: changesetFilter, sort: sort)) {
+            $0.sort.apply(to: $0.filter.apply(to: $0.files))
+        }
     }
 
     private var shownChangesetFile: GitChangedFile? {
@@ -520,6 +542,7 @@ struct RepositoryView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            .scrolls(to: reveal)
         } else if let changeset, !changeset.files.isEmpty {
             ContentUnavailableView.search(text: changesetFilter.query)
         } else if loading {

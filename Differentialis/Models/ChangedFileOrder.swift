@@ -31,7 +31,11 @@ enum GitFileSort: String, CaseIterable, Identifiable, Sendable {
         case .name: return files
         case .largest: return stable { ($0.lineStat?.changedLines ?? -1) > ($1.lineStat?.changedLines ?? -1) }
         case .testsFirst:
-            return files.filter { TestFile.isTest($0.path) } + files.filter { !TestFile.isTest($0.path) }
+            var tests: [GitChangedFile] = [], others: [GitChangedFile] = []
+            for file in files {
+                if TestFile.isTest(file.path) { tests.append(file) } else { others.append(file) }
+            }
+            return tests + others
         }
     }
 }
@@ -63,11 +67,26 @@ enum TestFile {
         let pieces = base.split { $0 == "." || $0 == "_" || $0 == "-" }.map { $0.lowercased() }
         if pieces.count > 1, let first = pieces.first, let last = pieces.last,
            words.contains(last) || first == "test" { return true }
-        return hasTestSuffix(base)
+        return base.lowercased() == "test" || base.lowercased() == "tests" || hasTestSuffix(base)
     }
 
     /// `DiffTests`, `UserServiceTest`, `LoginSpec`: a capitalized last word, so not `latest`.
     private static func hasTestSuffix(_ name: Substring) -> Bool {
         ["Test", "Tests", "Spec", "Specs"].contains { name.hasSuffix($0) }
+    }
+}
+
+/// Keeps the last result of a list computation, so a view body that reads its list several times, or
+/// runs again for another reason, computes it once.
+@MainActor
+final class LastResult<Input: Equatable, Output> {
+    private var last: (input: Input, output: Output)?
+
+    func callAsFunction(_ input: Input, _ compute: (Input) -> Output) -> Output {
+        // Comparing arrays that share storage, the usual case, is immediate.
+        if let last, last.input == input { return last.output }
+        let output = compute(input)
+        last = (input, output)
+        return output
     }
 }

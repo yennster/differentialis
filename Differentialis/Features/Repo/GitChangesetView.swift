@@ -25,10 +25,23 @@ struct GitChangesetView: View {
     @State private var listCollapsed = false
     @State private var filter = GitFileFilter()
 
+    @State private var reveal: RevealRequest<GitChangedFile.ID>?
+    @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
+    @State private var ordered = LastResult<ListInput, [GitChangedFile]>()
+
+    private struct ListInput: Equatable {
+        var files: [GitChangedFile]
+        var filter: GitFileFilter
+        var sort: GitFileSort
+        var lineStats: [String: GitLineStat]?
+    }
+
     /// In list order.
     private var filteredFiles: [GitChangedFile] {
-        guard sort == .largest else { return sort.apply(to: filter.apply(to: files)) }
-        return sort.apply(to: repo.attachingLineStats(lineStats ?? [:], to: filter.apply(to: files)))
+        ordered(ListInput(files: files, filter: filter, sort: sort, lineStats: sort == .largest ? lineStats : nil)) {
+            let shown = $0.filter.apply(to: $0.files)
+            return $0.sort.apply(to: $0.lineStats.map { repo.attachingLineStats($0, to: shown) } ?? shown)
+        }
     }
 
     /// Largest Change has no order to show yet. The list waits, rather than reordering under a
@@ -36,7 +49,7 @@ struct GitChangesetView: View {
     private var awaitsLineStats: Bool { sort == .largest && lineStats == nil }
 
     private var review: GitReview {
-        GitReview(repo: repo, list: reviews, marks: model.reviewed) { changesetRefresh?() }
+        GitReview(repo: repo, list: reviews, model: model) { changesetRefresh?() }
     }
 
     /// The file the detail pane shows.
@@ -49,6 +62,7 @@ struct GitChangesetView: View {
         var files: [GitChangedFile]
         var revision: Int
         var countsLines = false
+        var watches = false
     }
 
     var body: some View {
@@ -93,11 +107,15 @@ struct GitChangesetView: View {
             .onChange(of: files) { _, _ in keepSelectionVisible() }
             .onChange(of: selection) { _, newSelection in
                 if let path = files.first(where: { $0.id == newSelection })?.path { selectedPath = path }
+                review.recheck(files.first { $0.id == newSelection })
             }
             .onAppear { keepSelectionVisible() }
             .task(id: LoadKey(files: files, revision: changesetRevision)) { await loadReviewSnapshot() }
             .task(id: LoadKey(files: files, revision: changesetRevision, countsLines: sort == .largest)) {
                 await loadLineStats()
+            }
+            .task(id: LoadKey(files: files, revision: changesetRevision, watches: autoRefresh && b == .workingCopy)) {
+                await watchMarkedFiles()
             }
             .focusedSceneValue(\.reviewCommands, reviewCommands)
         }
@@ -126,6 +144,7 @@ struct GitChangesetView: View {
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .scrolls(to: reveal)
             }
             GitFileFilterBar(filter: $filter, files: files, resultCount: filteredFiles.count)
         }
@@ -167,7 +186,10 @@ struct GitChangesetView: View {
     private var reviewCommands: ReviewCommandActions {
         guard !awaitsLineStats else { return ReviewCommandActions() }
         let shown = filteredFiles
-        return review.commands(current: shownFile(in: shown), shown: shown) { selection = $0 }
+        return review.commands(current: shownFile(in: shown), shown: shown) {
+            selection = $0
+            reveal = RevealRequest($0)
+        }
     }
 
     private func loadReviewSnapshot() async {
@@ -178,6 +200,22 @@ struct GitChangesetView: View {
         let snapshot = await offMain { ReviewSnapshot.take(items, reader: repo, marked: marked, reusing: previous) }
         guard !Task.isCancelled else { return }
         reviews.adopt(snapshot)
+    }
+
+    /// Clears a check once its file changes on disk. Only the open file's own diff watches files here, and
+    /// the list itself reloads on ⌘R.
+    private func watchMarkedFiles() async {
+        guard autoRefresh, b == .workingCopy else { return }
+        let repo = repo
+        let root = await offMain { FilePaths.canonical(repo.url.path, followingFinalLink: true) }
+        guard !Task.isCancelled else { return }
+        for await _ in DirectoryWatcher.batches(watching: [root], quiet: .milliseconds(400)) {
+            guard !Task.isCancelled else { return }
+            let marked = model.reviewed.markedPaths(in: repo.reviewScope)
+            guard !marked.isEmpty else { continue }
+            let items = files.filter { marked.contains($0.path) }.compactMap(repo.reviewItem)
+            await reviews.recheck(items, reader: repo, marks: model.reviewed)
+        }
     }
 
     /// The counts on screen stay until a refresh's arrive. A failure leaves git's order.

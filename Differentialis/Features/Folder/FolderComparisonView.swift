@@ -28,6 +28,7 @@ struct FolderComparisonView: View {
     @State private var showIssues = false
     @Environment(AppModel.self) private var model
     @State private var reviews = ReviewList()
+    @State private var reveal: RevealRequest<FolderEntry.ID>?
     /// The rows that can be marked as reviewed, from the last scan.
     @State private var reviewItems: [FolderEntry.ID: ReviewItem] = [:]
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
@@ -75,6 +76,7 @@ struct FolderComparisonView: View {
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refreshRequests.request() }))
         .focusedSceneValue(\.reviewCommands, reviewCommands)
+        .onChange(of: selection) { _, _ in recheckShownEntry() }
         .onChange(of: refreshRequests.count) { _, _ in refresh() }
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
@@ -142,6 +144,7 @@ struct FolderComparisonView: View {
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .scrolls(to: reveal)
             }
             if !ignored.isEmpty { ignoredFooter }
             folderFilterBar
@@ -348,12 +351,18 @@ struct FolderComparisonView: View {
         let reviewed = isReviewed(entry.id, scope: reader.reviewScope)
         return RowReview(isReviewed: reviewed) {
             Task {
-                // Refused when a file changed since the scan: show its new content first.
-                if await !reviews.setReviewed(!reviewed, item, reader: reader, marks: model.reviewed) {
-                    refreshRequests.request()
-                }
+                let outcome = await reviews.setReviewed(!reviewed, item, reader: reader, marks: model.reviewed)
+                // Show its new content first.
+                if outcome == .changedOnDisk { refreshRequests.request() }
+                if let message = outcome.message(for: item.path) { model.errorMessage = message }
             }
         }
+    }
+
+    /// The entry just opened is read as it is on disk now, whatever the scan found.
+    private func recheckShownEntry() {
+        guard let reader = reviewReader, let item = shownEntry.flatMap({ reviewItems[$0.id] }) else { return }
+        Task { await reviews.recheck([item], reader: reader, marks: model.reviewed) }
     }
 
     private var reviewCommands: ReviewCommandActions {
@@ -363,7 +372,9 @@ struct FolderComparisonView: View {
             reviewItems[id] == nil || isReviewed(id, scope: scope)
         }
         return ReviewCommandActions(current: shownEntry.flatMap { review(for: $0) },
-                                    selectNextUnreviewed: next.map { id in { selection = id } })
+                                    selectNextUnreviewed: next.map { id in
+                                        { selection = id; reveal = RevealRequest(id) }
+                                    })
     }
 
     /// The entry whose comparison is on screen.

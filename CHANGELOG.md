@@ -16,7 +16,8 @@ When cutting a release, add a section here and use it as the release notes:
   (**View ▸ Mark as Reviewed**, `⌥⌘R`). The list shows how far along you are, such as "5 of 12
   reviewed", and **View ▸ Next Unreviewed File** (`⌥⌘]`) opens the next one. A mark belongs to the
   exact change you read: it clears when the file changes again, and stays when you stage or commit
-  it. Marks last until you quit
+  that same change (a partly staged file, compared with something else once staged, needs another
+  look). Marks last until you quit
   ([#169](https://github.com/yennster/differentialis/issues/169)).
 - **Sort changed files.** The sort menu beside the file filters in git lists orders them by
   **Name** (the default), **Largest Change**, or **Tests First**; folder comparisons gain Tests

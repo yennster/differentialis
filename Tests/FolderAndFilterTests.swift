@@ -695,7 +695,7 @@ struct FolderReviewTests {
         // An identical file has nothing to review.
         #expect(Set(items.keys) == ["changed.txt", "added.txt", "link"])
         for item in items.values {
-            #expect(await list.setReviewed(true, item, reader: reader, marks: marks))
+            #expect(await list.setReviewed(true, item, reader: reader, marks: marks) == .done)
         }
         items = load()
         #expect(items.values.allSatisfy { isReviewed($0) })

@@ -35,7 +35,7 @@ struct ReviewMarksTests {
         }
 
         func mark(_ path: String, _ reviewed: Bool = true) async throws -> Bool {
-            await list.setReviewed(reviewed, try item(path), reader: repo, marks: marks)
+            await list.setReviewed(reviewed, try item(path), reader: repo, marks: marks) == .done
         }
     }
 
@@ -118,6 +118,73 @@ struct ReviewMarksTests {
         try rows.load()
         #expect(try await rows.mark("a.txt"))
         #expect(try rows.isReviewed("a.txt"))
+    }
+
+    @Test("a file that can't be read says so rather than asking for a refresh")
+    func unreadable() async throws {
+        struct FailingReader: ReviewContentReader {
+            var reviewScope = "scope"
+            func reviewEntries(atPaths paths: [String]) -> [String: GitEntry] { [:] }
+        }
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "a.txt")
+        let item = ReviewItem(path: "a.txt", before: .absent,
+                              after: .disk(path: fixture.directory.appendingPathComponent("a.txt").path))
+        let list = ReviewList(), marks = ReviewMarks()
+        list.adopt(ReviewSnapshot.take([item], reader: FailingReader(), marked: []))
+        #expect(await list.setReviewed(true, item, reader: FailingReader(), marks: marks) == .unreadable)
+        #expect(marks.changes.isEmpty)
+    }
+
+    @Test("rechecking one row clears its mark without reloading the list")
+    func recheck() async throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "a.txt")
+        try fixture.write("one\n", to: "run.sh")
+        let rows = Rows(fixture.repository, marks: ReviewMarks())
+        try rows.load()
+        #expect(try await rows.mark("a.txt"))
+        #expect(try await rows.mark("run.sh"))
+        try fixture.write("changed\n", to: "a.txt")
+        // The mode is part of the change, and doesn't touch the modification date.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                              ofItemAtPath: fixture.directory.appendingPathComponent("run.sh").path)
+        await rows.list.recheck([try rows.item("a.txt")], reader: rows.repo, marks: rows.marks)
+        #expect(try !rows.isReviewed("a.txt"))
+        #expect(try rows.isReviewed("run.sh"))
+        // What was just opened can be marked at once.
+        #expect(try await rows.mark("a.txt"))
+        await rows.list.recheck([try rows.item("run.sh")], reader: rows.repo, marks: rows.marks)
+        #expect(try !rows.isReviewed("run.sh"))
+    }
+
+    @Test("a mark is for one comparison: staging more than was compared clears it")
+    func partlyStaged() async throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "a.txt")
+        try fixture.commitAll("base")
+        try fixture.write("two\n", to: "a.txt")
+        try fixture.git(["add", "a.txt"])
+        try fixture.write("three\n", to: "a.txt")
+        let rows = Rows(fixture.repository, marks: ReviewMarks())
+        try rows.load()
+        // Reviewed Index → Working Copy; staged, the row shows HEAD → Index, which nobody has read.
+        #expect(try await rows.mark("a.txt"))
+        try fixture.git(["add", "a.txt"])
+        try rows.load()
+        #expect(try !rows.isReviewed("a.txt"))
+    }
+
+    @Test("a list is computed again only when its input changes")
+    func lastResult() {
+        let last = LastResult<[Int], Int>()
+        var runs = 0
+        func sum(_ input: [Int]) -> Int { last(input) { runs += 1; return $0.reduce(0, +) } }
+        #expect(sum([1, 2]) == 3)
+        #expect(sum([1, 2]) == 3)
+        #expect(runs == 1)
+        #expect(sum([4]) == 4)
+        #expect(runs == 2)
     }
 
     @Test("marks cover deletions, renames, links, and staged files edited again")
@@ -203,7 +270,7 @@ struct ReviewMarksTests {
     @Test("test files are recognized by name or folder", arguments: [
         "Tests/DiffTests.swift", "AppUITests/Launch.swift", "src/__tests__/a.js", "src/a.test.tsx",
         "src/a.spec.ts", "pkg/parse_test.go", "test_parse.py", "conftest.py", "spec/user_spec.rb",
-        "src/UserServiceTest.java", "test/fixtures/data.json",
+        "src/UserServiceTest.java", "src/test.js", "test/fixtures/data.json",
     ])
     func testFiles(path: String) {
         #expect(TestFile.isTest(path))

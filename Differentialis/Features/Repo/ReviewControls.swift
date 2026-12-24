@@ -34,6 +34,25 @@ extension View {
     }
 }
 
+/// A row to bring into view; each request is new, so asking for the same row again works.
+struct RevealRequest<ID: Hashable>: Equatable {
+    let id: ID
+    private let token = UUID()
+
+    init(_ id: ID) { self.id = id }
+}
+
+extension View {
+    /// Scrolls a `List` to a row selected from the menu: changing a list's selection in code doesn't.
+    func scrolls<ID: Hashable>(to request: RevealRequest<ID>?) -> some View {
+        ScrollViewReader { proxy in
+            self.onChange(of: request) { _, request in
+                if let request { proxy.scrollTo(request.id) }
+            }
+        }
+    }
+}
+
 /// A file list's header count: how many files, or how far along the review is once one is marked.
 enum ReviewCount {
     static func label(shown: Int, reviewed: Int, total: Int) -> String {
@@ -46,14 +65,31 @@ enum ReviewCount {
 struct GitReview {
     let repo: GitRepository
     let list: ReviewList
-    let marks: ReviewMarks
+    let model: AppModel
     /// Reloads the list. Asked for when a file changed on disk since it loaded, so the person sees
     /// the content before they can mark it.
     let refresh: () -> Void
+    private let scope: String
+
+    init(repo: GitRepository, list: ReviewList, model: AppModel, refresh: @escaping () -> Void) {
+        self.repo = repo
+        self.list = list
+        self.model = model
+        self.refresh = refresh
+        scope = repo.reviewScope
+    }
+
+    private var marks: ReviewMarks { model.reviewed }
 
     func isReviewed(_ file: GitChangedFile) -> Bool {
         guard !marks.changes.isEmpty, let item = repo.reviewItem(for: file) else { return false }
-        return list.isReviewed(item, scope: repo.reviewScope, marks: marks)
+        return list.isReviewed(item, scope: scope, marks: marks)
+    }
+
+    /// Looks again at a file that was just opened (see `ReviewList.recheck`).
+    func recheck(_ file: GitChangedFile?) {
+        guard let item = file.flatMap({ repo.reviewItem(for: $0) }) else { return }
+        Task { await list.recheck([item], reader: repo, marks: marks) }
     }
 
     func row(for file: GitChangedFile) -> RowReview? {
@@ -61,7 +97,9 @@ struct GitReview {
         let reviewed = isReviewed(file)
         return RowReview(isReviewed: reviewed) {
             Task {
-                if await !list.setReviewed(!reviewed, item, reader: repo, marks: marks) { refresh() }
+                let outcome = await list.setReviewed(!reviewed, item, reader: repo, marks: marks)
+                if outcome == .changedOnDisk { refresh() }
+                if let message = outcome.message(for: item.path) { model.errorMessage = message }
             }
         }
     }
