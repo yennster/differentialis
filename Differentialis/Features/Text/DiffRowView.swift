@@ -69,6 +69,37 @@ struct CodeLineText: View {
     }
 }
 
+/// One side's line of a text diff: its code, highlighted, with its line-ending badge.
+///
+/// Equatable, and used with `.equatable()`, so the styled text is built again only when the line
+/// itself changes, not each time the row around it does (dragging the column divider, moving to
+/// another change). Theme settings are read in `body`, never passed in, so changing one redraws it.
+struct DiffLineText: View, Equatable {
+    let text: String
+    let highlights: [Range<Int>]
+    /// Changed characters are drawn as removed ones (A's side), else as added ones.
+    let isRemoved: Bool
+    let tokens: [SyntaxToken]
+    let find: LineFindHighlights
+    let ending: String?
+    var column = "lines"
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isRemoved == rhs.isRemoved && lhs.column == rhs.column && lhs.ending == rhs.ending
+            && lhs.highlights == rhs.highlights && lhs.find == rhs.find && lhs.tokens == rhs.tokens
+            // By bytes: `==` calls NFC and NFD spellings the same text.
+            && lhs.text.hasSameBytes(as: rhs.text)
+    }
+
+    var body: some View {
+        CodeLineText(text: text,
+                     attributed: highlightedLine(text, ranges: highlights,
+                                                 color: isRemoved ? Theme.removedHighlight : Theme.addedHighlight,
+                                                 tokens: tokens, palette: Theme.syntax, find: find),
+                     ending: ending, column: column)
+    }
+}
+
 /// A dim LF / CRLF / CR tag after a line, drawn with Show Invisibles on.
 struct LineEndingBadge: View {
     let label: String
@@ -221,11 +252,9 @@ struct DiffRowView: View {
     private func lineText(_ text: String?, highlights: [Range<Int>], tokens: [SyntaxToken], side: Side,
                           find: LineFindHighlights, ending: String?, badge: DiffRow.Move?) -> some View {
         if let text {
-            let highlightColor = side == .left ? Theme.removedHighlight : Theme.addedHighlight
-            CodeLineText(text: text,
-                         attributed: highlightedLine(text, ranges: highlights, color: highlightColor,
-                                                     tokens: tokens, palette: Theme.syntax, find: find),
-                         ending: ending, column: side == .left ? "left" : "right")
+            DiffLineText(text: text, highlights: highlights, isRemoved: side == .left,
+                         tokens: tokens, find: find, ending: ending, column: side == .left ? "left" : "right")
+                .equatable()
                 .foregroundStyle(.primary)
         } else {
             // empty placeholder for the absent side, which carries a moved block's label: the left

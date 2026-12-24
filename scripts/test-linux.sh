@@ -23,6 +23,7 @@ sources=(
     App/Concurrency.swift
     App/SidebarOrder.swift
     Features/Image/PixelDifference.swift
+    Features/Text/PastedTextAnalysis.swift
     Models/AvailableUpdate.swift
     Models/Comparison.swift
     Models/ComparisonModeOverrides.swift
@@ -46,6 +47,7 @@ sources=(
 mac_only=(
     ColorblindThemeTests
     CommandLineWaitTests
+    DiffEditorDrawingTests
     FileDropTests
     FileEditTests
     FileWatcherTests
@@ -56,7 +58,6 @@ mac_only=(
     ImageOrientationTests
     MenuCommandTests
     MergeSessionTests
-    PastedTextTests
     ThemeImportTests
 )
 
