@@ -126,16 +126,19 @@ struct ImageAlignmentTests {
         abs(Int(p.r) - Int(q.r)) <= 3 && abs(Int(p.g) - Int(q.g)) <= 3 && abs(Int(p.b) - Int(q.b)) <= 3
     }
 
-    /// The first screen pixel, if any, that isn't the exact color of the image pixel under it,
-    /// for an image drawn from the top-left corner with `size` screen pixels per image pixel.
-    private func firstBlurred(_ rendered: [[RGBA]], _ source: [[RGBA]], size: Int) -> String? {
+    /// Checks that every screen pixel has the color of the image pixel under it, for an image drawn
+    /// from the top-left corner with `size` screen pixels per image pixel.
+    private func expectSolidPixels(_ rendered: [[RGBA]], _ source: [[RGBA]], size: Int,
+                                   sourceLocation: SourceLocation = #_sourceLocation) {
+        var wrong: [String] = []
         for y in 0..<(source.count * size) {
             for x in 0..<(source[0].count * size)
             where !isClose(rendered[y][x], source[y / size][x / size]) {
-                return "(\(x), \(y)): \(rendered[y][x]), expected \(source[y / size][x / size])"
+                wrong.append("(\(x), \(y)) is \(rendered[y][x]), not \(source[y / size][x / size])")
             }
         }
-        return nil
+        #expect(wrong.isEmpty, "\(wrong.count) wrong pixels: \(wrong.prefix(5).joined(separator: "; "))",
+                sourceLocation: sourceLocation)
     }
 
     @Test("Enlarged pixels are solid squares, whether Fit or zooming enlarged them", arguments: [1, 2] as [CGFloat])
@@ -147,20 +150,20 @@ struct ImageAlignmentTests {
         let viewSize = CGSize(width: 40, height: 32)   // 4 points per pixel at Fit
 
         let fit = ZoomPanState()
-        #expect(firstBlurred(try render(ZoomableImageLayer(image: image, zoom: fit, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 4 * Int(displayScale)) == nil)
-        #expect(firstBlurred(try render(AlignedImageLayer(image: image, layout: layout, zoom: fit, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 4 * Int(displayScale)) == nil)
+        expectSolidPixels(try render(ZoomableImageLayer(image: image, zoom: fit, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 4 * Int(displayScale))
+        expectSolidPixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: fit, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 4 * Int(displayScale))
 
         // Zoomed from 1:1 to four screen pixels per image pixel, filling the view exactly.
         let zoomed = ZoomPanState()
         zoomed.showActualPixels()
         zoomed.zoom(by: 4)
         let small = CGSize(width: 40 / displayScale, height: 32 / displayScale)
-        #expect(firstBlurred(try render(ZoomableImageLayer(image: image, zoom: zoomed, viewSize: small),
-                                        displayScale: displayScale), source, size: 4) == nil)
-        #expect(firstBlurred(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoomed, viewSize: small),
-                                        displayScale: displayScale), source, size: 4) == nil)
+        expectSolidPixels(try render(ZoomableImageLayer(image: image, zoom: zoomed, viewSize: small),
+                                        displayScale: displayScale), source, size: 4)
+        expectSolidPixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoomed, viewSize: small),
+                                        displayScale: displayScale), source, size: 4)
     }
 
     @Test("1:1 copies image pixels to screen pixels exactly", arguments: [1, 2] as [CGFloat])
@@ -172,10 +175,10 @@ struct ImageAlignmentTests {
         zoom.showActualPixels()
         let layout = AlignedCanvasLayout([image.pixelSize])
         let viewSize = CGSize(width: 41 / displayScale, height: 23 / displayScale)
-        #expect(firstBlurred(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 1) == nil)
-        #expect(firstBlurred(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
-                                        displayScale: displayScale), source, size: 1) == nil)
+        expectSolidPixels(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 1)
+        expectSolidPixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
+                                        displayScale: displayScale), source, size: 1)
     }
 
     @Test("At 1:1 the hatch still covers exactly the part an image lacks")

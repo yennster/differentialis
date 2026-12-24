@@ -38,13 +38,11 @@ start() { open -a "$BUNDLE" "$@"; sleep 14; PID=$(pgrep -x Differentialis | head
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to set position of window 1 to {8, 34}"; size 1400 860; sleep 1; }
 stop() { kill -9 $PID; sleep 1; }
 bg() { stop; defaults write app.differentialis.Differentialis imageCanvasBackground "$1"; }
+printf 'one\ntwo\n' > $D/a.txt; printf 'one\nthree\n' > $D/b.txt
 start $D/icon-a.png $D/icon-b.png; stop
 start $D/icon-a.png $D/icon-b.png; key 'keystroke "1" using command down'
-ax press "Actual pixels"; shot 02-icon-1to1
-key 'keystroke "=" using command down'; key 'keystroke "=" using command down'; shot 03-cmd-equals
-key 'keystroke "+" using command down'; key 'keystroke "+" using command down'; shot 04-cmd-plus
-for i in 1 2 3 4 5; do ax press "Zoom in"; done; shot 05-buttons
-key 'keystroke "0" using command down'; ax press "Zoom in"; ax press "Zoom in"; shot 06-fit-zoomed
-ax click "Canvas background"; shot 07-menu; key 'key code 125'; key 'key code 125'; key 'key code 36'; shot 08-picked
-key 'keystroke "2" using command down'; shot 09-oneup
+key 'key code 24 using command down'; key 'key code 24 using command down'; shot 01-image-key24
+key 'key code 24 using {command down, shift down}'; shot 02-image-shift
+stop; start $D/a.txt $D/b.txt; shot 03-text; key 'key code 24 using command down'; key 'key code 24 using command down'; key 'key code 24 using command down'; key 'key code 24 using command down'; shot 04-text-key24
+key 'key code 24 using {command down, shift down}'; key 'key code 24 using {command down, shift down}'; key 'key code 24 using {command down, shift down}'; key 'key code 24 using {command down, shift down}'; shot 05-text-shift
 stop; exit 0
