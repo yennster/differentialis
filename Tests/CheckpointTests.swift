@@ -347,9 +347,9 @@ struct CheckpointTests {
         try f.git.commitAll("base")
         func open() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
         let before = open()
-        for _ in 0..<60 { _ = try f.repo.blobData(ref: "HEAD", path: "a.txt") }
+        for _ in 0..<100 { _ = try f.repo.blobData(ref: "HEAD", path: "a.txt") }
         // Other tests run git meanwhile; a leak here would be two for every read.
-        #expect(open() < before + 60)
+        #expect(open() < before + 100)
     }
 
     @Test("a patch from a checkpoint applies, keeping the file executable")

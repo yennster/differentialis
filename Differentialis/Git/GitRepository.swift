@@ -1053,20 +1053,22 @@ struct GitRepository: Sendable {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: item)
             watchdog = item
         }
-        defer {
-            watchdog?.cancel()
-            // A cancelled item is only freed at its deadline: don't let it keep git's pipes open.
-            running.finish()
-        }
+        defer { watchdog?.cancel() }
 
         // Drain both pipes without deadlocking: a large diff can fill the stdout pipe buffer and
         // block git before it ever writes stderr, while the old code sat reading stderr first.
-        // Read stderr concurrently and stdout on this thread, then join.
+        // Read stderr concurrently and stdout on this thread, then join. Each is closed once read: the
+        // watchdog (until its deadline) and the autorelease pool of a caller's loop both keep the
+        // process, and with it two open files per call.
         let errSink = ByteSink()
         let stderrHandle = stderr.fileHandleForReading
         let queue = DispatchQueue(label: "app.differentialis.git.stderr")
-        queue.async { errSink.data = stderrHandle.readDataToEndOfFile() }
+        queue.async {
+            errSink.data = stderrHandle.readDataToEndOfFile()
+            try? stderrHandle.close()
+        }
         let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+        try? stdout.fileHandleForReading.close()
         process.waitUntilExit()
         if running.timedOut, process.terminationReason == .uncaughtSignal {
             // A filter git started (git-lfs, a smudge command) inherits stderr and can outlive the
@@ -1097,7 +1099,7 @@ extension GitRepository {
 /// Lets the timeout watchdog stop a git process from another queue. `Process` is thread-safe for
 /// `isRunning` and `terminate()`, but is not marked `Sendable`.
 private final class ProcessBox: @unchecked Sendable {
-    private var process: Process?
+    private let process: Process
     private let lock = NSLock()
     private var didTimeOut = false
 
@@ -1107,13 +1109,11 @@ private final class ProcessBox: @unchecked Sendable {
 
     func terminateIfRunning() {
         lock.withLock {
-            guard let process, process.isRunning else { return }
+            guard process.isRunning else { return }
             didTimeOut = true
             process.terminate()
         }
     }
-
-    func finish() { lock.withLock { process = nil } }
 }
 
 /// Reference box so a background pipe read can hand its bytes back without a data race on a `var`.
