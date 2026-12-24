@@ -18,6 +18,10 @@ struct MarkdownSpan: Hashable, Sendable {
     var link: String?
     /// Where an image is. It is never loaded.
     var image: String?
+
+    func looksLike(_ other: MarkdownSpan) -> Bool {
+        style == other.style && link == other.link && image == other.image
+    }
 }
 
 struct MarkdownText: Hashable, Sendable {
@@ -26,6 +30,49 @@ struct MarkdownText: Hashable, Sendable {
     init(_ spans: [MarkdownSpan] = []) { self.spans = spans }
 
     var plain: String { spans.map(\.text).joined() }
+
+    /// What ranges in this text count. Not `plain`'s characters, which are fewer where a character is
+    /// made of parts of two spans.
+    var characters: [Character] { spans.flatMap(\.text) }
+    var count: Int { spans.reduce(0) { $0 + $1.text.count } }
+
+    /// Adds a span the way it reads: text that looks the same becomes one span, and a combining mark
+    /// at the start of a span joins the character before it.
+    mutating func append(_ span: MarkdownSpan) {
+        guard !span.text.isEmpty else { return }
+        guard let last = spans.last else { spans.append(span); return }
+        if last.looksLike(span) {
+            spans[spans.count - 1].text += span.text
+            return
+        }
+        var span = span
+        // The limit keeps a character with thousands of marks from being read again for each of them.
+        if let end = last.text.last, end.utf8.count <= 256, let joined = (String(end) + span.text).first {
+            let extra = joined.unicodeScalars.count - end.unicodeScalars.count
+            if extra > 0 {
+                let split = span.text.unicodeScalars.index(span.text.startIndex, offsetBy: extra)
+                spans[spans.count - 1].text += String(span.text.unicodeScalars[..<split])
+                span.text = String(span.text.unicodeScalars[split...])
+            }
+        }
+        if !span.text.isEmpty { spans.append(span) }
+    }
+
+    /// Each link's text and address, in order.
+    var links: [MarkdownLink] {
+        var links: [MarkdownLink] = []
+        var previous: String?
+        for span in spans {
+            defer { previous = span.link }
+            guard let address = span.link else { continue }
+            if address == previous {
+                links[links.count - 1].text += span.text
+            } else {
+                links.append(MarkdownLink(text: span.text, address: address))
+            }
+        }
+        return links
+    }
 }
 
 struct MarkdownTable: Hashable, Sendable {
@@ -79,16 +126,16 @@ struct MarkdownBlock: Hashable, Sendable {
         }
     }
 
-    /// The document's distinct link targets, in order.
-    var links: [String] {
+    /// The block's distinct links, in order.
+    var links: [MarkdownLink] {
         let texts: [MarkdownText]
         switch content {
         case .heading(_, let text), .paragraph(let text): texts = [text]
         case .table(let table): texts = table.rows.flatMap { $0 }
         case .code, .html, .rule: texts = []
         }
-        var seen = Set<String>()
-        return texts.flatMap(\.spans).compactMap(\.link).filter { seen.insert($0).inserted }
+        var seen = Set<MarkdownLink>()
+        return texts.flatMap(\.links).filter { seen.insert($0).inserted }
     }
 
     /// Takes the `[ ]` or `[x]` off the front of a list item's first paragraph and makes it the item's

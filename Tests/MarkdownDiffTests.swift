@@ -96,7 +96,7 @@ struct MarkdownDiffTests {
     func checkbox() {
         let diff = MarkdownDiff([item("Write docs", checked: false)], [item("Write docs", checked: true)])
         #expect(diff.rows.map(\.kind) == [.modified])
-        #expect(diff.rows[0].leftMarks.checkbox && diff.rows[0].rightMarks.checkbox)
+        #expect(diff.rows[0].leftMarks.marker && diff.rows[0].rightMarks.marker)
         #expect(diff.rows[0].rightMarks.text.isEmpty)
     }
 
@@ -276,9 +276,136 @@ struct MarkdownDiffTests {
 
     @Test("Table columns keep their width when they fit and share what's left when they don't")
     func columnWidths() {
-        #expect(MarkdownExcerpt.columnWidths(ideal: [40, 60], available: 200) == [40, 60])
-        #expect(MarkdownExcerpt.columnWidths(ideal: [40, 500, 300], available: 440) == [40, 200, 200])
-        #expect(MarkdownExcerpt.columnWidths(ideal: [100, 100], available: 60) == [30, 30])
-        #expect(MarkdownExcerpt.columnWidths(ideal: [], available: 60) == [])
+        func widths(_ ideal: [Double], _ minimum: [Double]? = nil, _ available: Double) -> [Double] {
+            MarkdownExcerpt.columnWidths(ideal: ideal, minimum: minimum ?? ideal.map { _ in 0 }, available: available)
+                .map { $0.rounded() }
+        }
+        #expect(widths([40, 60], nil, 200) == [40, 60])
+        #expect(widths([40, 500, 300], nil, 440) == [40, 200, 200])
+        #expect(widths([100, 100], nil, 60) == [30, 30])
+        #expect(widths([], nil, 60) == [])
+        #expect(widths([90, 500], [80, 60], 200) == [90, 110])
+        #expect(widths([300, 500], [150, 60], 200) == [143, 57])
+        #expect(widths([300, 500], [150, 40], 200) == [150, 50])
+        #expect(widths([300, 500], [300, 300], 200) == [100, 100])
+    }
+
+    // MARK: - Text from anywhere
+
+    @Test("Spans that look the same are one, however the parser split them")
+    func joinsSpans() {
+        var split = MarkdownText()
+        for piece in ["one", " ", "", "two"] { split.append(MarkdownSpan(text: piece)) }
+        split.append(MarkdownSpan(text: "!", style: .bold))
+        #expect(split.spans == [MarkdownSpan(text: "one two"), MarkdownSpan(text: "!", style: .bold)])
+    }
+
+    @Test("A combining mark in the next span stays with its letter")
+    func combiningMarks() {
+        func name(_ end: String) -> MarkdownText {
+            var text = MarkdownText()
+            text.append(MarkdownSpan(text: "राम", style: .bold))
+            text.append(MarkdownSpan(text: "ी" + end))
+            return text
+        }
+        let old = name(" goes home"), new = name(" went home")
+        #expect(old.count == old.plain.count)
+        #expect(old.spans.map(\.text) == ["रामी", " goes home"])
+        let marks = MarkdownDiff.textMarks(old, new)
+        #expect(highlighted(old.plain, marks.left) == ["goes"])
+        #expect(highlighted(new.plain, marks.right) == ["went"])
+
+        var flags = MarkdownText()
+        flags.append(MarkdownSpan(text: "🇦", style: .bold))
+        flags.append(MarkdownSpan(text: "🇧🇨🇩"))
+        #expect(flags.plain == "🇦🇧🇨🇩" && flags.count == 2)
+    }
+
+    @Test("Thousands of marks on one letter are read once")
+    func manyCombiningMarks() {
+        var text = MarkdownText()
+        let start = ContinuousClock.now
+        for index in 0..<40_000 { text.append(MarkdownSpan(text: "\u{301}", style: index.isMultiple(of: 2) ? .bold : [])) }
+        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(text.plain.unicodeScalars.count == 40_000)
+    }
+
+    @Test("A word changed in a very long paragraph is highlighted")
+    func longParagraph() {
+        let start = String(repeating: "some words here ", count: 400)
+        let diff = MarkdownDiff([paragraph(start + "old end")], [paragraph(start + "new end")])
+        #expect(diff.rows.map(\.kind) == [.modified])
+        #expect(highlighted(start + "old end", diff.rows[0].leftMarks.text) == ["old"])
+        #expect(highlighted(start + "new end", diff.rows[0].rightMarks.text) == ["new"])
+    }
+
+    @Test("Long words aren't compared letter by letter")
+    func longWords() {
+        func word(_ seed: Int) -> MarkdownBlock {
+            let letters = Array("abcdefghijklmnopqrstuvwxyz")
+            var word = ""
+            for index in 0..<4_000 { word.append(letters[(index * index * seed + index) % 26]) }
+            return paragraph(word)
+        }
+        let start = ContinuousClock.now
+        _ = MarkdownDiff((1...40).map(word), (41...80).map(word))
+        #expect(ContinuousClock.now - start < .seconds(20))
+    }
+
+    @Test("Code lines end where the text diff ends them")
+    func codeLines() {
+        #expect(MarkdownDiff.lineStarts("a\r\nb\u{2028}c\u{0B}\rd\n") == [0, 2, 7, 9])
+        func block(_ code: String) -> MarkdownBlock { MarkdownBlock(content: .code(language: nil, code)) }
+        let diff = MarkdownDiff([block("a\u{2028}b\nold one")], [block("a\u{2028}b\nnew one")])
+        #expect(highlighted("a\u{2028}b\nold one", diff.rows[0].leftMarks.text) == ["old"])
+    }
+
+    @Test("An edited sentence without spaces pairs with its new version")
+    func chinese() {
+        let diff = MarkdownDiff([paragraph("运行服务器之前请先安装所有依赖项")], [paragraph("运行服务器之前请先更新所有依赖项")])
+        #expect(diff.rows.map(\.kind) == [.modified])
+    }
+
+    @Test("Another language, level, or container shows as two versions, not one")
+    func notWoven() {
+        func row(_ a: MarkdownBlock, _ b: MarkdownBlock) -> MarkdownDiffRow { MarkdownDiff([a], [b]).rows[0] }
+        let code = row(MarkdownBlock(content: .code(language: "js", "let a")), MarkdownBlock(content: .code(language: "ts", "let a")))
+        #expect(code.kind == .modified && code.woven == nil && code.leftMarks.language && code.rightMarks.language)
+        let heading = row(MarkdownBlock(content: .heading(level: 1, text("Same words"))),
+                          MarkdownBlock(content: .heading(level: 2, text("Same words"))))
+        #expect(heading.kind == .modified && heading.woven == nil)
+        let bullet = row(item("Same words"), item("Same words", number: 1))
+        #expect(bullet.kind == .modified && bullet.woven == nil && bullet.leftMarks.marker && bullet.rightMarks.marker)
+        let quote = row(paragraph("Same words"), MarkdownBlock(containers: [.quote], content: .paragraph(text("Same words"))))
+        #expect(quote.kind == .modified && quote.woven == nil)
+        let ticked = row(item("Same words", checked: false), item("Same words", checked: true))
+        #expect(ticked.woven?.added.marker == true)
+    }
+
+    // MARK: - Links
+
+    @Test("A link whose text names another site is misleading")
+    func misleadingLinks() {
+        func isMisleading(_ text: String, _ address: String) -> Bool { MarkdownLink(text: text, address: address).isMisleading }
+        #expect(isMisleading("https://bank.example", "https://evil.example"))
+        #expect(isMisleading("www.bank.example/login", "https://evil.example/login"))
+        #expect(isMisleading(" HTTPS://bank.example now", "https://bank.example.evil.example"))
+        #expect(isMisleading("https://bank.example", "https://bank.example@evil.example"))
+        #expect(isMisleading("https://bank.example", "mailto:a@evil.example"))
+        #expect(!isMisleading("https://bank.example/a", "https://www.bank.example/a?b"))
+        #expect(!isMisleading("www.bank.example", "http://www.bank.example"))
+        #expect(!isMisleading("our site", "https://evil.example"))
+    }
+
+    @Test("The tooltip pairs link text with addresses, misleading ones first")
+    func linkSummary() {
+        var words = MarkdownText()
+        words.append(MarkdownSpan(text: "the ", link: "https://a.example"))
+        words.append(MarkdownSpan(text: "docs", style: .bold, link: "https://a.example"))
+        words.append(MarkdownSpan(text: " and "))
+        words.append(MarkdownSpan(text: "https://b.example", link: "https://c.example"))
+        #expect(MarkdownLink.summary(words.links) == "https://b.example → https://c.example\nthe docs → https://a.example")
+        let many = (0..<9).map { MarkdownLink(text: "l\($0)", address: "https://a.example/\($0)") }
+        #expect(MarkdownLink.summary(many).hasSuffix("and 3 more"))
     }
 }

@@ -181,9 +181,10 @@ Differentialis uses the system `git`. To launch it from git, see
   read when rendered, split or unified. A paragraph that was only rewrapped isn't a change.
 - Pick how changes are marked from the highlighter menu or in **Settings ▸ Markdown Preview**: **Tinted
   Blocks**, **Tracked Changes**, or **Labeled Cards**.
-- Links open only if they go to a web or mail address; hover one to see where it goes. HTML shows as
-  text and images as their descriptions, so opening a document never runs or downloads anything.
-- Files over 500 KB open as text only.
+- Links open only if they go to a web or mail address, and never if their text is the address of another
+  site. Hover a block to see where its links go. HTML shows as text and images as their descriptions, so
+  opening a document never runs or downloads anything.
+- Files over 500 KB, and ones nested over 100 levels deep on one line, open as text only.
 
 **Binary files**
 - See each file's size, format (recognized from its contents), and SHA-256, plus how much the size

@@ -10,8 +10,10 @@ struct MarkdownMarks: Equatable, Sendable {
     var rows: Set<Int> = []
     /// Cells of a table's columns that only this side has.
     var wholeCells: Set<Cell> = []
-    /// The checkbox was ticked or cleared.
-    var checkbox = false
+    /// The list item's bullet, number, or checkbox is another one.
+    var marker = false
+    /// The code's language is another one.
+    var language = false
 
     struct Cell: Hashable, Sendable {
         var row: Int
@@ -74,9 +76,13 @@ struct MarkdownDiff: Sendable {
                 // The one place an item's number counts: where its list starts from.
                 let renumbered = zip(Self.listStarts(a[i]), Self.listStarts(b[j]))
                     .contains { $0 != nil && $1 != nil && $0 != $1 }
-                rows.append(MarkdownDiffRow(kind: renumbered ? .modified : .equal, left: a[i], right: b[j],
-                                            woven: renumbered ? MarkdownWoven(block: b[j]) : nil))
-                if renumbered { stats.modifications += 1 }
+                var row = MarkdownDiffRow(kind: renumbered ? .modified : .equal, left: a[i], right: b[j])
+                if renumbered {
+                    row.leftMarks.marker = true
+                    row.rightMarks.marker = true
+                    stats.modifications += 1
+                }
+                rows.append(row)
             case .delete(let i): removed.append(i)
             case .insert(let j): added.append(j)
             }
@@ -155,15 +161,19 @@ struct MarkdownDiff: Sendable {
 
     private static func marks(_ a: MarkdownBlock, _ b: MarkdownBlock) -> (left: MarkdownMarks, right: MarkdownMarks) {
         var left = MarkdownMarks(), right = MarkdownMarks()
-        if checkbox(a) != checkbox(b) {
-            left.checkbox = checkbox(a) != nil
-            right.checkbox = checkbox(b) != nil
+        if marker(a) != marker(b) {
+            left.marker = true
+            right.marker = true
         }
         switch (a.content, b.content) {
         case (.heading(_, let old), .heading(_, let new)), (.heading(_, let old), .paragraph(let new)),
              (.paragraph(let old), .heading(_, let new)), (.paragraph(let old), .paragraph(let new)):
             (left.text, right.text) = textMarks(old, new)
-        case (.code(_, let old), .code(_, let new)), (.html(let old), .html(let new)):
+        case (.code(let oldLanguage, let old), .code(let newLanguage, let new)):
+            left.language = oldLanguage != newLanguage
+            right.language = left.language
+            (left.text, right.text) = codeMarks(old, new)
+        case (.html(let old), .html(let new)):
             (left.text, right.text) = codeMarks(old, new)
         case (.table(let old), .table(let new)):
             tableMarks(old, new, &left, &right)
@@ -172,20 +182,21 @@ struct MarkdownDiff: Sendable {
         return (left, right)
     }
 
-    private static func checkbox(_ block: MarkdownBlock) -> Bool? {
-        guard case .item(let item)? = block.containers.last else { return nil }
-        return item.isChecked
+    /// What kind of marker a list item starts with, whatever its number.
+    private static func marker(_ block: MarkdownBlock) -> String? {
+        guard case .item(let item)? = block.containers.last, item.isStart else { return nil }
+        if let isChecked = item.isChecked { return isChecked ? "checked" : "unchecked" }
+        return item.number == nil ? "bullet" : "number"
     }
 
     /// Changed words, and words that read the same but changed style or link.
     static func textMarks(_ a: MarkdownText, _ b: MarkdownText) -> (left: [Range<Int>], right: [Range<Int>]) {
-        let aPlain = a.plain, bPlain = b.plain
-        let words = charDiff(aPlain, bPlain)
-        let aKept = unmarked(aPlain.count, words.left), bKept = unmarked(bPlain.count, words.right)
+        // Not `charDiff`, which leaves long lines unmarked: a paragraph is often one long line.
+        let aText = a.characters.map(ExactCharacter.init), bText = b.characters.map(ExactCharacter.init)
+        let words = WordDiff.highlights(aText, bText)
+        let aKept = unmarked(aText.count, words.left), bKept = unmarked(bText.count, words.right)
         guard aKept.count == bKept.count else { return (words.left, words.right) }
         let aStyles = looks(a), bStyles = looks(b)
-        // A character can be made of parts of two spans, so counts may not add up.
-        guard aStyles.count == aPlain.count, bStyles.count == bPlain.count else { return (words.left, words.right) }
         var left = words.left, right = words.right
         for (i, j) in zip(aKept, bKept) where aStyles[i] != bStyles[j] {
             left.append(i..<(i + 1))
@@ -226,12 +237,7 @@ struct MarkdownDiff: Sendable {
 
     /// Line by line, as the text diff compares them.
     private static func codeMarks(_ a: String, _ b: String) -> (left: [Range<Int>], right: [Range<Int>]) {
-        func starts(_ text: String) -> [Int] {
-            var starts = [0]
-            for (offset, character) in text.enumerated() where character.isNewline { starts.append(offset + 1) }
-            return starts
-        }
-        let aStarts = starts(a), bStarts = starts(b)
+        let aStarts = lineStarts(a), bStarts = lineStarts(b)
         var left: [Range<Int>] = [], right: [Range<Int>] = []
         func mark(_ number: Int?, _ text: String?, _ highlights: [Range<Int>]?, _ starts: [Int],
                   _ ranges: inout [Range<Int>]) {
@@ -245,6 +251,15 @@ struct MarkdownDiff: Sendable {
             mark(row.rightNumber, row.rightText, modified ? row.rightHighlights : nil, bStarts, &right)
         }
         return (left, right)
+    }
+
+    /// The `Character` offset of each line, for the lines `LineDiff.split` finds.
+    static func lineStarts(_ text: String) -> [Int] {
+        var starts = [0]
+        for (offset, character) in text.enumerated() where character == "\n" || character == "\r" || character == "\r\n" {
+            starts.append(offset + 1)
+        }
+        return starts
     }
 
     /// How two tables' columns and rows line up, in display order. Nil where one side has none.
@@ -330,10 +345,14 @@ private struct MarkdownSimilarity {
     private static let threshold = 0.4
     /// Words read from one block; a long one is judged by its start.
     private static let maximumWords = 1_000
+    /// Text longer than this isn't compared letter by letter, which is slow.
+    private static let maximumLetters = 80
 
     private struct Words {
         var counts: [Substring: Int] = [:]
         var total = 0
+        /// The text, when it's short enough to compare its letters.
+        var short: String?
     }
 
     private let a: [MarkdownBlock]
@@ -359,8 +378,9 @@ private struct MarkdownSimilarity {
         for (word, count) in few.counts { shared += min(count, many.counts[word] ?? 0) }
         var score = total == 0 ? 0 : 2 * Double(shared) / Double(total)
         // One edited word is all of a short heading, so compare its letters.
-        if score < Self.threshold, min(left.total, right.total) <= 3, max(left.total, right.total) <= 8 {
-            score = similarity(a[i].plain, b[j].plain)
+        if score < Self.threshold, min(left.total, right.total) <= 3, max(left.total, right.total) <= 8,
+           let old = left.short, let new = right.short {
+            score = similarity(old, new)
             guard score >= 0.5 else { return nil }
         }
         return score >= Self.threshold ? score : nil
@@ -376,11 +396,26 @@ private struct MarkdownSimilarity {
 
     private static func words(_ text: String) -> Words {
         var words = Words()
-        for word in text.split(maxSplits: maximumWords, whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .prefix(maximumWords) {
+        if text.utf8.count <= maximumLetters * 4, text.count <= maximumLetters { words.short = text }
+        func add(_ word: Substring) {
             words.counts[word, default: 0] += 1
             words.total += 1
         }
+        var start: String.Index?
+        var index = text.startIndex
+        while index < text.endIndex, words.total < maximumWords {
+            let character = text[index], next = text.index(after: index)
+            let standsAlone = character.isLetter && WordDiff.isWrittenWithoutSpaces(character)
+            if !standsAlone, character.isLetter || character.isNumber {
+                start = start ?? index
+            } else {
+                if let first = start { add(text[first..<index]) }
+                start = nil
+                if standsAlone { add(text[index..<next]) }
+            }
+            index = next
+        }
+        if let start { add(text[start..<index]) }
         return words
     }
 }
@@ -393,12 +428,15 @@ enum MarkdownExcerpt {
     static let maximumColumns = 40
 
     /// The characters to draw, starting near the first change.
-    static func characters(count: Int, marks: [Range<Int>]) -> Range<Int> {
-        guard count > maximumCharacters else { return 0..<count }
+    static func characters(count: Int, marks: [Range<Int>], limit: Int = maximumCharacters) -> Range<Int> {
+        guard count > limit else { return 0..<count }
         let first = marks.map(\.lowerBound).min() ?? 0
-        let start = min(max(0, first - 200), count - maximumCharacters)
-        return start..<(start + maximumCharacters)
+        let start = min(max(0, first - min(200, limit / 4)), count - limit)
+        return start..<(start + limit)
     }
+
+    /// The characters to draw in each cell of a table with this many cells drawn.
+    static func cellCharacters(cells: Int) -> Int { max(200, min(5_000, 200_000 / max(1, cells))) }
 
     /// The table rows to draw: the header, then changed rows before others, in order.
     static func rows(_ table: MarkdownTable, changed: Set<Int>) -> [Int] {
@@ -411,18 +449,32 @@ enum MarkdownExcerpt {
         return shown.sorted()
     }
 
-    /// Column widths for a table given `available` width: each as wide as it wants when they all fit,
-    /// else the wide ones share what the narrow ones leave.
-    static func columnWidths(ideal: [Double], available: Double) -> [Double] {
-        guard ideal.reduce(0, +) > available, !ideal.isEmpty else { return ideal }
-        var widths = ideal
-        var remaining = max(0, available)
-        var left = ideal.count
-        for index in ideal.indices.sorted(by: { ideal[$0] < ideal[$1] }) {
-            widths[index] = min(ideal[index], remaining / Double(left))
-            remaining -= widths[index]
-            left -= 1
+    /// The length of the text's longest word, up to a length worth keeping whole.
+    static func longestWord(_ text: MarkdownText) -> Int {
+        var longest = 0, length = 0
+        for character in text.spans.lazy.flatMap(\.text).prefix(maximumCharacters) {
+            length = character.isWhitespace || WordDiff.isWrittenWithoutSpaces(character) ? 0 : length + 1
+            longest = max(longest, length)
+            if longest >= 16 { break }
         }
-        return widths
+        return longest
+    }
+
+    /// Column widths for a table given `available` width: each as wide as it wants when they all fit,
+    /// else the wide ones share what the narrow ones leave. None goes below its `minimum`, the width of
+    /// its longest word, unless even those don't fit.
+    static func columnWidths(ideal: [Double], minimum: [Double], available: Double) -> [Double] {
+        guard ideal.reduce(0, +) > available, !ideal.isEmpty else { return ideal }
+        let minimum = zip(ideal, minimum).map { min($0, $1) }
+        let least = minimum.reduce(0, +)
+        guard least < available else { return minimum.map { $0 * max(0, available) / max(least, 1) } }
+        // The widest a column can be for all of them to fit.
+        var low = 0.0, high = available
+        func widths(_ widest: Double) -> [Double] { zip(ideal, minimum).map { max($1, min($0, widest)) } }
+        for _ in 0..<40 {
+            let middle = (low + high) / 2
+            if widths(middle).reduce(0, +) > available { high = middle } else { low = middle }
+        }
+        return widths(low)
     }
 }

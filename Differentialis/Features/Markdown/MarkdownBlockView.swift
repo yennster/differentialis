@@ -1,15 +1,5 @@
 import SwiftUI
 
-/// Links the preview opens. A document can come from anyone, so a link that runs a script, opens a
-/// local file, or starts another app stays plain text.
-enum MarkdownLink {
-    static func openable(_ link: String?) -> URL? {
-        guard let link, let url = URL(string: link), let scheme = url.scheme?.lowercased(),
-              ["http", "https", "mailto"].contains(scheme) else { return nil }
-        return url
-    }
-}
-
 /// One rendered block: one side's version, or both woven into one.
 struct MarkdownBlockView: View, Equatable {
     enum Version { case old, new, woven }
@@ -89,15 +79,19 @@ struct MarkdownBlockView: View, Equatable {
             Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                 .font(.system(size: size))
                 .foregroundStyle(isChecked ? Theme.brand : Color.secondary)
-                .background(removed.checkbox ? highlight(.removed) : added.checkbox ? highlight(.added) : .clear,
-                            in: RoundedRectangle(cornerRadius: 3))
+                .background(markerFill, in: RoundedRectangle(cornerRadius: 3))
                 .accessibilityLabel(isChecked ? "Done" : "Not done")
         } else {
             Text(verbatim: item.number.map { "\($0)." } ?? (depth.isMultiple(of: 2) ? "•" : "◦"))
                 .font(.system(size: size, weight: item.number == nil ? .bold : .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .background(markerFill, in: RoundedRectangle(cornerRadius: 3))
         }
+    }
+
+    private var markerFill: Color {
+        removed.marker ? highlight(.removed) : added.marker ? highlight(.added) : .clear
     }
 
     // MARK: - Content
@@ -110,8 +104,8 @@ struct MarkdownBlockView: View, Equatable {
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             paragraph(text, size: size)
-        case .code(_, let text):
-            code(text)
+        case .code(let language, let text):
+            code(text, language: language)
         case .html(let text):
             excerpted(count: text.count) { range in
                 styled(MarkdownText([MarkdownSpan(text: text, style: .html)]),
@@ -126,7 +120,7 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func paragraph(_ text: MarkdownText, size: CGFloat, weight: Font.Weight = .regular) -> some View {
-        let count = text.plain.count
+        let count = text.count
         return excerpted(count: count) { range in
             styled(text, changes: changes(removed.text, added.text, count: count),
                    size: size, weight: weight, range: range)
@@ -134,7 +128,15 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
-    private func code(_ text: String) -> some View {
+    @ViewBuilder
+    private func code(_ text: String, language: String?) -> some View {
+        if removed.language || added.language {
+            Text(verbatim: language ?? "No language")
+                .font(Theme.codeFont(size: size * 0.8))
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(highlight(removed.language ? .removed : .added), in: RoundedRectangle(cornerRadius: 3))
+                .padding(.bottom, 4)
+        }
         excerpted(count: text.count) { range in
             Text(styledCode(text, range: range))
                 .lineSpacing(3)
@@ -151,7 +153,7 @@ struct MarkdownBlockView: View, Equatable {
             text(range)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            if range.count < count { excerptNote("Part of a long block. View as Text for the rest.") }
+            if range.count < count { excerptNote("Part of a long block. The text diff has the rest.") }
         }
     }
 
@@ -167,27 +169,39 @@ struct MarkdownBlockView: View, Equatable {
         let rows = MarkdownExcerpt.rows(table, changed: removed.changedRows.union(added.changedRows))
         let columns = min(table.alignments.count, MarkdownExcerpt.maximumColumns)
         let line = Color.primary.opacity(0.13)
+        let limit = MarkdownExcerpt.cellCharacters(cells: rows.count * columns)
+        let isCut = rows.count < table.rows.count || columns < table.alignments.count
+            || rows.contains { row in table.rows[row].prefix(columns).contains { $0.count > limit } }
         return VStack(alignment: .leading, spacing: 6) {
-            MarkdownTableLayout(columns: max(1, columns)) {
+            MarkdownTableLayout(columns: max(1, columns), minimum: minimumWidths(table, rows, columns)) {
                 ForEach(rows, id: \.self) { row in
                     ForEach(0..<columns, id: \.self) { column in
-                        cell(table, row, column)
+                        cell(table, row, column, limit: limit)
+                            .clipped()
                             .overlay { Rectangle().strokeBorder(line, lineWidth: 0.5) }
                     }
                 }
             }
             .overlay { Rectangle().strokeBorder(line, lineWidth: 0.5) }
-            if rows.count < table.rows.count || columns < table.alignments.count {
-                excerptNote("\(rows.count - 1) of \(table.rows.count - 1) rows. View as Text for the rest.")
-            }
+            if isCut { excerptNote("Part of a large table. The text diff has the rest.") }
         }
         .padding(.vertical, 3)
     }
 
-    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int) -> some View {
+    /// Room for each column's longest word, so narrow panes wrap between words.
+    private func minimumWidths(_ table: MarkdownTable, _ rows: [Int], _ columns: Int) -> [Double] {
+        (0..<columns).map { column in
+            let longest = rows.lazy.map { row in
+                column < table.rows[row].count ? MarkdownExcerpt.longestWord(table.rows[row][column]) : 0
+            }.max() ?? 0
+            return Double(longest) * Double(size) * 0.62 + 24
+        }
+    }
+
+    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int) -> some View {
         let text = column < table.rows[row].count ? table.rows[row][column] : MarkdownText()
         let place = MarkdownMarks.Cell(row: row, column: column)
-        let count = text.plain.count
+        let count = text.count
         let cellChange: Change? = removed.isWhole(place) ? .removed : added.isWhole(place) ? .added : nil
         let ranges = (removed: removed.cells[place] ?? [], added: added.cells[place] ?? [])
         let changes = changes(ranges.removed, ranges.added, count: count, whole: cellChange)
@@ -199,7 +213,8 @@ struct MarkdownBlockView: View, Equatable {
         case .right: (.topTrailing, .trailing)
         }
         return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
-                      range: MarkdownExcerpt.characters(count: count, marks: ranges.removed + ranges.added))
+                      range: MarkdownExcerpt.characters(count: count, marks: ranges.removed + ranges.added,
+                                                        limit: limit))
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
             .padding(.horizontal, 11).padding(.vertical, 6)
@@ -240,6 +255,8 @@ struct MarkdownBlockView: View, Equatable {
         var parts: [Text] = []
         var result = AttributedString()
         var offset = 0
+        var symbols = 0
+        let misleading = Set(text.links.lazy.filter(\.isMisleading).map(\.address))
         for span in text.spans {
             let characters = Array(span.text)
             defer { offset += characters.count }
@@ -254,14 +271,15 @@ struct MarkdownBlockView: View, Equatable {
             if span.style.contains(.strikethrough) { attributes.strikethroughStyle = .single }
             if isCode { attributes.backgroundColor = Color.primary.opacity(0.08) }
             if isHTML { attributes.foregroundColor = .secondary }
-            if span.link != nil {
+            if let link = span.link {
                 attributes.foregroundColor = Theme.brand
                 attributes.underlineStyle = .single
-                attributes.link = MarkdownLink.openable(span.link)
+                attributes.link = misleading.contains(link) ? nil : MarkdownLink.openable(link)
             }
             if span.image != nil {
                 attributes.foregroundColor = .secondary
-                if shown.lowerBound == offset {
+                if shown.lowerBound == offset, symbols < Self.maximumSymbols {
+                    symbols += 1
                     parts.append(Text(result))
                     parts.append(Text(Image(systemName: "photo")).font(font).foregroundStyle(.secondary))
                     result = AttributedString("\u{00A0}", attributes: attributes)
@@ -272,6 +290,9 @@ struct MarkdownBlockView: View, Equatable {
         parts.append(Text(result))
         return Self.joined(parts[...])
     }
+
+    /// Pictures marked with a symbol in one block. Each is a view of its own, unlike text.
+    private static let maximumSymbols = 200
 
     /// Joined in halves, so a paragraph of a thousand images doesn't nest a thousand deep.
     private static func joined(_ parts: ArraySlice<Text>) -> Text {
@@ -291,7 +312,14 @@ struct MarkdownBlockView: View, Equatable {
             result.append(piece)
             position = end
         }
-        for (range, change) in changes where range.upperBound > position && range.lowerBound < shown.upperBound {
+        // The changes are in order and apart, and there can be thousands: skip to the first that shows.
+        var low = 0, high = changes.count
+        while low < high {
+            let middle = (low + high) / 2
+            if changes[middle].range.upperBound > position { high = middle } else { low = middle + 1 }
+        }
+        for (range, change) in changes[low...] {
+            guard range.lowerBound < shown.upperBound else { break }
             add(to: min(max(range.lowerBound, position), shown.upperBound), nil)
             add(to: min(range.upperBound, shown.upperBound), change)
         }
@@ -311,24 +339,21 @@ struct MarkdownBlockView: View, Equatable {
             return result
         }
         var result = AttributedString()
-        var lineStart = 0, position = range.lowerBound
+        var position = range.lowerBound
         func add(to end: Int, _ attributes: AttributeContainer) {
             let shown = position..<min(max(end, position), range.upperBound)
             guard !shown.isEmpty else { return }
             append(characters, from: 0, shown, changes, attributes, inCode: true, to: &result)
             position = shown.upperBound
         }
-        for (line, content) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
-            if line < tokens.count {
-                for token in tokens[line] {
-                    add(to: lineStart + token.range.lowerBound, plain)
-                    var colored = plain
-                    colored.foregroundColor = palette.color(for: token.kind)
-                    add(to: lineStart + token.range.upperBound, colored)
-                }
-            }
-            lineStart += content.count + 1
+        for (lineStart, line) in zip(MarkdownDiff.lineStarts(text), tokens) {
             if lineStart > range.upperBound { break }
+            for token in line {
+                add(to: lineStart + token.range.lowerBound, plain)
+                var colored = plain
+                colored.foregroundColor = palette.color(for: token.kind)
+                add(to: lineStart + token.range.upperBound, colored)
+            }
         }
         add(to: range.upperBound, plain)
         return result
@@ -337,9 +362,9 @@ struct MarkdownBlockView: View, Equatable {
 
 /// Where a block's links go, since the text of a link needn't say.
 private struct LinkTooltip: ViewModifier {
-    let links: [String]
+    let links: [MarkdownLink]
 
     func body(content: Content) -> some View {
-        if links.isEmpty { content } else { content.help(links.prefix(6).joined(separator: "\n")) }
+        if links.isEmpty { content } else { content.help(MarkdownLink.summary(links)) }
     }
 }

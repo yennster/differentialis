@@ -36,6 +36,10 @@ case "menu":
             print("enabled", attr(e, "AXEnabled") ?? "nil" as NSString, AXUIElementPerformAction(e, "AXPress" as CFString).rawValue); return true }
     }
     print(hit ? "ok" : "MISSING \(args[4])")
+case "scroll":
+    let f = frame(windows[0])
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: f.midX, y: f.midY), mouseButton: .left)?.post(tap: .cghidEventTap)
+    for _ in 0..<Int(args[3])! { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); usleep(20_000) }
 default:
     var n = args.count > 4 ? Int(args[4])! : 1, found: AXUIElement?
     for w in windows where found == nil { _ = walk(w, 0) { e, _ in

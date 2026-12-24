@@ -4,6 +4,8 @@ import SwiftUI
 /// don't all fit. Subviews come row by row.
 struct MarkdownTableLayout: Layout {
     let columns: Int
+    /// The narrowest each column should be.
+    let minimum: [Double]
 
     struct Cache {
         var ideal: [Double] = []
@@ -28,7 +30,7 @@ struct MarkdownTableLayout: Layout {
     private func measure(_ width: CGFloat, _ subviews: Subviews, _ cache: inout Cache) {
         guard cache.width != width else { return }
         cache.width = width
-        cache.columnWidths = MarkdownExcerpt.columnWidths(ideal: cache.ideal, available: Double(width))
+        cache.columnWidths = MarkdownExcerpt.columnWidths(ideal: cache.ideal, minimum: minimum, available: Double(width))
         cache.rowHeights = Array(repeating: 0, count: (subviews.count + columns - 1) / columns)
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.init(width: cache.columnWidths[index % columns], height: nil))

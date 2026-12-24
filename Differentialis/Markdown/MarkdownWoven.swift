@@ -26,17 +26,17 @@ struct MarkdownWoven: Sendable {
     var removed = MarkdownMarks()
     var added = MarkdownMarks()
 
-    init(block: MarkdownBlock) { self.block = block }
-
     init?(_ a: MarkdownBlock, _ b: MarkdownBlock, _ marks: (left: MarkdownMarks, right: MarkdownMarks)) {
+        guard Self.shape(a) == Self.shape(b), !marks.left.language else { return nil }
         block = b
-        added.checkbox = marks.right.checkbox
+        added.marker = marks.right.marker
         switch (a.content, b.content) {
-        case (.heading(_, let old), .heading(let level, let new)), (.paragraph(let old), .heading(let level, let new)):
+        case (.heading(let oldLevel, let old), .heading(let level, let new)):
+            guard oldLevel == level else { return nil }
             guard let woven = Self.weave(old, new, marks.left.text, marks.right.text) else { return nil }
             block.content = .heading(level: level, woven.text)
             (removed.text, added.text) = (woven.removed, woven.added)
-        case (.heading(_, let old), .paragraph(let new)), (.paragraph(let old), .paragraph(let new)):
+        case (.paragraph(let old), .paragraph(let new)):
             guard let woven = Self.weave(old, new, marks.left.text, marks.right.text) else { return nil }
             block.content = .paragraph(woven.text)
             (removed.text, added.text) = (woven.removed, woven.added)
@@ -52,6 +52,15 @@ struct MarkdownWoven: Sendable {
             weaveTables(old, new, marks)
         case (.rule, .rule): break
         default: return nil
+        }
+    }
+
+    /// What is around a block, apart from numbers and whether a checkbox is ticked. A change here can't
+    /// be drawn in one version.
+    private static func shape(_ block: MarkdownBlock) -> [String] {
+        block.containers.map { container in
+            guard case .item(let item) = container else { return "quote" }
+            return "\(item.number == nil) \(item.isStart) \(item.isChecked == nil)"
         }
     }
 
@@ -111,7 +120,7 @@ struct MarkdownWoven: Sendable {
     private static func text(_ characters: [(character: Character, span: MarkdownSpan)]) -> MarkdownText {
         var spans: [MarkdownSpan] = []
         for (character, look) in characters {
-            if let last = spans.last, last.style == look.style, last.link == look.link, last.image == look.image {
+            if let last = spans.last, last.looksLike(look) {
                 spans[spans.count - 1].text.append(character)
             } else {
                 var span = look
@@ -167,7 +176,7 @@ struct MarkdownWoven: Sendable {
                     continue
                 }
                 let woven = Self.weave(oldText, newText, marks.left.cells[old] ?? [], marks.right.cells[new] ?? [])
-                    ?? Self.weave(oldText, newText, [0..<oldText.plain.count], [0..<newText.plain.count])
+                    ?? Self.weave(oldText, newText, [0..<oldText.count], [0..<newText.count])
                 cells.append(woven?.text ?? newText)
                 if let woven, !woven.removed.isEmpty { removed.cells[place] = woven.removed }
                 if let woven, !woven.added.isEmpty { added.cells[place] = woven.added }

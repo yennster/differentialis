@@ -27,8 +27,10 @@ struct MarkdownPreviewView: View {
         /// Code colors for each row's code blocks, by line.
         var tokens: [UUID: CodeTokens]
         var sameBytes: Bool
-        /// A hash of both sides' bytes, so reloading the same ones leaves the view alone.
-        var content: Int
+        /// Both sides' bytes, so reloading the same ones leaves the view alone.
+        var content: [Data]
+        /// The files ⌘S would write.
+        var files: [URL]
     }
 
     private struct CodeTokens: Sendable {
@@ -40,6 +42,7 @@ struct MarkdownPreviewView: View {
 
     private enum Failure: Error {
         case tooLarge
+        case tooComplex
         case unreadable(String)
     }
 
@@ -165,6 +168,7 @@ struct MarkdownPreviewView: View {
         ContentUnavailableView {
             switch failure {
             case .tooLarge: Label("Too large to preview", systemImage: "doc.text.magnifyingglass")
+            case .tooComplex: Label("Too complex to preview", systemImage: "doc.text.magnifyingglass")
             case .unreadable: Label("Couldn’t load files", systemImage: "exclamationmark.triangle")
             }
         } description: {
@@ -328,7 +332,7 @@ struct MarkdownPreviewView: View {
 
     // MARK: - Loading and saving
 
-    private var editedBuffers: [FileEditBuffer] { model.fileEdits.dirtyBuffers(for: [a, b], shown: []) }
+    private var editedBuffers: [FileEditBuffer] { model.fileEdits.dirtyBuffers(for: [a, b], shown: loaded?.files ?? []) }
 
     private func save() {
         let buffers = editedBuffers
@@ -359,19 +363,21 @@ struct MarkdownPreviewView: View {
             do {
                 let left = try FileEditStore.load(a, unsaved: aUnsaved)
                 let right = try FileEditStore.load(b, unsaved: bUnsaved)
-                var hasher = Hasher()
-                hasher.combine(left.data)
-                hasher.combine(right.data)
-                let content = hasher.finalize()
+                let content = [left.data, right.data]
                 if content == shown { return .success(nil) }
                 guard max(left.data.count, right.data.count) <= MarkdownParser.maximumBytes else {
                     return .failure(.tooLarge)
                 }
                 guard !Task.isCancelled else { return .success(nil) }
-                let diff = MarkdownDiff(try MarkdownParser.blocks(left.text), try MarkdownParser.blocks(right.text))
+                let old = try MarkdownParser.blocks(left.text)
+                guard !Task.isCancelled else { return .success(nil) }
+                let diff = MarkdownDiff(old, try MarkdownParser.blocks(right.text))
                 return .success(Loaded(diff: diff, tokens: Self.tokens(diff),
                                        sameBytes: a.isAbsent == b.isAbsent && left.data == right.data,
-                                       content: content))
+                                       content: content,
+                                       files: [left, right].compactMap { $0.editing?.file?.url }))
+            } catch is MarkdownParser.TooComplex {
+                return .failure(.tooComplex)
             } catch {
                 return .failure(.unreadable(error.localizedDescription))
             }

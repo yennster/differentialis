@@ -79,7 +79,7 @@ struct MarkdownParserTests {
     func links() throws {
         let block = try one("[w](https://a.example) [m](mailto:a@b.example) [j](javascript:alert(1)) [f](file:///etc/passwd) [r](docs/a.md) [s](ssh://h) [W](HTTPS://a.example)")
         #expect(block.links.count == 7)
-        #expect(block.links.compactMap(MarkdownLink.openable).map(\.scheme) == ["https", "mailto", "HTTPS"])
+        #expect(block.links.compactMap { MarkdownLink.openable($0.address) }.map(\.scheme) == ["https", "mailto", "HTTPS"])
     }
 
     @Test("Front matter becomes a YAML block")
@@ -95,13 +95,45 @@ struct MarkdownParserTests {
         #expect(try MarkdownParser.blocks("\n\n").isEmpty)
     }
 
-    @Test("Deep nesting is flattened, not followed")
-    func deepNesting() throws {
-        let block = try one(String(repeating: ">", count: 5_000) + " x")
+    @Test("Nesting is drawn up to a depth, and refused where it could overflow the stack")
+    func deepNesting() async throws {
+        let block = try one(String(repeating: ">", count: 90) + " x")
         #expect(block.containers.count == 12)
         #expect(block.plain == "x")
-        _ = try MarkdownParser.blocks(String(repeating: "[", count: 50_000))
-        _ = try MarkdownParser.blocks(String(repeating: "*a **b ", count: 5_000))
+        for marker in [">", "> ", "- ", "* ", "+ ", "1. ", "2) ", ">- "] {
+            let text = "Intro\n\n" + String(repeating: marker, count: 5_000) + "x"
+            #expect(throws: MarkdownParser.TooComplex.self) { try MarkdownParser.blocks(text) }
+        }
+        #expect(try one(String(repeating: "- ", count: 300)).content == .rule)
+        #expect(try one(String(repeating: "* ", count: 300)).content == .rule)
+        // On the small stack of a background thread, as the preview reads files.
+        let nested = (0..<600).map { String(repeating: "  ", count: $0) + "- item" }.joined(separator: "\n")
+        #expect(await offMain { (try? MarkdownParser.blocks(nested))?.isEmpty } == false)
+        let inline = [String(repeating: "[", count: 50_000), String(repeating: "*a **b ", count: 5_000)]
+        #expect(await offMain { inline.allSatisfy { (try? MarkdownParser.blocks($0)) != nil } })
+    }
+
+    @Test("A small file can't ask for an enormous table")
+    func hugeTable() {
+        let text = String(repeating: "|a", count: 2_000) + "|\n" + String(repeating: "|-", count: 2_000) + "|\n"
+            + String(repeating: "|a|\n", count: 20_000)
+        do {
+            let cells = try MarkdownParser.blocks(text).map { block in
+                if case .table(let table) = block.content { table.rows.count * table.alignments.count } else { 0 }
+            }
+            #expect(cells.max()! <= 500_000)
+        } catch {
+            #expect(error is MarkdownParser.TooComplex)
+        }
+    }
+
+    @Test("A paragraph of thousands of styles is read in reasonable time")
+    func manySpans() throws {
+        let start = ContinuousClock.now
+        let block = try one(String(repeating: "**a** b ", count: 20_000))
+        print("Markdown: 40,000 spans parsed in \(ContinuousClock.now - start)")
+        #expect(spans(block).count == 40_000 || spans(block).count == 39_999)
+        #expect(ContinuousClock.now - start < .seconds(30))
     }
 
     @Test("A file of the largest size allowed is read in reasonable time")

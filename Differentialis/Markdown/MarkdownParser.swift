@@ -9,6 +9,64 @@ enum MarkdownParser {
     /// Quotes and lists nested deeper than this are drawn at this depth.
     private static let maximumDepth = 12
 
+    /// Foundation follows nesting one call inside another, so a line of thousands of `>` could overflow
+    /// the stack.
+    private static let maximumMarkers = 100
+    /// Cells of one table, counting those that rows leave out.
+    private static let maximumCells = 500_000
+
+    /// Text built to be slow or to crash a parser.
+    struct TooComplex: Error {}
+
+    /// Whether a line starts with more quote and list markers than any document needs.
+    static func isTooDeep(_ text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { bytes in
+            func isSpace(_ index: Int) -> Bool { index >= bytes.count || [0x20, 0x09, 0x0A, 0x0D].contains(bytes[index]) }
+            func isNewline(_ index: Int) -> Bool { bytes[index] == 0x0A || bytes[index] == 0x0D }
+            var index = 0
+            while index < bytes.count {
+                var markers = 0
+                // A line of one repeated bullet is a rule.
+                var bullet: UInt8?
+                var isRule = true
+                line: while index < bytes.count {
+                    let byte = bytes[index]
+                    switch byte {
+                    case 0x20, 0x09: index += 1
+                    case UInt8(ascii: ">"):
+                        markers += 1
+                        isRule = false
+                        index += 1
+                    case UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"):
+                        guard isSpace(index + 1) else { isRule = false; break line }
+                        markers += 1
+                        if byte == UInt8(ascii: "+") || bullet ?? byte != byte { isRule = false }
+                        bullet = byte
+                        index += 1
+                    case UInt8(ascii: "0")...UInt8(ascii: "9"):
+                        isRule = false
+                        var end = index
+                        while end < bytes.count, end - index < 9, (0x30...0x39).contains(bytes[end]) { end += 1 }
+                        guard end < bytes.count, bytes[end] == UInt8(ascii: ".") || bytes[end] == UInt8(ascii: ")"),
+                              isSpace(end + 1) else { break line }
+                        markers += 1
+                        index = end + 1
+                    case 0x0A, 0x0D: break line
+                    default:
+                        isRule = false
+                        break line
+                    }
+                }
+                if markers > maximumMarkers, !isRule { return true }
+                while index < bytes.count, !isNewline(index) { index += 1 }
+                index += 1
+            }
+            return false
+        }
+    }
+
+    /// Throws `TooComplex` rather than read a document that would take minutes or crash.
     static func blocks(_ text: String) throws -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var body = text
@@ -17,13 +75,14 @@ enum MarkdownParser {
             blocks.append(MarkdownBlock(content: .code(language: "yaml", matter.yaml)))
             body = matter.body
         }
+        guard !isTooDeep(body) else { throw TooComplex() }
         let parsed = try AttributedString(markdown: body, options: .init(
             allowsExtendedAttributes: false, interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible))
 
         var builder = Builder()
         for run in parsed.runs {
-            builder.add(String(parsed[run.range].characters), run.presentationIntent?.components ?? [],
+            try builder.add(String(parsed[run.range].characters), run.presentationIntent?.components ?? [],
                         inline: run.inlinePresentationIntent ?? [], link: run.link, image: run.imageURL)
         }
         builder.finish()
@@ -34,48 +93,50 @@ enum MarkdownParser {
     private struct Builder {
         var blocks: [MarkdownBlock] = []
         private var current: MarkdownBlock?
+        /// The current block's text or table, apart from it so that adding to one doesn't copy it.
+        private var words = MarkdownText()
+        private var table: MarkdownTable?
         private var identity: Int?
         private var startedItems = Set<Int>()
         private var startedLists = Set<Int>()
 
         mutating func finish() {
             guard var block = current else { return }
+            switch block.content {
+            case .heading(let level, _): block.content = .heading(level: level, words)
+            case .paragraph: block.content = .paragraph(words)
+            case .table: if let table { block.content = .table(table) }
+            case .code, .html, .rule: break
+            }
             block.readTaskMarker()
             blocks.append(block)
             current = nil
+            words = MarkdownText()
+            table = nil
             identity = nil
         }
 
         /// `components` go from the innermost block out.
         mutating func add(_ text: String, _ components: [PresentationIntent.IntentType],
-                          inline: InlinePresentationIntent, link: URL?, image: URL?) {
+                          inline: InlinePresentationIntent, link: URL?, image: URL?) throws {
             guard let leaf = components.first else {
                 finish()
                 blocks.append(MarkdownBlock(content: .html(Self.trimmed(text))))
                 return
             }
-            let table = components.first { if case .table = $0.kind { true } else { false } }
-            let owner = table ?? leaf
+            var owner = leaf
+            if case .tableCell = leaf.kind {
+                owner = components.first { if case .table = $0.kind { true } else { false } } ?? leaf
+            }
             if identity != owner.identity {
                 finish()
                 identity = owner.identity
-                current = MarkdownBlock(containers: containers(components), content: content(owner.kind, text))
+                let content = content(owner.kind, text)
+                current = MarkdownBlock(containers: containers(components), content: content)
+                if case .table(let empty) = content { table = empty }
             }
-            guard var block = current else { return }
             let span = Self.span(text, inline: inline, link: link, image: image)
-            switch block.content {
-            case .heading(let level, var words):
-                words.spans.append(span)
-                block.content = .heading(level: level, words)
-            case .paragraph(var words):
-                words.spans.append(span)
-                block.content = .paragraph(words)
-            case .table(var rows):
-                Self.add(span, to: &rows, components)
-                block.content = .table(rows)
-            case .code, .html, .rule: break
-            }
-            current = block
+            if table == nil { words.append(span) } else { try add(span, components) }
         }
 
         private func content(_ kind: PresentationIntent.Kind, _ text: String) -> MarkdownBlock.Content {
@@ -118,8 +179,7 @@ enum MarkdownParser {
             return containers
         }
 
-        private static func add(_ span: MarkdownSpan, to table: inout MarkdownTable,
-                                _ components: [PresentationIntent.IntentType]) {
+        private mutating func add(_ span: MarkdownSpan, _ components: [PresentationIntent.IntentType]) throws {
             var row = 0, column = 0
             for component in components {
                 switch component.kind {
@@ -129,12 +189,12 @@ enum MarkdownParser {
                 }
             }
             // Empty cells and rows have no text, so the parser leaves them out.
-            let columns = table.alignments.count
-            guard column < columns, row >= 0 else { return }
-            while table.rows.count <= row {
-                table.rows.append(Array(repeating: MarkdownText(), count: columns))
+            guard let columns = table?.alignments.count, column < columns, row >= 0 else { return }
+            guard row < MarkdownParser.maximumCells / columns else { throw TooComplex() }
+            while let count = table?.rows.count, count <= row {
+                table?.rows.append(Array(repeating: MarkdownText(), count: columns))
             }
-            table.rows[row][column].spans.append(span)
+            table?.rows[row][column].append(span)
         }
 
         private static func span(_ text: String, inline: InlinePresentationIntent,

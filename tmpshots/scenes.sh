@@ -6,7 +6,8 @@ preview; shot 02-split
 key 'keystroke "]" using command down'; key 'keystroke "]" using command down'; shot 03-current
 ax press Unified; shot 04-unified
 size 900 700; shot 05-unified-narrow
-ax press Split; shot 06-split-narrow
+ax press Split; shot 06-split-narrow; size 1400 960
+ax press "Changed files"; sleep 2; ax click "README.md"; sleep 2; preview; shot 07-working-copy
 stop
 defaults write $P appearanceMode dark
 start /tmp/demo/a/README.md /tmp/demo/b/README.md; preview; shot 10-readme-dark
@@ -21,4 +22,5 @@ for s in tracked cards; do defaults write $P markdownPreviewStyle $s
   start /tmp/demo/old.md /tmp/demo/new.md; preview; shot 30-$s-split; ax press Unified; shot 31-$s-unified; ax press Split; stop; done
 defaults delete $P markdownPreviewStyle
 start /tmp/demo/old.md /tmp/demo/new.md; preview; ax click "Show Changes As"; shot 40-style-menu; key 'key code 53'
-key 'keystroke "," using command down'; sleep 2; shot 41-settings; stop
+key 'keystroke "," using command down'; sleep 2; /tmp/ax $PID scroll 12; shot 41-settings; stop
+start /tmp/demo/extra-a.md /tmp/demo/extra-b.md; preview; shot 50-extra; ax press Unified; shot 51-extra-unified; ax press Split; stop
