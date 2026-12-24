@@ -53,6 +53,8 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
     case toml
     case dockerfile
     case makefile
+    /// Unified diffs and patches.
+    case diff
 
     /// The language for a file name or path, from its whole name (`Gemfile`, `.zshrc`), its
     /// extension, or a name with a suffix (`Dockerfile.dev`). Nil for anything unrecognized,
@@ -120,7 +122,7 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         return (leftLanguage, rightLanguage)
     }
 
-    private static let byExtension: [String: SyntaxLanguage] = [
+    static let byExtension: [String: SyntaxLanguage] = [
         "swift": .swift,
         "js": .javaScript, "mjs": .javaScript, "cjs": .javaScript, "jsx": .javaScript,
         "ts": .typeScript, "tsx": .typeScript, "mts": .typeScript, "cts": .typeScript,
@@ -141,6 +143,7 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         "rss": .xml, "atom": .xml, "csproj": .xml, "resx": .xml, "xaml": .xml,
         "css": .css, "scss": .scss, "less": .scss,
         "toml": .toml, "dockerfile": .dockerfile, "mk": .makefile, "mak": .makefile,
+        "diff": .diff, "patch": .diff,
     ]
 
     private static let byName: [String: SyntaxLanguage] = [
@@ -223,11 +226,7 @@ enum SyntaxHighlighter {
         for (index, line) in lines.enumerated() {
             if line.utf8.count > maxLineLength {
                 result.append([])
-                // Inlined minified code often ends on its own long line: `…</style>`.
-                if case .rawText(let element) = state {
-                    state = SyntaxGrammar.rawTextElement(after: line, startingIn: element)
-                        .map { .rawText(element: $0) } ?? .normal
-                }
+                state = state.skipping(line)
                 continue
             }
             // A script's `#!` line is a comment in any language, including those where `#` isn't.
@@ -253,18 +252,26 @@ enum SyntaxLineState: Hashable, Sendable {
     /// Inside a YAML block scalar (`key: |`), whose lines are indented past its owner's column
     /// `indent`, and once its first line has set it, at least `content` spaces.
     case yamlBlockScalar(indent: Int, content: Int?)
-    /// Inside a Markdown fenced code block opened by `fence` (e.g. "```").
-    case fencedCode(fence: String)
+    /// Inside a Markdown fenced code block opened by `fence` (e.g. "```") after `indent` spaces;
+    /// `code` is nil when its language is unnamed or unknown.
+    indirect case fencedCode(fence: String, indent: Int, code: EmbeddedSyntax?)
     /// Inside a here-document, until a line that is exactly `terminator` after the leading
     /// whitespace `indent` allows.
     case heredoc(terminator: String, indent: HeredocIndent)
     /// Inside an HTML/XML tag; `quote` is the open attribute value's quote, if any, and `rawText`
     /// the element whose raw text (`<script>`) starts when the tag ends.
-    case markupTag(quote: Character?, rawText: String?)
-    /// Inside an HTML element whose content isn't markup (`script`, `style`), until its end tag.
-    case rawText(element: String)
+    case markupTag(quote: Character?, rawText: RawTextElement?)
+    /// Inside an HTML element whose content isn't markup (`script`, `style`), until its end tag;
+    /// `code` is nil when it isn't in a language to color.
+    indirect case rawText(element: String, code: EmbeddedSyntax?)
     /// Inside an XML `<![CDATA[` section.
     case cdata
+    /// Inside a diff's hunk, with this many lines left on each side.
+    case diffHunk(old: Int, new: Int)
+    /// Inside a hunk of a merge's combined diff, whose lines start with a marker per parent.
+    case diffMergeHunk(parents: Int)
+    /// Inside the prose before a patch, such as the commit message in a `git format-patch` file.
+    case diffMessage
 
     /// What may precede a here-document's terminator.
     enum HeredocIndent: Hashable, Sendable {
@@ -299,6 +306,9 @@ struct SyntaxGrammar: Sendable {
     }
 
     var language: SyntaxLanguage
+    /// This code sits inside another document (`EmbeddedSyntax`). A Markdown fence in there doesn't
+    /// embed anything more, so nesting stays bounded, and a diff there has no mail headers.
+    var isEmbedded = false
     var lineComments: [[Character]] = []
     /// A line comment only starts at the beginning of a word (shell/YAML `#`): after whitespace
     /// or one of `commentWordBreaks`.
@@ -346,6 +356,7 @@ struct SyntaxGrammar: Sendable {
         case .markdown: return markdownLine(c, state: &state)
         case .html, .xml: return markupLine(c, state: &state)
         case .css, .scss: return cssLine(c, state: &state)
+        case .diff: return diffLine(c, state: &state)
         default: break
         }
 
@@ -456,7 +467,8 @@ struct SyntaxGrammar: Sendable {
                 emit(start, i, .string)
                 state = closed || !rule.multiline ? .normal : .string(rule: index, depth: depth)
                 continue
-            case .fencedCode, .heredoc, .yamlBlockScalar, .markupTag, .rawText, .cdata:
+            case .fencedCode, .heredoc, .yamlBlockScalar, .markupTag, .rawText, .cdata,
+                 .diffHunk, .diffMergeHunk, .diffMessage:
                 state = .normal   // Handled before the loop; never reached here.
             case .normal:
                 break
@@ -847,10 +859,15 @@ struct SyntaxGrammar: Sendable {
         var indent = 0
         while indent < n && c[indent] == " " { indent += 1 }
 
-        if case .fencedCode(let fence) = state {
+        if case .fencedCode(let fence, let fenceIndent, let code) = state {
             if indent < 4, Self.matches(c, indent, Array(fence)),
                c[(indent + fence.count)...].allSatisfy({ $0 == fence.first || $0.isWhitespace }) {
                 state = .normal
+            } else if var code {
+                // The code is indented as much as its fence.
+                tokens = code.tokenize(c[min(indent, fenceIndent)...])
+                state = .fencedCode(fence: fence, indent: fenceIndent, code: code)
+                return tokens
             }
             emit(0, n, .string)
             return tokens
@@ -875,7 +892,9 @@ struct SyntaxGrammar: Sendable {
                 while run < n && c[run] == lead { run += 1 }
                 // A backtick fence's info string can't contain backticks (```a``` is inline code).
                 if run - indent >= 3, lead == "~" || !c[run...].contains("`") {
-                    state = .fencedCode(fence: String(c[indent..<run]))
+                    let language = isEmbedded ? nil : SyntaxLanguage(fenceInfo: c[run...])
+                    state = .fencedCode(fence: String(c[indent..<run]), indent: indent,
+                                        code: language.map { EmbeddedSyntax(language: $0) })
                     emit(0, n, .string)
                     return tokens
                 }

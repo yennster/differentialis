@@ -51,6 +51,7 @@ struct SyntaxHighlighterTests {
         ("Info.plist", .xml), ("site.css", .css), ("site.scss", .scss), ("Cargo.toml", .toml),
         ("Cargo.lock", .toml), ("Dockerfile", .dockerfile), ("Dockerfile.dev", .dockerfile),
         ("api.dockerfile", .dockerfile), ("Makefile", .makefile), ("rules.mk", .makefile),
+        ("fix.patch", .diff), ("a.diff", .diff),
     ])
     func detectsAddedLanguages(name: String, language: SyntaxLanguage) {
         #expect(SyntaxLanguage(fileName: name) == language)
@@ -356,7 +357,7 @@ struct SyntaxHighlighterTests {
         #expect(result[1]["`code`"] == .string)
         #expect(result[1]["(https://x.y)"] == .property)
         #expect(result[2]["```swift"] == .string)
-        #expect(result[3]["# not a heading"] == .string)
+        #expect(result[3].isEmpty)
         #expect(result[4]["```"] == .string)
         #expect(result[5]["> quoted"] == .comment)
         #expect(result[6]["1."] == .keyword)
@@ -582,6 +583,216 @@ struct SyntaxHighlighterTests {
         #expect(result[11]["1.5e3"] == .number)
     }
 
+    // MARK: - Code inside Markdown and HTML
+
+    @Test(arguments: [
+        ("swift", SyntaxLanguage.swift), (" js {1,3}", .javaScript), ("TypeScript", .typeScript),
+        ("rust,ignore", .rust), ("{.python .numberLines}", .python), ("ts:src/a.ts", .typeScript),
+        ("c++", .cFamily), ("objective-c", .cFamily), ("postgresql", .sql), ("diff", .diff), ("sh", .shell),
+    ])
+    func fenceInfoNamesALanguage(info: String, language: SyntaxLanguage) {
+        #expect(SyntaxLanguage(fenceInfo: Array(info)[...]) == language)
+    }
+
+    @Test(arguments: ["", "text", "console", "{r}", "mermaid", "{1,3}", "title=swift"])
+    func otherFenceInfoNamesNoLanguage(info: String) {
+        #expect(SyntaxLanguage(fenceInfo: Array(info)[...]) == nil)
+    }
+
+    @Test func markdownFencesColorTheirLanguage() {
+        let result = lines("""
+        ```swift title="A"
+        /* open
+        */ let a = 1
+
+        /* never closed
+        ```
+        # Title
+        ```
+        let b = 2
+        ```
+          ~~~yaml
+          key: |
+            text
+          next: 1
+          ~~~
+        # End
+        """, .markdown)
+        #expect(result[0].values.allSatisfy { $0 == .string })
+        #expect(result[1]["/* open"] == .comment)
+        #expect(result[2] == ["*/": .comment, "let": .keyword, "1": .number])
+        #expect(result[4]["/* never closed"] == .comment)
+        #expect(result[5] == ["```": .string])           // the fence ends what the code left open
+        #expect(result[6]["# Title"] == .heading)
+        #expect(result[8] == ["let b = 2": .string])     // no language: one color, as before
+        #expect(result[11]["key"] == .property)
+        #expect(result[12] == ["text": .string])
+        #expect(result[13] == ["next": .property, "1": .number])
+        #expect(result[15]["# End"] == .heading)
+    }
+
+    @Test func fencesInsideAMarkdownFenceStayOneColor() {
+        let result = lines("""
+        ````md
+        # Example
+        ```swift
+        let a = 1
+        ```
+        ````
+        ```html
+        <script>
+        let a = 1
+        </script>
+        ```
+        """, .markdown)
+        #expect(result[1]["# Example"] == .heading)
+        #expect(result[3] == ["let a = 1": .string])
+        #expect(result[8] == ["let": .keyword, "1": .number])
+        // Alternating fences would otherwise nest once per line.
+        let nesting = (0..<20_000).map { $0.isMultiple(of: 2) ? "```md" : "~~~md" }
+        #expect(SyntaxHighlighter.tokenize(lines: nesting, language: .markdown).count == nesting.count)
+    }
+
+    @Test func htmlScriptsAndStylesAreColored() {
+        let result = lines("""
+        <script>let a = `x</script><b>let</b><style>a { color: #fff }</style>
+        <script lang="ts" type="module">
+        /* one
+        two */ const b: string = `x
+        ${1}`
+        </script>
+        <STYLE media=print>
+        a { color: red; /* note
+        */ }
+        </STYLE>
+        """, .html)
+        #expect(result[0]["let"] == .keyword)
+        #expect(result[0]["`x"] == .string)
+        #expect(result[0]["b"] == .keyword)
+        #expect(result[0]["color"] == .property)
+        #expect(result[0]["#fff"] == .number)
+        #expect(result[2]["/* one"] == .comment)
+        #expect(result[3]["two */"] == .comment)
+        #expect(result[3]["string"] == .type)            // TypeScript only
+        #expect(result[4]["${1}`"] == .string)
+        #expect(result[5]["script"] == .keyword)
+        #expect(result[7]["color"] == .property)
+        #expect(result[8]["*/"] == .comment)
+        #expect(result[9]["STYLE"] == .keyword)
+    }
+
+    @Test(arguments: [
+        ("", SyntaxTokenKind.keyword as SyntaxTokenKind?), (" type=module", .keyword), (" type=''", .keyword),
+        (" type='text/javascript; charset=utf-8'", .keyword), (" type=\n 'text/babel'", .keyword),
+        (" type='text/template'", nil), (" type=\n'x-shader/x-vertex'", nil), (" type='application/ld+json'", nil),
+        (" data-type='text/template'", .keyword), (" lang=en", .keyword),
+    ])
+    func scriptTypeSaysWhatItHolds(attributes: String, kind: SyntaxTokenKind?) {
+        let result = lines("<script\(attributes)>\nif true\n</script><p>", .html)
+        #expect(result[result.count - 2]["if"] == kind)
+        #expect(result.last?["p"] == .keyword)
+    }
+
+    @Test func jsonScriptsHaveKeys() {
+        #expect(lines("<script type=importmap>\n{\"a\": 1}\n</script>", .html)[1]["\"a\""] == .property)
+    }
+
+    @Test func overlongLinesKeepEmbeddedState() {
+        let long = String(repeating: "a", count: SyntaxHighlighter.maxLineLength + 1)
+        // The script ended on the long line, inside the fence.
+        let fenced = lines("```html\n<script>\n\(long)</script>\n<p>\n```\n# T", .markdown)
+        #expect(fenced[3]["p"] == .keyword)
+        #expect(fenced[5]["# T"] == .heading)
+        #expect(lines("<script>/*\n\(long)\n*/ let a\n", .html)[2] == ["*/": .comment, "let": .keyword])
+    }
+
+    // MARK: - Diffs
+
+    @Test func diffHeadersAndHunks() {
+        let result = lines("""
+        diff --git a/q.sql b/q.sql
+        index 1..2 100644
+        --- a/q.sql
+        +++ b/q.sql
+        @@ -1,3 +1,3 @@ CREATE
+         keep
+        --- old comment
+        +++ new
+        -x
+
+        +y
+        \\ No newline at end of file
+        --- a/other
+        """, .diff)
+        #expect(result[0].values.first == .heading)
+        #expect(result[1].values.first == .comment)
+        #expect(result[2]["--- a/q.sql"] == .heading)
+        #expect(result[3]["+++ b/q.sql"] == .heading)
+        #expect(result[4] == ["@@ -1,3 +1,3 @@": .attribute])
+        #expect(result[5].isEmpty)
+        #expect(result[6]["--- old comment"] == .literal)   // a removed line, not a header
+        #expect(result[7]["+++ new"] == .string)
+        #expect(result[8]["-x"] == .literal)
+        #expect(result[10]["+y"] == .string)
+        #expect(result[11].values.first == .comment)
+        #expect(result[12]["--- a/other"] == .heading)
+    }
+
+    @Test func diffHunksWithWrongCountsEndAtTheNextFile() {
+        let result = lines("@@ -1,9 +1,9 @@\n-a\ndiff --git a/x b/x\n--- a/x\n@@ -1 +1 @@\n-b\n+c\n--- a/y", .diff)
+        #expect(result[2]["diff --git a/x b/x"] == .heading)
+        #expect(result[3]["--- a/x"] == .heading)
+        #expect(result[5]["-b"] == .literal)
+        #expect(result[7]["--- a/y"] == .heading)
+        // A line too long to color still counts.
+        let long = String(repeating: "a", count: SyntaxHighlighter.maxLineLength)
+        #expect(lines("@@ -1 +0,0 @@\n-\(long)\n--- a/y", .diff)[2]["--- a/y"] == .heading)
+        // Not a hunk header.
+        #expect(lines("@@ -1,99999999999999999999 +1 @@", .diff)[0].isEmpty)
+        #expect(lines("@@ home @@", .diff)[0].isEmpty)
+    }
+
+    @Test func diffMergesMessagesAndBareChanges() {
+        let merge = lines("@@@ -1,2 -1,2 +1,3 @@@ f\n  same\n +ours\n- gone\n++both\ndiff --cc a", .diff)
+        #expect(merge[0] == ["@@@ -1,2 -1,2 +1,3 @@@": .attribute])
+        #expect(merge[1].isEmpty)
+        #expect(merge[2][" +ours"] == .string)
+        #expect(merge[3]["- gone"] == .literal)
+        #expect(merge[4]["++both"] == .string)
+        #expect(merge[5]["diff --cc a"] == .heading)
+
+        let sha = String(repeating: "a1", count: 20)
+        let mail = lines("From \(sha) Mon Sep 17 00:00:00 2001\nSubject: x\n\n- item\n---\n a | 2 +-\n\ndiff --git a/a b/a\n@@ -1 +1 @@\n-b\n+c\n-- \n2.50.0", .diff)
+        #expect(mail[3].isEmpty)   // a bullet in the message
+        #expect(mail[4]["---"] == .comment)
+        #expect(mail[9]["-b"] == .literal)
+        #expect(mail[11]["-- "] == .comment)
+        // Dash rules, prose, and notes after `---` don't end the message; a file header does.
+        for start in ["From \(sha) Mon", "From mboxrd@z Thu", "# HG changeset patch", "Description: x"] {
+            let notes = lines("\(start)\n---------\ndiff depending on\n- item\n---\n- v2\n> said\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-b\n+c", .diff)
+            #expect(notes[1...3].allSatisfy { $0.isEmpty }, "\(start)")
+            #expect(notes[4]["---"] == .comment)
+            #expect(notes[5...6].allSatisfy { $0.isEmpty }, "\(start)")
+            #expect(notes[7]["--- a/x"] == .heading)
+            #expect(notes[10]["-b"] == .literal)
+        }
+        // So does a hunk with no file header, and a fence has context lines, not messages.
+        let headerless = lines("From: a@b\nSubject: x\n\n@@ -1 +1 @@\n-b\n+c", .diff)
+        #expect(headerless[3]["@@ -1 +1 @@"] == .attribute)
+        #expect(headerless[4]["-b"] == .literal)
+        let fence = lines("```diff\nDescription: My stack\n- a\n+ b\n```", .markdown)
+        #expect(fence[1...3] == [[:], ["- a": .literal], ["+ b": .string]])
+        #expect(lines("diff a/x b/x\n1c1\n< b", .diff)[0]["diff a/x b/x"] == .heading)
+        // Only a line of nothing but dashes is a separator.
+        let bare = lines("--    old\n  -- context\n -- \n-- ", .diff)
+        #expect(bare[0]["--    old"] == .literal)
+        #expect(bare[1].isEmpty)
+        #expect(bare[2].isEmpty)
+        #expect(bare[3]["-- "] == .comment)
+        // README snippets often have no headers at all.
+        #expect(lines("```diff\n- a\n+ b\n```", .markdown)[1...2] == [["- a": .literal], ["+ b": .string]])
+    }
+
     // MARK: - HTML and XML
 
     @Test func htmlTagsAttributesAndText() {
@@ -617,7 +828,7 @@ struct SyntaxHighlighterTests {
         #expect(result[2]["\"one"] == .string)
         #expect(result[3]["  two\""] == .string)
         #expect(result[3]["src"] == .attribute)
-        #expect(result[5].isEmpty)
+        #expect(result[5] == ["if": .keyword, "\"</p>\"": .string])
         #expect(result[6]["script"] == .keyword)
         #expect(result[6]["p"] == .keyword)
         #expect(result[8]["i"] == .keyword)   // an unclosed tag doesn't swallow the next
@@ -997,7 +1208,8 @@ struct SyntaxHighlighterTests {
             "'\\", "'\\'", "'a", "#[", "#![", "r#\"", "\"#", "%w[", "%", ":", "::", "<<~A", "A", "<<-",
             "=begin", "=end", "[", "[[a", "[a]", "a.\"", "= =", "1-", "FROM", "FROM as", "ONBUILD",
             "$(", "$(a", "$$", "${a:", "export", "\t", ":=", "?=", "url(", "#{", "}", "a:", "--", "!",
-            "-", "-.", "$ :", "\"\"\"\"",
+            "-", "-.", "$ :", "\"\"\"\"", "```swift", "~~~md", "```html", "<script type=", "</script>", "<style>",
+            "@@ -1 +1 @@", "@@", "@@ -", "@@@ -1 -1 +1 @@@", "+", "--- ", "From ",
         ]
         func check(_ input: [String]) {
             let result = SyntaxHighlighter.tokenize(lines: input, language: language)

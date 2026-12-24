@@ -25,7 +25,9 @@ When cutting a release, add a section here and use it as the release notes:
 - **Syntax highlighting for more languages.** Text diffs now color Rust, Go, Java, Kotlin, Ruby
   (including `Gemfile`, `Podfile`, and `Rakefile`), SQL, HTML, XML (including SVG and property
   lists), CSS, SCSS and Less, TOML, Dockerfiles, and makefiles. Files whose name says nothing about
-  their language, such as extensionless scripts, are recognized by their `#!` line
+  their language, such as extensionless scripts, are recognized by their `#!` line. Code blocks in
+  Markdown that name a language, and scripts and styles in HTML, are colored in that language, and
+  `.diff` and `.patch` files have their headers, added lines, and removed lines colored
   ([#107](https://github.com/yennster/differentialis/issues/107)).
 - **Colorblind themes.** Settings ▸ Theme has a new **Colorblind** theme for Dark and one for
   Light that don't rely on red vs. green: added lines are blue, removed ones orange (rust in

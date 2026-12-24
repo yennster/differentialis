@@ -31,25 +31,34 @@ extension SyntaxGrammar {
                 if emitThrough(Self.htmlCommentClose, from: i, .comment) { state = .normal }
             case .cdata:
                 if emitThrough(Self.cdataClose, from: i, .string) { state = .normal }
-            case .rawText(let element):
+            case .rawText(let element, var code):
                 // `</script` ends it wherever it appears, even inside a string.
+                let start = i
                 while i < n && !Self.isEndTag(c, at: i, of: element) { i += 1 }
-                if i < n { state = .normal }
+                tokens += code?.tokenize(c[start..<i]) ?? []
+                state = i < n ? .normal : .rawText(element: element, code: code)
             case .markupTag(let quote?, let rawText):
                 if emitThrough([quote], from: i, .string) { state = .markupTag(quote: nil, rawText: rawText) }
-            case .markupTag(nil, let rawText):
+            case .markupTag(nil, var rawText):
                 let ch = c[i]
                 if ch == ">" {
                     // `<script src="…"/>` holds nothing in XHTML.
                     let selfClosed = slash == i - 1
                     i += 1
-                    state = rawText.flatMap { selfClosed ? nil : .rawText(element: $0) } ?? .normal
+                    state = .normal
+                    if let rawText, !selfClosed {
+                        state = .rawText(element: rawText.name,
+                                         code: rawText.language.map { EmbeddedSyntax(language: $0) })
+                    }
                 } else if ch == "<" {
                     state = .normal   // The tag never closed: start over at this one.
                 } else if ch == "\"" || ch == "'" {
                     let start = i
                     i += 1
-                    if !emitThrough([ch], from: start, .string) {
+                    if emitThrough([ch], from: start, .string) {
+                        rawText?.read(value: c[(start + 1)..<(i - 1)])
+                        state = .markupTag(quote: nil, rawText: rawText)
+                    } else {
                         state = .markupTag(quote: ch, rawText: rawText)
                     }
                 } else if ch == "=" {
@@ -59,6 +68,8 @@ extension SyntaxGrammar {
                     if i < n, c[i] != "\"", c[i] != "'" {
                         while i < n && !c[i].isWhitespace && c[i] != ">" { i += 1 }
                         emit(start, i, .string)
+                        rawText?.read(value: c[start..<i])
+                        state = .markupTag(quote: nil, rawText: rawText)
                     }
                 } else if ch.isWhitespace || ch == "/" || ch == "?" || ch == "[" || ch == "]" {
                     if ch == "/" { slash = i }
@@ -70,6 +81,10 @@ extension SyntaxGrammar {
                     while i < n && !c[i].isWhitespace && !"=>/\"'<?".contains(c[i]) { i += 1 }
                     if i == start { i += 1 }
                     emit(start, i, .attribute)
+                    if rawText != nil {
+                        rawText?.attribute = String(c[start..<i]).lowercased()
+                        state = .markupTag(quote: nil, rawText: rawText)
+                    }
                 }
             default:
                 state = .normal
@@ -109,8 +124,8 @@ extension SyntaxGrammar {
                     while end < n, c[end].isLetter || Self.isDigit(c[end]) || "_-.:".contains(c[end]) { end += 1 }
                     emit(start, end, declaration ? .attribute : .keyword)
                     let name = String(c[start..<end]).lowercased()
-                    let raw = language == .html && start == i + 1 && Self.rawTextElements.contains(name)
-                    state = .markupTag(quote: nil, rawText: raw ? name : nil)
+                    let raw = language == .html && start == i + 1 ? RawTextElement(name: name) : nil
+                    state = .markupTag(quote: nil, rawText: raw)
                     i = end
                 }
             }
@@ -120,22 +135,24 @@ extension SyntaxGrammar {
 
     private static let cdataOpen = Array("<![CDATA[")
     private static let cdataClose = Array("]]>")
-    private static let rawTextElements: Set<String> = ["script", "style"]
 
     /// The raw-text element still open after `line`, which starts inside `element` and is too long
-    /// to lex: follows each end tag to the next `<script` or `<style`, in one pass.
-    static func rawTextElement(after line: String, startingIn element: String) -> String? {
+    /// to lex, and whether it opened on `line`: follows each end tag to the next `<script` or
+    /// `<style`, in one pass.
+    static func rawTextElement(after line: String,
+                               startingIn element: String) -> (name: String, reopened: Bool)? {
         var open: String? = element
+        var reopened = false
         for piece in line.split(separator: "<", omittingEmptySubsequences: false).dropFirst() {
             let word = piece.prefix(12).lowercased()
             if let element = open {
                 if word.hasPrefix("/" + element) { open = nil }
             } else {
                 let name = String(word.prefix { $0.isLetter || isDigit($0) || "_-.:".contains($0) })
-                if rawTextElements.contains(name) { open = name }
+                if RawTextElement(name: name) != nil { (open, reopened) = (name, true) }
             }
         }
-        return open
+        return open.map { ($0, reopened) }
     }
 
     private static func isEndTag(_ c: [Character], at i: Int, of element: String) -> Bool {
