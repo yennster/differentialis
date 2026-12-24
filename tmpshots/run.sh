@@ -44,11 +44,7 @@ import struct
 d=open('/tmp/demo/icon-a.png','rb').read()
 P
 ICNS=$(ls /System/Applications/*.app/Contents/Resources/*.icns /Applications/*.app/Contents/Resources/*.icns | head -2); echo "$ICNS"
-start $D/icon-a.png $D/icon-b.png; stop; defaults write app.differentialis.Differentialis imageCanvasBackground white
-start $D/icon-a.png $D/icon-b.png; key 'keystroke "3" using command down'; shot 01-split-white; key "$K"; key "$K"; key "$K"; shot 02-split-zoomed
-ax press "Actual pixels"; for i in 1 2 3 4 5 6 7 8; do key "$K"; done; key 'keystroke "4" using command down'; shot 03-diff-zoomed 3
-stop; start $D/big-a.png $D/big-b.png; key 'keystroke "1" using command down'; ax press "Actual pixels"; shot 04-big-1to1
-key 'keystroke "3" using command down'; for i in 1 2 3 4; do key "$K"; done; shot 05-split-big-zoomed
-key 'keystroke "4" using command down'; size 980 640; shot 06-narrow-diff 3
-stop; start $(echo "$ICNS" | head -1) $D/icon-a.png; key 'keystroke "1" using command down'; ax press "Actual pixels"; shot 07-icns
+start $D/icon-a.png $D/icon-b.png; stop
+start $D/big-a.png $D/big-b.png; key 'keystroke "4" using command down'; shot 01-wide 3; size 1100 640; shot 02-1100; size 980 640; shot 03-980
+key 'keystroke "1" using command down'; shot 04-twoup-980
 stop; exit 0

@@ -223,6 +223,15 @@ struct ImageAlignmentTests {
         let image = try #require(ImageDecoder.image(from: tiff))
         #expect(image.representations.map(\.pixelsWide) == [32])
         #expect(image.pixelSize == CGSize(width: 32, height: 32))
+
+        let icns = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(icns, "com.apple.icns" as CFString, 3, nil))
+        for side in [16, 128, 32] {
+            CGImageDestinationAddImage(destination, try #require(ImageDiffRenderer.cgImage(from: makeImage(width: side, height: side))), nil)
+        }
+        #expect(CGImageDestinationFinalize(destination))
+        let icon = try #require(ImageDecoder.image(from: icns as Data))
+        #expect(icon.representations.map(\.pixelsWide) == [128])
     }
 
     @Test("At 1:1 the hatch still covers exactly the part an image lacks")

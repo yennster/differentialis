@@ -356,7 +356,6 @@ struct ImageComparisonView: View {
                 .monospacedDigit()
                 .foregroundStyle(stats.changedPixels == 0 ? Theme.added : Theme.conflict)
                 .opacity(current ? 1 : 0.5)
-                .layoutPriority(1)
                 .accessibilityValue(current ? "" : "Updating for the new tolerance")
                 .help(stats.summary(sizesDiffer: sizesDiffer) + "\n" + (sizesDiffer
                       ? "Counted over the region both images cover; the hatched strip isn’t compared."
@@ -364,61 +363,79 @@ struct ImageComparisonView: View {
         }
     }
 
+    /// One row, or two when the pane is too narrow for the details and the zoom controls side by side.
     private var infoBar: some View {
-        HStack(spacing: 14) {
-            if let aImage { Label("A · \(aImage.pixelDescription)", systemImage: "a.square").foregroundStyle(Theme.removed).help("A · \(aImage.pixelDescription)") }
-            if let bImage { Label("B · \(bImage.pixelDescription)", systemImage: "b.square").foregroundStyle(Theme.modified).help("B · \(bImage.pixelDescription)") }
-            if let aImage, let bImage, aImage.pixelSize != bImage.pixelSize {
-                Text("Sizes differ")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.conflict)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Theme.conflict.opacity(0.15), in: Capsule())
-                    .help("A and B have different pixel dimensions. Split, One-Up, and Difference pin both to the top-left at the same scale and hatch the area only one side covers.")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                imageDetails
+                Spacer(minLength: 0)
+                zoomControls
             }
-            differenceSummary
-            Spacer()
-            HStack(spacing: 6) {
-                canvasBackgroundMenu
-
-                Button { zoom.zoom(by: 0.8) } label: {
-                    Image(systemName: "minus.magnifyingglass")
-                }
-                .disabled(zoom.scale <= ZoomPanState.minimumScale)
-                .help("Zoom out (⌘−)")
-                .accessibilityLabel("Zoom out")
-
-                Text("\(Int(zoom.scale * 100))%")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 42)
-                    .accessibilityLabel("Zoom \(Int(zoom.scale * 100)) percent of \(zoom.basis == .fit ? "fit" : "actual pixels")")
-                    .help(zoom.basis == .fit ? "Zoom, relative to Fit" : "Zoom, relative to actual pixels (1:1)")
-
-                Button { zoom.zoom(by: 1.25) } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                }
-                .disabled(zoom.scale >= ZoomPanState.maximumScale)
-                .help("Zoom in (⌘+)")
-                .accessibilityLabel("Zoom in")
-
-                Button("Fit") { zoom.reset() }
-                    .disabled(zoom.isAtStart(of: .fit))
-                    .help("Fit images in the available space (⌘0)")
-
-                Button("1:1") { zoom.showActualPixels() }
-                    .disabled(zoom.isAtStart(of: .actualPixels))
-                    .help("Actual pixels: one image pixel per screen pixel")
-                    .accessibilityLabel("Actual pixels")
+            VStack(spacing: 5) {
+                HStack(spacing: 14) { imageDetails }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                zoomControls
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            .fixedSize()
         }
         .lineLimit(1)
         .font(.system(size: 11, weight: .medium))
         .padding(.horizontal, 16).padding(.vertical, 7)
         .background(.ultraThinMaterial)
+    }
+
+    @ViewBuilder
+    private var imageDetails: some View {
+        if let aImage { Label("A · \(aImage.pixelDescription)", systemImage: "a.square").foregroundStyle(Theme.removed).help("A · \(aImage.pixelDescription)") }
+        if let bImage { Label("B · \(bImage.pixelDescription)", systemImage: "b.square").foregroundStyle(Theme.modified).help("B · \(bImage.pixelDescription)") }
+        if let aImage, let bImage, aImage.pixelSize != bImage.pixelSize {
+            Text("Sizes differ")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.conflict)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Theme.conflict.opacity(0.15), in: Capsule())
+                .help("A and B have different pixel dimensions. Split, One-Up, and Difference pin both to the top-left at the same scale and hatch the area only one side covers.")
+        }
+        differenceSummary
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 6) {
+            canvasBackgroundMenu
+
+            Button { zoom.zoom(by: 0.8) } label: {
+                Image(systemName: "minus.magnifyingglass")
+            }
+            .disabled(zoom.scale <= ZoomPanState.minimumScale)
+            .help("Zoom out (⌘−)")
+            .accessibilityLabel("Zoom out")
+
+            Text("\(Int(zoom.scale * 100))%")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 42)
+                .accessibilityLabel("Zoom \(Int(zoom.scale * 100)) percent of \(zoom.basis == .fit ? "fit" : "actual pixels")")
+                .help(zoom.basis == .fit ? "Zoom, relative to Fit" : "Zoom, relative to actual pixels (1:1)")
+
+            Button { zoom.zoom(by: 1.25) } label: {
+                Image(systemName: "plus.magnifyingglass")
+            }
+            .disabled(zoom.scale >= ZoomPanState.maximumScale)
+            .help("Zoom in (⌘+)")
+            .accessibilityLabel("Zoom in")
+
+            Button("Fit") { zoom.reset() }
+                .disabled(zoom.isAtStart(of: .fit))
+                .help("Fit images in the available space (⌘0)")
+
+            Button("1:1") { zoom.showActualPixels() }
+                .disabled(zoom.isAtStart(of: .actualPixels))
+                .help("Actual pixels: one image pixel per screen pixel")
+                .accessibilityLabel("Actual pixels")
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .fixedSize()
     }
 
     /// The color behind images, for judging transparent, light, or dark artwork.
