@@ -1110,7 +1110,8 @@ private struct HunkBlock: View {
         }
         let isNumbered = firstNumber != nil
         // A card draws all its lines at once, so a huge one goes without colors.
-        let colored = hunk.leftLines.count + hunk.rightLines.count <= Self.maxColoredCardLines
+        let drawnLines = hunk.leftLines.count + hunk.rightLines.count + (showBase ? hunk.baseLines.count : 0)
+        let colored = drawnLines <= Self.maxColoredCardLines
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.system(size: 10.5, weight: .bold)).foregroundStyle(color)

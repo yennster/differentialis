@@ -3,7 +3,7 @@ import Foundation
 /// Syntax tokens for a merge's hunks, by hunk id. Each side is tokenized as the whole file it is,
 /// so a comment or string that starts in one hunk still colors the next. The tokens are made once per
 /// load: taking the side of a conflict that doesn't open such a comment leaves the lines after it
-/// colored as they were.
+/// colored as they were, and an edit inside a comment that only the other side opened looks like code.
 struct MergeSyntax: Sendable {
     private struct Lines: Sendable {
         var left: [[SyntaxToken]]
@@ -69,7 +69,7 @@ struct MergeSyntax: Sendable {
             switch hunk.resolution {
             case .unchanged:
                 // Where only Right's edit above colors this line differently (it opened a comment),
-                // the merge has that edit, so Right is the one to follow.
+                // follow Right. That's what the merge has, unless a conflict took another side.
                 let left = pick(lines.left)
                 return left == pick(lines.base) ? pick(lines.right) : left
             case .takeLeft, .conflict: return pick(lines.left)
