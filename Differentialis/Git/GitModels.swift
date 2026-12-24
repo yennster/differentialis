@@ -160,6 +160,9 @@ struct GitChangedFile: Identifiable, Hashable {
     /// contents are the text git stores for them (a link's destination, `Subproject commit <sha>`),
     /// so the row always opens as a text comparison, whatever its file name's extension suggests.
     var isLinkOrSubmodule = false
+    /// What git records for the two sides the row compares, from the listing it was parsed from.
+    /// Nil where that carried none. Reviewed marks are keyed to it (see `ReviewItem`).
+    var entries: GitEntryPair? = nil
 
     // Content-derived identity so the same file keeps its ID across reloads/refreshes — otherwise a
     // fresh UUID per parse reset the list selection and scroll position on every refresh.
@@ -178,7 +181,7 @@ extension GitChangedFile {
 }
 
 /// One tree or index entry, as `git ls-tree` / `git ls-files --stage` list it.
-struct GitEntry: Equatable {
+struct GitEntry: Hashable {
     static let fileMode = "100644"
     static let executableMode = "100755"
     static let symlinkMode = "120000"
@@ -188,6 +191,9 @@ struct GitEntry: Equatable {
     let mode: String
     /// The blob, or for a submodule the commit it records.
     let object: String
+
+    /// Whether this is a working-copy file, listed without its object (`git diff --raw` prints zeros).
+    var isUnread: Bool { object.allSatisfy { $0 == "0" } }
 
     var isSymlink: Bool { mode == Self.symlinkMode }
     var isSubmodule: Bool { mode == Self.submoduleMode }
@@ -200,6 +206,28 @@ struct GitEntry: Equatable {
     /// tree has changes of its own.
     static func submoduleText(commit: String, dirty: Bool = false) -> String {
         "Subproject commit \(commit)\(dirty ? "-dirty" : "")\n"
+    }
+}
+
+/// The entries on either side of a changed file; nil for a side that has no file.
+struct GitEntryPair: Hashable {
+    var before: GitEntry?
+    var after: GitEntry?
+
+    init(before: GitEntry?, after: GitEntry?) {
+        self.before = before
+        self.after = after
+    }
+
+    /// The first four fields of a `git diff --raw` status token:
+    /// `<old mode> <new mode> <old object> <new object>`, mode `000000` for an absent side.
+    init?(rawFields fields: [Substring]) {
+        guard fields.count >= 4 else { return nil }
+        func entry(mode: Substring, object: Substring) -> GitEntry? {
+            mode == "000000" ? nil : GitEntry(mode: String(mode), object: String(object))
+        }
+        self.init(before: entry(mode: fields[0], object: fields[2]),
+                  after: entry(mode: fields[1], object: fields[3]))
     }
 }
 

@@ -29,10 +29,13 @@ sources=(
     Models/ComparisonPatch.swift
     Models/ComparisonSource.swift
     Models/ComparisonStore.swift
+    Models/ChangedFileOrder.swift
     Models/DiffStats.swift
+    Models/FileFingerprint.swift
     Models/OpenChangesetStore.swift
     Models/PastedTextDocument.swift
     Models/RecentProjectsStore.swift
+    Models/ReviewMarks.swift
     Models/SavedComparison.swift
     Models/SkippedUpdate.swift
     Models/TextFileEncoding.swift

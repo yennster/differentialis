@@ -11,6 +11,17 @@ When cutting a release, add a section here and use it as the release notes:
 ## [Unreleased]
 
 ### Added
+- **Mark files as reviewed.** Every row in a repository's, a commit's, or an open changeset's file
+  list, and every difference in a folder comparison, has a check to tick once you've read it
+  (**View ▸ Mark as Reviewed**, `⌥⌘R`). The list shows how far along you are, such as "5 of 12
+  reviewed", and **View ▸ Next Unreviewed File** (`⌥⌘]`) opens the next one. A mark belongs to the
+  exact change you read: it clears when the file changes again, and stays when you stage or commit
+  that same change (a partly staged file, compared with something else once staged, needs another
+  look). Marks last until you quit
+  ([#169](https://github.com/yennster/differentialis/issues/169)).
+- **Sort changed files.** The sort menu beside the file filters in git lists orders them by
+  **Name** (the default), **Largest Change**, or **Tests First**; folder comparisons gain Tests
+  First ([#169](https://github.com/yennster/differentialis/issues/169)).
 - **Syntax highlighting for more languages.** Text diffs now color Rust, Go, Java, Kotlin, Ruby
   (including `Gemfile`, `Podfile`, and `Rakefile`), SQL, HTML, XML (including SVG and property
   lists), CSS, SCSS and Less, TOML, Dockerfiles, and makefiles. Files whose name says nothing about

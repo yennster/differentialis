@@ -46,6 +46,21 @@ struct RepositoryView: View {
     @State private var workingLoadToken: UUID?
     @State private var workingLoading = true
 
+    @AppStorage(GitFileSort.key) private var sort = GitFileSort.name
+    @State private var workingReviews = ReviewList()
+    /// A commit's files never change, so this one never needs a snapshot.
+    @State private var commitReviews = ReviewList()
+
+    @State private var reveal: RevealRequest<GitChangedFile.ID>?
+    @State private var orderedWorking = LastResult<ListInput, [(dir: String, files: [GitChangedFile])]>()
+    @State private var orderedChangeset = LastResult<ListInput, [GitChangedFile]>()
+
+    private struct ListInput: Equatable {
+        var files: [GitChangedFile]
+        var filter: GitFileFilter
+        var sort: GitFileSort
+    }
+
     @State private var showCustom = false
     @State private var leftCollapsed = false
     @State private var changesetFilesCollapsed = false
@@ -57,7 +72,35 @@ struct RepositoryView: View {
     @State private var refreshesRunning = 0
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
+    // In two halves: the compiler can't type-check all these modifiers as one expression.
     var body: some View {
+        content
+        .task(id: repo.url.path) {
+            await loadCommits()
+            await loadWorkingFiles()
+        }
+        .onChange(of: selectedCommit) { _, _ in
+            messageExpanded = false
+            Task { await loadChangeset() }
+        }
+        .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
+        .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
+        // The file just opened is read as it is on disk now, whatever the list was loaded with.
+        .onChange(of: selectedFile) { _, _ in workingReview.recheck(shownWorkingFile) }
+        .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
+        // Largest Change needs line counts, which working rows otherwise go without.
+        .onChange(of: sort) { _, sort in
+            guard sort == .largest, mode == .files else { return }
+            Task {
+                await loadWorkingFiles(inPlace: true)
+                revision &+= 1   // The open diff shows what the list was just loaded with.
+            }
+        }
+        .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
+        .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
+    }
+
+    private var content: some View {
         Group {
             switch mode {
             case .commits: commitsLayout
@@ -65,6 +108,7 @@ struct RepositoryView: View {
             }
         }
         .toolbar { toolbarContent }
+        .focusedSceneValue(\.reviewCommands, reviewCommands)
         // ⌘R refreshes history and working files, as the toolbar button does: a diff inside routes
         // its Refresh here, and the detail panes without a diff publish `refreshCommands`. Not
         // published from here: an ancestor's value would win over the diff's whenever focus sits
@@ -77,19 +121,6 @@ struct RepositoryView: View {
         .task(id: "\(repo.url.path)|\(autoRefresh)") { await watchRepository() }
         // Overlapping refreshes are fine: each loader's token drops all but the newest result.
         .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
-        .task(id: repo.url.path) {
-            await loadCommits()
-            await loadWorkingFiles()
-        }
-        .onChange(of: selectedCommit) { _, _ in
-            messageExpanded = false
-            Task { await loadChangeset() }
-        }
-        .onChange(of: historyRef) { _, _ in Task { await loadCommits() } }
-        .onChange(of: mode) { _, newMode in if newMode == .files { Task { await loadWorkingFiles() } } }
-        .onChange(of: workingScope) { _, _ in Task { await loadWorkingFiles() } }
-        .onChange(of: workingFilter) { _, _ in keepWorkingSelectionVisible() }
-        .onChange(of: changesetFilter) { _, _ in keepChangesetSelectionVisible() }
     }
 
     // MARK: - Layout
@@ -160,8 +191,9 @@ struct RepositoryView: View {
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(.primary.opacity(0.7))
             Spacer()
-            Text(mode == .commits ? commitCountLabel : "\(filteredWorkingFiles.count) files")
+            Text(mode == .commits ? commitCountLabel : workingCountLabel)
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .lineLimit(1)
             Button { withAnimation(.panel) { leftCollapsed = true } } label: {
                 Image(systemName: "sidebar.left")
                     .frame(width: 24, height: 22)
@@ -177,6 +209,36 @@ struct RepositoryView: View {
     /// "300+ commits" while older history is still unloaded.
     private var commitCountLabel: String {
         hasMoreCommits ? "\(commits.count)+ commits" : "\(commits.count) commits"
+    }
+
+    private var workingCountLabel: String {
+        ReviewCount.label(shown: filteredWorkingFiles.count,
+                          reviewed: workingReview.reviewedCount(in: workingFiles), total: workingFiles.count)
+    }
+
+    private var workingReview: GitReview {
+        GitReview(repo: repo, list: workingReviews, model: model) { refreshRequests.request() }
+    }
+
+    private var commitReview: GitReview {
+        GitReview(repo: repo, list: commitReviews, model: model) { refreshRequests.request() }
+    }
+
+    private var reviewCommands: ReviewCommandActions {
+        switch mode {
+        case .commits:
+            guard !changesetLoading else { return ReviewCommandActions() }
+            return commitReview.commands(current: shownChangesetFile, shown: filteredChangesetFiles) {
+                selectedChangesetFile = $0
+                reveal = RevealRequest($0)
+            }
+        case .files:
+            guard !workingLoading else { return ReviewCommandActions() }
+            return workingReview.commands(current: shownWorkingFile, shown: filteredWorkingFiles) {
+                selectedFile = $0
+                reveal = RevealRequest($0)
+            }
+        }
     }
 
     private func modeButton(_ m: Mode, icon: String, help: String) -> some View {
@@ -371,24 +433,20 @@ struct RepositoryView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(selection: $selectedFile) {
-                        ForEach(groupedWorkingFiles, id: \.dir) { group in
-                            Section(group.dir.isEmpty ? "/" : group.dir) {
-                                ForEach(group.files) { file in
-                                    GitFileRow(file: file, showsDirectory: false,
-                                               showsLayer: loadedWorkingScope == .all)
-                                        .tag(file.id)
-                                        .contextMenu {
-                                            GitFileMenu(repo: repo, file: file,
-                                                        history: workingHistoryTarget(for: file)) {
-                                                workingComparison(for: file)
-                                            }
-                                        }
+                        if sort == .name {
+                            ForEach(groupedWorkingFiles, id: \.dir) { group in
+                                Section(group.dir.isEmpty ? "/" : group.dir) {
+                                    ForEach(group.files) { workingRow($0, showsDirectory: false) }
                                 }
                             }
+                        } else {
+                            // These orders cut across folders.
+                            ForEach(filteredWorkingFiles) { workingRow($0, showsDirectory: true) }
                         }
                     }
                     .listStyle(.inset)
                     .scrollContentBackground(.hidden)
+                    .scrolls(to: reveal)
                 }
                 GitFileFilterBar(filter: $workingFilter, files: workingFiles,
                                  resultCount: filteredWorkingFiles.count)
@@ -396,13 +454,31 @@ struct RepositoryView: View {
         }
     }
 
-    private var filteredWorkingFiles: [GitChangedFile] {
-        workingFilter.apply(to: workingFiles)
+    private func workingRow(_ file: GitChangedFile, showsDirectory: Bool) -> some View {
+        let review = workingReview.row(for: file)
+        return GitFileRow(file: file, showsDirectory: showsDirectory,
+                          showsLayer: loadedWorkingScope == .all, review: review)
+            .tag(file.id)
+            .contextMenu {
+                GitFileMenu(repo: repo, file: file, history: workingHistoryTarget(for: file), review: review) {
+                    workingComparison(for: file)
+                }
+            }
     }
 
+    /// In list order, top to bottom.
+    private var filteredWorkingFiles: [GitChangedFile] {
+        groupedWorkingFiles.flatMap(\.files)
+    }
+
+    /// By folder for Name. The other orders cut across folders, so they are one group.
     private var groupedWorkingFiles: [(dir: String, files: [GitChangedFile])] {
-        let groups = Dictionary(grouping: filteredWorkingFiles) { ($0.path as NSString).deletingLastPathComponent }
-        return groups.keys.sorted().map { (dir: $0, files: groups[$0]!.sorted { $0.path < $1.path }) }
+        orderedWorking(ListInput(files: workingFiles, filter: workingFilter, sort: sort)) { input in
+            let shown = input.filter.apply(to: input.files)
+            guard input.sort == .name else { return [(dir: "", files: input.sort.apply(to: shown))] }
+            let groups = Dictionary(grouping: shown) { ($0.path as NSString).deletingLastPathComponent }
+            return groups.keys.sorted().map { (dir: $0, files: groups[$0]!.sorted { $0.path < $1.path }) }
+        }
     }
 
     // MARK: - Detail
@@ -410,14 +486,16 @@ struct RepositoryView: View {
     // The selected commit's changed files (middle pane in commits mode), with a header that can
     // collapse the pane to a rail to give the diff more room.
     private var changesetFilesColumn: some View {
-        let count = filteredChangesetFiles.count
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             HStack {
                 Text("Files")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.primary.opacity(0.7))
                 Spacer()
-                Text("\(count) file\(count == 1 ? "" : "s")")
+                Text(ReviewCount.label(shown: filteredChangesetFiles.count,
+                                       reviewed: commitReview.reviewedCount(in: changeset?.files ?? []),
+                                       total: changeset?.files.count ?? 0))
+                    .lineLimit(1)
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 Button { withAnimation(.panel) { changesetFilesCollapsed = true } } label: {
                     Image(systemName: "sidebar.left")
@@ -439,7 +517,14 @@ struct RepositoryView: View {
     }
 
     private var filteredChangesetFiles: [GitChangedFile] {
-        changesetFilter.apply(to: changeset?.files ?? [])
+        orderedChangeset(ListInput(files: changeset?.files ?? [], filter: changesetFilter, sort: sort)) {
+            $0.sort.apply(to: $0.filter.apply(to: $0.files))
+        }
+    }
+
+    private var shownChangesetFile: GitChangedFile? {
+        let files = filteredChangesetFiles
+        return files.first { $0.id == selectedChangesetFile } ?? files.first
     }
 
     @ViewBuilder
@@ -451,12 +536,14 @@ struct RepositoryView: View {
                                    description: Text(changesetError))
         } else if let changeset, !filteredChangesetFiles.isEmpty {
             List(filteredChangesetFiles, selection: $selectedChangesetFile) { file in
-                GitFileRow(file: file)
+                let review = commitReview.row(for: file)
+                GitFileRow(file: file, review: review)
                     .tag(file.id)
                     .contextMenu {
                         GitFileMenu(repo: repo, file: file,
                                     history: repo.fileHistoryTarget(for: file, a: changeset.a, aLabel: changeset.aLabel,
-                                                                    b: changeset.b, bLabel: changeset.bLabel)) {
+                                                                    b: changeset.b, bLabel: changeset.bLabel),
+                                    review: review) {
                             repo.makeComparison(file: file, a: changeset.a, aLabel: changeset.aLabel,
                                                 b: changeset.b, bLabel: changeset.bLabel)
                         }
@@ -464,6 +551,7 @@ struct RepositoryView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            .scrolls(to: reveal)
         } else if let changeset, !changeset.files.isEmpty {
             ContentUnavailableView.search(text: changesetFilter.query)
         } else if loading {
@@ -500,7 +588,7 @@ struct RepositoryView: View {
             VStack(spacing: 0) {
                 commitHeader(commit)
                 Divider().opacity(0.4)
-                if let file = filteredChangesetFiles.first(where: { $0.id == selectedChangesetFile }) ?? filteredChangesetFiles.first {
+                if let file = shownChangesetFile {
                     ComparisonDetailView(comparison: repo.makeComparison(
                         file: file, a: changeset.a, aLabel: changeset.aLabel,
                         b: changeset.b, bLabel: changeset.bLabel))
@@ -894,8 +982,16 @@ struct RepositoryView: View {
             Task { await loadMessageBody(for: commit, token: token) }
         }
         let repo = repo
+        // Largest Change waits for the counts, so the list doesn't reorder once it's on screen.
+        let countsLines = sort == .largest
         let outcome = await Task.detached { () -> ((files: [GitChangedFile], a: GitSide, b: GitSide, aLabel: String, bLabel: String)?, String?) in
-            do { return (try repo.changeset(forCommit: commit), nil) }
+            do {
+                var result = try repo.changeset(forCommit: commit)
+                if countsLines, let stats = try? repo.lineStats(forCommit: commit) {
+                    result.files = repo.attachingLineStats(stats, to: result.files)
+                }
+                return (result, nil)
+            }
             catch { return (nil, error.localizedDescription) }
         }.value
         // The user may have clicked another commit while this loaded — don't clobber the newer one.
@@ -906,7 +1002,7 @@ struct RepositoryView: View {
             changesetError = nil
             // A refresh of the same commit keeps the counts on screen until new ones arrive.
             var files = result.files
-            if inPlace, let previous = changeset {
+            if inPlace, !countsLines, let previous = changeset {
                 let stats = Dictionary(previous.files.compactMap { file in file.lineStat.map { (file.path, $0) } },
                                        uniquingKeysWith: { first, _ in first })
                 files = repo.attachingLineStats(stats, to: files)
@@ -916,10 +1012,10 @@ struct RepositoryView: View {
             // Preserve the current file selection across a refresh when it still exists.
             selectedChangesetFile = previousFileSelection
             if selectedChangesetFile == nil || !result.files.contains(where: { $0.id == selectedChangesetFile }) {
-                selectedChangesetFile = result.files.first?.id
+                selectedChangesetFile = filteredChangesetFiles.first?.id
             }
             keepChangesetSelectionVisible()
-            Task { await loadLineStats(for: commit, token: token) }
+            if !countsLines { Task { await loadLineStats(for: commit, token: token) } }
         } else {
             changeset = nil
             selectedChangesetFile = nil
@@ -1016,25 +1112,47 @@ struct RepositoryView: View {
         }
         let repo = repo
         let scope = workingScope
-        let outcome = await Task.detached { () -> ([GitChangedFile]?, String?) in
-            do { return (try repo.workingChanges(scope: scope), nil) }
-            catch { return (nil, error.localizedDescription) }
+        let endpoints = Self.workingEndpoints(scope)
+        let countsLines = sort == .largest
+        let marked = model.reviewed.markedPaths(in: repo.reviewScope)
+        let previousReviews = workingReviews.snapshot
+        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?) in
+            do {
+                var files = try repo.workingChanges(scope: scope)
+                if countsLines, let stats = try? repo.lineStats(for: files, a: endpoints.a, b: endpoints.b) {
+                    files = repo.attachingLineStats(stats, to: files)
+                }
+                let snapshot = ReviewSnapshot.take(files.compactMap(repo.reviewItem), reader: repo,
+                                                   marked: marked, reusing: previousReviews)
+                return (files, snapshot, nil)
+            }
+            catch { return (nil, ReviewSnapshot(), error.localizedDescription) }
         }.value
         guard !Task.isCancelled, token == workingLoadToken else { return }
         guard let files = outcome.0 else {
             workingFiles = []
             selectedFile = nil
-            workingError = outcome.1
+            workingError = outcome.2
             workingLoading = false
             return
         }
         let previousPath = workingFiles.first { $0.id == selectedFile }?.path
         workingError = nil
         workingFiles = files
+        workingReviews.adopt(outcome.1)
         loadedWorkingScope = scope
-        selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: files)
+        selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: filteredWorkingFiles)
         keepWorkingSelectionVisible()
         workingLoading = false
+    }
+
+    /// The snapshots a scope compares, as `workingComparison` labels them.
+    private static func workingEndpoints(_ scope: WorkingScope) -> (a: GitSide, b: GitSide) {
+        switch scope {
+        case .all: return (.ref("HEAD"), .workingCopy)
+        case .staged: return (.ref("HEAD"), .index)
+        case .unstaged: return (.index, .workingCopy)
+        }
     }
 
     private func keepWorkingSelectionVisible() {

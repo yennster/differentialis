@@ -41,6 +41,13 @@ The app shows this same list under **Help ▸ Keyboard Shortcuts** (`⌘/`).
 | Decrease font size | `⌘−` |
 | Reset font size | `⌘0` |
 
+## Changed Files
+
+| Action | Shortcut |
+| --- | --- |
+| Mark file as reviewed / not reviewed | `⌥⌘R` |
+| Next unreviewed file | `⌥⌘]` |
+
 ## 3-Way Merge
 
 | Action | Shortcut |

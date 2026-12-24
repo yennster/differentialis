@@ -18,7 +18,7 @@ struct FolderComparisonView: View {
     @State private var scanRequest: UUID?
     @State private var ignored: [String] = []
     @State private var scannedOptions: FolderScanOptions?
-    @State private var scanTask: Task<(FolderScanResult, [FolderEntry]), Never>?
+    @State private var scanTask: Task<ScanOutcome, Never>?
     @AppStorage(FolderScanOptions.ignorePatternsKey)
     private var ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
     @AppStorage(FolderScanOptions.honorGitignoreKey)
@@ -26,7 +26,19 @@ struct FolderComparisonView: View {
     @AppStorage("folderSortKey") private var sortKey = FolderSortKey.path
     @AppStorage("folderSortAscending") private var sortAscending = true
     @State private var showIssues = false
+    @Environment(AppModel.self) private var model
+    @State private var reviews = ReviewList()
+    @State private var reveal: RevealRequest<FolderEntry.ID>?
+    /// The rows that can be marked as reviewed, from the last scan.
+    @State private var reviewItems: [FolderEntry.ID: ReviewItem] = [:]
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
+
+    private struct ScanOutcome: Sendable {
+        var result: FolderScanResult
+        var sorted: [FolderEntry]
+        var reviewItems: [FolderEntry.ID: ReviewItem]
+        var reviewSnapshot: ReviewSnapshot
+    }
 
     private var aRoot: URL? { if case .file(let url) = a { return url }; return nil }
     private var bRoot: URL? { if case .file(let url) = b { return url }; return nil }
@@ -63,6 +75,8 @@ struct FolderComparisonView: View {
             await scan()
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(refresh: { refreshRequests.request() }))
+        .focusedSceneValue(\.reviewCommands, reviewCommands)
+        .onChange(of: selection) { _, _ in recheckShownEntry() }
         .onChange(of: refreshRequests.count) { _, _ in refresh() }
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
@@ -79,7 +93,12 @@ struct FolderComparisonView: View {
             StatChip(text: "Scanning…", color: .secondary, systemImage: "arrow.triangle.2.circlepath")
         } else {
             let s = list.stats
+            let reviewed = reviewedCount
             HStack(spacing: 6) {
+                if reviewed > 0 {
+                    StatChip(text: "\(reviewed) of \(reviewItems.count) reviewed", color: Theme.brand,
+                             systemImage: "checkmark.circle")
+                }
                 if s.added > 0 { StatChip(text: "+\(s.added)", color: Theme.added) }
                 if s.removed > 0 { StatChip(text: "−\(s.removed)", color: Theme.removed) }
                 if s.modified > 0 { StatChip(text: "~\(s.modified)", color: Theme.modified) }
@@ -115,45 +134,54 @@ struct FolderComparisonView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(list.visible, selection: $selection) { entry in
+                    let review = self.review(for: entry)
                     HStack(spacing: 8) {
-                        // Unknown rows always carry a note, but keep their own "?" badge so they
-                        // read differently from files that couldn't be compared.
-                        Text(entry.error == nil || entry.status == .unknown ? entry.status.letter : "!")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Theme.badgeForeground)
-                            .frame(width: 18, height: 18)
-                            .background(entry.error == nil ? color(entry.status) : Theme.conflict,
-                                        in: RoundedRectangle(cornerRadius: 4))
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 5) {
-                                Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
-                                    .font(.system(size: 10)).foregroundStyle(.secondary)
-                                    .help(entry.opensLinkPath ? "Symbolic link" : "")
-                                Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                            }
-                            if !entry.directory.isEmpty {
-                                Text(entry.directory).font(.system(size: 10)).foregroundStyle(.secondary)
-                                    .lineLimit(1).truncationMode(.middle)
-                            }
-                            if let error = entry.error {
-                                Text(error).font(.system(size: 9.5)).foregroundStyle(Theme.conflict).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                        if let detail = sortDetail(for: entry) {
-                            Text(detail)
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                        rowContent(entry).dimmed(whenReviewed: review)
+                        if let review { ReviewToggle(review: review) }
                     }
                     .tag(entry.id)
                     .contextMenu { fileMenu(for: entry) }
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .scrolls(to: reveal)
             }
             if !ignored.isEmpty { ignoredFooter }
             folderFilterBar
+        }
+    }
+
+    private func rowContent(_ entry: FolderEntry) -> some View {
+        HStack(spacing: 8) {
+            // Unknown rows always carry a note, but keep their own "?" badge so they
+            // read differently from files that couldn't be compared.
+            Text(entry.error == nil || entry.status == .unknown ? entry.status.letter : "!")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(Theme.badgeForeground)
+                .frame(width: 18, height: 18)
+                .background(entry.error == nil ? color(entry.status) : Theme.conflict,
+                            in: RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .help(entry.opensLinkPath ? "Symbolic link" : "")
+                    Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                }
+                if !entry.directory.isEmpty {
+                    Text(entry.directory).font(.system(size: 10)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                if let error = entry.error {
+                    Text(error).font(.system(size: 9.5)).foregroundStyle(Theme.conflict).lineLimit(1)
+                }
+            }
+            Spacer()
+            if let detail = sortDetail(for: entry) {
+                Text(detail)
+                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -164,7 +192,7 @@ struct FolderComparisonView: View {
             return entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
         case .modified:
             return entry.modified?.formatted(date: .numeric, time: .shortened)
-        case .path, .name, .status:
+        case .path, .name, .status, .tests:
             return nil
         }
     }
@@ -303,8 +331,63 @@ struct FolderComparisonView: View {
         .background(.ultraThinMaterial)
     }
 
+    private var reviewReader: FolderReviewReader? {
+        guard let aRoot, let bRoot else { return nil }
+        return FolderReviewReader(aRoot: aRoot, bRoot: bRoot)
+    }
+
+    private func isReviewed(_ id: FolderEntry.ID, scope: String) -> Bool {
+        guard !model.reviewed.changes.isEmpty, let item = reviewItems[id] else { return false }
+        return reviews.isReviewed(item, scope: scope, marks: model.reviewed)
+    }
+
+    private var reviewedCount: Int {
+        guard !model.reviewed.changes.isEmpty, let scope = reviewReader?.reviewScope else { return 0 }
+        return reviewItems.keys.filter { isReviewed($0, scope: scope) }.count
+    }
+
+    private func review(for entry: FolderEntry) -> RowReview? {
+        guard let reader = reviewReader, let item = reviewItems[entry.id] else { return nil }
+        let reviewed = isReviewed(entry.id, scope: reader.reviewScope)
+        return RowReview(isReviewed: reviewed) {
+            Task {
+                let outcome = await reviews.setReviewed(!reviewed, item, reader: reader, marks: model.reviewed)
+                // Show its new content first.
+                if outcome == .changedOnDisk { refreshRequests.request() }
+                if let message = outcome.message(for: item.path) { model.errorMessage = message }
+            }
+        }
+    }
+
+    /// The entry just opened is read as it is on disk now, whatever the scan found.
+    private func recheckShownEntry() {
+        guard let reader = reviewReader, let item = shownEntry.flatMap({ reviewItems[$0.id] }) else { return }
+        Task { await reviews.recheck([item], reader: reader, marks: model.reviewed) }
+    }
+
+    private var reviewCommands: ReviewCommandActions {
+        guard !scanning, let scope = reviewReader?.reviewScope else { return ReviewCommandActions() }
+        // Rows with nothing to review (identical files, in All) are never the next one.
+        let next = ReviewOrder.nextUnreviewed(after: shownEntry?.id, in: list.visible.map(\.id)) { id in
+            reviewItems[id] == nil || isReviewed(id, scope: scope)
+        }
+        return ReviewCommandActions(current: shownEntry.flatMap { review(for: $0) },
+                                    selectNextUnreviewed: next.map { id in
+                                        { selection = id; reveal = RevealRequest(id) }
+                                    })
+    }
+
+    /// The entry whose comparison is on screen.
+    private var shownEntry: FolderEntry? {
+        list.visible.first { $0.id == selection } ?? list.visible.first
+    }
+
     @ViewBuilder
     private func fileMenu(for entry: FolderEntry) -> some View {
+        if let review = self.review(for: entry) {
+            Button(review.menuTitle) { review.toggle() }
+            Divider()
+        }
         // Resolve the absolute path against whichever side actually contains the file.
         let root = entry.bURL == nil && entry.aURL != nil ? aRoot : (bRoot ?? aRoot)
         Button("Copy Name") { copyToPasteboard(entry.name) }
@@ -327,7 +410,7 @@ struct FolderComparisonView: View {
     // the divider the user dragged (same fix as RepositoryView's detail panes).
     private var detail: some View {
         ZStack {
-            if let entry = list.visible.first(where: { $0.id == selection }) ?? list.visible.first,
+            if let entry = shownEntry,
                let comparison = comparison(for: entry) {
                 ComparisonDetailView(comparison: comparison)
                     .id(entry.id)
@@ -435,12 +518,22 @@ struct FolderComparisonView: View {
         let key = sortKey, ascending = sortAscending
         // Only one scan runs at a time: a refresh or a settings edit stops the walk in progress.
         scanTask?.cancel()
+        let reader = FolderReviewReader(aRoot: aRoot, bRoot: bRoot)
+        let marked = model.reviewed.markedPaths(in: reader.reviewScope)
+        let previousReviews = reviews.snapshot
         let task = Task.detached {
             let result = FolderScanner.scanDetailed(a: aRoot, b: bRoot, options: options)
-            return (result, FolderEntry.sorted(result.entries, by: key, ascending: ascending))
+            var items: [FolderEntry.ID: ReviewItem] = [:]
+            for entry in result.entries where !Task.isCancelled { items[entry.id] = entry.reviewItem }
+            return ScanOutcome(
+                result: result,
+                sorted: FolderEntry.sorted(result.entries, by: key, ascending: ascending),
+                reviewItems: items,
+                reviewSnapshot: ReviewSnapshot.take(Array(items.values), reader: reader, marked: marked,
+                                                    reusing: previousReviews))
         }
         scanTask = task
-        let (result, sortedEntries) = await withTaskCancellationHandler {
+        let outcome = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
@@ -454,7 +547,10 @@ struct FolderComparisonView: View {
             return
         }
         scanTask = nil
-        list.replace(entries: key == sortKey && ascending == sortAscending ? sortedEntries : result.entries,
+        let result = outcome.result
+        reviewItems = outcome.reviewItems
+        reviews.adopt(outcome.reviewSnapshot)
+        list.replace(entries: key == sortKey && ascending == sortAscending ? outcome.sorted : result.entries,
                      issueCount: result.issues.count)
         scanIssues = result.issues
         ignored = result.ignored

@@ -189,6 +189,19 @@ extension EnvironmentValues {
     @Entry var changesetRevision = 0
 }
 
+/// Reviewed marks in the changed-file list on screen. Published by the view that owns the list, apart
+/// from `DiffCommandActions`, which the open file's diff publishes.
+struct ReviewCommandActions {
+    /// The open file; nil when it can't be marked.
+    var current: RowReview?
+    /// Nil when no other file is left to review.
+    var selectNextUnreviewed: (() -> Void)?
+}
+
+struct ReviewCommandsKey: FocusedValueKey {
+    typealias Value = ReviewCommandActions
+}
+
 struct DiffCommandsKey: FocusedValueKey {
     typealias Value = DiffCommandActions
 }
@@ -204,6 +217,11 @@ extension FocusedValues {
         set { self[DiffCommandsKey.self] = newValue }
     }
 
+    var reviewCommands: ReviewCommandActions? {
+        get { self[ReviewCommandsKey.self] }
+        set { self[ReviewCommandsKey.self] = newValue }
+    }
+
     var mainWindowFocused: Bool? {
         get { self[MainWindowFocusedKey.self] }
         set { self[MainWindowFocusedKey.self] = newValue }
@@ -215,6 +233,7 @@ extension FocusedValues {
 struct AppMenuCommands: Commands {
     let model: AppModel
     @FocusedValue(\.diffCommands) private var diff
+    @FocusedValue(\.reviewCommands) private var review
     @FocusedValue(\.mainWindowFocused) private var mainWindowFocused
     @AppStorage(MergeNavigation.autoAdvanceKey) private var mergeAutoAdvance = false
     @AppStorage(MergeNavigation.showBaseKey) private var mergeShowBase = false
@@ -290,6 +309,12 @@ struct AppMenuCommands: Commands {
             Button("Previous Change") { diff?.prevChange?() }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(diff?.prevChange == nil)
+            Button("Next Unreviewed File") { review?.selectNextUnreviewed?() }
+                .keyboardShortcut("]", modifiers: [.command, .option])
+                .disabled(review?.selectNextUnreviewed == nil)
+            Button(review?.current?.menuTitle ?? "Mark as Reviewed") { review?.current?.toggle() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(review?.current == nil)
             Button("Go to Line…") { diff?.goToLine?() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(diff?.goToLine == nil)
