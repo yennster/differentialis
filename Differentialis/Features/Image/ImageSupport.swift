@@ -614,7 +614,7 @@ enum ImageDecoder {
     /// Drops the smaller versions a file such as an icon holds, so what is drawn is the version whose
     /// pixel size is shown and that Difference compares, not one AppKit picks by drawing size.
     static func keepLargestBitmap(of image: NSImage) {
-        let bitmaps = image.representations.filter { $0 is NSBitmapImageRep }
+        let bitmaps = image.representations.compactMap { $0 as? NSBitmapImageRep }
         guard bitmaps.count > 1, bitmaps.count == image.representations.count,
               let largest = bitmaps.max(by: {
                   ($0.pixelsWide * $0.pixelsHigh, $0.bitsPerPixel) < ($1.pixelsWide * $1.pixelsHigh, $1.bitsPerPixel)
