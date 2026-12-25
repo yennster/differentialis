@@ -18,6 +18,9 @@ When cutting a release, add a section here and use it as the release notes:
   ([#110](https://github.com/yennster/differentialis/issues/110)).
 
 ### Fixed
+- **Copy arrows no longer cover line numbers.** In a split text diff, the **→** / **←** arrows at the
+  start of each change have their own space beside B's line numbers
+  ([#208](https://github.com/yennster/differentialis/issues/208)).
 - **`⌘=` zooms images.** Over an image comparison it enlarged the code font instead; now it zooms,
   as `⌘+` does ([#204](https://github.com/yennster/differentialis/issues/204)).
 

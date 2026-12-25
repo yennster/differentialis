@@ -27,4 +27,21 @@ enum LineNumberGutter {
     static func splitWidth(numberWidth: Double) -> Double {
         max(46, numberWidth + 2.5 + 11)
     }
+
+    /// One Copy Change arrow in side B's gutter.
+    static let copyArrowWidth = 17.0
+    /// From the start of side B's half to its arrows, clear of the column-resize strip.
+    static let copyArrowInset = 5.0
+
+    /// Side B's gutter when each change starts with `copyArrows` arrows: they get room of their own
+    /// before the number, using up the blank part of the usual gutter first.
+    static func splitWidth(numberWidth: Double, copyArrows: Int) -> Double {
+        let usual = splitWidth(numberWidth: numberWidth)
+        guard copyArrows > 0 else { return usual }
+        let arrows = copyArrowInset + Double(copyArrows) * copyArrowWidth + 3
+        return max(usual, arrows + numberWidth + splitTrailing)
+    }
+
+    /// From a split half's number to its code: a gap and the change bar.
+    static let splitTrailing = 7.0
 }

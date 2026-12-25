@@ -594,7 +594,7 @@ struct TextComparisonView: View {
     private func diffScroll(_ document: DiffDocument) -> some View {
         // The GeometryReader turns the shared split fraction into a concrete left-column
         // width for every row, so all rows (and the PathBar) divide at the same x.
-        let gutter = GutterLayout.current(maxLine: maxLineNumber)
+        let gutter = GutterLayout.current(maxLine: maxLineNumber, copyArrows: copyArrowCount)
         let copy = CopyDirections(toA: copyTarget(.bToA) != nil, toB: copyTarget(.aToB) != nil)
         return GeometryReader { geo in
             ScrollViewReader { proxy in
@@ -815,7 +815,19 @@ struct TextComparisonView: View {
     /// The file a change copied in `direction` would go to, when the loaded diff is current (not
     /// waiting on a reload after an edit) and both sides exist.
     private func copyTarget(_ direction: TwoWayMerge.Direction) -> EditableFile? {
-        guard let sides, document != nil, loadedKey == taskKey, !a.isAbsent, !b.isAbsent,
+        guard loadedKey == taskKey else { return nil }
+        return shownCopyTarget(direction)
+    }
+
+    /// The arrows each change of the shown diff starts with. Unlike `copyTarget` it holds through a
+    /// reload in place, so the gutter doesn't change width (and rewrap B) at every copy.
+    private var copyArrowCount: Int {
+        guard !changeIDs.isEmpty else { return 0 }
+        return [TwoWayMerge.Direction.aToB, .bToA].filter { shownCopyTarget($0) != nil }.count
+    }
+
+    private func shownCopyTarget(_ direction: TwoWayMerge.Direction) -> EditableFile? {
+        guard let sides, document != nil, !a.isAbsent, !b.isAbsent,
               // Text decoded by a guess could carry mojibake into the other file.
               !sides.a.textIsUncertain, !sides.b.textIsUncertain else { return nil }
         return (direction == .aToB ? sides.b : sides.a).editing?.file
