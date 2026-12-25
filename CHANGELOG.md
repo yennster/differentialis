@@ -10,6 +10,13 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Added
+- **A whole commit as a patch.** Right-click a commit in a repository's history and choose **Copy as
+  Patch** or **Export as Patch…**. The patch has every file the commit changed, including images and
+  other binary files, renames, and file modes, and `git apply` accepts it. A merge is compared with its
+  first parent, as the app shows it
+  ([#110](https://github.com/yennster/differentialis/issues/110)).
+
 ### Fixed
 - **Copy arrows no longer cover line numbers.** In a split text diff, the **→** / **←** arrows at the
   start of each change have their own space beside B's line numbers
