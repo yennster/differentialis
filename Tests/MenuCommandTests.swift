@@ -50,7 +50,8 @@ struct MenuCommandTests {
                                       charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 24))
     }
 
-    /// ⌘= runs the commands published now, not the ones from when the window opened (#204).
+    /// ⌘= runs the commands the view holds when it's pressed, not its first ones (#204). SwiftUI
+    /// handing them over (`updateNSView`) isn't covered here; it was checked in the running app.
     @Test func zoomInEqualsFollowsTheCurrentCommands() throws {
         let manager = ThemeManager.shared
         let originalFont = manager.codeFontSize
