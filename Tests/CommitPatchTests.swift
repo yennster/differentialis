@@ -86,36 +86,79 @@ struct CommitPatchTests {
         #expect(patch.contains("-Subproject commit \(old)\n+Subproject commit \(new)\n"))
     }
 
-    @Test("the repository's own diff programs never run and its settings don't change the patch")
-    func repositoryConfiguration() throws {
+    @Test("diff programs and settings the repository configures leave the patch as it was",
+          arguments: ["diff.external", "diff.custom.command", "diff.custom.textconv"])
+    func repositoryConfiguration(programKey: String) throws {
         let fixture = try TemporaryGitRepository()
-        try fixture.write((1...30).map { "line \($0)\n" }.joined(), to: "folder/file.txt")
+        let lines = (1...30).map { $0 % 5 == 0 ? "\n" : "line \($0)\n" }
+        try fixture.write(lines.joined(), to: "folder/é.txt")
         try fixture.write("*.txt diff=custom\n", to: ".gitattributes")
         try fixture.commitAll("base")
-        try fixture.write((1...30).map { $0 == 15 ? "changed\n" : "line \($0)\n" }.joined(), to: "folder/file.txt")
+        try fixture.write((lines[..<14] + ["changed\n"] + lines[15...]).joined(), to: "folder/é.txt")
         try fixture.commitAll("change")
         let plain = try fixture.repository.patch(forCommit: head(of: fixture))
 
-        let marker = fixture.directory.appendingPathComponent(".git/program-ran")
-        let program = fixture.directory.appendingPathComponent(".git/program.sh")
-        try Data("#!/bin/sh\ntouch '\(marker.path)'\necho converted\n".utf8).write(to: program)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        let program = try Program(in: fixture, printing: "converted\n")
+        try fixture.git(["config", programKey, program.path])
         for (key, value) in [
-            ("diff.external", program.path), ("diff.custom.command", program.path),
-            ("diff.custom.textconv", program.path), ("diff.noprefix", "true"),
-            ("diff.mnemonicPrefix", "true"), ("diff.context", "0"), ("diff.relative", "true"),
-            ("diff.renames", "false"), ("color.ui", "always"), ("color.diff", "always"),
+            ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.context", "0"),
+            ("diff.relative", "true"), ("diff.renames", "false"), ("diff.suppressBlankEmpty", "true"),
+            ("core.quotePath", "false"), ("color.ui", "always"), ("color.diff", "always"),
         ] {
             try fixture.git(["config", key, value])
         }
-        // The programs do run for an ordinary `git diff`, so the check below means something.
+        // It does run for an ordinary `git diff`, so the check below means something.
         try fixture.git(["diff", "HEAD~1", "HEAD"])
-        #expect(FileManager.default.fileExists(atPath: marker.path))
-        try FileManager.default.removeItem(at: marker)
+        #expect(program.hasRun)
+        program.forget()
 
         let patch = try expectPatchReproducesHead(of: fixture)
         #expect(patch == plain)
-        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(!program.hasRun)
+    }
+
+    @Test("an uncommitted edit git is told not to notice stays out of the patch")
+    func uncommittedEditHiddenByStatSettings() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("aaaa\n", to: "file.txt")
+        try fixture.commitAll("base")
+        try fixture.git(["config", "core.trustctime", "false"])
+        try fixture.git(["config", "core.checkStat", "minimal"])
+        let file = fixture.directory.appendingPathComponent("file.txt")
+        let old: [FileAttributeKey: Any] = [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)]
+        try fixture.write("bbbb\n", to: "file.txt")
+        try FileManager.default.setAttributes(old, ofItemAtPath: file.path)
+        try fixture.commitAll("change")
+        try fixture.write("cccc\n", to: "file.txt")
+        try FileManager.default.setAttributes(old, ofItemAtPath: file.path)
+        // Git itself is fooled, so the check below means something.
+        #expect(try fixture.git(["diff-tree", "-p", "HEAD~1", "HEAD"]).contains("+cccc"))
+
+        let patch = String(decoding: try expectPatchReproducesHead(of: fixture), as: UTF8.self)
+        #expect(patch.contains("+bbbb"))
+    }
+
+    @Test("a configured file system monitor doesn't run or hide an uncommitted edit from git")
+    func uncommittedEditHiddenByMonitor() throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("base\n", to: "file.txt")
+        try fixture.commitAll("base")
+        try fixture.write("committed\n", to: "file.txt")
+        try fixture.commitAll("change")
+        let monitor = try Program(in: fixture, printing: "token\\0")
+        try fixture.git(["config", "core.fsmonitor", monitor.path])
+        try fixture.git(["update-index", "--fsmonitor"])
+        try fixture.git(["update-index", "--fsmonitor-valid", "file.txt"])
+        try fixture.write("uncommitted secret\n", to: "file.txt")
+        #expect(try fixture.git(["diff-tree", "-p", "HEAD~1", "HEAD"]).contains("+uncommitted secret"))
+        #expect(monitor.hasRun)
+        monitor.forget()
+
+        let patch = String(decoding: try fixture.repository.patch(forCommit: head(of: fixture)), as: UTF8.self)
+        #expect(!monitor.hasRun)
+        #expect(patch.contains("+committed\n"))
+        #expect(!patch.contains("secret"))
+        try expectPatchReproducesHead(of: fixture)
     }
 
     @Test("a commit that changed nothing has an empty patch")
@@ -154,6 +197,23 @@ struct CommitPatchTests {
             #expect(name.utf8.count <= 255)
             #expect(!name.contains("-.patch"))
         }
+    }
+
+    /// A script in the repository that leaves a mark when it runs.
+    private struct Program {
+        let path: String
+        private let marker: String
+
+        init(in fixture: TemporaryGitRepository, printing output: String) throws {
+            let folder = fixture.directory.appendingPathComponent(".git")
+            path = folder.appendingPathComponent("program.sh").path
+            marker = folder.appendingPathComponent("program-ran").path
+            try Data("#!/bin/sh\ntouch '\(marker)'\nprintf '\(output)'\n".utf8).write(to: URL(fileURLWithPath: path))
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        }
+
+        var hasRun: Bool { FileManager.default.fileExists(atPath: marker) }
+        func forget() { try? FileManager.default.removeItem(atPath: marker) }
     }
 
     private func commit(id: String, summary: String) -> GitCommit {
