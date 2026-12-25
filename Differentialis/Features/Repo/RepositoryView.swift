@@ -698,6 +698,9 @@ struct RepositoryView: View {
         Button("Copy Short SHA") { Pasteboard.copy(commit.shortSHA) }
         Button("Copy Message") { copyMessage(of: commit) }
         Divider()
+        Button("Copy as Patch") { Task { await CommitPatchActions.copy(commit, in: repo) } }
+        Button("Export as Patch…") { Task { await CommitPatchActions.export(commit, in: repo) } }
+        Divider()
         Button("Compare with HEAD") {
             model.runCustomComparison(a: .commit(commit.id), b: .reference("HEAD"))
         }
