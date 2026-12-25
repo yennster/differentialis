@@ -26,6 +26,21 @@ struct LineNumberGutterTests {
         #expect(LineNumberGutter.splitWidth(numberWidth: 34) == 47.5)
     }
 
+    @Test func copyArrowsNeverReachTheNumber() {
+        #expect(LineNumberGutter.splitWidth(numberWidth: 22, copyArrows: 0) == 46)
+        #expect(LineNumberGutter.splitWidth(numberWidth: 22, copyArrows: 1) == 54)
+        #expect(LineNumberGutter.splitWidth(numberWidth: 22, copyArrows: 2) == 71)
+        for arrows in 1...2 {
+            for digits in 3...7 {
+                let number = LineNumberGutter.width(digits: digits, digitWidth: 6.3)
+                let gutter = LineNumberGutter.splitWidth(numberWidth: number, copyArrows: arrows)
+                let numberStart = gutter - LineNumberGutter.splitTrailing - number
+                let arrowsEnd = LineNumberGutter.copyArrowInset + Double(arrows) * LineNumberGutter.copyArrowWidth
+                #expect(numberStart > arrowsEnd)
+            }
+        }
+    }
+
     @Test func maxLineNumberReadsBothSides() {
         // A file that lost lines at the end: A's numbers run past B's.
         let rows = LineDiff.rows((1...12_000).map(String.init).joined(separator: "\n"), "1\n2\n3")

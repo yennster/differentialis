@@ -187,12 +187,12 @@ struct DiffRowView: View {
         // An ignored difference (a blank line on one side only) stays visible, just dimmed.
         .opacity(row.isIgnored ? 0.45 : 1)
         .background(isCurrent ? Theme.brand.opacity(0.12) : .clear)
-        // The first row of each change carries its copy arrows just right of the column divider,
-        // clear of the column-resize strip that sits on the divider itself.
+        // The first row of each change carries its copy arrows just right of the column divider
+        // (1 pt wide), in the space B's gutter keeps for them.
         .overlay(alignment: .topLeading) {
             if let changeCopy, changeCopy.showsArrows, let leftWidth {
                 ChangeCopyArrows(change: changeCopy)
-                    .offset(x: leftWidth + 6)
+                    .offset(x: leftWidth + 1 + LineNumberGutter.copyArrowInset)
             }
         }
         .contextMenu {
@@ -221,14 +221,15 @@ struct DiffRowView: View {
                       kind: DiffRow.Kind, side: Side, find: LineFindHighlights, ending: String?,
                       move: DiffRow.Move?, badge: DiffRow.Move?) -> some View {
         let accent = Theme.color(for: kind, moved: move != nil)
+        let gutterWidth = side == .left ? gutter.splitWidth : gutter.rightSplitWidth
         // The number sits on the line's first baseline, so a wrapped line shows it once, at its top.
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             // line number gutter
             Text(number.map(String.init) ?? "")
                 .font(Theme.gutterFont)
                 .foregroundStyle(.secondary.opacity(0.7))
-                .padding(.trailing, 7)
-                .frame(width: gutter.splitWidth, alignment: .trailing)
+                .padding(.trailing, LineNumberGutter.splitTrailing)
+                .frame(width: gutterWidth, alignment: .trailing)
 
             // line content
             lineText(text, highlights: highlights, tokens: tokens, side: side, find: find, ending: ending,
@@ -243,7 +244,7 @@ struct DiffRowView: View {
         // The change bar at the gutter's trailing edge, between the number and the code.
         .background(alignment: .leading) {
             Rectangle().fill(kind.isChange ? accent : .clear).frame(width: 2.5)
-                .padding(.leading, max(0, gutter.splitWidth - 2.5))
+                .padding(.leading, max(0, gutterWidth - 2.5))
         }
         .background(Theme.fill(for: kind, moved: move != nil))
     }
@@ -366,8 +367,6 @@ struct ChangeCopyArrows: View {
     let change: ChangeCopy
     @Environment(\.copyDiffChange) private var copyChange
 
-    static let buttonWidth: CGFloat = 17
-
     var body: some View {
         HStack(spacing: 0) {
             if change.toB {
@@ -393,7 +392,7 @@ struct ChangeCopyArrows: View {
             Image(systemName: systemImage)
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(Theme.brand)
-                .frame(width: Self.buttonWidth, height: 14)
+                .frame(width: LineNumberGutter.copyArrowWidth, height: 14)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -416,12 +415,19 @@ extension EnvironmentValues {
 struct GutterLayout: Equatable {
     /// One number column, padding included.
     var numberWidth: CGFloat = 22
+    /// How many copy arrows a change starts with: one for each side that takes copies.
+    var copyArrows = 0
 
     /// A split half's gutter (change bar, number, padding), never narrower than it used to be.
     var splitWidth: CGFloat { LineNumberGutter.splitWidth(numberWidth: numberWidth) }
 
+    /// The right half's, with room for the copy arrows beside its numbers.
+    var rightSplitWidth: CGFloat {
+        LineNumberGutter.splitWidth(numberWidth: numberWidth, copyArrows: copyArrows)
+    }
+
     @MainActor
-    static func current(maxLine: Int) -> GutterLayout {
+    static func current(maxLine: Int, copyArrows: Int = 0) -> GutterLayout {
         // The same family rule as `Theme.gutterFont`: a custom font only if it's still installed.
         let size = max(8, Theme.codeFontSize - 1.5)
         var font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
@@ -431,7 +437,8 @@ struct GutterLayout: Equatable {
         }
         let digitWidth = ("8" as NSString).size(withAttributes: [.font: font]).width
         let digits = LineNumberGutter.digits(forMaxLine: maxLine)
-        return GutterLayout(numberWidth: LineNumberGutter.width(digits: digits, digitWidth: digitWidth))
+        return GutterLayout(numberWidth: LineNumberGutter.width(digits: digits, digitWidth: digitWidth),
+                            copyArrows: copyArrows)
     }
 }
 
