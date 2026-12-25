@@ -263,4 +263,25 @@ extension GitRepository {
         let aLabel = parent.map { String($0.prefix(7)) } ?? Self.noParentLabel
         return (files, a, .ref(commit.id), aLabel, commit.shortSHA)
     }
+
+    /// Everything `commit` changed, against the same parent as `changeset(forCommit:)`, as a patch
+    /// `git apply` accepts: binary files, file modes, renames, links, and submodules included. Empty
+    /// when the commit changed nothing. Text keeps the bytes git stores, so the patch may not be UTF-8.
+    ///
+    /// An opened repository's configuration isn't trusted here. Programs it names to compare or convert
+    /// files, or to watch the working copy, don't run, and settings that would leave out what
+    /// `git apply` needs are overridden, including ones `diff-tree` ignores today. Git also reads a
+    /// file from the working copy instead of its blob when the index calls it unchanged, which
+    /// configuration can make true of an edited file, so it is given an index that doesn't exist:
+    /// otherwise uncommitted text could end up in the patch.
+    func patch(forCommit commit: GitCommit) throws -> Data {
+        let options = ["-c", "core.fsmonitor=false", "-c", "core.quotePath=true",
+                       "-c", "diff.suppressBlankEmpty=false", "diff-tree", "--no-commit-id", "-r", "--root", "-M", "-U3",
+                       "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative",
+                       "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none",
+                       "--end-of-options"]
+        let noIndex = FileManager.default.temporaryDirectory.appendingPathComponent("no-index-\(UUID().uuidString)")
+        return try runData(options + (commit.firstParent.map { [$0, commit.id] } ?? [commit.id]),
+                           environment: ["GIT_INDEX_FILE": noIndex.path])
+    }
 }

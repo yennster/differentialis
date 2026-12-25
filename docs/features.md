@@ -150,6 +150,8 @@ changelog aren't in the download yet.
   reopen them later.
 - Right-click files and commits to copy paths and SHAs or open them in their own tab, or compare a
   commit with `HEAD` or the working copy.
+- Right-click a commit to **Copy as Patch** or **Export as Patch…**: every file it changed, binary files
+  included, in a patch that `git apply` accepts. A merge is compared with its first parent.
 - Submodules and symbolic links are compared the way git stores them.
 - The **Projects** sidebar keeps your repositories one click away.
 

@@ -1054,7 +1054,9 @@ struct GitRepository: Sendable {
     /// Runs git and returns its stdout. With a `timeout`, git is terminated if it is still running
     /// after that many seconds, which surfaces as a `commandFailed` error. `input` is git's stdin; it
     /// is written before git starts, so it has to fit in a pipe's buffer (a link's destination does).
-    func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil) throws -> Data {
+    /// `environment` is added last, so it can set one of `repositoryVariables` for this run.
+    func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
+                 environment: [String: String] = [:]) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.gitPath)
         process.arguments = ["-C", url.path] + args
@@ -1064,7 +1066,7 @@ struct GitRepository: Sendable {
         env["GIT_TERMINAL_PROMPT"] = "0"   // never block waiting for credentials on stdin
         env["GIT_OPTIONAL_LOCKS"] = "0"    // read-only ops shouldn't contend for the index lock
         env["LC_ALL"] = "C"                // stable, non-localized output for parsing
-        process.environment = env
+        process.environment = env.merging(environment) { $1 }
         if let input {
             let stdin = Pipe()
             try stdin.fileHandleForWriting.write(contentsOf: input)

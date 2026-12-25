@@ -10,6 +10,13 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Added
+- **A whole commit as a patch.** Right-click a commit in a repository's history and choose **Copy as
+  Patch** or **Export as Patch…**. The patch has every file the commit changed, including images and
+  other binary files, renames, and file modes, and `git apply` accepts it. A merge is compared with its
+  first parent, as the app shows it
+  ([#110](https://github.com/yennster/differentialis/issues/110)).
+
 ### Changed
 - **Settings has tabs.** General, Appearance, Text, Text Filters, and Folders replace one long page,
   and links such as **Edit Text Filters…** open the right one.
