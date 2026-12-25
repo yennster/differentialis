@@ -9,6 +9,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
     runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
@@ -22,7 +26,7 @@ jobs:
         id: app
         with:
           path: apps
-          key: tmp-shots-app-${{ hashFiles('Differentialis/**', 'project.yml') }}
+          key: tmp-shots-${{ matrix.side }}-${{ hashFiles('Differentialis/**', 'project.yml') }}
       - if: steps.app.outputs.cache-hit != 'true'
         run: |
           [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -31,14 +35,13 @@ jobs:
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
           mkdir apps
           b() { xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet; mkdir apps/$1; ditto build/Build/Products/Debug/Differentialis.app apps/$1/Differentialis.app; }
-          b after
-          git checkout -q origin/main -- Differentialis; b before; git checkout -q HEAD -- Differentialis
-      - run: |
-          bash tmpshots/run.sh "$PWD/apps/before/Differentialis.app" before
-          bash tmpshots/run.sh "$PWD/apps/after/Differentialis.app" after
+          [ ${{ matrix.side }} = before ] && git checkout -q origin/main -- Differentialis
+          b ${{ matrix.side }}
+          git checkout -q HEAD -- Differentialis
+      - run: bash tmpshots/run.sh "$PWD/apps/${{ matrix.side }}/Differentialis.app" ${{ matrix.side }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.side }}
           path: shots
           retention-days: 5
