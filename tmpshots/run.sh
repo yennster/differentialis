@@ -57,20 +57,9 @@ split 0.5
 start $V1 $V2; shot two-arrows 3
 # Drag the divider, then press an arrow
 ax press "Copy this change to B"; shot after-copy 3; stop
-start $D/longA.swift $D/longB.swift; shot long-4digit 3
-key 'keystroke "[" using command down'; shot long-5digit 3; stop
-split 0.7; start $V1 $V2; size 760 700; shot narrow-07 3; stop
-split 0.8; start $V1 $V2; size 760 700; shot narrow-08 3; stop
-split 0.5; start $V1 $V2
-W=$(/tmp/winid $PID | head -1); echo "win $W"; ax dump > /dev/null
-osascript -e 'delay 1'
-/tmp/ax $PID dump | grep -i "Drag to resize"
-B=$(/tmp/ax $PID dump | grep -m1 "Copy this change to B" | sed 's/.*(\([0-9.]*\), \([0-9.]*\), \([0-9.]*\), .*/\1 \2/'); echo "arrow at $B"
-set -- $B; X=$(echo "$1 - 6" | bc); Y=$(echo "$2 + 60" | bc); /tmp/mouse $X $Y $(echo "$X + 150" | bc) $Y; shot dragged 3; stop
-split 0.5
 defaults write $ID codeFontSize -float 20; start $V1 $V2; shot font-20 3; stop
 defaults write $ID codeFontSize -float 9; start $V1 $V2; shot font-9 3; stop
 defaults delete $ID codeFontSize
-start $D/rocket-launcher; sleep 2; ax click "MissionControl.swift"; shot one-arrow-repo 3; stop
+start $D/rocket-launcher; sleep 2; ax press "Changed files"; sleep 3; dump repo-files; ax click "MissionControl.swift"; shot one-arrow-repo 3; stop
 look light; start $V1 $V2; shot light 3; stop
 exit 0
