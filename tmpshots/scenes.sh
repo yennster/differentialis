@@ -20,13 +20,14 @@ ax click "Merge the orbit"; sleep 3
 pick "Merge the orbit" "Copy as"; wide menu; key 'key code 36'; sleep 3
 pbpaste > /tmp/copied.patch; head -c 300 /tmp/copied.patch; check "Merge the orbit art" /tmp/copied.patch
 pick "Support multi-stage" "Copy as"; key 'key code 36'; sleep 3; pbpaste > /tmp/copied2.patch; check "Support multi-stage" /tmp/copied2.patch
-pick "Initial commit" "Export as"; key 'key code 36'; sleep 6; wide export-panel
-key 'keystroke "a" using command down'; key 'key code 53'; sleep 2
-pick "Merge the orbit" "Export as"; key 'key code 36'; sleep 4; wide export-merge
-key 'keystroke "g" using {command down, shift down}'; sleep 2; key 'keystroke "/tmp"'; key 'key code 36'; sleep 2; wide export-tmp; key 'key code 36'; sleep 3
+await() { for i in $(seq 1 60); do /tmp/ax $PID dump 2>/dev/null | grep -q "$1" && { echo "saw $1 after $i"; sleep 2; return; }; sleep 3; done; echo "NEVER SAW $1"; }
+pick "Merge the orbit" "Export as"; key 'key code 36'; await "Cancel"; wide export-merge; dump export-merge
+key 'keystroke "g" using {command down, shift down}'; sleep 3; key 'keystroke "/tmp"'; sleep 1; key 'key code 36'; sleep 3; wide export-tmp; key 'key code 36'; sleep 5
 ls -la /tmp/*.patch; f=$(ls /tmp/*-Merge-the-orbit-art.patch); check "Merge the orbit art" "$f"
-pbcopy < /dev/null
-pick "Add the cafe menu" "Copy as"; key 'key code 36'; sleep 6; wide not-utf8; key 'key code 53'; sleep 2
-echo "clipboard after refusal: $(pbpaste | wc -c)"
-pick "Trigger the build" "Copy as"; key 'key code 36'; sleep 4; wide empty; key 'key code 36'; sleep 1
+printf before | pbcopy
+pick "Add the cafe menu" "Copy as"; key 'key code 36'; await "UTF-8"; wide not-utf8; key 'key code 53'; sleep 3
+echo "clipboard after refusal: $(pbpaste)"
+pick "Trigger the build" "Copy as"; key 'key code 36'; await "Nothing to put"; wide empty; key 'key code 36'; sleep 2
+printf 'Uncommitted secret\n' >> $R/Tools/launch.sh; sleep 3
+pick "Add orbit art" "Copy as"; key 'key code 36'; sleep 3; pbpaste > /tmp/copied3.patch; check "Add orbit art and" /tmp/copied3.patch; grep -c secret /tmp/copied3.patch
 wide after; stop
