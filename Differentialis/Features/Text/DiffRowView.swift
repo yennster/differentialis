@@ -192,6 +192,8 @@ struct DiffRowView: View {
         .overlay(alignment: .topLeading) {
             if let changeCopy, changeCopy.showsArrows, let leftWidth {
                 ChangeCopyArrows(change: changeCopy)
+                    // Centered on the row's first line, whatever the font size.
+                    .frame(height: max(14, Theme.codeEmptyLineHeight))
                     .offset(x: leftWidth + 1 + LineNumberGutter.copyArrowInset)
             }
         }
