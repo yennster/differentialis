@@ -133,7 +133,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, waiting count, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
-| `Tests/MenuCommandTests.swift` | Menu command routing: ⌘+/⌘−/⌘0 run a view's own zoom (images) or else the code font size, repository ⌘R refresh requests and equality |
+| `Tests/MenuCommandTests.swift` | Menu command routing: ⌘+/⌘−/⌘0 run a view's own zoom (images) or else the code font size, the ⌘= alias follows the current view, repository ⌘R refresh requests and equality |
 | `Tests/CommandLineToolStatusTests.swift` | Launcher version marker parsing; installed-copy status (absent, current, outdated, pre-marker, foreign) |
 | `Tests/AvailableUpdateTests.swift` | Update banner summary line from Markdown and HTML release notes; Notes button URL fallback order |
 | `Tests/FileWatcherTests.swift` | Auto-refresh: event coalescing (quiet period, longest delay) and the thread-safe buffer, path matching (`/private/var`, case, normalization, links followed or not), watched-file fingerprints, folder-event relevance (`.git`, ignore patterns), repository event classification (refs, index, working paths, git bookkeeping ignored, linked worktrees), and a live FSEvents stream |
@@ -217,7 +217,7 @@ App source paths below are relative to `Differentialis/` unless otherwise noted.
   `textFinder`/`jumpToSelection` (merge Result). With neither, the whole Find menu is disabled.
   File ▸ Save (`⌘S`) runs `save` (merge, or a text diff's edited files). `⌘+`/`⌘−`/`⌘0` run `zoomIn`/`zoomOut`/`resetZoom`
   (images) and otherwise size the code font (`ZoomCommand`); `RootView` carries a hidden `⌘=`
-  alias. Refresh inside a changeset, repository, file history, or folder comparison goes through the `changesetRefresh` environment
+  alias (an AppKit view, since a hidden SwiftUI button's shortcut kept running its first action). Refresh inside a changeset, repository, file history, or folder comparison goes through the `changesetRefresh` environment
   (`ChangesetRefreshAction`), so it re-reads the file list, not just the open file.
   File ▸ Close (`CommandGroup(replacing: .saveItem)`) is replaced: `⌘W` (`CloseCommand`) closes
   the routed comparison or changeset through `AppModel.closeCurrentItem()` and selects its sidebar
