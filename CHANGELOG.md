@@ -10,6 +10,10 @@ When cutting a release, add a section here and use it as the release notes:
 
 ## [Unreleased]
 
+### Fixed
+- **`⌘=` zooms images.** Over an image comparison it enlarged the code font instead; now it zooms,
+  as `⌘+` does ([#204](https://github.com/yennster/differentialis/issues/204)).
+
 ## [0.8.0] — 2026-12-24
 
 ### Added

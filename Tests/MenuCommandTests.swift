@@ -1,5 +1,5 @@
 import Testing
-import Foundation
+import AppKit
 @testable import Differentialis
 
 @Suite("Menu command routing")
@@ -42,6 +42,53 @@ struct MenuCommandTests {
         #expect(manager.codeFontSize == 13)
         ZoomCommand.reset(nil)
         #expect(manager.codeFontSize == ThemeManager.defaultFontSize)
+    }
+
+    private func keyDown(_ characters: String, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                      windowNumber: 0, context: nil, characters: characters,
+                                      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 24))
+    }
+
+    /// ⌘= runs the commands published now, not the ones from when the window opened (#204).
+    @Test func zoomInEqualsFollowsTheCurrentCommands() throws {
+        let manager = ThemeManager.shared
+        let originalFont = manager.codeFontSize
+        defer { manager.codeFontSize = originalFont }
+        manager.setFontSize(14)
+        let equals = try keyDown("=", .command)
+        let content = NSView()
+        let view = ZoomInEqualsView()
+        content.addSubview(view)
+
+        #expect(content.performKeyEquivalent(with: equals))
+        #expect(manager.codeFontSize == 15)
+
+        let zoom = ZoomPanState()
+        view.commands = DiffCommandActions(zoomIn: { zoom.zoom(by: 1.25) })
+        #expect(content.performKeyEquivalent(with: equals))
+        #expect(zoom.scale == 1.25)
+        #expect(manager.codeFontSize == 15)
+
+        view.commands = DiffCommandActions(refresh: {})
+        #expect(content.performKeyEquivalent(with: equals))
+        #expect(zoom.scale == 1.25)
+        #expect(manager.codeFontSize == 16)
+    }
+
+    /// Only ⌘= itself (Caps Lock or not): ⇧⌘= is the menu's ⌘+, and other keys pass through.
+    @Test func zoomInEqualsIgnoresOtherKeys() throws {
+        var count = 0
+        let view = ZoomInEqualsView()
+        view.commands = DiffCommandActions(zoomIn: { count += 1 })
+        #expect(view.performKeyEquivalent(with: try keyDown("=", [.command, .capsLock])))
+        #expect(count == 1)
+        #expect(!view.performKeyEquivalent(with: try keyDown("+", [.command, .shift])))
+        #expect(!view.performKeyEquivalent(with: try keyDown("=", [.command, .shift])))
+        #expect(!view.performKeyEquivalent(with: try keyDown("=", [.command, .option])))
+        #expect(!view.performKeyEquivalent(with: try keyDown("=", [])))
+        #expect(!view.performKeyEquivalent(with: try keyDown("-", .command)))
+        #expect(count == 1)
     }
 
     /// A diff inside a repository routes ⌘R to the repository, which watches the request count.

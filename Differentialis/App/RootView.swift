@@ -75,7 +75,7 @@ struct RootView: View {
             .allowsHitTesting(false)
             .animation(.easeOut(duration: 0.15), value: model.isFileDropTargeted)
         }
-        .background { ZoomInEqualsShortcut() }
+        .background { ZoomInEqualsShortcut().frame(width: 0, height: 0).allowsHitTesting(false) }
         .focusedSceneValue(\.mainWindowFocused, true)
         .background { HostingWindowReader { model.mainWindow = $0 } }
         .onAppear {
@@ -449,19 +449,26 @@ private struct HostingWindowReader: NSViewRepresentable {
 
 /// ⌘= as a second Zoom In / Increase Font Size shortcut. The View menu item is ⌘+, which on
 /// keyboards where + needs Shift (US) only matches ⇧⌘=, and a menu item holds one shortcut. This
-/// invisible button carries the unshifted one; it takes up no space and is hidden from VoiceOver.
-private struct ZoomInEqualsShortcut: View {
+/// invisible view carries the unshifted one for its window. It isn't a hidden SwiftUI button: that
+/// one's shortcut kept running the action from when the window opened, before any comparison had
+/// published its commands, so ⌘= over an image sized the code font.
+private struct ZoomInEqualsShortcut: NSViewRepresentable {
     @FocusedValue(\.diffCommands) private var diff
 
-    var body: some View {
-        Button("Zoom In") { ZoomCommand.zoomIn(diff) }
-            .keyboardShortcut("=", modifiers: .command)
-            .buttonStyle(.plain)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            // Never a Tab stop (Full Keyboard Access): focus here would hide the diff's commands.
-            .focusable(false)
-            .accessibilityHidden(true)
+    func makeNSView(context: Context) -> ZoomInEqualsView { ZoomInEqualsView() }
+    func updateNSView(_ nsView: ZoomInEqualsView, context: Context) { nsView.commands = diff }
+}
+
+final class ZoomInEqualsView: NSView {
+    var commands: DiffCommandActions?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // `characters` is what the layout types with ⌘ held, which is what menus match too.
+        guard event.type == .keyDown, event.characters == "=",
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        ZoomCommand.zoomIn(commands)
+        return true
     }
 }
