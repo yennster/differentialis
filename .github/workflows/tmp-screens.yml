@@ -1,0 +1,44 @@
+name: Temporary screenshots
+on:
+  push:
+    branches: [claude/project-thread-8ol8tq]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-screens-8ol8tq
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - name: Real glass
+        run: |
+          defaults write com.apple.universalaccess reduceTransparency -bool false
+          killall cfprefsd universalaccessd Dock || true
+      - uses: actions/cache@v6
+        id: app
+        with:
+          path: apps
+          key: tmp-shots-app-${{ hashFiles('Differentialis/**', 'project.yml') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          mkdir apps
+          b() { xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet; mkdir apps/$1; ditto build/Build/Products/Debug/Differentialis.app apps/$1/Differentialis.app; }
+          b after
+          git checkout -q origin/main -- Differentialis; b before; git checkout -q HEAD -- Differentialis
+      - run: |
+          bash tmpshots/run.sh "$PWD/apps/before/Differentialis.app" before
+          bash tmpshots/run.sh "$PWD/apps/after/Differentialis.app" after
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 5
