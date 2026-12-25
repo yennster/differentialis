@@ -259,4 +259,19 @@ extension GitRepository {
         let aLabel = parent.map { String($0.prefix(7)) } ?? "—"
         return (files, a, .ref(commit.id), aLabel, commit.shortSHA)
     }
+
+    /// Everything `commit` changed, against the same parent as `changeset(forCommit:)`, as a patch
+    /// `git apply` accepts: binary files, file modes, renames, links, and submodules included. Empty
+    /// when the commit changed nothing. Text keeps the bytes git stores, so the patch may not be UTF-8.
+    ///
+    /// The options that look redundant keep the repository's own configuration out of it: programs it
+    /// names to compare or convert files must not run just because a patch was asked for, and settings
+    /// such as `diff.submodule` or a submodule's `ignore` would leave out what `git apply` needs.
+    func patch(forCommit commit: GitCommit) throws -> Data {
+        let options = ["diff-tree", "--no-commit-id", "-r", "--root", "-M", "-U3", "--binary", "--full-index",
+                       "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative",
+                       "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none",
+                       "--end-of-options"]
+        return try runData(options + (commit.firstParent.map { [$0, commit.id] } ?? [commit.id]))
+    }
 }

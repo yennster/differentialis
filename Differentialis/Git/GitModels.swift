@@ -15,6 +15,15 @@ struct GitCommit: Identifiable, Hashable {
     var committerDate: Date? = nil
 
     var firstParent: String? { parents.first }
+
+    /// A name for the commit's exported patch, such as `1a2b3c4-Fix-the-parser.patch`. Only the
+    /// subject's letters and digits are kept, so no subject can name a folder or a hidden file.
+    var patchFileName: String {
+        let words = summary.unicodeScalars.prefix(500).split { !CharacterSet.alphanumerics.contains($0) }
+        let subject = words.map { String($0) }.joined(separator: "-").unicodeScalars.prefix(52)
+        let name = "\(shortSHA)-\(String(subject))"
+        return name.trimmingCharacters(in: CharacterSet(charactersIn: "-")) + ".patch"
+    }
 }
 
 /// A branch, remote branch, tag, or detached HEAD pointing at a commit, as History shows it in a
