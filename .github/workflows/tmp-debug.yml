@@ -1,0 +1,26 @@
+name: Temporary debug
+on:
+  push:
+    branches: [claude/trust-mac-debug-17983012732450]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          xcodebuild build-for-testing -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
+      - run: |
+          xcodebuild test-without-building -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -only-testing:DifferentialisTests/RepositoryTrustTests > /tmp/out.txt 2>&1 &
+          X=$!
+          for i in $(seq 10); do sleep 18; kill -0 $X 2>/dev/null || break; done
+          echo "still running: $(kill -0 $X 2>/dev/null && echo yes || echo no)"
+          ps -axo pid,ppid,etime,command | grep -E "/git|git-|DifferentialisGitTests|\.sh" | grep -v grep | cut -c1-400
+          P=$(pgrep -x Differentialis | head -1); [ -n "$P" ] && sample $P 2 -file /tmp/s.txt >/dev/null 2>&1; grep -E "Tests|RepositoryTrust|GitRepository" /tmp/s.txt | head -40
+          grep -aE "✘|◇|✔|error|recorded" /tmp/out.txt | cut -c1-500 | tail -120
