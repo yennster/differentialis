@@ -6,8 +6,9 @@
 #                                        `tag=vX.Y.Z` to $GITHUB_OUTPUT if so.
 #   release.sh publish <dmg> <appcast>   Checks again and publishes it with these files, all at once.
 #
-#   EVENT    the GitHub event name. A push is a release if it changes MARKETING_VERSION in project.yml;
-#            a run started by hand is one if that version was never released.
+#   EVENT    the GitHub event name. A push is a release if it changes MARKETING_VERSION in project.yml
+#            (a pull request is checked as if it were pushed); a run started by hand is one if that
+#            version was never released.
 #   BEFORE   for a push, the commit main was at before it
 #   GITHUB_REPOSITORY, GITHUB_OUTPUT, GH_TOKEN   as GitHub Actions sets them (publishing needs
 #                                                contents: write)
@@ -28,11 +29,11 @@ version="$(version_of HEAD)"
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "'$version' isn't an X.Y.Z version."
 tag="v$version"
 
-latest="$(gh api "$repo/releases/latest" --jq .tag_name)"
+latest="$(gh api "$repo/releases/latest" --jq .tag_name)" || fail "Couldn't look up the latest release."
 [ "$latest" != "$tag" ] || nothing "$tag is already the latest release."
 
-if [ "$mode" = plan ] && [ "$EVENT" = push ]; then
-    git cat-file -e "$BEFORE^{commit}" 2> /dev/null || BEFORE=HEAD^1
+if [ "$mode" = plan ] && [ "$EVENT" != workflow_dispatch ]; then
+    git cat-file -e "${BEFORE:-none}^{commit}" 2> /dev/null || BEFORE=HEAD^1
     if [ "$version" = "$(version_of "$BEFORE")" ]; then
         echo "::warning::$tag isn't released, and this push doesn't change the version. If no other run is releasing it, run CI by hand on main."
         exit 0
@@ -43,7 +44,7 @@ newest="$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)"
 [ "$newest" = "$version" ] || fail "$tag is older than the latest release, $latest."
 
 existing="$(gh api "$repo/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
-[ -z "$existing" ] || fail "The tag $tag already exists, at $existing."
+[ -z "$existing" ] || fail "The tag $tag already exists, at $existing, without being the latest release. Delete it if it was left by a failed run."
 
 grep -qE "^## \[${version//./\\.}\] — [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$here/../CHANGELOG.md" \
     || fail "CHANGELOG.md has no dated section for $version."
@@ -61,6 +62,11 @@ fi
 dmg="${2:?}"
 appcast="${3:?}"
 [ -s "$dmg" ] && [ -s "$appcast" ] || fail "The DMG or the appcast is missing."
+# Sparkle only warns when its key doesn't match the app's, and leaves the signature out.
+for text in 'sparkle:edSignature="[^"]' "<sparkle:shortVersionString>${version//./\\.}</sparkle:shortVersionString>" \
+    "/releases/download/${tag//./\\.}/$(basename "$dmg")\""; do
+    grep -qE "$text" "$appcast" || fail "The appcast has no $text, so installed copies couldn't update."
+done
 cat >> "$notes" <<EOF
 
 ---
@@ -73,4 +79,5 @@ After this version is installed, future updates install in-app from **Differenti
 EOF
 # gh keeps the release a draft until every file is uploaded.
 gh release create "$tag" "$dmg" "$appcast" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
-    --title "$tag" --notes-file "$notes" --latest
+    --title "$tag" --notes-file "$notes" --latest \
+    || fail "Couldn't publish $tag. If main's workflow files changed since this commit, GitHub refuses it: run CI by hand on main."

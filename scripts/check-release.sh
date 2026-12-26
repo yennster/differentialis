@@ -12,6 +12,7 @@ cp "$scripts/release.sh" "$scripts/changelog.sh" "$work/repo/scripts/"
 
 cat > "$work/bin/gh" <<'GH'
 #!/usr/bin/env bash
+if [ -n "${API_DOWN:-}" ]; then exit 1; fi
 case "$*" in
     "api repos/owner/app/releases/latest --jq "*) echo "{\"tag_name\": \"$LATEST\"}" | jq -r "$4" ;;
     "api repos/owner/app/git/matching-refs/tags/"*) echo "$TAGS" | jq -r "$4" ;;
@@ -33,7 +34,10 @@ git config user.name Test
 git config user.email test@example.com
 git config commit.gpgsign false
 echo dmg > "$work/App.dmg"
-echo feed > "$work/appcast.xml"
+feed() {   # signature, version
+    echo "<sparkle:shortVersionString>$2</sparkle:shortVersionString> <enclosure url=\"https://github.com/owner/app/releases/download/v$2/App.dmg\" sparkle:edSignature=\"$1\"/>" > "$work/appcast.xml"
+}
+feed abc 0.9.0
 
 commit() {   # version, changelog heading, entry
     printf 'settings:\n  base:\n    MARKETING_VERSION: "%s"\n' "$1" > project.yml
@@ -71,10 +75,19 @@ check "version bump" 0 "Releasing v" plan
 expect grep -qxF "tag=v0.9.0" "$GITHUB_OUTPUT"
 check "publish" 0 "https://" "${publish[@]}"
 expect grep -qF -- "release create v0.9.0 $work/App.dmg $work/appcast.xml --repo owner/app --target $bump " "$CREATED"
+expect grep -qE -- " --latest$" "$CREATED"
 expect grep -qxF -- "- A change." "$CREATED.notes"
 expect grep -qF "Download \`App.dmg\`" "$CREATED.notes"
 if grep -qF -- "- Old." "$CREATED.notes"; then echo "FAIL: notes of another version"; exit 1; fi
 
+feed "" 0.9.0
+check "unsigned appcast" 1 "edSignature" "${publish[@]}"
+feed abc 0.8.0
+check "appcast of another version" 1 "shortVersionString" "${publish[@]}"
+feed abc 0.9.0
+BEFORE=0000000000000000000000000000000000000000 check "bump after an unknown commit" 0 "Releasing v" plan
+BEFORE='' EVENT=pull_request check "pull request with a bump" 0 "Releasing v" plan
+API_DOWN=1 check "GitHub doesn't answer" 1 "Couldn't look up the latest release" plan
 check "missing appcast" 1 "is missing" publish "$work/App.dmg" "$work/none.xml"
 TAGS='[{"ref": "refs/tags/v0.9.0", "object": {"sha": "abc"}}]' check "tag exists" 1 "already exists, at abc" plan
 TAGS='[{"ref": "refs/tags/v0.9.0-beta", "object": {"sha": "abc"}}]' check "longer tag exists" 0 "Releasing v" plan
@@ -88,7 +101,7 @@ BEFORE=0000000000000000000000000000000000000000 check "unknown previous commit" 
 EVENT=workflow_dispatch check "started by hand, unreleased" 0 "Releasing v" plan
 
 commit 0.10.0 "## [0.10.0]"
-check "undated changelog section" 1 "no dated section" plan
+EVENT=pull_request check "undated changelog section" 1 "no dated section" plan
 commit 0.11.0 "## [0.11.0] — 2026-12-31" ""
 check "empty changelog section" 1 "is empty" plan
 commit 0.12.0 "## [0.12.0] — 2026-12-31"

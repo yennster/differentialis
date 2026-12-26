@@ -998,7 +998,8 @@ until they match. The changelog section needs a date (`## [X.Y.Z] — YYYY-MM-DD
 the changelog section as its notes (`scripts/release.sh`). Nothing is public until
 that last step, and it fails rather than ship unsigned. Never change the version for
 any other reason. If it fails, fix the cause on `main` and run CI by hand there (or
-re-run the failed jobs if nothing needs fixing); the version can stay the same.
+re-run the failed jobs if nothing needs fixing and no workflow file has changed on
+`main` since, which GitHub refuses); the version can stay the same.
 `scripts/check-release.sh` tests the rules.
 
 `.github/workflows/release.yml` also runs on a GitHub Release published by hand or a

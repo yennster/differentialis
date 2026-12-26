@@ -29,7 +29,7 @@ on:
 # next commit lands. Runs started by hand have groups of their own.
 concurrency:
   group: ci-${{ github.event_name }}-${{ inputs.intel }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -174,6 +174,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2   # a pull request is compared with its base
 
       - name: Check links, structured data, and sitemap
         run: python3 scripts/check-site.py
@@ -183,6 +185,14 @@ jobs:
 
       - name: Check when a version is released
         run: scripts/check-release.sh
+
+      - name: Check the release a version change would publish
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: HEAD^1
+        run: scripts/release.sh plan
 
   release:
     name: Is this a release?
@@ -215,6 +225,9 @@ jobs:
   dmg:
     name: Release DMG
     needs: release
+    concurrency:   # one at a time, so an older version can't become the latest after a newer one
+      group: publish-release
+      cancel-in-progress: false
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag != '' }}
     permissions:
       contents: write   # to publish the release
