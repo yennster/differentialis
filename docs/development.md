@@ -59,6 +59,7 @@ and sitemap are valid (`python3 scripts/check-site.py` runs that check locally).
 
 ## Releases
 
-Publishing a GitHub release runs the [Release DMG workflow](../.github/workflows/release.yml), which
-builds the app, signs and notarizes the `.dmg`, attaches it to the release, and publishes the update
-feed that installed copies check.
+Merging a change of `MARKETING_VERSION` in `project.yml` publishes a release: once
+[CI](../.github/workflows/ci.yml) passes on `main`, the [Release DMG workflow](../.github/workflows/release.yml)
+builds the app, signs and notarizes the `.dmg`, and creates the GitHub release with it, that version's
+changelog section, and the update feed that installed copies check.

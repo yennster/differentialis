@@ -8,6 +8,10 @@ name: CI
 #
 # GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
 # retry-ci.yml re-runs those, asking for an Intel Mac every other time.
+#
+# When a push to main changes the app's version and everything above passes, the last two jobs build
+# the signed DMG and publish the GitHub release (release.yml, scripts/release.sh). If that fails, a run
+# started by hand on main tries again.
 
 on:
   push:
@@ -25,7 +29,7 @@ on:
 # next commit lands. Runs started by hand have groups of their own.
 concurrency:
   group: ci-${{ github.event_name }}-${{ inputs.intel }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -170,9 +174,71 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2   # a pull request is compared with its base
 
       - name: Check links, structured data, and sitemap
         run: python3 scripts/check-site.py
 
       - name: Check the command-line launcher (--wait handshake)
         run: scripts/check-cli-wait.sh
+
+      - name: Check when a version is released
+        run: scripts/check-release.sh
+
+      - name: Check the release a version change would publish
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: HEAD^1
+        run: scripts/release.sh plan
+
+  release:
+    name: Is this a release?
+    needs: [plan, linux, test, links]
+    # The Mac job may only be missing because a Mac already passed the same files.
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+      && needs.plan.result == 'success' && needs.linux.result == 'success' && needs.links.result == 'success'
+      && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.plan.outputs.mac == 'false')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the version is compared with the one before the push
+
+      - name: Decide
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/release.sh plan
+
+  # Called from here because a release made with GitHub's own token doesn't start other workflows.
+  dmg:
+    name: Release DMG
+    needs: release
+    concurrency:   # one at a time, so an older version can't become the latest after a newer one
+      group: publish-release
+      cancel-in-progress: false
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag != '' }}
+    permissions:
+      contents: write   # to publish the release
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      automatic: true
+    secrets:
+      MACOS_DEVID_P12_BASE64: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
+      MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+      MACOS_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+      SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}

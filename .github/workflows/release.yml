@@ -2,6 +2,7 @@ name: Release DMG
 
 # When a GitHub Release is published, build Differentialis and attach a
 # drag-to-Applications .dmg so users can download and install it directly.
+# CI calls it when the version changes on main (ci.yml), to build first and then publish the release.
 # Can also be run manually against an existing tag via "Run workflow".
 
 on:
@@ -12,6 +13,29 @@ on:
       tag:
         description: "Release tag to build and attach the DMG to (e.g. v0.1.0)"
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag
+        type: string
+        required: true
+      automatic:
+        description: Build the commit CI tested, require signing, and publish the release with its files
+        type: boolean
+        default: false
+    secrets:
+      MACOS_DEVID_P12_BASE64:
+        required: true
+      MACOS_DEVID_P12_PASSWORD:
+        required: true
+      MACOS_NOTARY_KEY_BASE64:
+        required: true
+      MACOS_NOTARY_KEY_ID:
+        required: true
+      MACOS_NOTARY_ISSUER_ID:
+        required: true
+      SPARKLE_ED_PRIVATE_KEY:
+        required: true
 
 permissions:
   contents: write
@@ -19,14 +43,15 @@ permissions:
 jobs:
   build-dmg:
     runs-on: macos-26   # GA Apple-silicon image with Xcode 26 preinstalled
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           # Build the tagged commit, not the default branch. Without this a manual
           # (workflow_dispatch) run checks out main and would ship whatever is on main under the
-          # requested tag's name.
-          ref: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+          # requested tag's name. When CI calls this, it's the commit CI just tested.
+          ref: ${{ inputs.automatic && github.sha || github.event.release.tag_name || inputs.tag }}
           fetch-depth: 0   # full history so the Sparkle build number (commit count) is monotonic
 
       - name: Select Xcode 26
@@ -43,7 +68,6 @@ jobs:
       - name: Resolve version
         id: ver
         run: |
-          TAG="${{ github.event.release.tag_name || github.event.inputs.tag }}"
           VERSION="${TAG#v}"
           # Monotonic CFBundleVersion for Sparkle's version comparison (marketing version
           # alone isn't what Sparkle compares). Commit count is strictly increasing.
@@ -52,6 +76,8 @@ jobs:
           echo "version=${VERSION:-0.0.0}" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
           echo "Building $TAG (marketing ${VERSION:-0.0.0}, build $BUILD_NUMBER)"
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -105,6 +131,12 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "SPARKLE_ED_PRIVATE_KEY not set — appcast will not be generated."
           fi
+
+      - name: Require signing for an automatic release
+        if: ${{ inputs.automatic && !(steps.signing.outputs.enabled == 'true' && steps.sparkle.outputs.enabled == 'true') }}
+        run: |
+          echo "::error::The signing secrets are missing, so this release would ship unsigned."
+          exit 1
 
       - name: Import Developer ID certificate
         if: steps.signing.outputs.enabled == 'true'
@@ -180,6 +212,7 @@ jobs:
           rm -f "$RUNNER_TEMP/notary.p8"
 
       - name: Attach DMG to the release
+        if: ${{ !inputs.automatic }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
@@ -204,6 +237,7 @@ jobs:
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
+          AUTOMATIC: ${{ inputs.automatic }}
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           # Sparkle's CLI tools, pinned to the framework version the app links against.
@@ -244,4 +278,12 @@ jobs:
 
           echo "---- generated appcast.xml ----"
           cat dist/appcast.xml
-          gh release upload "$TAG" dist/appcast.xml --clobber
+          [ "$AUTOMATIC" = true ] || gh release upload "$TAG" dist/appcast.xml --clobber
+
+      # Last, so nothing is public until the signed, notarized files exist.
+      - name: Publish the release
+        if: ${{ inputs.automatic }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: scripts/release.sh publish "dist/Differentialis-$VERSION.dmg" dist/appcast.xml

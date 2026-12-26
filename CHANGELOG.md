@@ -4,8 +4,8 @@ All notable changes to Differentialis are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-When cutting a release, add a section here and use it as the release notes:
-`gh release create vX.Y.Z --notes "$(scripts/changelog.sh X.Y.Z)"`.
+When cutting a release, add a dated section here. It becomes the release notes when the new version
+reaches `main` and CI publishes it.
 
 
 ## [Unreleased]
