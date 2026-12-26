@@ -40,6 +40,83 @@ struct GitComparisonTests {
     }
     #endif
 
+    @Test("a file system monitor the repository or its submodule names never runs, and can't hide a change")
+    func fileSystemMonitor() throws {
+        let library = try TemporaryGitRepository()
+        try library.write("one\n", to: "lib.txt")
+        try library.commitAll("library")
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "file.txt")
+        try fixture.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library.directory.path, "lib"])
+        try fixture.commitAll("base")
+
+        let ran = fixture.directory.appendingPathComponent(".git/monitor-ran")
+        let monitor = fixture.directory.appendingPathComponent(".git/monitor.sh")
+        try Data("#!/bin/sh\ntouch '\(ran.path)'\nprintf 'token\\0'\n".utf8).write(to: monitor)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
+        let monitored = ["-c", "core.fsmonitor=\(monitor.path)"]
+        for (folder, file) in [(fixture.directory, "file.txt"), (fixture.directory.appendingPathComponent("lib"), "lib.txt")] {
+            let repository = GitRepository(url: folder)
+            try repository.run(["config", "core.fsmonitor", monitor.path])
+            try repository.run(monitored + ["update-index", "--fsmonitor"])
+            try repository.run(monitored + ["update-index", "--fsmonitor-valid", file])
+        }
+        try fixture.write("two\n", to: "file.txt")
+        try fixture.write("two\n", to: "lib/lib.txt")
+        // It does run, and hides both edits, once the monitor is turned back on.
+        #expect(try fixture.git(monitored + ["status", "--porcelain"]).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: ran.path))
+        try FileManager.default.removeItem(at: ran)
+
+        let repository = fixture.repository
+        #expect(GitRepository.repositoryStatus(fixture.directory) == .repository)
+        #expect(Set(try repository.workingChanges(scope: .all).map(\.path)) == ["file.txt", "lib"])
+        #expect(try repository.workingChanges(scope: .staged).isEmpty)
+        _ = repository.workingEntries(paths: ["file.txt", "lib"])
+        #expect(try GitRepository.submoduleWorkingData(at: fixture.directory.appendingPathComponent("lib"))
+            .range(of: Data("-dirty".utf8)) != nil)
+        let commit = try #require(try repository.commits(limit: 1).first)
+        _ = try repository.changeset(forCommit: commit)
+        #expect(!FileManager.default.fileExists(atPath: ran.path))
+    }
+
+    enum HookPlace: CaseIterable { case standardFolder, configuredFolder, configuration }
+
+    @Test("a repository's hooks never run", arguments: HookPlace.allCases)
+    func hooks(place: HookPlace) throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "file.txt")
+        try fixture.commitAll("base")
+        let folder = fixture.directory.appendingPathComponent(place == .standardFolder ? ".git/hooks" : ".git/own-hooks")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ran = fixture.directory.appendingPathComponent(".git/hook-ran")
+        let hook = folder.appendingPathComponent("post-index-change")
+        try Data("#!/bin/sh\ntouch '\(ran.path)'\n".utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        switch place {
+        case .standardFolder: break
+        case .configuredFolder: try fixture.git(["config", "core.hooksPath", folder.path])
+        case .configuration:
+            try fixture.git(["config", "hook.own.command", hook.path])
+            try fixture.git(["config", "hook.own.event", "post-index-change"])
+        }
+        // A new date on an unchanged file makes git refresh the index, which runs the hook.
+        func touchFile(year: Double) throws {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: year * 31_557_600)],
+                                                  ofItemAtPath: fixture.directory.appendingPathComponent("file.txt").path)
+        }
+        try touchFile(year: 40)
+        if place != .configuration {  // Only git 2.54 and later run these at all.
+            try fixture.git(["-c", "core.hooksPath=\(folder.path)", "update-index", "--refresh"])
+            #expect(FileManager.default.fileExists(atPath: ran.path))
+            try FileManager.default.removeItem(at: ran)
+        }
+
+        try touchFile(year: 41)
+        #expect(try fixture.repository.workingChanges(scope: .all).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: ran.path))
+    }
+
     @Test("staged and unstaged comparisons load their actual snapshots")
     func indexAndWorkingTreeSnapshots() throws {
         let fixture = try TemporaryGitRepository()
