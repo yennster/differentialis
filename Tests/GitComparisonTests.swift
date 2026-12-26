@@ -1173,7 +1173,7 @@ struct GitComparisonTests {
     }
 
     @Test("smudge filters apply to commit, index, and conflict-stage reads")
-    func smudgeFilterApplied() throws {
+    func smudgeFilterApplied() throws { try trustingEveryProgram {
         let fixture = try TemporaryGitRepository()
         try fixture.git(["config", "filter.upper.smudge", "tr a-z A-Z"])
         try fixture.write("*.up filter=upper\n", to: ".gitattributes")
@@ -1198,10 +1198,10 @@ struct GitComparisonTests {
         #expect(try fixture.repository.blobData(ref: ":3", path: "greeting.up") == Data("THEIRS\n".utf8))
         // An unmerged path still has no single stage-0 snapshot, filtered or not.
         #expect(throws: GitError.self) { try fixture.repository.indexData(path: "greeting.up") }
-    }
+    } }
 
     @Test("a required filter that cannot run falls back to the stored blob")
-    func failingFilterFallsBack() throws {
+    func failingFilterFallsBack() throws { try trustingEveryProgram {
         let fixture = try TemporaryGitRepository()
         try fixture.write("*.bin filter=broken\n", to: ".gitattributes")
         try fixture.write("stored\n", to: "data.bin")
@@ -1218,10 +1218,10 @@ struct GitComparisonTests {
         // Falling back never turns a missing object into an empty or wrong read.
         #expect(throws: GitError.self) { try fixture.repository.blobData(ref: "HEAD", path: "missing.bin") }
         #expect(throws: GitError.self) { try fixture.repository.indexData(path: "missing.bin") }
-    }
+    } }
 
     @Test("a non-required filter that fails passes the stored blob through")
-    func optionalFilterPassesThrough() throws {
+    func optionalFilterPassesThrough() throws { try trustingEveryProgram {
         let fixture = try TemporaryGitRepository()
         try fixture.write("*.txt filter=flaky\n", to: ".gitattributes")
         try fixture.write("stored\n", to: "note.txt")
@@ -1229,11 +1229,11 @@ struct GitComparisonTests {
         try fixture.git(["config", "filter.flaky.smudge", "false"])
 
         #expect(try fixture.repository.blobData(ref: "HEAD", path: "note.txt") == Data("stored\n".utf8))
-    }
+    } }
 
     #if canImport(AppKit)  // On Linux git runs on to the end of the filter.
     @Test("a filter that outlives the timeout falls back to the stored blob promptly")
-    func slowFilterTimesOut() throws {
+    func slowFilterTimesOut() throws { try trustingEveryProgram {
         let fixture = try TemporaryGitRepository()
         try fixture.write("*.txt filter=slow\n", to: ".gitattributes")
         try fixture.write("stored\n", to: "note.txt")
@@ -1244,11 +1244,11 @@ struct GitComparisonTests {
         let data = try fixture.repository.checkoutData(object: "HEAD:note.txt", timeout: 1)
         #expect(data == Data("stored\n".utf8))
         #expect(Date().timeIntervalSince(start) < 10)
-    }
+    } }
     #endif
 
     @Test("an LFS pointer above the smudge limit is compared as its pointer")
-    func largeLFSPointerIsNotSmudged() throws {
+    func largeLFSPointerIsNotSmudged() throws { try trustingEveryProgram {
         let fixture = try TemporaryGitRepository()
         let pointer = """
             version https://git-lfs.github.com/spec/v1
@@ -1270,7 +1270,7 @@ struct GitComparisonTests {
         #expect(size?.hasSuffix("in Git LFS") == true)
         #expect(size?.contains((GitLFSPointer.smudgeLimit + 1).formatted()) == true)
         #endif
-    }
+    } }
 
     @Test("LFS pointers parse their declared size and reject other text")
     func lfsPointerParsing() {
@@ -1933,6 +1933,13 @@ extension GitComparisonTests {
         #expect(repo.fileHistoryTarget(for: untrackedSinceTag, a: sinceTag.a, aLabel: sinceTag.aLabel,
                                        b: sinceTag.b, bLabel: sinceTag.bLabel) == nil)
     }
+}
+
+/// Runs `body` as if the person had trusted every repository it opens.
+func trustingEveryProgram(_ body: () throws -> Void) throws {
+    let trust = RepositoryTrust(fileURL: nil)
+    trust.observeBlocked { [weak trust] in trust?.trust($1) }
+    try RepositoryTrust.$shared.withValue(trust, operation: body)
 }
 
 final class TemporaryGitRepository {

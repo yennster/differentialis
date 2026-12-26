@@ -1038,8 +1038,8 @@ struct GitRepository: Sendable {
     /// program `core.fsmonitor` names whenever it looks for changed files, and its answer can also hide
     /// changes; `git diff` runs the `post-index-change` hook when it refreshes the index. The last
     /// setting covers hooks defined in configuration rather than a folder, which git 2.54 added; 2.54
-    /// itself has no such switch. Other programs can still run: clean and smudge filters (Git LFS is
-    /// one), and whatever fetches objects missing from a partial clone.
+    /// itself has no such switch. Filters and programs that download missing objects, which some
+    /// repositories need, are up to `RepositoryTrust`.
     private static let safeConfiguration = [
         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "hook.post-index-change.enabled=false",
     ]
@@ -1066,8 +1066,17 @@ struct GitRepository: Sendable {
     /// after that many seconds, which surfaces as a `commandFailed` error. `input` is git's stdin; it
     /// is written before git starts, so it has to fit in a pipe's buffer (a link's destination does).
     /// `environment` is added last, so it can set one of `repositoryVariables` for this run.
+    /// Programs the repository's own configuration names stay off unless it is trusted (`RepositoryTrust`).
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
+        let restrictions = try RepositoryTrust.shared.restrictions(for: self)
+        return try launch(args, input: input, timeout: timeout, environment: restrictions.merging(environment) { $1 })
+    }
+
+    /// `runData` without asking `RepositoryTrust`, for its own look at the configuration. Anything else
+    /// goes through `runData`.
+    func launch(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
+                environment: [String: String] = [:]) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.gitPath)
         process.arguments = ["-C", url.path] + Self.safeConfiguration + args

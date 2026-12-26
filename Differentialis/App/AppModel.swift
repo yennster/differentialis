@@ -49,6 +49,9 @@ final class AppModel {
     init() {
         AppModel.shared = self
         updater.activeCommandLineWaits = { [weak self] in self?.activeCommandLineWaitCount ?? 0 }
+        RepositoryTrust.shared.observeBlocked { url, sets in
+            Task { @MainActor [weak self] in self?.askAboutPrograms(sets, in: url) }
+        }
     }
 
     enum Route: Hashable {
@@ -77,6 +80,11 @@ final class AppModel {
     var repoRefs: [GitRef] = []
 
     var errorMessage: String?
+    /// Repositories whose own programs are off until the person answers; `RootView` asks about the
+    /// first (`RepositoryTrustView`).
+    private(set) var trustRequests: [RepositoryTrustRequest] = []
+    /// Counts answers that let programs run, so everything open reloads with them.
+    private(set) var trustRevision = 0
     /// Files are being dragged over the main window (`RootView` draws its drop highlight).
     var isFileDropTargeted = false
     var showShortcuts = false
@@ -279,8 +287,13 @@ final class AppModel {
             let repository = GitRepository(url: url)
             let outcome = await offMain { () -> (isRepository: Bool, resolved: ResolvedChangeset?) in
                 guard GitRepository.isRepository(url) else { return (false, nil) }
-                return (true, try? repository.customChangeset(
-                    a: item.a, b: item.b, sinceMergeBase: item.sinceMergeBase))
+                let resolved = try? repository.customChangeset(
+                    a: item.a, b: item.b, sinceMergeBase: item.sinceMergeBase)
+                // With its programs off a partial clone can lack what the sides need: like offline.
+                if resolved == nil, (try? RepositoryTrust.shared.restrictions(for: repository))?.isEmpty != true {
+                    return (false, nil)
+                }
+                return (true, resolved)
             }
             // The user opened (and maybe closed) this same changeset meanwhile: their action wins.
             guard unmountedChangesets.contains(item) else { continue }
@@ -583,6 +596,27 @@ final class AppModel {
         openRepoPath = info.root.standardizedFileURL.path
         projects.record(name: info.name, url: info.root)
         route = .repository
+    }
+
+    /// Queues the question for every program not already in it. An answer that came in while this was on
+    /// its way to the main actor counts, and a request on screen never changes under the person.
+    private func askAboutPrograms(_ sets: [RepositoryProgramSet], in url: URL) {
+        let queued = Set(trustRequests.flatMap(\.sets))
+        let new = RepositoryTrust.shared.unanswered(sets).filter { !queued.contains($0) }
+        guard !new.isEmpty else { return }
+        trustRequests.append(RepositoryTrustRequest(url: url, sets: new))
+        showMainWindow?()
+    }
+
+    func answer(_ request: RepositoryTrustRequest, trust: Bool) {
+        guard let index = trustRequests.firstIndex(where: { $0.id == request.id }) else { return }
+        trustRequests.remove(at: index)
+        guard trust else { return RepositoryTrust.shared.keepOff(request.sets) }
+        RepositoryTrust.shared.trust(request.sets)
+        trustRevision += 1
+        for changeset in changesets where changeset.repoPath == request.url.standardizedFileURL.path {
+            Task { await refreshChangeset(changeset.id) }
+        }
     }
 
     func openProject(_ project: RecentProject) {

@@ -141,6 +141,10 @@ changelog aren't in the download yet.
   new one or remove it, or the cache gets too large. It is kept in the app's cache, never in the repository,
   and the list says so when a file was too large to keep. A submodule is listed when
   it moves to another commit, not for edits inside it.
+- **Trust:** a repository whose own settings, or a submodule's, name a program (a filter, or one that
+  downloads files) opens with it off, and the app lists the exact commands. **Trust** lets them run;
+  **Keep Off** compares filtered files as git stores them. A changed command asks again. Trust covers the
+  command, not what a script it names contains.
 - **Conflicts:** open an unresolved file in a 3-way merge of git's base, ours, and theirs. Saving writes
   to the file.
 - **File history:** follow one file across renames, and compare any revision with the previous one or
