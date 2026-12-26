@@ -1,7 +1,7 @@
 import Foundation
 import CoreServices
 
-/// Settings ▸ Files ▸ "Refresh automatically when files change": open comparisons, folder
+/// Settings ▸ General ▸ "Refresh automatically when files change": open comparisons, folder
 /// comparisons, and repositories reload when what they show changes on disk.
 enum AutoRefresh {
     static let key = "autoRefreshOnFileChange"

@@ -3,7 +3,17 @@ import SwiftUI
 struct KeyboardShortcutsView: View {
     @Environment(\.dismiss) private var dismiss
 
-    private struct Shortcut: Identifiable { let id = UUID(); let label: String; let keys: [String] }
+    private struct Shortcut: Identifiable {
+        let id = UUID()
+        let label: String
+        let keys: [String]
+
+        /// Written as menus write it: ⇧⌘N. Keys that are pressed on their own (← →) stay apart.
+        var keyText: String {
+            keys.joined(separator: keys.contains(where: ["⌘", "⌃", "⌥"].contains) ? "" : "  ")
+        }
+    }
+
     private struct Group: Identifiable { let id = UUID(); let title: String; let items: [Shortcut] }
 
     private let groups: [Group] = [
@@ -77,50 +87,28 @@ struct KeyboardShortcutsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "keyboard").font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.brand)
-                Text("Keyboard Shortcuts").font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-            .padding(16)
-            Divider().opacity(0.4)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(groups) { group in
-                        VStack(alignment: .leading, spacing: 9) {
-                            Text(group.title.uppercased())
-                                .font(.system(size: 10.5, weight: .bold)).tracking(0.9)
-                                .foregroundStyle(Theme.brand)
-                            ForEach(group.items) { item in
-                                HStack(spacing: 12) {
-                                    Text(item.label).font(.system(size: 13)).foregroundStyle(.primary)
-                                    Spacer(minLength: 12)
-                                    HStack(spacing: 4) {
-                                        ForEach(Array(item.keys.enumerated()), id: \.offset) { _, key in
-                                            keycap(key)
-                                        }
-                                    }
-                                }
+            Text("Keyboard Shortcuts")
+                .font(.headline)
+                .padding(.top, 18).padding(.bottom, 2)
+            Form {
+                ForEach(groups) { group in
+                    Section(group.title) {
+                        ForEach(group.items) { item in
+                            LabeledContent(item.label) {
+                                Text(item.keyText).foregroundStyle(.primary)
                             }
                         }
                     }
                 }
-                .padding(20)
             }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
         }
-        .frame(width: 430, height: 540)
-        .background(Theme.canvas)
-    }
-
-    private func keycap(_ symbol: String) -> some View {
-        Text(symbol)
-            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-            .frame(minWidth: 26, minHeight: 26)
-            .padding(.horizontal, 4)
-            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.16)))
-            .foregroundStyle(.primary)
+        .frame(width: 480, height: 600)
     }
 }

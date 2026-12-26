@@ -293,10 +293,12 @@ struct ImageComparisonView: View {
 
         if mode == .twoUp {
             Button { horizontal.toggle() } label: {
-                Image(systemName: horizontal ? "rectangle.split.2x1" : "rectangle.split.1x2")
+                // The layout it switches to: the current one's symbol is the Two-Up segment's too.
+                Image(systemName: horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1")
             }
             .buttonStyle(.borderless)
-            .help("Toggle split orientation")
+            .help(horizontal ? "Stack A above B" : "Place A and B side by side")
+            .accessibilityLabel(horizontal ? "Stack A above B" : "Place A and B side by side")
         }
         if mode == .oneUp {
             GlassSegmentedControl(

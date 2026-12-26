@@ -282,7 +282,7 @@ for a moment or a longest delay has passed (`EventCoalescer`), so a checkout or 
 and then rather than per file. A batch the listener hasn't taken yet merges into the next
 (`FileEventBatch.deliver`), so a slow reload is followed by one more pass, never a queue. Watched paths must be real paths (`FilePaths.canonical`: FSEvents
 reports `/private/var`, not `/var`) and are matched with `FilePaths.key` (case- and
-normalization-insensitive). Settings ▸ Files ▸ Refresh Automatically is `AutoRefresh.key`
+normalization-insensitive). Settings ▸ General ▸ Refresh Automatically is `AutoRefresh.key`
 (default on); every watcher checks it.
 
 - File comparisons (text, image, binary, merge) use `.onSourceFilesChange` (`Features/AutoRefresh.swift`):
@@ -823,6 +823,8 @@ session-only.
 - `ThemeFile.swift` defines/validates the JSON schema and custom identity;
   `TmThemeImport.swift` converts plist color schemes. Both import paths store the
   app's JSON format. Settings/editor UI lives in `Features/Settings/`.
+- Settings is a `TabView` of grouped `Form`s (`SettingsTab`). Put a new setting in the pane it belongs to,
+  with standard controls, and link to a pane with `EditInSettingsButton`, not `SettingsLink`.
 - Moved lines use one violet unless a theme sets `ColorTheme.moved` (the Colorblind presets do, since
   violet reads as blue with red-green color blindness). Converting a theme's appearance drops it,
   like `syntax`.
@@ -881,7 +883,7 @@ session-only.
   before the two replies that relaunch (Install at the `.installing` stage, and the Ready to
   Install window) when `AppModel.activeCommandLineWaitCount` > 0; Not Now becomes `.dismiss`,
   so the prepared update installs on quit. `Models/SkippedUpdate.swift` reads/clears Sparkle's
-  skip keys for Settings ▸ Updates (whose toggles write through to `SPUUpdater`), forgets a
+  skip keys for Settings ▸ General (whose toggles write through to `SPUUpdater`), forgets a
   skip the app has updated past, and migrates the pre-0.7 `skippedUpdateBuild` key. Delegate/KVO callbacks re-enter
   MainActor under Sparkle's main-thread callback contract.
 - `Info.plist` contains the automatic-check setting, latest-release appcast URL,

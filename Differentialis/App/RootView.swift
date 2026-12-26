@@ -266,7 +266,7 @@ struct SidebarView: View {
         Label {
             Text(changeset.title).lineLimit(1)
         } icon: {
-            Image(systemName: "square.stack.3d.up").foregroundStyle(Theme.brandAlt)
+            Image(systemName: "square.stack.3d.up")
         }
         .closableSidebarRow { model.closeChangeset(changeset.id) }
         .tag(AppModel.Route.changeset(changeset.id))
@@ -280,7 +280,7 @@ struct SidebarView: View {
         Label {
             Text(history.title).lineLimit(1)
         } icon: {
-            Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.brandAlt)
+            Image(systemName: "clock.arrow.circlepath")
         }
         .help(history.target.path)
         .closableSidebarRow { model.closeFileHistory(history.id) }

@@ -70,7 +70,7 @@ struct CollapsedRail: View {
         let descriptor = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
         let font = NSFont(descriptor: descriptor, size: 11) ?? base
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
-        return (title.uppercased() as NSString).size(withAttributes: attrs).width + 2
+        return (title as NSString).size(withAttributes: attrs).width + 2
     }
 
     var body: some View {
@@ -88,7 +88,7 @@ struct CollapsedRail: View {
                 // so the vertical glyphs have room and don't overlap the divider/button above.
                 // Top-aligned: the VStack(alignment: .top) on the outer frame pins it just below
                 // the divider, with Spacer filling the rest.
-                Text(title.uppercased())
+                Text(title)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.primary.opacity(0.7))
                     .fixedSize()

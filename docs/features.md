@@ -172,7 +172,7 @@ Differentialis uses the system `git`. To launch it from git, see
 - Open comparisons, folders, and repositories update when files change on disk, such as after an editor
   save or a commit.
 - A merge with unsaved work offers a Reload button instead of discarding it.
-- Turn it off in **Settings ▸ Files**.
+- Turn it off in **Settings ▸ General**.
 
 **View As**
 - Override the detected type from a file comparison's header: **Text**, **Binary** (format, size, and SHA-256), or
@@ -181,7 +181,7 @@ Differentialis uses the system `git`. To launch it from git, see
 **Markdown preview**
 - Choose **Preview** from View As on a Markdown file, or in Paste Text, to compare two versions as they
   read when rendered, split or unified. A paragraph that was only rewrapped isn't a change.
-- Pick how changes are marked from the highlighter menu or in **Settings ▸ Markdown Preview**: **Tinted
+- Pick how changes are marked from the highlighter menu or in **Settings ▸ Text**: **Tinted
   Blocks**, **Tracked Changes**, or **Labeled Cards**.
 - Links open only if they go to a web or mail address, and never if their text shows an `http` or `www`
   address on another site. Hover a block to see where its links go. HTML shows as text and images as their
@@ -204,5 +204,5 @@ Differentialis uses the system `git`. To launch it from git, see
 **Updates**
 - A banner offers new versions (**Skip**, **Later**, or **Update**) and installs them in place, or choose
   **Check for Updates…** in the app menu. Each download's signature is verified first.
-- **Settings ▸ Updates** controls automatic checks and downloads, and clears a skipped version. Powered
+- **Settings ▸ General** controls automatic checks and downloads, and clears a skipped version. Powered
   by [Sparkle](https://sparkle-project.org).

@@ -74,13 +74,11 @@ struct FileHistoryView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.brandAlt)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(history.title).font(.system(size: 14, weight: .semibold))
-                Text("\(history.repoName) · \(target.path) · from \(target.startLabel)")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-                    .help(target.path)
-            }
+            // The window's title names the file.
+            Text("\(history.repoName) · \(target.path) · from \(target.startLabel)")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+                .help(target.path)
             Spacer()
             StatChip(text: revisionCountLabel, color: .primary, systemImage: "clock")
         }

@@ -2,15 +2,38 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// The app's Settings window (⌘,): appearance mode, per-appearance color themes
-/// (built-in, imported, and user-created), the code font size used by text comparisons, the text
-/// filters they can ignore, whether open files refresh when they change on disk, the paths folder
-/// comparisons ignore, and how the app checks for updates.
+/// The panes of the Settings window.
+enum SettingsTab: String {
+    case general, appearance, text, filters, folders
+
+    /// Where the open pane is kept, so the window reopens on it and `EditInSettingsButton` can pick it.
+    static let storageKey = "settingsTab"
+}
+
+/// Opens Settings on the pane that holds what a view elsewhere shows.
+struct EditInSettingsButton: View {
+    let title: String
+    let tab: SettingsTab
+    @AppStorage(SettingsTab.storageKey) private var openTab = SettingsTab.general
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button(title) {
+            openTab = tab
+            openSettings()
+        }
+    }
+}
+
+/// The app's Settings window (⌘,), one pane per toolbar tab: refreshing and updates; appearance and
+/// color themes (built-in, imported, and user-created); how text comparisons look; the text filters
+/// they can ignore; and what folder comparisons ignore.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var theme = ThemeManager.shared
     @State private var themeError: String?
     @State private var editorContext: ThemeEditorContext?
+    @AppStorage(SettingsTab.storageKey) private var tab = SettingsTab.general
     @AppStorage(FolderScanOptions.ignorePatternsKey)
     private var ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
     @AppStorage(FolderScanOptions.honorGitignoreKey)
@@ -20,208 +43,23 @@ struct SettingsView: View {
     @AppStorage(MarkdownPreviewStyle.storageKey) private var markdownStyle = MarkdownPreviewStyle.tinted
 
     var body: some View {
-        @Bindable var theme = theme
-        ScrollView {
-        VStack(alignment: .leading, spacing: 26) {
-            section("Appearance") {
-                VStack(alignment: .leading, spacing: 8) {
-                    GlassSegmentedControl(
-                        selection: $theme.appearance,
-                        options: AppearanceMode.allCases.map {
-                            .init(value: $0, title: $0.label, systemImage: $0.systemImage)
-                        },
-                        compact: true)
-                    Text("Auto follows the system appearance.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Background gradient")
-                            .font(.system(size: 12, weight: .semibold))
-                        HStack(spacing: 10) {
-                            Text("Light").font(.system(size: 11)).foregroundStyle(.secondary)
-                            Slider(value: $theme.lightCanvasGradient,
-                                   in: 0...ThemeManager.maxCanvasGradient)
-                                .frame(width: 110)
-                            gradientSwatch(isDark: false, strength: theme.lightCanvasGradient)
-                            Text("Dark").font(.system(size: 11)).foregroundStyle(.secondary)
-                                .padding(.leading, 8)
-                            Slider(value: $theme.darkCanvasGradient,
-                                   in: 0...ThemeManager.maxCanvasGradient)
-                                .frame(width: 110)
-                            gradientSwatch(isDark: true, strength: theme.darkCanvasGradient)
-                        }
-                        Text("Left is flat, the midpoint is the theme's own shading, right doubles it. Each slider affects its appearance only.")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 6)
-                }
+        TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
+                pane(height: 380) { generalPane }
             }
-
-            section("Theme") {
-                VStack(alignment: .leading, spacing: 16) {
-                    themeRow(title: "Light", isDark: false,
-                             selection: $theme.lightThemeID, active: !theme.isDarkResolved)
-                    themeRow(title: "Dark", isDark: true,
-                             selection: $theme.darkThemeID, active: theme.isDarkResolved)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 10) {
-                            Button("New Theme…") {
-                                editorContext = ThemeEditorContext(seed: theme.activeTheme, editingID: nil)
-                            }
-                            Button("Import…") { importTheme() }
-                            Button("Export Current…") { exportCurrentTheme() }
-                        }
-                        Text("Import Differentialis JSON themes or .tmTheme color schemes. Export the current theme to see the JSON format.")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            Tab("Appearance", systemImage: "paintpalette", value: SettingsTab.appearance) {
+                pane(height: 690) { appearancePane }
             }
-
-            section("Code Font") {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) {
-                        Picker("Font", selection: Binding(
-                            get: { theme.codeFontName ?? "" },
-                            set: { theme.codeFontName = $0.isEmpty ? nil : $0 })) {
-                            Text("System (SF Mono)").tag("")
-                            if let missing = theme.codeFontName,
-                               !ThemeManager.monospaceFontFamilies.contains(missing) {
-                                Text("\(missing) (Unavailable)").tag(missing)
-                            }
-                            Divider()
-                            ForEach(ThemeManager.monospaceFontFamilies, id: \.self) { family in
-                                Text(family).tag(family)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 220)
-                        Stepper(value: $theme.codeFontSize,
-                                in: ThemeManager.minFontSize...ThemeManager.maxFontSize, step: 1) {
-                            Text("\(Int(theme.codeFontSize)) pt")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .frame(minWidth: 38, alignment: .leading)
-                        }
-                        Button("Reset") { theme.resetFontSize() }
-                            .disabled(theme.codeFontSize == ThemeManager.defaultFontSize)
-                        Spacer()
-                        Text("⌘+  ⌘−  ⌘0 · or pinch on a comparison")
-                            .font(.system(size: 11, design: .rounded))
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(highlightedLine(Self.codeSample, ranges: [], color: .clear,
-                                         tokens: theme.syntaxHighlighting ? Self.codeSampleTokens : [],
-                                         palette: Theme.syntax))
-                        .font(Theme.codeFont)
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
-                    HStack(spacing: 12) {
-                        Text("Tab width")
-                        Picker("Tab width", selection: $theme.tabWidth) {
-                            ForEach(DisplayLine.tabWidths, id: \.self) { width in
-                                Text("\(width)").tag(width)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
-                        Text("spaces")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Toggle("Show invisibles", isOn: $theme.showInvisibles)
-                    }
-                    .padding(.top, 4)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Wrap long lines", isOn: $theme.wrapLines)
-                        Text("Breaks lines wider than the pane in text diffs, merges, and pasted text. Off, each line stays on one row and the view scrolls sideways. Also View ▸ Wrap Lines (⌥⌘L).")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 4)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Syntax highlighting", isOn: $theme.syntaxHighlighting)
-                        Text("Colors code in text comparisons for Swift, JavaScript, TypeScript, Python, JSON, YAML, Markdown, shell, and C-family files. Colors come from the theme.")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 4)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Highlight moved lines", isOn: $detectMoves)
-                        Text("In text diffs, code that was moved rather than deleted and written anew is tinted its own color, with a label linking where it went and where it came from. Edits made inside the moved code are still highlighted. Also in the line-matching menu.")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 4)
-                }
+            Tab("Text", systemImage: "textformat", value: SettingsTab.text) {
+                pane(height: 570) { textPane }
             }
-
-            section("Markdown Preview") {
-                Picker("Changes", selection: $markdownStyle) {
-                    ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+            Tab("Text Filters", systemImage: "line.3.horizontal.decrease", value: SettingsTab.filters) {
+                pane(height: 500) { TextFiltersSettings() }
             }
-
-            section("Text Filters") {
-                TextFiltersSettings()
+            Tab("Folders", systemImage: "folder", value: SettingsTab.folders) {
+                pane(height: 370) { foldersPane }
             }
-
-            section("Files") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Refresh automatically when files change", isOn: $autoRefresh)
-                    Text("Open comparisons, folder comparisons, and repositories reload when their files change on disk, such as after a save in your editor or a git command. A merge with unsaved choices or edits shows a Reload button instead.")
-                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            section("Folders") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Ignore when comparing folders")
-                        .font(.system(size: 12, weight: .semibold))
-                    PlainCodeEditor(text: $ignorePatternsText,
-                                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                                    accessibilityLabel: "Folder ignore patterns")
-                        // A text view, so the Edit ▸ Find items stay on for it (they're off
-                        // where nothing publishes Find).
-                        .focusedSceneValue(\.diffCommands, DiffCommandActions(findInTextView: true))
-                        .padding(2)
-                        .frame(height: 88)
-                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)))
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("One pattern per line. * and ? are wildcards; a name such as node_modules matches at any depth, a pattern with / matches a path from the folder's top, and a trailing / matches folders only. ** and ! aren't supported. .git folders are always skipped.")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Restore Defaults") {
-                            ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
-                        }
-                        .controlSize(.small)
-                        .disabled(ignorePatternsText == FolderScanOptions.defaultIgnorePatternsText)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Honor .gitignore", isOn: $honorGitignore)
-                        Text("For a folder inside a git repository, also leave out the files git ignores there. A file is still compared when the other folder has it and doesn't ignore it.")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 4)
-                }
-            }
-
-            updatesSection
         }
-        .padding(26)
-        }
-        .frame(width: 620)
-        .frame(minHeight: 520, maxHeight: 740)
-        .background(Theme.canvas)
         .sheet(item: $editorContext) { context in
             ThemeEditorView(seed: context.seed, editingID: context.editingID)
         }
@@ -234,46 +72,212 @@ struct SettingsView: View {
         }
     }
 
-    /// Settings ▸ Updates: Sparkle's own preferences (it persists them), a manual check, and the
-    /// version the update banner's Skip recorded.
-    private var updatesSection: some View {
+    /// The window takes each pane's size, or what the screen has room for below its title and tabs
+    /// (it can't be resized). A pane that outgrows it (many themes or filters) scrolls.
+    private func pane(height: CGFloat, @ViewBuilder content: () -> some View) -> some View {
+        let room = (NSScreen.main?.visibleFrame.height ?? .infinity) - 100
+        return Form(content: content)
+            .formStyle(.grouped)
+            .frame(width: 620, height: min(height, max(room, 300)))
+    }
+
+    // MARK: General
+
+    /// Sparkle's own preferences (it persists them), a manual check, and the version the update
+    /// banner's Skip recorded.
+    @ViewBuilder
+    private var generalPane: some View {
         @Bindable var updater = model.updater
-        return section("Updates") {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Check for updates automatically", isOn: $updater.automaticallyChecksForUpdates)
-                    Toggle("Download and install updates automatically",
-                           isOn: $updater.automaticallyDownloadsUpdates)
-                        .disabled(!updater.automaticallyChecksForUpdates || !updater.allowsAutomaticUpdates)
-                        .padding(.leading, 20)
-                    Text("Automatic installs happen when you quit. Otherwise a banner offers each new version.")
-                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 20)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Button("Check Now") { updater.checkForUpdates() }
-                        .disabled(!updater.canCheckForUpdates)
-                    // Re-rendered every minute so "5 minutes ago" doesn't go stale while open.
-                    TimelineView(.periodic(from: .now, by: 60)) { _ in
-                        if let last = updater.lastUpdateCheckDate {
-                            Text("Last checked \(last.formatted(.relative(presentation: .named)))")
-                        } else {
-                            Text("Not checked yet")
-                        }
+        Section("Files") {
+            Toggle(isOn: $autoRefresh) {
+                Text("Refresh automatically when files change")
+                Text("Open comparisons and repositories reload after a save in your editor or a git command. A merge with unsaved choices or edits shows a Reload button instead.")
+            }
+        }
+        Section("Updates") {
+            Toggle("Check for updates automatically", isOn: $updater.automaticallyChecksForUpdates)
+            Toggle(isOn: $updater.automaticallyDownloadsUpdates) {
+                Text("Download and install updates automatically")
+                Text("Installs when you quit. Otherwise a banner offers each new version.")
+            }
+            .disabled(!updater.automaticallyChecksForUpdates || !updater.allowsAutomaticUpdates)
+            LabeledContent {
+                Button("Check Now") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+            } label: {
+                // Re-rendered every minute so "5 minutes ago" doesn't go stale while open.
+                TimelineView(.periodic(from: .now, by: 60)) { _ in
+                    if let last = updater.lastUpdateCheckDate {
+                        Text("Last checked \(last.formatted(.relative(presentation: .named)))")
+                    } else {
+                        Text("Not checked yet")
                     }
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Button("Clear Skipped Version") { updater.clearSkippedVersion() }
-                        .disabled(updater.skippedVersionLabel == nil)
-                    Text(updater.skippedVersionLabel.map { "Skipped: \($0). Automatic checks won't offer it; Check Now also clears it." }
-                         ?? "No version is skipped.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .onAppear { updater.refreshSkippedVersion() }
+            if let skipped = updater.skippedVersionLabel {
+                LabeledContent {
+                    Button("Clear Skipped Version") { updater.clearSkippedVersion() }
+                } label: {
+                    Text("Skipped: \(skipped)")
+                    Text("Automatic checks won't offer it. Check Now also clears it.")
+                }
+            }
+        }
+        .onAppear { updater.refreshSkippedVersion() }
+    }
+
+    // MARK: Appearance
+
+    @ViewBuilder
+    private var appearancePane: some View {
+        @Bindable var theme = theme
+        Section {
+            Picker("Appearance", selection: $theme.appearance) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        Section {
+            themeRow(title: "Light", isDark: false,
+                     selection: $theme.lightThemeID, active: !theme.isDarkResolved)
+            themeRow(title: "Dark", isDark: true,
+                     selection: $theme.darkThemeID, active: theme.isDarkResolved)
+        } header: {
+            Text("Themes")
+            Text("Auto uses the light or dark one to match the system. You can import Differentialis JSON themes and .tmTheme color schemes.")
+        } footer: {
+            HStack(spacing: 10) {
+                Spacer()
+                Button("Import…") { importTheme() }
+                Button("Export Current…") { exportCurrentTheme() }
+                    .help("Save the current theme as JSON")
+                Button("New Theme…") {
+                    editorContext = ThemeEditorContext(seed: theme.activeTheme, editingID: nil)
+                }
+            }
+        }
+        Section {
+            gradientRow("Light", isDark: false, strength: $theme.lightCanvasGradient)
+            gradientRow("Dark", isDark: true, strength: $theme.darkCanvasGradient)
+        } header: {
+            Text("Background Gradient")
+            Text("Left is flat, the middle is the theme's own shading, and right doubles it.")
+        }
+    }
+
+    private func gradientRow(_ title: String, isDark: Bool, strength: Binding<Double>) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 10) {
+                Slider(value: strength, in: 0...ThemeManager.maxCanvasGradient)
+                    .labelsHidden()
+                    .frame(width: 200)
+                    .accessibilityLabel("\(title) background gradient")
+                gradientSwatch(isDark: isDark, strength: strength.wrappedValue)
+            }
+        }
+    }
+
+    // MARK: Text
+
+    @ViewBuilder
+    private var textPane: some View {
+        @Bindable var theme = theme
+        Section("Code Font") {
+            Picker("Font", selection: Binding(
+                get: { theme.codeFontName ?? "" },
+                set: { theme.codeFontName = $0.isEmpty ? nil : $0 })) {
+                Text("System (SF Mono)").tag("")
+                if let missing = theme.codeFontName,
+                   !ThemeManager.monospaceFontFamilies.contains(missing) {
+                    Text("\(missing) (Unavailable)").tag(missing)
+                }
+                Divider()
+                ForEach(ThemeManager.monospaceFontFamilies, id: \.self) { family in
+                    Text(family).tag(family)
+                }
+            }
+            LabeledContent {
+                HStack(spacing: 10) {
+                    Button("Reset") { theme.resetFontSize() }
+                        .disabled(theme.codeFontSize == ThemeManager.defaultFontSize)
+                    Stepper(value: $theme.codeFontSize,
+                            in: ThemeManager.minFontSize...ThemeManager.maxFontSize, step: 1) {
+                        Text("\(Int(theme.codeFontSize)) pt").monospacedDigit()
+                    }
+                    .accessibilityLabel("Code font size")
+                    .accessibilityValue("\(Int(theme.codeFontSize)) points")
+                }
+            } label: {
+                Text("Size")
+                Text("Also ⌘+, ⌘−, and ⌘0, or pinch on a comparison.")
+            }
+            Text(highlightedLine(Self.codeSample, ranges: [], color: .clear,
+                                 tokens: theme.syntaxHighlighting ? Self.codeSampleTokens : [],
+                                 palette: Theme.syntax))
+                .font(Theme.codeFont)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Preview")
+        }
+        Section("Display") {
+            Picker("Tab width", selection: $theme.tabWidth) {
+                ForEach(DisplayLine.tabWidths, id: \.self) { width in
+                    Text("\(width) spaces").tag(width)
+                }
+            }
+            Toggle("Show invisibles", isOn: $theme.showInvisibles)
+            Toggle(isOn: $theme.wrapLines) {
+                Text("Wrap long lines")
+                Text("When off, long lines scroll sideways. Also View ▸ Wrap Lines (⌥⌘L).")
+            }
+            Toggle(isOn: $theme.syntaxHighlighting) {
+                Text("Syntax highlighting")
+                Text("Colors keywords, strings, and comments to suit the file's language.")
+            }
+            Toggle(isOn: $detectMoves) {
+                Text("Highlight moved lines")
+                Text("Gives code that moved its own color, with a link to where it went. Also in a comparison's line-matching menu.")
+            }
+            Picker("Changes in Markdown preview", selection: $markdownStyle) {
+                ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+        }
+    }
+
+    // MARK: Folders
+
+    @ViewBuilder
+    private var foldersPane: some View {
+        Section {
+            PlainCodeEditor(text: $ignorePatternsText,
+                            font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                            accessibilityLabel: "Folder ignore patterns")
+                // A text view, so the Edit ▸ Find items stay on for it (they're off
+                // where nothing publishes Find).
+                .focusedSceneValue(\.diffCommands, DiffCommandActions(findInTextView: true))
+                .frame(height: 110)
+        } header: {
+            Text("Ignore When Comparing Folders")
+            Text("One pattern per line. .git folders are always skipped.")
+        } footer: {
+            HStack(alignment: .top, spacing: 10) {
+                Text("* and ? are wildcards. A name such as node_modules matches at any depth, a pattern with / matches a path from the folder's top, and a trailing / matches folders only. ** and ! aren't supported.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Restore Defaults") {
+                    ignorePatternsText = FolderScanOptions.defaultIgnorePatternsText
+                }
+                .disabled(ignorePatternsText == FolderScanOptions.defaultIgnorePatternsText)
+            }
+        }
+        Section {
+            Toggle(isOn: $honorGitignore) {
+                Text("Honor .gitignore")
+                Text("Also leaves out files git ignores. A file is still compared when the other folder has it and doesn't ignore it.")
+            }
         }
     }
 
@@ -295,22 +299,13 @@ struct SettingsView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.15)))
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
-            content()
-        }
-    }
-
     private func themeRow(title: String, isDark: Bool,
                           selection: Binding<String>, active: Bool) -> some View {
         let selectedCustom = theme.themes(isDark: isDark)
             .first { $0.id == selection.wrappedValue && $0.isCustom }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(title)
                 if active {
                     StatChip(text: "Active", color: Theme.brand)
                 }

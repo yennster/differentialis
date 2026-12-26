@@ -1050,7 +1050,7 @@ struct RepositoryView: View {
                                       b: current.b, bLabel: current.bLabel)
     }
 
-    /// Follows the working tree and git directory while Settings ▸ Files ▸ Refresh Automatically
+    /// Follows the working tree and git directory while Settings ▸ General ▸ Refresh Automatically
     /// is on: a commit, checkout, or ref change reloads everything (as ⌘R does); staging, or a
     /// saved file, reloads Changed Files, and the open diff when it shows that file. Changes are
     /// handled one at a time; those arriving meanwhile merge into the next pass.

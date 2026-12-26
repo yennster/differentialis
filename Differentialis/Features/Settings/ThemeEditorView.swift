@@ -65,25 +65,20 @@ struct ThemeEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                Image(systemName: "paintpalette")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.brand)
-                Text(editingID == nil ? "New Theme" : "Edit Theme")
-                    .font(.system(size: 15, weight: .semibold))
-                Spacer()
-            }
+            Text(editingID == nil ? "New Theme" : "Edit Theme")
+                .font(.headline)
 
             HStack(spacing: 14) {
                 TextField("Name", text: $name)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
-                GlassSegmentedControl(
-                    selection: $isDark,
-                    options: [.init(value: false, title: "Light", systemImage: "sun.max"),
-                              .init(value: true, title: "Dark", systemImage: "moon")],
-                    compact: true)
-                    .frame(width: 190)
+                Picker("Appearance", selection: $isDark) {
+                    Text("Light").tag(false)
+                    Text("Dark").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
                 Spacer()
             }
 
@@ -101,8 +96,8 @@ struct ThemeEditorView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("PREVIEW")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                Text("Preview")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 ThemePreview(theme: draft)
             }
@@ -114,16 +109,15 @@ struct ThemeEditorView: View {
                         .lineLimit(2)
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(editingID == nil ? "Add Theme" : "Save Changes") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.brand)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(22)
         .frame(width: 580)
-        .background(Theme.canvas)
     }
 
     private func colorField(_ label: String, _ color: Binding<Color>) -> some View {

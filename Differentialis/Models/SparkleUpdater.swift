@@ -36,7 +36,7 @@ final class SparkleUpdater: NSObject, SPUStandardUserDriverDelegate {
     /// Mirrors Sparkle's `canCheckForUpdates`; drives "Check for Updates…" and Settings' Check Now.
     var canCheckForUpdates = false
 
-    /// Settings ▸ Updates. Each mirrors the Sparkle property of the same name (kept in step by
+    /// Settings ▸ General. Each mirrors the Sparkle property of the same name (kept in step by
     /// KVO) and writes through to it, so Sparkle persists the choice in its own defaults.
     var automaticallyChecksForUpdates = false {
         didSet {

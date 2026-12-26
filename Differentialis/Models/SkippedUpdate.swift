@@ -1,6 +1,6 @@
 import Foundation
 
-/// Sparkle's own record of the update the user skipped, as Settings ▸ Updates shows and clears it.
+/// Sparkle's own record of the update the user skipped, as Settings ▸ General shows and clears it.
 ///
 /// The banner's **Skip** answers Sparkle's update session with `.skip`, so Sparkle writes these
 /// keys itself (`SPUSkippedUpdate` in Sparkle) and honors them on scheduled checks. Sparkle clears

@@ -17,6 +17,13 @@ When cutting a release, add a section here and use it as the release notes:
   first parent, as the app shows it
   ([#110](https://github.com/yennster/differentialis/issues/110)).
 
+### Changed
+- **Settings has tabs.** General, Appearance, Text, Text Filters, and Folders replace one long page,
+  and links such as **Edit Text Filters…** open the right one.
+- **Tidier pop-ups and summaries.** Keyboard Shortcuts, File Properties, the theme editor, and the "No
+  differences" and binary file summaries follow macOS 26's standard styles, and a merge conflict's
+  buttons say **Use Left** and **Use Right**.
+
 ### Fixed
 - **Copy arrows no longer cover line numbers.** In a split text diff, the **→** / **←** arrows at the
   start of each change have their own space beside B's line numbers

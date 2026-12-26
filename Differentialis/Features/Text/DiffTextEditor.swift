@@ -14,7 +14,7 @@ struct DiffEditorStyle: Equatable {
     var insertionMarker: NSColor
     var current: NSColor
     var currentMarker: NSColor
-    /// Spaces per tab stop (Settings ▸ Code Font ▸ Tab width).
+    /// Spaces per tab stop (Settings ▸ Text ▸ Tab width).
     var tabWidth: Int
     /// Draw spaces, tabs, and line endings as dim marks (View ▸ Show Invisibles).
     var showInvisibles: Bool
