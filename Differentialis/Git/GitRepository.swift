@@ -1033,12 +1033,16 @@ struct GitRepository: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Settings every git run overrides, submodules it looks into included, so that just opening a
-    /// repository (from an archive, say) doesn't run programs it brought along: `core.fsmonitor` names
-    /// one that git starts whenever it looks for changed files, whose answer can also hide changes, and
-    /// `git diff` runs the `post-index-change` hook when it refreshes the index. Clean and smudge
-    /// filters still run, since Git LFS is one.
-    private static let safeConfiguration = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+    /// Settings every git run overrides, submodules it looks into included, so that a repository (from
+    /// an archive, say) can't run its file system monitor or hooks just by being opened. Git starts the
+    /// program `core.fsmonitor` names whenever it looks for changed files, and its answer can also hide
+    /// changes; `git diff` runs the `post-index-change` hook when it refreshes the index. The last
+    /// setting covers hooks defined in configuration rather than a folder, which git 2.54 added; 2.54
+    /// itself has no such switch. Other programs can still run: clean and smudge filters (Git LFS is
+    /// one), and whatever fetches objects missing from a partial clone.
+    private static let safeConfiguration = [
+        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "hook.post-index-change.enabled=false",
+    ]
 
     /// Variables that point git at one repository or change what it reads there, whatever `-C` says:
     /// `git rev-parse --local-env-vars`, plus the pathspec and external-diff ones.

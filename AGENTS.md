@@ -790,8 +790,8 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   but **new/old** in `status --porcelain -z`.
   `GitChangedFile.id` derives from status and paths so refresh preserves selection.
 - `runData` uses `Process` argument arrays, null stdin, disabled terminal prompts
-  and optional locks, `core.fsmonitor` and hooks off (`safeConfiguration`: git would run a repository's own
-  programs), and stable locale. Run git only through it. Drain stdout/stderr concurrently before
+  and optional locks, `core.fsmonitor` and hooks off (`safeConfiguration`: git would run a repository's
+  own; filters still run), and stable locale. Run git only through it. Drain stdout/stderr concurrently before
   waiting to avoid pipe deadlocks. Use `runData` for bytes; `run` is lossy UTF-8 for
   metadata, so invalid bytes do not blank an entire result.
 
