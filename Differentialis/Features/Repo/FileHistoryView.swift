@@ -66,6 +66,7 @@ struct FileHistoryView: View {
         .environment(\.changesetRefresh, ChangesetRefreshAction(repository: refreshRequests))
         .environment(\.changesetRevision, revision)
         .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
+        .onChange(of: model.trustRevision) { _, _ in Task { await refresh() } }
         .task(id: history.id) { await load() }
     }
 

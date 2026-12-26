@@ -109,6 +109,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ComparisonSourcePathTests.swift` | Path bar text per source kind: name and snapshot label, on-disk vs repository path (what Copy Path copies, whether Reveal in Finder shows), tooltip; the folder revealed for a deleted file |
 | `Tests/GitComparisonTests.swift` | Real disposable git repos: index/worktree snapshots, merge-base (A…B) comparisons and unrelated histories, full ref names, staged reversions, conflicts and their 3-way merge stages, working layers, numstat line counts, unborn HEAD, SHA-256 empty trees, option-like/unknown/file-named refs, `.gitattributes` eol/smudge filters on snapshot reads and raw-blob fallback, LFS pointer parsing, re-resolving a Working Copy changeset, refresh selection and stale-request rules, file mode changes and their patches, a repository's file system monitor and hooks never running, symlink and submodule (gitlink) entries, history paging from a fixed start and other branches/tags, `%D` decoration labels and lazily read message bodies, file history (`--follow` renames, paging that tiles exactly, deletions, merges, previous-version and two-revision comparisons, where Show File History starts) |
 | `Tests/CommitPatchTests.swift` | Whole-commit patches: `git apply` turns the first parent back into the commit (binary files, modes, renames, links, submodules, root and merge commits), diff programs, monitors, and settings the repository configures, uncommitted edits git is made to overlook; export file names |
+| `Tests/RepositoryTrustTests.swift` | Programs a repository, its included settings, or a (nested) submodule names: filters and partial-clone downloads that don't run until trusted and stop when a command changes, submodules hidden behind a shared git directory or a moved working tree, programs in a remote's URL, names Swift's text comparison would misread, every file whose change must be noticed, a borrowed git directory, ordinary partial clones and the person's own configuration never asking, remembering trust, what the dialog lists |
 | `Tests/ReviewMarksTests.swift` | Reviewed marks: cleared by new content and restored by the old, kept across staging and committing the same change (not a partly staged one), rechecking one row, refused for a file changed since the list loaded, deletions/renames/links/layered rows, only marked files read; Next Unreviewed order; Largest Change and Tests First, test-file names, working rows' line counts |
 | `Tests/CheckpointTests.swift` | Checkpoints: only what changed after one is listed, staging and committing add no rows, moves, links, ignored files, deletions, size limits and skipped files, un-ignored files, sparse checkouts and submodules, overlapping sets, private copies, pruning, a missing base commit, line counts, patches with file modes; the repository isn't written to |
 | `Tests/PathBarControlsTests.swift` | Comparison header controls in a narrow pane: symbols without titles are narrower, wrapping never exceeds the width, one row when there's room |
@@ -791,7 +792,16 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   `GitChangedFile.id` derives from status and paths so refresh preserves selection.
 - `runData` uses `Process` argument arrays, null stdin, disabled terminal prompts
   and optional locks, `core.fsmonitor` and hooks off (`safeConfiguration`: git would run a repository's
-  own; filters still run), and stable locale. Run git only through it. Drain stdout/stderr concurrently before
+  own), and stable locale. Before each run it asks `RepositoryTrust` (`Git/RepositoryPrograms.swift`)
+  about the programs the repository's own configuration, or a submodule's, names: filters, and whatever
+  downloads objects missing from a partial clone or from Git LFS. Until the person trusts those exact
+  commands in that folder (`RepositoryTrustView`), every filter and download is off, and what can't be
+  checked fails instead of running. Programs from the person's own global or system configuration never
+  ask. A program a remote's URL names (`ext::`, `git-remote-x`) never runs, trusted or not. Only
+  `RepositoryTrust` calls `launch`, which skips all this. Compare names and commands as bytes: Swift calls
+  differently composed text equal, and git doesn't. A new setting that makes git run a program goes in
+  `RepositoryConfiguration`, and a new file it reads settings from in `inspect`'s evidence, each with a
+  test. Run git only through it. Drain stdout/stderr concurrently before
   waiting to avoid pipe deadlocks. Use `runData` for bytes; `run` is lossy UTF-8 for
   metadata, so invalid bytes do not blank an entire result.
 
@@ -805,6 +815,7 @@ Stores are observable JSON-backed objects under
 | `saved-comparisons.json` | `ComparisonStore`: named custom endpoint definitions (`SavedComparison`) |
 | `recent-projects.json` | `RecentProjectsStore`: up to 16 repositories, deduplicated by standardized root path, most recent first |
 | `open-changesets.json` | `OpenChangesetStore`: titles, repository paths, and endpoint definitions for restoration |
+| `trusted-repositories.json` | `RepositoryTrust`: folders, their git directories, and the exact commands each may run |
 | `Themes/*.json` | `ThemeManager` / `ThemeFile`: imported and edited custom color themes |
 
 The three comparison/project stores write atomically, use `LenientDecodable` to
