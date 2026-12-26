@@ -33,7 +33,7 @@ struct RepositoryTrustView: View {
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             HStack(spacing: 8) {
                 Button { answer(true) } label: { Text("Trust").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
                     .disabled(!canTrust)
                 Button { answer(false) } label: { Text("Keep Off").frame(maxWidth: .infinity) }
                     .buttonStyle(.glassProminent).tint(Theme.brand)
