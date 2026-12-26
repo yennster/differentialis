@@ -17,10 +17,7 @@ jobs:
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
           xcodebuild build-for-testing -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
       - run: |
-          xcodebuild test-without-building -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -only-testing:DifferentialisTests/RepositoryTrustTests > /tmp/out.txt 2>&1 &
-          X=$!
-          for i in $(seq 10); do sleep 18; kill -0 $X 2>/dev/null || break; done
-          echo "still running: $(kill -0 $X 2>/dev/null && echo yes || echo no)"
-          ps -axo pid,ppid,etime,command | grep -E "/git|git-|DifferentialisGitTests|\.sh" | grep -v grep | cut -c1-400
-          P=$(pgrep -x Differentialis | head -1); [ -n "$P" ] && sample $P 2 -file /tmp/s.txt >/dev/null 2>&1; grep -E "Tests|RepositoryTrust|GitRepository" /tmp/s.txt | head -40
-          grep -aE "✘|◇|✔|error|recorded" /tmp/out.txt | cut -c1-500 | tail -120
+          rm -rf /tmp/r.xcresult
+          xcodebuild test-without-building -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -resultBundlePath /tmp/r.xcresult -only-testing:DifferentialisTests/TemporaryTimingTests > /tmp/out.txt 2>&1 || true
+          grep -a TIMING /tmp/out.txt | cut -c1-300 | sort -u
+          xcrun xcresulttool get test-results tests --path /tmp/r.xcresult | grep -a TIMING | cut -c1-300 || true
