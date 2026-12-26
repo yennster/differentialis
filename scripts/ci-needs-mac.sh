@@ -14,7 +14,7 @@
 set -euo pipefail
 
 # Paths that can't change what the Mac job builds or tests. Everything else counts, including ci.yml.
-no_mac='^(site/|docs/|tools/|[.]agents/|[^/]+[.]md$|LICENSE$|[.]gitignore$|scripts/(check-site[.]py|check-cli-wait[.]sh|changelog[.]sh|make-dmg[.]sh|test-linux[.]sh|retry-ci[.]sh)$|[.]github/workflows/(release|retry-ci)[.]yml$)'
+no_mac='^(site/|docs/|tools/|[.]agents/|[^/]+[.]md$|LICENSE$|[.]gitignore$|scripts/(check-site[.]py|check-cli-wait[.]sh|changelog[.]sh|make-dmg[.]sh|test-linux[.]sh|retry-ci[.]sh|(check-)?publish-release[.]sh)$|[.]github/workflows/(release|retry-ci)[.]yml$)'
 
 # Hashes the mode, content, and path of the files that count in commit $1.
 key_of() {

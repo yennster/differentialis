@@ -8,6 +8,9 @@ name: CI
 #
 # GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
 # retry-ci.yml re-runs those, asking for an Intel Mac every other time.
+#
+# When a commit on main changes the app's version and everything above passes, the last two jobs
+# publish its GitHub release and build the DMG (release.yml).
 
 on:
   push:
@@ -176,3 +179,53 @@ jobs:
 
       - name: Check the command-line launcher (--wait handshake)
         run: scripts/check-cli-wait.sh
+
+      - name: Check when a release is published
+        run: scripts/check-publish-release.sh
+
+  release:
+    name: Publish a release if the version changed
+    needs: [plan, linux, test, links]
+    # The Mac job may only be missing because a Mac already passed the same files.
+    if: >-
+      ${{ !cancelled()
+      && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.plan.result == 'success' && needs.linux.result == 'success' && needs.links.result == 'success'
+      && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.plan.outputs.mac == 'false')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # to create the release
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2   # the version is compared with the commit before
+          persist-credentials: false
+
+      - name: Publish
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish-release.sh
+
+  # Called from here because a release made with GitHub's own token doesn't start other workflows.
+  dmg:
+    name: Release DMG
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag != '' }}
+    permissions:
+      contents: write   # to attach the DMG and the update feed
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      automatic: true
+    secrets:
+      MACOS_DEVID_P12_BASE64: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
+      MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+      MACOS_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+      SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}

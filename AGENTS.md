@@ -170,7 +170,7 @@ tools/            Icon generator, social-card renderer, Linux test package
 .agents/          Orb setup/resume scripts
 .github/workflows/ci.yml        Build + tests on every push to main and every PR
 .github/workflows/retry-ci.yml  Re-runs CI runs that never got a Mac
-.github/workflows/release.yml   Release DMG, signing/notarization, Sparkle appcast
+.github/workflows/release.yml   Release DMG, signing/notarization, Sparkle appcast (called by ci.yml)
 project.yml       XcodeGen project definition (source of truth for the project)
 ```
 
@@ -990,11 +990,20 @@ does not publish a release. Bump `MARKETING_VERSION` in `project.yml` and update
 the changelog when cutting one, and in the same commit bump the site's version
 (both `data-version` spans and `softwareVersion` in `site/index.html`, and the
 "Current version" line in `site/llms.txt`); `scripts/check-site.py` fails CI
-until they match. Publish the GitHub release promptly after that commit lands,
-since Vercel deploys `main` and the site then advertises the new version.
+until they match. The changelog section needs a date (`## [X.Y.Z] — YYYY-MM-DD`).
 
-`.github/workflows/release.yml` runs on a published GitHub Release or a manual
-tag input. It checks out that tag, builds on macOS 26/Xcode 26, overrides the
+**Merging that commit publishes the release.** When `MARKETING_VERSION` changes on
+`main` and CI passes, CI's `release` job runs `scripts/publish-release.sh`, which
+creates the GitHub release at that commit with the changelog section as its notes,
+and the `dmg` job calls `release.yml`. That becomes the "latest" release (what the
+site and installed apps read) only after the DMG and appcast are attached, and it
+fails rather than ship unsigned. Squash-merge the bump, never bump the version for
+any other reason, and merge nothing else until the release is out. If a job fails,
+re-run the failed jobs of that CI run. `scripts/check-publish-release.sh` tests the
+rules.
+
+`.github/workflows/release.yml` also runs on a GitHub Release published by hand or a
+manual tag input. It checks out that tag, builds on macOS 26/Xcode 26, overrides the
 marketing version from the tag, and derives Sparkle's `CURRENT_PROJECT_VERSION`
 from the full-history commit count. Preserve monotonic build numbers.
 
