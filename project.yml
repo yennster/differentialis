@@ -14,7 +14,7 @@ settings:
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: "2.9.3"
+    revision: 7653e0fd5fedeac1951de8059ca891396f8b808c   # 2.11.1
 targets:
   Differentialis:
     type: application
