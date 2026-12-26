@@ -992,15 +992,14 @@ the changelog when cutting one, and in the same commit bump the site's version
 "Current version" line in `site/llms.txt`); `scripts/check-site.py` fails CI
 until they match. The changelog section needs a date (`## [X.Y.Z] — YYYY-MM-DD`).
 
-**Merging that commit publishes the release.** When `MARKETING_VERSION` changes on
-`main` and CI passes, CI's `release` job runs `scripts/publish-release.sh`, which
-creates the GitHub release at that commit with the changelog section as its notes,
-and the `dmg` job calls `release.yml`. That becomes the "latest" release (what the
-site and installed apps read) only after the DMG and appcast are attached, and it
-fails rather than ship unsigned. Squash-merge the bump, never bump the version for
-any other reason, and merge nothing else until the release is out. If a job fails,
-re-run the failed jobs of that CI run. `scripts/check-publish-release.sh` tests the
-rules.
+**Merging that commit publishes the release.** When a push to `main` changes
+`MARKETING_VERSION` and CI passes, CI builds, signs, and notarizes the DMG
+(`release.yml`), then creates the GitHub release at that commit with the files and
+the changelog section as its notes (`scripts/release.sh`). Nothing is public until
+that last step, and it fails rather than ship unsigned. Never change the version for
+any other reason. If it fails, fix the cause on `main` and run CI by hand there (or
+re-run the failed jobs if nothing needs fixing); the version can stay the same.
+`scripts/check-release.sh` tests the rules.
 
 `.github/workflows/release.yml` also runs on a GitHub Release published by hand or a
 manual tag input. It checks out that tag, builds on macOS 26/Xcode 26, overrides the

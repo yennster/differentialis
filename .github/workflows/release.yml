@@ -2,7 +2,7 @@ name: Release DMG
 
 # When a GitHub Release is published, build Differentialis and attach a
 # drag-to-Applications .dmg so users can download and install it directly.
-# CI calls it for the releases it publishes when the version changes on main (ci.yml).
+# CI calls it when the version changes on main (ci.yml), to build first and then publish the release.
 # Can also be run manually against an existing tag via "Run workflow".
 
 on:
@@ -20,7 +20,7 @@ on:
         type: string
         required: true
       automatic:
-        description: Require signing, and make this the latest release once its files are attached
+        description: Build the commit CI tested, require signing, and publish the release with its files
         type: boolean
         default: false
     secrets:
@@ -43,6 +43,7 @@ permissions:
 jobs:
   build-dmg:
     runs-on: macos-26   # GA Apple-silicon image with Xcode 26 preinstalled
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -211,13 +212,13 @@ jobs:
           rm -f "$RUNNER_TEMP/notary.p8"
 
       - name: Attach DMG to the release
+        if: ${{ !inputs.automatic }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           files: dist/Differentialis-*.dmg
           fail_on_unmatched_files: true
           append_body: true
-          make_latest: ${{ inputs.automatic && 'false' || '' }}
           body: |
 
             ---
@@ -236,6 +237,7 @@ jobs:
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
+          AUTOMATIC: ${{ inputs.automatic }}
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           # Sparkle's CLI tools, pinned to the framework version the app links against.
@@ -276,12 +278,12 @@ jobs:
 
           echo "---- generated appcast.xml ----"
           cat dist/appcast.xml
-          gh release upload "$TAG" dist/appcast.xml --clobber
+          [ "$AUTOMATIC" = true ] || gh release upload "$TAG" dist/appcast.xml --clobber
 
-      # Only now, so the site's download link and installed apps never see a release without files.
-      - name: Make this the latest release
+      # Last, so nothing is public until the signed, notarized files exist.
+      - name: Publish the release
         if: ${{ inputs.automatic }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.tag }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: scripts/release.sh publish "dist/Differentialis-$VERSION.dmg" dist/appcast.xml

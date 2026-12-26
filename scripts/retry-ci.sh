@@ -13,6 +13,12 @@ max_attempts=5
 since="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
 repo="repos/$GITHUB_REPOSITORY"
 
+changes_version() {
+    local patch
+    patch="$(gh api "$repo/commits/$1" --jq '.files[] | select(.filename == "project.yml") | .patch // ""')"
+    grep -qE '^\+ *MARKETING_VERSION:' <<< "$patch"
+}
+
 gh api -X GET "$repo/actions/workflows/ci.yml/runs" -f status=failure -f created=">=$since" -F per_page=100 \
     --jq '.workflow_runs[] | [.id, .run_attempt, .event, .head_sha, .head_repository.full_name // "", .head_branch] | @tsv' |
 while IFS=$'\t' read -r id attempt event sha head_repo branch; do
@@ -32,10 +38,11 @@ while IFS=$'\t' read -r id attempt event sha head_repo branch; do
     fi
     # Re-running an outdated pull request run would cancel the one for its latest push (they share a
     # concurrency group), and a closed or merged pull request doesn't need a Mac. Nor does an older
-    # commit of main or of a branch CI was started on by hand: the latest one's run covers it.
+    # commit of main or of a branch CI was started on by hand: the latest one's run covers it, unless
+    # the older one changes the app's version, since its run also publishes the release.
     if [ "$event" != pull_request ]; then
         head="$(gh api "$repo/commits/$branch" --jq .sha)" || head=""
-        if [ "$head" != "$sha" ]; then
+        if [ "$head" != "$sha" ] && ! { [ "$branch" = main ] && changes_version "$sha"; }; then
             echo "Run $id: not the latest commit on $branch, left alone."
             continue
         fi

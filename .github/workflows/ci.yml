@@ -9,8 +9,9 @@ name: CI
 # GitHub sometimes has no Mac to spare and gives the job up after 15 minutes, before any step runs.
 # retry-ci.yml re-runs those, asking for an Intel Mac every other time.
 #
-# When a commit on main changes the app's version and everything above passes, the last two jobs
-# publish its GitHub release and build the DMG (release.yml).
+# When a push to main changes the app's version and everything above passes, the last two jobs build
+# the signed DMG and publish the GitHub release (release.yml, scripts/release.sh). If that fails, a run
+# started by hand on main tries again.
 
 on:
   push:
@@ -180,36 +181,35 @@ jobs:
       - name: Check the command-line launcher (--wait handshake)
         run: scripts/check-cli-wait.sh
 
-      - name: Check when a release is published
-        run: scripts/check-publish-release.sh
+      - name: Check when a version is released
+        run: scripts/check-release.sh
 
   release:
-    name: Publish a release if the version changed
+    name: Is this a release?
     needs: [plan, linux, test, links]
     # The Mac job may only be missing because a Mac already passed the same files.
     if: >-
       ${{ !cancelled()
-      && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
       && needs.plan.result == 'success' && needs.linux.result == 'success' && needs.links.result == 'success'
       && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.plan.outputs.mac == 'false')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: write   # to create the release
     outputs:
-      tag: ${{ steps.publish.outputs.tag }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 2   # the version is compared with the commit before
-          persist-credentials: false
+          fetch-depth: 0   # the version is compared with the one before the push
 
-      - name: Publish
-        id: publish
+      - name: Decide
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/publish-release.sh
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/release.sh plan
 
   # Called from here because a release made with GitHub's own token doesn't start other workflows.
   dmg:
@@ -217,7 +217,7 @@ jobs:
     needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag != '' }}
     permissions:
-      contents: write   # to attach the DMG and the update feed
+      contents: write   # to publish the release
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
