@@ -1003,22 +1003,22 @@ re-run the failed jobs if nothing needs fixing and no workflow file has changed 
 `main` since, which GitHub refuses); the version can stay the same.
 `scripts/check-release.sh` tests the rules.
 
-`.github/workflows/release.yml` also runs on a GitHub Release published by hand or a
-manual tag input. It checks out that tag, builds on macOS 26/Xcode 26, overrides the
+`release.yml` starts only from CI. It builds on macOS 26/Xcode 26, overrides the
 marketing version from the tag, and derives Sparkle's `CURRENT_PROJECT_VERSION`
 from the full-history commit count. Preserve monotonic build numbers.
 
-`scripts/make-dmg.sh` packages the app. With configured CI secrets, the workflow
-signs Sparkle's nested helpers/framework and the app deepest-first with Developer
-ID/hardened runtime, then notarizes/staples the DMG. Without signing configuration
-it falls back to ad-hoc signing; do not describe that build as notarized. The
-Sparkle appcast is generated over the final DMG and uploaded only when its private
-key is configured. The version's `CHANGELOG.md` section is embedded in the appcast
+`scripts/make-dmg.sh` packages the app. The workflow signs Sparkle's nested
+helpers/framework and the app deepest-first with Developer ID/hardened runtime,
+notarizes and staples the DMG, and signs the Sparkle appcast generated over it. It
+stops if a signing key is missing. The version's `CHANGELOG.md` section is embedded in the appcast
 as Markdown release notes (the update banner's summary), so keep a `## [X.Y.Z]`
 section for every release. `<link>` points at the release's GitHub page and
-`fullReleaseNotesLink` at that tag's `CHANGELOG.md`. Check both `project.yml` and the
-workflow's Sparkle CLI version when updating Sparkle. Publishing a release triggers
-this external delivery flow.
+`fullReleaseNotesLink` at that tag's `CHANGELOG.md`. When updating Sparkle, change the
+commit in `project.yml` and the version and checksum in `release.yml` together.
+
+The signing keys belong in the `release` environment, limited to `main`, which only
+the release job uses. Keep them out of every other job, sign only commits on `main`,
+never put `${{ }}` inside a script there, and pin what that job downloads: actions by commit, tools by SHA-256.
 
 ## Before you finish
 

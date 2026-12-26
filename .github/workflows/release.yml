@@ -1,29 +1,27 @@
 name: Release DMG
 
-# When a GitHub Release is published, build Differentialis and attach a
-# drag-to-Applications .dmg so users can download and install it directly.
-# CI calls it when the version changes on main (ci.yml), to build first and then publish the release.
-# Can also be run manually against an existing tag via "Run workflow".
+# Builds, signs, and notarizes Differentialis as a drag-to-Applications .dmg, then publishes the
+# GitHub release with it and the update feed. Only CI starts it, when the version changes on main
+# (ci.yml); to retry one, run CI by hand on main.
+#
+# This job has the signing keys. They belong in the `release` environment, limited to the branch main,
+# so a workflow edited on another branch can't read them. Everything it downloads is pinned.
+#
+#   MACOS_DEVID_P12_BASE64    base64 of a "Developer ID Application" .p12
+#   MACOS_DEVID_P12_PASSWORD  the .p12 export password
+#   MACOS_NOTARY_KEY_BASE64   base64 of the App Store Connect API key .p8
+#   MACOS_NOTARY_KEY_ID       the key id (e.g. ABCDE12345)
+#   MACOS_NOTARY_ISSUER_ID    the issuer id (a UUID)
+#   SPARKLE_ED_PRIVATE_KEY    signs the update feed; matches SUPublicEDKey in Info.plist
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to build and attach the DMG to (e.g. v0.1.0)"
-        required: true
   workflow_call:
     inputs:
       tag:
-        description: The release's tag
+        description: The tag to release the commit CI tested as (vX.Y.Z)
         type: string
         required: true
-      automatic:
-        description: Build the commit CI tested, require signing, and publish the release with its files
-        type: boolean
-        default: false
-    secrets:
+    secrets:   # the caller passes them by name even when only the environment has them
       MACOS_DEVID_P12_BASE64:
         required: true
       MACOS_DEVID_P12_PASSWORD:
@@ -44,15 +42,19 @@ jobs:
   build-dmg:
     runs-on: macos-26   # GA Apple-silicon image with Xcode 26 preinstalled
     timeout-minutes: 90
+    environment: release
+    env:
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Build the tagged commit, not the default branch. Without this a manual
-          # (workflow_dispatch) run checks out main and would ship whatever is on main under the
-          # requested tag's name. When CI calls this, it's the commit CI just tested.
-          ref: ${{ inputs.automatic && github.sha || github.event.release.tag_name || inputs.tag }}
           fetch-depth: 0   # full history so the Sparkle build number (commit count) is monotonic
+
+      - name: Check that the commit is on main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::Only commits on main are signed."; exit 1; }
 
       - name: Select Xcode 26
         run: |
@@ -63,21 +65,35 @@ jobs:
           swift --version
 
       - name: Install build tools
-        run: brew install xcodegen create-dmg
+        # Pinned and checked, because they run beside the signing keys.
+        run: |
+          fetch() {   # url, sha256, file
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$3" "$1"
+            echo "$2  $RUNNER_TEMP/$3" | shasum -a 256 --check
+          }
+          fetch https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b xcodegen.zip
+          fetch https://github.com/create-dmg/create-dmg/archive/refs/tags/v1.3.0.tar.gz \
+            c50d2bc97c3d6292642bac55f530d247eaf4bf65ee605f26b4caf339383e381c create-dmg.tar.gz
+          fetch https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz \
+            d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98 sparkle.tar.xz
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          tar -xf "$RUNNER_TEMP/create-dmg.tar.gz" -C "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/sparkle"
+          tar -xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/create-dmg-1.3.0" >> "$GITHUB_PATH"
 
       - name: Resolve version
-        id: ver
         run: |
           VERSION="${TAG#v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag."; exit 1; }
           # Monotonic CFBundleVersion for Sparkle's version comparison (marketing version
           # alone isn't what Sparkle compares). Commit count is strictly increasing.
           BUILD_NUMBER="$(git rev-list --count HEAD)"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION:-0.0.0}" >> "$GITHUB_OUTPUT"
-          echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "Building $TAG (marketing ${VERSION:-0.0.0}, build $BUILD_NUMBER)"
-        env:
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Building $TAG (build $BUILD_NUMBER)"
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -90,56 +106,20 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath build \
-            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
-            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build }}" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
             clean build
 
-      # ---- Optional Developer ID signing + notarization -------------------
-      # Enabled automatically when the signing secrets are present; otherwise
-      # the build is ad-hoc signed (see scripts/make-dmg.sh) and still works,
-      # but users get a Gatekeeper prompt on first launch.
-      #
-      # Required repo secrets to enable:
-      #   MACOS_DEVID_P12_BASE64    base64 of a "Developer ID Application" .p12
-      #   MACOS_DEVID_P12_PASSWORD  the .p12 export password
-      #   MACOS_NOTARY_KEY_BASE64   base64 of the App Store Connect API key .p8
-      #   MACOS_NOTARY_KEY_ID       the key id (e.g. ABCDE12345)
-      #   MACOS_NOTARY_ISSUER_ID    the issuer id (a UUID)
-      - name: Detect signing config
-        id: signing
+      - name: Require the signing keys
         env:
           P12: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
-        run: |
-          if [ -n "$P12" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "Developer ID signing + notarization: ENABLED"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Developer ID signing not configured — using ad-hoc fallback."
-          fi
-
-      - name: Detect Sparkle appcast key
-        id: sparkle
-        env:
           KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
-          if [ -n "$KEY" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "Sparkle appcast signing: ENABLED"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "SPARKLE_ED_PRIVATE_KEY not set — appcast will not be generated."
-          fi
-
-      - name: Require signing for an automatic release
-        if: ${{ inputs.automatic && !(steps.signing.outputs.enabled == 'true' && steps.sparkle.outputs.enabled == 'true') }}
-        run: |
-          echo "::error::The signing secrets are missing, so this release would ship unsigned."
-          exit 1
+          [ -n "$P12" ] && [ -n "$KEY" ] \
+            || { echo "::error::The signing secrets are missing, so this release would ship unsigned."; exit 1; }
 
       - name: Import Developer ID certificate
-        if: steps.signing.outputs.enabled == 'true'
         env:
           P12_BASE64: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
@@ -160,7 +140,6 @@ jobs:
           rm -f "$RUNNER_TEMP/devid.p12"
 
       - name: Sign app (Developer ID, hardened runtime)
-        if: steps.signing.outputs.enabled == 'true'
         run: |
           APP="build/Build/Products/Release/Differentialis.app"
           FRAMEWORKS="$APP/Contents/Frameworks"
@@ -190,16 +169,15 @@ jobs:
           chmod +x scripts/make-dmg.sh
           scripts/make-dmg.sh \
             "build/Build/Products/Release/Differentialis.app" \
-            "dist/Differentialis-${{ steps.ver.outputs.version }}.dmg"
+            "dist/Differentialis-$VERSION.dmg"
 
       - name: Notarize and staple
-        if: steps.signing.outputs.enabled == 'true'
         env:
           NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
           NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
         run: |
-          DMG="dist/Differentialis-${{ steps.ver.outputs.version }}.dmg"
+          DMG="dist/Differentialis-$VERSION.dmg"
           echo "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
           codesign --force --timestamp --sign "$IDENTITY" "$DMG" || true
           xcrun notarytool submit "$DMG" \
@@ -211,40 +189,13 @@ jobs:
           xcrun stapler validate "$DMG"
           rm -f "$RUNNER_TEMP/notary.p8"
 
-      - name: Attach DMG to the release
-        if: ${{ !inputs.automatic }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          files: dist/Differentialis-*.dmg
-          fail_on_unmatched_files: true
-          append_body: true
-          body: |
-
-            ---
-            ### Install
-            1. Download `Differentialis-${{ steps.ver.outputs.version }}.dmg` below and open it.
-            2. Drag **Differentialis** onto the **Applications** folder.
-            3. ${{ steps.signing.outputs.enabled == 'true' && 'Signed with Developer ID and notarized by Apple — just open it.' || 'This build is not notarized, so on first launch right-click the app → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Differentialis.app`).' }}
-
-            After this version is installed, future updates install in-app from **Differentialis → Check for Updates…** — no more manual DMG downloads.
-
       # Sparkle in-app updates: generate an EdDSA-signed appcast over the final (notarized,
-      # stapled) DMG and attach it as `appcast.xml`. Installed apps read it from the repo's
+      # stapled) DMG, to attach as `appcast.xml`. Installed apps read it from the repo's
       # "latest" release (SUFeedURL in Info.plist) to self-update.
-      - name: Generate, sign, and publish the Sparkle appcast
-        if: steps.sparkle.outputs.enabled == 'true'
+      - name: Generate and sign the Sparkle appcast
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-          GH_TOKEN: ${{ github.token }}
-          AUTOMATIC: ${{ inputs.automatic }}
         run: |
-          TAG="${{ steps.ver.outputs.tag }}"
-          # Sparkle's CLI tools, pinned to the framework version the app links against.
-          curl -fsSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
-            "https://github.com/sparkle-project/Sparkle/releases/download/2.9.3/Sparkle-2.9.3.tar.xz"
-          mkdir -p "$RUNNER_TEMP/sparkle"
-          tar -xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
           printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_ed_private"
 
           # Release notes for the in-app update banner: this version's CHANGELOG section,
@@ -252,7 +203,6 @@ jobs:
           # --embed-release-notes puts it in the item's <description> (sparkle:format="markdown")
           # instead of linking a notes file we never upload. If the section is missing the
           # appcast simply has no notes and the banner shows its generic line.
-          VERSION="${{ steps.ver.outputs.version }}"
           NOTES="dist/Differentialis-${VERSION}.md"
           scripts/changelog.sh "$VERSION" > "$NOTES" || true
           if [ ! -s "$NOTES" ]; then
@@ -278,12 +228,9 @@ jobs:
 
           echo "---- generated appcast.xml ----"
           cat dist/appcast.xml
-          [ "$AUTOMATIC" = true ] || gh release upload "$TAG" dist/appcast.xml --clobber
 
       # Last, so nothing is public until the signed, notarized files exist.
       - name: Publish the release
-        if: ${{ inputs.automatic }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.ver.outputs.version }}
         run: scripts/release.sh publish "dist/Differentialis-$VERSION.dmg" dist/appcast.xml
