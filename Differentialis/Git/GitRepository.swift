@@ -1069,8 +1069,8 @@ struct GitRepository: Sendable {
     /// Programs the repository's own configuration names stay off unless it is trusted (`RepositoryTrust`).
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
-        let restrictions = try RepositoryTrust.shared.restrictions(for: self)
-        return try launch(args, input: input, timeout: timeout, environment: restrictions.merging(environment) { $1 })
+        let trust = try RepositoryTrust.shared.environment(for: self)
+        return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
     }
 
     /// `runData` without asking `RepositoryTrust`, for its own look at the configuration. Anything else

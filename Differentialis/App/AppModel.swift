@@ -290,7 +290,7 @@ final class AppModel {
                 let resolved = try? repository.customChangeset(
                     a: item.a, b: item.b, sinceMergeBase: item.sinceMergeBase)
                 // With its programs off a partial clone can lack what the sides need: like offline.
-                if resolved == nil, (try? RepositoryTrust.shared.restrictions(for: repository))?.isEmpty != true {
+                if resolved == nil, RepositoryTrust.shared.isRestricted(repository) {
                     return (false, nil)
                 }
                 return (true, resolved)
@@ -604,14 +604,24 @@ final class AppModel {
         let queued = Set(trustRequests.flatMap(\.sets))
         let new = RepositoryTrust.shared.unanswered(sets).filter { !queued.contains($0) }
         guard !new.isEmpty else { return }
-        trustRequests.append(RepositoryTrustRequest(url: url, sets: new))
-        showMainWindow?()
+        // A repository that keeps changing its commands has one question waiting, with the latest.
+        let request = RepositoryTrustRequest(url: url, sets: new)
+        if let waiting = trustRequests.dropFirst().firstIndex(where: { $0.url == url }) {
+            trustRequests[waiting] = request
+        } else {
+            trustRequests.append(request)
+            showMainWindow?()
+        }
     }
 
     func answer(_ request: RepositoryTrustRequest, trust: Bool) {
         guard let index = trustRequests.firstIndex(where: { $0.id == request.id }) else { return }
         trustRequests.remove(at: index)
-        guard trust else { return RepositoryTrust.shared.keepOff(request.sets) }
+        guard trust else {
+            RepositoryTrust.shared.keepOff(request.sets)
+            trustRequests.removeAll { RepositoryTrust.shared.unanswered($0.sets).isEmpty }
+            return
+        }
         RepositoryTrust.shared.trust(request.sets)
         trustRevision += 1
         for changeset in changesets where changeset.repoPath == request.url.standardizedFileURL.path {

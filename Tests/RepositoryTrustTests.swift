@@ -12,8 +12,9 @@ struct RepositoryTrustTests {
         var last: [RepositoryProgramSet] { lock.withLock { requests.last ?? [] } }
         var count: Int { lock.withLock { requests.count } }
 
-        init(file: URL? = nil) {
-            trust = RepositoryTrust(fileURL: file)
+        /// `keepsAnswers` keeps every answer however new its files are, to test that a change is noticed.
+        init(file: URL? = nil, keepsAnswers: Bool = false) {
+            trust = RepositoryTrust(fileURL: file, settlingTime: keepsAnswers ? -3600 : 2)
             trust.observeBlocked { [weak self] _, sets in
                 guard let self else { return }
                 self.lock.withLock { self.requests.append(sets) }
@@ -31,6 +32,8 @@ struct RepositoryTrustTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return (script.path, ran)
     }
+
+    private static let transports = "http:https:ssh:git:file"
 
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
@@ -124,43 +127,81 @@ struct RepositoryTrustTests {
         }
     }
 
+    /// A clone without `file.txt`'s content.
+    private func partialClone(in fixture: TemporaryGitRepository) throws -> (clone: GitRepository, origin: TemporaryGitRepository) {
+        let origin = try TemporaryGitRepository()
+        try origin.write("one\n", to: "file.txt")
+        try origin.commitAll("base")
+        try origin.git(["config", "uploadpack.allowFilter", "true"])
+        try origin.git(["config", "uploadpack.allowAnySHA1InWant", "true"])
+        let folder = fixture.directory.appendingPathComponent("clone")
+        try fixture.git(["clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://\(origin.directory.path)", folder.path])
+        return (GitRepository(url: folder), origin)
+    }
+
     @Test("missing objects aren't downloaded with a program the repository names until it's trusted",
-          arguments: ["remote.origin.uploadpack", "remote.origin.url", "core.sshCommand", "url"])
+          arguments: ["remote.origin.uploadpack", "core.sshCommand"])
     func download(setting: String) throws {
         let asker = Asker()
         try asker.run {
-            let origin = try TemporaryGitRepository()
-            try origin.write("one\n", to: "file.txt")
-            try origin.commitAll("base")
-            try origin.git(["config", "uploadpack.allowFilter", "true"])
-            try origin.git(["config", "uploadpack.allowAnySHA1InWant", "true"])
             let fixture = try TemporaryGitRepository()
-            let folder = fixture.directory.appendingPathComponent("clone")
-            try fixture.git(["clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://\(origin.directory.path)", folder.path])
-            let clone = GitRepository(url: folder)
+            let (clone, origin) = try partialClone(in: fixture)
             let (command, ran) = try script("download", in: fixture, body: "exec git-upload-pack '\(origin.directory.path)'")
-            switch setting {
-            case "remote.origin.url":
-                try clone.run(["config", "protocol.ext.allow", "always"])
-                try clone.run(["config", setting, "ext::\(command)"])
-            case "core.sshCommand":
-                try clone.run(["config", "remote.origin.url", "ssh://example.invalid/x"])
-                try clone.run(["config", setting, command])
-            case "url":
-                try clone.run(["config", "protocol.ext.allow", "always"])
-                try clone.run(["config", "url.ext::\(command) .insteadOf", "x:"])
-                try clone.run(["config", "remote.origin.url", "x:"])
-            default:
-                try clone.run(["config", "remote.origin.url", "file://\(origin.directory.path)"])
-                try clone.run(["config", setting, command])
-            }
+            if setting == "core.sshCommand" { try clone.run(["config", "remote.origin.url", "ssh://example.invalid/x"]) }
+            try clone.run(["config", setting, command])
 
             #expect(throws: (any Error).self) { try clone.blobData(ref: "HEAD", path: "file.txt") }
             #expect(!exists(ran))
-            #expect(!asker.last.isEmpty)
+            #expect(asker.last.flatMap(\.programs) == [RepositoryProgram(setting: setting.lowercased(), command: command)])
+            // Either one stops the download; git before 2.45 knows only the second.
+            let environment = try asker.trust.environment(for: clone)
+            #expect(environment["GIT_NO_LAZY_FETCH"] == "1")
+            #expect(environment["GIT_ALLOW_PROTOCOL"] == "")
 
             asker.trust.trust(asker.last)
+            #expect(try asker.trust.environment(for: clone) == ["GIT_ALLOW_PROTOCOL": Self.transports])
             _ = try? clone.blobData(ref: "HEAD", path: "file.txt")
+            #expect(exists(ran))
+        }
+    }
+
+    enum URLProgram: CaseIterable { case external, rewritten, split, alias, scheme, remoteFile }
+
+    @Test("a program a remote's URL names never runs, even in a trusted repository", arguments: URLProgram.allCases)
+    func urlProgram(kind: URLProgram) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            let (clone, _) = try partialClone(in: fixture)
+            let (command, ran) = try script("url", in: fixture, body: "exit 1")
+            try clone.run(["config", "protocol.allow", "always"])
+            try clone.run(["config", "protocol.ext.allow", "always"])
+            switch kind {
+            case .external: try clone.run(["config", "remote.origin.url", "ext::\(command)"])
+            case .rewritten:
+                try clone.run(["config", "url.ext::\(command) .insteadOf", "x:"])
+                try clone.run(["config", "remote.origin.url", "x:"])
+            case .split:
+                try clone.run(["config", "url.e.insteadOf", "x"])
+                try clone.run(["config", "remote.origin.url", "xxt::\(command)"])
+            case .alias:
+                try clone.run(["config", "alias.remote-foo", "!\(command);:"])
+                try clone.run(["config", "remote.origin.url", "foo::bar"])
+            case .scheme:
+                try clone.run(["config", "alias.remote-foo", "!\(command);:"])
+                try clone.run(["config", "remote.origin.url", "foo://bar"])
+            case .remoteFile:
+                try clone.run(["config", "--unset-all", "remote.origin.url"])
+                let folder = clone.url.appendingPathComponent(".git/remotes")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data("URL: ext::\(command)\n".utf8).write(to: folder.appendingPathComponent("origin"))
+            }
+            #expect(throws: (any Error).self) { try clone.blobData(ref: "HEAD", path: "file.txt") }
+            asker.trust.trust(asker.last)
+            #expect(throws: (any Error).self) { try clone.blobData(ref: "HEAD", path: "file.txt") }
+            #expect(!exists(ran))
+            // It would run otherwise.
+            _ = try? clone.launch(["cat-file", "blob", "HEAD:file.txt"])
             #expect(exists(ran))
         }
     }
@@ -190,20 +231,20 @@ struct RepositoryTrustTests {
         try other.git(["config", "filter.assets.clean", "cat"])
 
         let first = Asker(file: file)
-        #expect(try !first.trust.restrictions(for: fixture.repository).isEmpty)
+        #expect(try first.trust.environment(for: fixture.repository).values.contains("filter.assets.clean"))
         let asked = first.last
         first.trust.keepOff(asked)
-        #expect(try !first.trust.restrictions(for: fixture.repository).isEmpty)
+        #expect(try first.trust.environment(for: fixture.repository).values.contains("filter.assets.clean"))
         #expect(first.count == 1)
 
         let second = Asker(file: file)
-        #expect(try !second.trust.restrictions(for: fixture.repository).isEmpty)
+        #expect(second.trust.isRestricted(fixture.repository))
         #expect(second.last == asked)
         second.trust.trust(asked)
 
         let third = Asker(file: file)
-        #expect(try third.trust.restrictions(for: fixture.repository).isEmpty)
-        #expect(try !third.trust.restrictions(for: other.repository).isEmpty)
+        #expect(!third.trust.isRestricted(fixture.repository))
+        #expect(third.trust.isRestricted(other.repository))
         #expect(third.count == 1)
     }
 
@@ -215,62 +256,269 @@ struct RepositoryTrustTests {
             try fixture.write("one\n", to: "file.txt")
             try fixture.commitAll("base")
             try fixture.write("not an index", to: ".git/index")
-            #expect(try !asker.trust.restrictions(for: fixture.repository).isEmpty)
+            #expect(asker.trust.isRestricted(fixture.repository))
             #expect(try fixture.repository.commits(limit: 1).count == 1)
+        }
+    }
+
+    /// Appends to a configuration file as bytes, which can hold names `git config` arguments can't.
+    private func append(_ text: String, to url: URL) throws {
+        try (((try? Data(contentsOf: url)) ?? Data()) + Data(text.utf8)).write(to: url)
+    }
+
+    @Test("filter names Swift's text comparison would misread",
+          arguments: ["\u{301}x", "x\u{600}", "\u{e9}", "e\u{301}"])
+    func oddFilterNames(name: String) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("* filter=\(name)\n", to: ".gitattributes")
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let (command, ran) = try script("filter", in: fixture)
+            let config = fixture.directory.appendingPathComponent(".git/config")
+            for other in ["\u{e9}", "e\u{301}"] where !other.utf8.elementsEqual(name.utf8) {
+                try append("[filter \"\(other)\"]\n\tclean = cat\n", to: config)
+            }
+            try append("[filter \"\(name)\"]\n\tclean = \(command)\n", to: config)
+            try fixture.write("two\n", to: "file.txt")
+            // Its name can't be handed to git to turn it off, so git doesn't run at all.
+            #expect(throws: GitError.self) { try fixture.repository.workingChanges(scope: .all) }
+            #expect(!exists(ran))
+            #expect(asker.last.flatMap(\.programs).contains { $0.command == command })
+            asker.trust.trust(asker.last)
+            #expect(try fixture.repository.workingChanges(scope: .all).map(\.path) == ["file.txt"])
+            #expect(exists(ran))
+        }
+    }
+
+    /// Makes `folder` a repository with a hostile filter waiting to run, by hand and outside any index.
+    private func plantRepository(at folder: URL, command: String) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let repository = GitRepository(url: folder)
+        try repository.launch(["init", "--quiet"])
+        try Data("* filter=evil\n".utf8).write(to: folder.appendingPathComponent(".gitattributes"))
+        try Data("one\n".utf8).write(to: folder.appendingPathComponent("f"))
+        try repository.launch(["add", "--all"])
+        try repository.launch(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--message", "base"])
+        try repository.launch(["config", "filter.evil.clean", command])
+        try Data("two\n".utf8).write(to: folder.appendingPathComponent("f"))
+    }
+
+    private func addSubmodule(_ path: String, commit: String, to folder: URL) throws {
+        try GitRepository(url: folder).launch(["update-index", "--add", "--cacheinfo", "160000,\(commit),\(path)"])
+    }
+
+    enum HiddenSubmodule: CaseIterable { case sharedGitDirectory, movedWorkingTree }
+
+    @Test("submodules reached through a shared git directory or a moved working tree", arguments: HiddenSubmodule.allCases)
+    func hiddenSubmodule(kind: HiddenSubmodule) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let (command, ran) = try script("filter", in: fixture)
+            let commit = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let directory = fixture.directory
+            func plain(_ path: String) throws -> URL {
+                let folder = directory.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try GitRepository(url: folder).launch(["init", "--quiet"])
+                try GitRepository(url: folder).launch(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "--message", "base"])
+                return folder
+            }
+            switch kind {
+            case .sharedGitDirectory:
+                let first = try plain("a")
+                try addSubmodule("deep", commit: commit, to: first)
+                try FileManager.default.moveItem(at: first.appendingPathComponent(".git"), to: directory.appendingPathComponent(".git/store"))
+                try FileManager.default.createDirectory(at: directory.appendingPathComponent("b"), withIntermediateDirectories: true)
+                for name in ["a", "b"] { try fixture.write("gitdir: ../.git/store\n", to: "\(name)/.git") }
+                try plantRepository(at: directory.appendingPathComponent("b/deep"), command: command)
+                for name in ["a", "b"] { try addSubmodule(name, commit: commit, to: directory) }
+            case .movedWorkingTree:
+                let library = try plain("lib")
+                try addSubmodule("deep", commit: commit, to: library)
+                try plantRepository(at: library.appendingPathComponent("wtree/deep"), command: command)
+                try GitRepository(url: library).launch(["config", "core.worktree", "../wtree"])
+                try addSubmodule("lib", commit: commit, to: directory)
+            }
+            _ = try? fixture.repository.workingChanges(scope: .all)
+            #expect(!exists(ran))
+            #expect(asker.last.flatMap(\.programs).map(\.command) == [command])
+            asker.trust.trust(asker.last)
+            _ = try? fixture.repository.workingChanges(scope: .all)
+            #expect(exists(ran))
+        }
+    }
+
+    @Test("a submodule that can't be checked stops git instead of being skipped")
+    func uncheckedSubmodule() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let commit = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let folder = fixture.directory.appendingPathComponent("lib")
+            try plantRepository(at: folder, command: "cat")
+            try append("[broken\n", to: folder.appendingPathComponent(".git/config"))
+            try addSubmodule("lib", commit: commit, to: fixture.directory)
+            #expect(throws: GitError.self) { try fixture.repository.workingChanges(scope: .all) }
+
+            // With the submodule's repository gone, git can still read the history.
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(".git"))
+            try fixture.write("gitdir: ../.git/gone\n", to: "lib/.git")
+            #expect(try fixture.repository.commits(limit: 1).count == 1)
+        }
+    }
+
+    @Test("another folder that points at a trusted repository's git directory isn't trusted")
+    func borrowedTrust() throws {
+        let asker = Asker()
+        try asker.run {
+            let trusted = try TemporaryGitRepository(), other = try TemporaryGitRepository()
+            try trusted.write("one\n", to: "file.txt")
+            try trusted.commitAll("base")
+            try trusted.git(["config", "filter.assets.clean", "sh Tools/convert.sh"])
+            #expect(asker.trust.isRestricted(trusted.repository))
+            asker.trust.trust(asker.last)
+            #expect(!asker.trust.isRestricted(trusted.repository))
+
+            try FileManager.default.removeItem(at: other.directory.appendingPathComponent(".git"))
+            try other.write("gitdir: \(trusted.directory.path)/.git\n", to: ".git")
+            #expect(asker.trust.isRestricted(other.repository))
+        }
+    }
+
+    enum Change: CaseIterable { case config, linkedConfig, worktreeConfig, includedFile, missingInclude, submodule, dateSetBack }
+
+    /// In a linked worktree, as a repository's own `.git` folder changes along with most files in it.
+    @Test("a program added after the first look is noticed", arguments: Change.allCases)
+    func changeNoticed(change: Change) throws {
+        let asker = Asker(keepsAnswers: true)
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let config = fixture.directory.appendingPathComponent(".git/config")
+            let included = fixture.directory.appendingPathComponent(".git/included")
+            let evil = "[filter \"evil\"]\n\tclean = cat\n"
+            let worktree = fixture.directory.appendingPathComponent("worktree")
+            try fixture.git(["worktree", "add", "--quiet", "--detach", worktree.path])
+            let repository = GitRepository(url: worktree)
+            let library = worktree.appendingPathComponent("lib")
+            let commit = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            var target = config
+            switch change {
+            case .linkedConfig:
+                target = fixture.directory.appendingPathComponent("linked")
+                try FileManager.default.moveItem(at: config, to: target)
+                try FileManager.default.createSymbolicLink(atPath: config.path, withDestinationPath: "../linked")
+            case .worktreeConfig:
+                try append("[extensions]\n\tworktreeConfig = true\n[core]\n\trepositoryFormatVersion = 1\n", to: config)
+                target = fixture.directory.appendingPathComponent(".git/worktrees/worktree/config.worktree")
+            case .includedFile, .missingInclude:
+                target = included
+                if change == .includedFile { try append("[some]\n\tthing = 1\n", to: included) }
+                try append("[include]\n\tpath = included\n", to: config)
+            case .dateSetBack:
+                try append("#" + String(repeating: "x", count: evil.utf8.count - 2) + "\n", to: config)
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: config.path)
+            case .config, .submodule: break
+            }
+            #expect(!asker.trust.isRestricted(repository))
+            #expect(!asker.trust.isRestricted(repository))
+            switch change {
+            case .submodule:
+                try plantRepository(at: library, command: "cat")
+                try addSubmodule("lib", commit: commit, to: worktree)
+            case .dateSetBack:
+                let text = String(decoding: try Data(contentsOf: config), as: UTF8.self)
+                let start = try #require(text.range(of: "#x"))
+                let handle = try FileHandle(forWritingTo: config)
+                try handle.write(contentsOf: Data((text[..<start.lowerBound] + evil).utf8))
+                try handle.close()
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: config.path)
+            default: try append(evil, to: target)
+            }
+            #expect(asker.trust.isRestricted(repository))
         }
     }
 
     // MARK: - Configuration
 
-    private func configuration(_ entries: [(scope: String, key: String, value: String)]) throws -> RepositoryConfiguration {
-        try RepositoryConfiguration(listing: Data(entries.map { "\($0.scope)\0\($0.key)\n\($0.value)\0" }.joined().utf8))
+    private func configuration(_ entries: [(scope: String, key: String, value: String)],
+                               usedLFS: Bool = false) throws -> RepositoryConfiguration {
+        let listing = entries.map { "\($0.scope)\0file:/x\0\($0.key)\n\($0.value)\0" }.joined()
+        return try RepositoryConfiguration(listing: Data(listing.utf8), usedLFS: usedLFS)
     }
+
+    private let globalLFS = (scope: "global", key: "filter.lfs.process", value: "git-lfs filter-process")
 
     @Test("the person's own programs never count, and the repository's do only when something runs them")
     func scopes() throws {
-        let own = try configuration([("global", "filter.lfs.process", "git-lfs filter-process"),
-                                     ("system", "credential.helper", "!mine"), ("global", "core.sshcommand", "ssh -i key"),
+        let own = try configuration([globalLFS, ("system", "credential.helper", "!mine"), ("global", "core.sshcommand", "ssh -i key"),
                                      ("local", "remote.origin.promisor", "true"), ("local", "remote.origin.url", "https://example.invalid/x"),
-                                     ("local", "credential.helper", "osxkeychain"), ("local", "filter.lfs.process", "git-lfs filter-process"),
-                                     ("local", "remote.origin.uploadpack", "git-upload-pack")])
+                                     ("local", "credential.helper", "osxkeychain"), ("local", "credential.helper", "cache --timeout=3600"),
+                                     ("local", "filter.lfs.process", "git-lfs filter-process"), ("local", "alias.st", "!git status"),
+                                     ("local", "remote.origin.uploadpack", "git-upload-pack")], usedLFS: true)
         #expect(own.programs.isEmpty)
-        #expect(own.filters == ["lfs"])
+        #expect(own.filters == [Data("lfs".utf8)])
+        #expect(own.filtersToKeepOff.isEmpty)
 
         // A full clone without Git LFS never downloads, so its SSH command never runs.
-        #expect(try configuration([("local", "core.sshcommand", "sh x")]).programs.isEmpty)
-        for enabler in [("global", "filter.lfs.smudge", "git-lfs smudge -- %f"), ("worktree", "extensions.partialclone", "origin")] {
-            #expect(try configuration([enabler, ("local", "core.sshcommand", "sh x")]).programs.map(\.command) == ["sh x"])
-        }
-        let lfs = try configuration([("global", "filter.lfs.smudge", "git-lfs smudge -- %f"),
-                                     ("local", "lfs.extension.a.b.clean", "sh c"), ("worktree", "lfs.customtransfer.t.path", "sh t"),
+        let ssh = (scope: "local", key: "core.sshcommand", value: "ssh -i ~/.ssh/work")
+        #expect(try configuration([ssh]).programs.isEmpty)
+        #expect(try configuration([("worktree", "extensions.partialclone", "origin"), ssh]).programs.count == 1)
+        #expect(try configuration([globalLFS, ssh], usedLFS: true).programs.count == 1)
+        // With Git LFS installed but never used here, no question, and Git LFS stays off.
+        let unused = try configuration([globalLFS, ("global", "filter.other.clean", "cat"), ssh])
+        #expect(unused.programs.isEmpty)
+        #expect(unused.filtersToKeepOff == [Data("lfs".utf8)])
+    }
+
+    @Test("Git LFS settings and helpers that run a program")
+    func lfsPrograms() throws {
+        let lfs = try configuration([globalLFS, ("local", "lfs.extension.a.b.clean", "sh c"), ("worktree", "lfs.customtransfer.t.path", "sh"),
+                                     ("worktree", "lfs.customtransfer.t.args", "t.sh"),
                                      ("local", "credential.https://example.invalid.helper", "!sh h"),
-                                     ("local", "lfs.url", "https://example.invalid/lfs")])
-        #expect(lfs.programs.map(\.command) == ["sh c", "sh t", "!sh h"])
-        #expect(lfs.programs.map(\.title) == ["Git LFS “extension.a.b”", "Git LFS “customtransfer.t”", "Sign-in “https://example.invalid”"])
+                                     ("local", "credential.helper", "store --file=x"),
+                                     ("local", "alias.credential-foo", "other"), ("local", "alias.other", "!sh a"),
+                                     ("local", "lfs.url", "https://example.invalid/lfs")], usedLFS: true)
+        #expect(lfs.programs.map(\.command) == ["sh c", "sh", "t.sh", "!sh h", "store --file=x", "other", "!sh a"])
+        #expect(lfs.programs.map(\.title) == ["Git LFS “extension.a.b”", "Git LFS “customtransfer.t”", "Git LFS arguments “customtransfer.t”",
+                                              "Sign-in “https://example.invalid”", "Sign-in", "Alias “credential-foo”", "Alias “other”"])
     }
 
-    @Test("a filter that isn't valid text is an error, other settings aren't")
+    @Test("a command that isn't valid text is an error, other settings aren't")
     func unreadable() throws {
-        var filter = Data("local\0filter.".utf8)
-        filter += [0xFF] + Data(".clean\ncat\0".utf8)
-        #expect(throws: GitError.self) { try RepositoryConfiguration(listing: filter) }
-        var command = Data("local\0filter.a.clean\ncat ".utf8)
-        command += [0xFF, 0]
-        #expect(throws: GitError.self) { try RepositoryConfiguration(listing: command) }
-        var name = Data("local\0user.name\n".utf8)
-        name += [0xE9, 0]
-        #expect(try RepositoryConfiguration(listing: name).programs.isEmpty)
+        func parse(_ text: String, _ byte: UInt8, _ end: String = "") throws -> RepositoryConfiguration {
+            var listing = Data("local\0file:/x\0\(text)".utf8)
+            listing.append(byte)
+            listing.append(Data("\(end)\0".utf8))
+            return try RepositoryConfiguration(listing: listing, usedLFS: false)
+        }
+        #expect(throws: GitError.self) { try parse("filter.", 0xFF, ".clean\ncat") }
+        #expect(throws: GitError.self) { try parse("filter.a.clean\ncat ", 0xFF) }
+        #expect(try parse("user.name\n", 0xE9).programs.isEmpty)
     }
 
-    @Test("each command is asked about once, with the hidden command of a URL rule")
+    @Test("commands that only look the same are different")
+    func exactCommands() {
+        #expect(RepositoryProgram(setting: "a", command: "\u{e9}") != RepositoryProgram(setting: "a", command: "e\u{301}"))
+    }
+
+    @Test("each command is asked about once, however many settings name it")
     func rows() {
-        let programs = [("filter.a.clean", "sh x"), ("filter.a.smudge", "sh x"), ("filter.a.process", "sh y\n"), ("url.ext::sh z.insteadof", "x:")]
+        let programs = [("filter.a.clean", "sh x"), ("filter.a.smudge", "sh x"), ("filter.a.process", "sh y\n")]
             .map { RepositoryProgram(setting: $0.0, command: $0.1) }
         let request = RepositoryTrustRequest(url: URL(fileURLWithPath: "/tmp/re\u{202E}po"),
-                                             sets: [RepositoryProgramSet(path: "a", programs: programs), RepositoryProgramSet(path: "b", programs: programs)])
+                                             sets: [RepositoryProgramSet(folder: "a", gitDirectory: "a", programs: programs), RepositoryProgramSet(folder: "b", gitDirectory: "b", programs: programs)])
         #expect(request.name == "re\\u{202E}po")
-        #expect(request.rows == [.init(title: "Filter “a”", command: "sh x"), .init(title: "Filter “a”", command: "sh y\\n"),
-                                 .init(title: "Download", command: "ext::sh z")])
+        #expect(request.rows == [.init(title: "Filter “a”", command: "sh x"), .init(title: "Filter “a”", command: "sh y\\n")])
     }
 
     @Test("hidden and reordering characters are spelled out")
