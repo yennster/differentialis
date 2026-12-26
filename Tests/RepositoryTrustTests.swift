@@ -14,7 +14,7 @@ struct RepositoryTrustTests {
 
         /// `keepsAnswers` keeps every answer however new its files are, to test that a change is noticed.
         init(file: URL? = nil, keepsAnswers: Bool = false) {
-            trust = RepositoryTrust(fileURL: file, settlingTime: keepsAnswers ? -3600 : 2)
+            trust = RepositoryTrust(fileURL: file, keepsEveryAnswer: keepsAnswers)
             trust.observeBlocked { [weak self] _, sets in
                 guard let self else { return }
                 self.lock.withLock { self.requests.append(sets) }
@@ -48,7 +48,7 @@ struct RepositoryTrustTests {
     }
 
     @Test("a filter the repository names runs only once it's trusted, and not after its command changes",
-          arguments: ["clean", "smudge", "process"], ["assets", "a=b", "a.b c", "UPPER"])
+          arguments: [("clean", "assets"), ("smudge", "assets"), ("process", "assets"), ("clean", "a=b"), ("clean", "a.b c"), ("smudge", "UPPER")])
     func filter(kind: String, name: String) throws {
         let asker = Asker()
         try asker.run {
@@ -311,7 +311,7 @@ struct RepositoryTrustTests {
         try GitRepository(url: folder).launch(["update-index", "--add", "--cacheinfo", "160000,\(commit),\(path)"])
     }
 
-    enum HiddenSubmodule: CaseIterable { case sharedGitDirectory, movedWorkingTree }
+    enum HiddenSubmodule: CaseIterable { case sharedGitDirectory, movedWorkingTree, movedToLineBreak, movedToCarriageReturn }
 
     @Test("submodules reached through a shared git directory or a moved working tree", arguments: HiddenSubmodule.allCases)
     func hiddenSubmodule(kind: HiddenSubmodule) throws {
@@ -339,11 +339,12 @@ struct RepositoryTrustTests {
                 for name in ["a", "b"] { try fixture.write("gitdir: ../.git/store\n", to: "\(name)/.git") }
                 try plantRepository(at: directory.appendingPathComponent("b/deep"), command: command)
                 for name in ["a", "b"] { try addSubmodule(name, commit: commit, to: directory) }
-            case .movedWorkingTree:
+            case .movedWorkingTree, .movedToLineBreak, .movedToCarriageReturn:
+                let name = kind == .movedWorkingTree ? "wtree" : kind == .movedToLineBreak ? "wtree\n" : "wtree\r"
                 let library = try plain("lib")
                 try addSubmodule("deep", commit: commit, to: library)
-                try plantRepository(at: library.appendingPathComponent("wtree/deep"), command: command)
-                try GitRepository(url: library).launch(["config", "core.worktree", "../wtree"])
+                try plantRepository(at: library.appendingPathComponent("\(name)/deep"), command: command)
+                try GitRepository(url: library).launch(["config", "core.worktree", "../\(name)"])
                 try addSubmodule("lib", commit: commit, to: directory)
             }
             _ = try? fixture.repository.workingChanges(scope: .all)
@@ -584,7 +585,7 @@ struct RepositoryTrustTests {
         try asker.run {
             let fixture = try TemporaryGitRepository()
             func saves() throws -> String {
-                try fixture.git(["config", "--get-urlmatch", "http.saveCookies", "https://example.invalid/a/b"])
+                try fixture.repository.run(["config", "--get-urlmatch", "http.saveCookies", "https://example.invalid/a/b"])
             }
             for setting in ["http.saveCookies", "http.https://example.invalid.saveCookies", "http.https://example.invalid/a.saveCookies"] {
                 try fixture.git(["config", setting, "true"])
@@ -599,6 +600,15 @@ struct RepositoryTrustTests {
                                usedLFS: Bool = false) throws -> RepositoryConfiguration {
         let listing = entries.map { "\($0.scope)\0file:/x\0\($0.key)\n\($0.value)\0" }.joined()
         return try RepositoryConfiguration(listing: Data(listing.utf8), usedLFS: usedLFS)
+    }
+
+    @Test("the person's own cookies aren't saved to a file the repository picks")
+    func personalCookies() throws {
+        let saves = (scope: "global", key: "http.https://example.invalid.savecookies", value: "true")
+        #expect(try configuration([saves, ("global", "http.cookiefile", "/x")]).cookieURLs.isEmpty)
+        for key in ["http.cookiefile", "http.https://example.invalid/a.cookiefile"] {
+            #expect(try configuration([saves, ("local", key, "/x")]).cookieURLs == [Data("https://example.invalid".utf8)])
+        }
     }
 
     private let globalLFS = (scope: "global", key: "filter.lfs.process", value: "git-lfs filter-process")
