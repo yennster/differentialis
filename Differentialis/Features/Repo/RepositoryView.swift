@@ -127,6 +127,7 @@ struct RepositoryView: View {
         .task(id: "\(repo.url.path)|\(autoRefresh)") { await watchRepository() }
         // Overlapping refreshes are fine: each loader's token drops all but the newest result.
         .onChange(of: refreshRequests.count) { _, _ in Task { await refresh() } }
+        .onChange(of: model.trustRevision) { _, _ in Task { await refresh() } }
     }
 
     // MARK: - Layout

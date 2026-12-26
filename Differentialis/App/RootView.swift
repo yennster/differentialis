@@ -117,6 +117,12 @@ struct RootView: View {
                                     set: { model.showShortcuts = $0 })) {
             KeyboardShortcutsView()
         }
+        // One at a time: a sheet asked for while another sheet or alert is up may never show.
+        .sheet(item: Binding(get: { model.showShortcuts || model.errorMessage != nil ? nil : model.trustRequests.first },
+                             set: { _ in })) { request in
+            RepositoryTrustView(request: request) { model.answer(request, trust: $0) }
+                .interactiveDismissDisabled()
+        }
         .overlay(alignment: .bottom) {
             if let update = model.updater.available {
                 UpdateBanner(update: update)
@@ -166,6 +172,7 @@ struct RootView: View {
                             CommandLineWaitBanner(comparison: comparison)
                         }
                     }
+                    .environment(\.changesetRevision, model.trustRevision)
                     .id(comparison.id)
             } else {
                 WelcomeView()
