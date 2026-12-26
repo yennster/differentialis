@@ -37,10 +37,14 @@ reaches `main` and CI publishes it.
   files, so a repository from an untrusted archive could run code as soon as it was opened. Differentialis
   now turns both off for every git command it runs. In a very large repository that relies on a monitor,
   listing changes can take longer.
+- **Viewing a disguised entry no longer runs a program.** An entry in a repository that looks like a file
+  but names a commit could run a text conversion or signature program from the repository's settings when
+  you opened it ([#218](https://github.com/yennster/differentialis/issues/218)).
 - **Asks before a repository runs its own programs.** When a repository's own settings, or a submodule's,
   name a filter or a program that downloads files, it opens with them off and the app lists the exact
   commands. Choose **Trust** to let them run, or **Keep Off**. The app remembers what you trust and asks
-  again if a command changes. Git LFS as you normally install it, and ordinary partial clones, never ask
+  again if a command changes. A program named in a remote's URL never runs, and downloads never save
+  cookies to a file the repository picks. Git LFS as you normally install it, and ordinary partial clones, never ask
   ([#218](https://github.com/yennster/differentialis/issues/218)).
 
 ## [0.8.0] — 2026-12-24

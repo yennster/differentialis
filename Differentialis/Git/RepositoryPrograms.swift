@@ -130,6 +130,9 @@ struct RepositoryConfiguration {
     private(set) var filtersToKeepOff: Set<Data> = []
     /// Hooks the repository's settings define. They never run, trusted or not.
     private(set) var hooks: Set<Data> = []
+    /// URLs the repository's settings have git save cookies for, to a file they name: never done, trusted or
+    /// not. Git prefers these to the plain setting, which `GitRepository` turns off.
+    private(set) var cookieURLs: Set<Data> = []
     /// Where the settings say the working tree is, relative to the git directory.
     private(set) var workTree: String?
     /// The files the settings came from.
@@ -171,6 +174,9 @@ struct RepositoryConfiguration {
             } else {
                 own.append(Setting(key: key, fullKey: fullKey, value: value))
                 if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
+                if key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty {
+                    cookieURLs.insert(Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)))
+                }
                 if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
                 if (key.section == "include" || key.section == "includeif") && key.name == "path" {
                     includes.append((String(decoding: value, as: UTF8.self), file))
@@ -256,6 +262,7 @@ final class RepositoryTrust: @unchecked Sendable {
         var filters: Set<Data> = []
         var filtersToKeepOff: Set<Data> = []
         var hooks: Set<Data> = []
+        var cookieURLs: Set<Data> = []
         /// Something couldn't be looked into, so everything stays off whatever is trusted.
         var isIncomplete = false
         /// Why a submodule can't be checked. Git may only run commands that don't enter submodules.
@@ -343,6 +350,9 @@ final class RepositoryTrust: @unchecked Sendable {
         }
         for name in inspection.hooks.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
             try set("hook", name, [("enabled", "false")])
+        }
+        for url in inspection.cookieURLs.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+            try set("http", url, [("savecookies", "false")])
         }
         // All filters go, as Git LFS from the person's own configuration runs programs the repository's
         // names. `required` would turn a filter that is off into an error.
@@ -459,6 +469,7 @@ final class RepositoryTrust: @unchecked Sendable {
         inspection.filters.formUnion(configuration.filters)
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
+        inspection.cookieURLs.formUnion(configuration.cookieURLs)
         if !configuration.programs.isEmpty {
             inspection.sets.append(RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs))
         }
