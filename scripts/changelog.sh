@@ -3,7 +3,7 @@
 # Print the CHANGELOG.md section for a version, for use as GitHub release notes.
 # Usage: scripts/changelog.sh 0.1.2   (a leading "v" is fine too)
 #
-# Example: gh release create v0.1.2 --notes "$(scripts/changelog.sh 0.1.2)"
+# CI publishes releases with it (scripts/release.sh).
 
 set -euo pipefail
 version="${1:?usage: changelog.sh <version>}"

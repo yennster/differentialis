@@ -56,6 +56,20 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main \
             || { echo "::error::Only commits on main are signed."; exit 1; }
 
+      - name: Require the signing keys
+        env:
+          MACOS_DEVID_P12_BASE64: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
+          MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+          MACOS_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          for key in MACOS_DEVID_P12_BASE64 MACOS_DEVID_P12_PASSWORD MACOS_NOTARY_KEY_BASE64 \
+            MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID SPARKLE_ED_PRIVATE_KEY; do
+            [ -n "${!key}" ] || { echo "::error::The secret $key is missing, so this release would ship unsigned."; exit 1; }
+          done
+
       - name: Select Xcode 26
         run: |
           if [ -d "/Applications/Xcode_26.5.app" ]; then
@@ -110,14 +124,6 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
             clean build
-
-      - name: Require the signing keys
-        env:
-          P12: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
-          KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-        run: |
-          [ -n "$P12" ] && [ -n "$KEY" ] \
-            || { echo "::error::The signing secrets are missing, so this release would ship unsigned."; exit 1; }
 
       - name: Import Developer ID certificate
         env:

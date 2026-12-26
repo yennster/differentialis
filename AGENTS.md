@@ -1003,7 +1003,8 @@ re-run the failed jobs if nothing needs fixing and no workflow file has changed 
 `main` since, which GitHub refuses); the version can stay the same.
 `scripts/check-release.sh` tests the rules.
 
-`release.yml` starts only from CI. It builds on macOS 26/Xcode 26, overrides the
+`release.yml` starts only from CI. Never publish a release by hand: it would have
+no DMG or appcast, and in-app updates would fail until it's deleted. The workflow builds on macOS 26/Xcode 26, overrides the
 marketing version from the tag, and derives Sparkle's `CURRENT_PROJECT_VERSION`
 from the full-history commit count. Preserve monotonic build numbers.
 
