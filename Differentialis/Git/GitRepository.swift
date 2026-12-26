@@ -719,7 +719,8 @@ struct GitRepository: Sendable {
     /// The exact bytes git stores for `object` (`<rev>:<path>` or `:<stage>:<path>`), with no
     /// `.gitattributes` conversion. An LFS file reads as its pointer text here.
     func rawBlobData(object: String) throws -> Data {
-        try runData(["show", "--end-of-options", object])
+        // Unlike `show`, this refuses an entry that names a commit, whose log could run a program.
+        try runData(["cat-file", "blob", "--end-of-options", object])
     }
 
     /// What `git add` would record for working-copy files, by path; nothing is written. Clean filters
@@ -1036,12 +1037,14 @@ struct GitRepository: Sendable {
     /// Settings every git run overrides, submodules it looks into included, so that a repository (from
     /// an archive, say) can't run its file system monitor or hooks just by being opened. Git starts the
     /// program `core.fsmonitor` names whenever it looks for changed files, and its answer can also hide
-    /// changes; `git diff` runs the `post-index-change` hook when it refreshes the index. The last
-    /// setting covers hooks defined in configuration rather than a folder, which git 2.54 added; 2.54
-    /// itself has no such switch. Filters and programs that download missing objects, which some
-    /// repositories need, are up to `RepositoryTrust`.
+    /// changes; `git diff` runs the `post-index-change` hook when it refreshes the index. Newer versions
+    /// also define hooks in configuration; `RepositoryTrust` turns off those of the repository by name,
+    /// for git 2.54, which has no switch for an event. Autocorrection would let an alias with a similar
+    /// name stand in for a missing command. Filters and programs that download missing objects, which
+    /// some repositories need, are up to `RepositoryTrust`.
     private static let safeConfiguration = [
         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "hook.post-index-change.enabled=false",
+        "-c", "help.autocorrect=0", "-c", "log.showSignature=false",
     ]
 
     /// Variables that point git at one repository or change what it reads there, whatever `-C` says:
@@ -1069,7 +1072,7 @@ struct GitRepository: Sendable {
     /// Programs the repository's own configuration names stay off unless it is trusted (`RepositoryTrust`).
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
-        let trust = try RepositoryTrust.shared.environment(for: self)
+        let trust = try RepositoryTrust.shared.environment(for: self, running: args)
         return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
     }
 

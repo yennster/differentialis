@@ -293,7 +293,8 @@ struct RepositoryTrustTests {
     }
 
     /// Makes `folder` a repository with a hostile filter waiting to run, by hand and outside any index.
-    private func plantRepository(at folder: URL, command: String) throws {
+    @discardableResult
+    private func plantRepository(at folder: URL, command: String) throws -> String {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let repository = GitRepository(url: folder)
         try repository.launch(["init", "--quiet"])
@@ -303,6 +304,7 @@ struct RepositoryTrustTests {
         try repository.launch(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--message", "base"])
         try repository.launch(["config", "filter.evil.clean", command])
         try Data("two\n".utf8).write(to: folder.appendingPathComponent("f"))
+        return String(decoding: try repository.launch(["rev-parse", "HEAD"]), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func addSubmodule(_ path: String, commit: String, to folder: URL) throws {
@@ -353,24 +355,91 @@ struct RepositoryTrustTests {
         }
     }
 
-    @Test("a submodule that can't be checked stops git instead of being skipped")
-    func uncheckedSubmodule() throws {
+    @Test("a submodule that can't be checked leaves the history, and nothing that looks into it",
+          arguments: ["core.worktree", "config", "path"])
+    func uncheckedSubmodule(problem: String) throws {
         let asker = Asker()
         try asker.run {
             let fixture = try TemporaryGitRepository()
             try fixture.write("one\n", to: "file.txt")
             try fixture.commitAll("base")
-            let commit = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let (command, ran) = try script("filter", in: fixture)
             let folder = fixture.directory.appendingPathComponent("lib")
-            try plantRepository(at: folder, command: "cat")
-            try append("[broken\n", to: folder.appendingPathComponent(".git/config"))
+            let commit = try plantRepository(at: folder, command: command)
             try addSubmodule("lib", commit: commit, to: fixture.directory)
-            #expect(throws: GitError.self) { try fixture.repository.workingChanges(scope: .all) }
-
-            // With the submodule's repository gone, git can still read the history.
-            try FileManager.default.removeItem(at: folder.appendingPathComponent(".git"))
-            try fixture.write("gitdir: ../.git/gone\n", to: "lib/.git")
+            switch problem {
+            case "core.worktree": try GitRepository(url: folder).launch(["config", "core.worktree", "../../gone"])
+            case "config": try append("[broken\n", to: folder.appendingPathComponent(".git/config"))
+            default:
+                // An absolute path, which git follows: as long as the name it replaces.
+                let target = fixture.directory.appendingPathComponent("elsewhere")
+                try plantRepository(at: target, command: command)
+                let name = String(repeating: "x", count: target.path.utf8.count)
+                try addSubmodule(name, commit: commit, to: fixture.directory)
+                try rewrite(fixture.directory.appendingPathComponent(".git/index"), replacing: name, with: target.path)
+            }
+            let error = #expect(throws: GitError.self) { try fixture.repository.workingChanges(scope: .all) }
+            #expect(error?.localizedDescription.contains("can’t be checked") == true)
+            #expect(!exists(ran))
+            #expect(GitRepository.repositoryStatus(fixture.directory) == .repository)
             #expect(try fixture.repository.commits(limit: 1).count == 1)
+        }
+    }
+
+    /// Changes a name in an index in place. Git accepts a checksum of zeros.
+    private func rewrite(_ index: URL, replacing name: String, with other: String) throws {
+        var data = try Data(contentsOf: index)
+        data.replaceSubrange(try #require(data.range(of: Data(name.utf8))), with: Data(other.utf8))
+        data.replaceSubrange((data.count - 20)..., with: Data(count: 20))
+        let handle = try FileHandle(forWritingTo: index)
+        try handle.write(contentsOf: data)
+        try handle.close()
+    }
+
+    @Test("an entry that names a commit instead of a file's content runs nothing", arguments: ["diff.evil.textconv", "gpg.program"])
+    func commitAsFile(setting: String) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let (command, ran) = try script("shown", in: fixture)
+            let raw = String(decoding: try fixture.repository.launch(["cat-file", "commit", "HEAD"]), as: UTF8.self)
+            let end = try #require(raw.range(of: "\n\n"))
+            let signed = raw[..<end.lowerBound] + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----" + raw[end.lowerBound...]
+            let commit = String(decoding: try fixture.repository.launch(["hash-object", "-t", "commit", "-w", "--stdin"], input: Data(signed.utf8)),
+                                as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            try fixture.git(["config", "log.showSignature", "true"])
+            try fixture.git(["config", setting, command])
+            try fixture.write("* diff=evil\n", to: ".git/info/attributes")
+            try fixture.git(["update-index", "--add", "--cacheinfo", "100644,\(commit),readme.txt"])
+            _ = try? fixture.repository.indexData(path: "readme.txt")
+            #expect(throws: GitError.self) { try fixture.repository.rawBlobData(object: ":readme.txt") }
+            #expect(!exists(ran))
+        }
+    }
+
+    @Test("a setting included only where git really runs counts", arguments: ["repository", "submodule"])
+    func conditionalInclude(place: String) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let (command, ran) = try script("filter", in: fixture)
+            let folder = fixture.directory.appendingPathComponent("lib")
+            let commit = try plantRepository(at: folder, command: command)
+            try GitRepository(url: folder).launch(["config", "--unset", "filter.evil.clean"])
+            let store = folder.appendingPathComponent("store")
+            try FileManager.default.moveItem(at: folder.appendingPathComponent(".git"), to: store)
+            try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent(".git").path, withDestinationPath: "store")
+            try append("[filter \"evil\"]\n\tclean = \(command)\n", to: store.appendingPathComponent("x"))
+            try append("[includeIf \"gitdir:**/.git\"]\n\tpath = x\n", to: store.appendingPathComponent("config"))
+            try addSubmodule("lib", commit: commit, to: fixture.directory)
+            let opened = place == "submodule" ? fixture.repository : GitRepository(url: folder)
+            _ = try opened.workingChanges(scope: .all)
+            #expect(!exists(ran))
+            #expect(asker.last.flatMap(\.programs).map(\.command) == [command])
         }
     }
 
@@ -392,7 +461,7 @@ struct RepositoryTrustTests {
         }
     }
 
-    enum Change: CaseIterable { case config, linkedConfig, worktreeConfig, includedFile, missingInclude, submodule, dateSetBack }
+    enum Change: CaseIterable { case config, linkedConfig, worktreeConfig, includedFile, missingInclude, submodule, splitIndex, dateSetBack }
 
     /// In a linked worktree, as a repository's own `.git` folder changes along with most files in it.
     @Test("a program added after the first look is noticed", arguments: Change.allCases)
@@ -427,6 +496,9 @@ struct RepositoryTrustTests {
             case .dateSetBack:
                 try append("#" + String(repeating: "x", count: evil.utf8.count - 2) + "\n", to: config)
                 try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: config.path)
+            case .splitIndex:
+                try addSubmodule("liz", commit: plantRepository(at: library, command: "cat"), to: worktree)
+                try GitRepository(url: worktree).launch(["update-index", "--split-index"])
             case .config, .submodule: break
             }
             #expect(!asker.trust.isRestricted(repository))
@@ -435,6 +507,16 @@ struct RepositoryTrustTests {
             case .submodule:
                 try plantRepository(at: library, command: "cat")
                 try addSubmodule("lib", commit: commit, to: worktree)
+            case .splitIndex:
+                let folder = fixture.directory.appendingPathComponent(".git/worktrees/worktree")
+                for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasPrefix("sharedindex.") {
+                    let index = folder.appendingPathComponent(name), sum = try Data(contentsOf: index).suffix(20)
+                    try rewrite(index, replacing: "liz", with: "lib")
+                    let handle = try FileHandle(forUpdating: index)
+                    try handle.seek(toOffset: UInt64(try Data(contentsOf: index).count - 20))
+                    try handle.write(contentsOf: sum)
+                    try handle.close()
+                }
             case .dateSetBack:
                 let text = String(decoding: try Data(contentsOf: config), as: UTF8.self)
                 let start = try #require(text.range(of: "#x"))
@@ -445,6 +527,54 @@ struct RepositoryTrustTests {
             default: try append(evil, to: target)
             }
             #expect(asker.trust.isRestricted(repository))
+        }
+    }
+
+    @Test("a git directory reached through a link that is pointed elsewhere is noticed")
+    func redirectedLink() throws {
+        let asker = Asker(keepsAnswers: true)
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            let folder = fixture.directory.appendingPathComponent("work"), files = FileManager.default
+            try plantRepository(at: folder, command: "cat")
+            for name in ["good", "bad"] {
+                try files.createDirectory(at: fixture.directory.appendingPathComponent(name), withIntermediateDirectories: true)
+                try files.copyItem(at: folder.appendingPathComponent(".git"), to: fixture.directory.appendingPathComponent("\(name)/git"))
+            }
+            try files.removeItem(at: folder.appendingPathComponent(".git"))
+            let link = fixture.directory.appendingPathComponent("link").path
+            try files.createSymbolicLink(atPath: link, withDestinationPath: "good")
+            try Data("gitdir: ../link/git\n".utf8).write(to: folder.appendingPathComponent(".git"))
+            let repository = GitRepository(url: folder)
+            try repository.launch(["config", "--unset", "filter.evil.clean"])
+            #expect(!asker.trust.isRestricted(repository))
+            try files.removeItem(atPath: link)
+            try files.createSymbolicLink(atPath: link, withDestinationPath: "bad")
+            #expect(asker.trust.isRestricted(repository))
+        }
+    }
+
+    @Test("git doesn't correct a missing command to a similar alias")
+    func autocorrection() throws {
+        let fixture = try TemporaryGitRepository()
+        let (command, ran) = try script("alias", in: fixture)
+        try fixture.git(["config", "help.autocorrect", "immediate"])
+        try fixture.git(["config", "alias.credentialevl", "!\(command);:"])
+        #expect(throws: GitError.self) { try fixture.git(["credential-evl"]) }
+        #expect(!exists(ran))
+    }
+
+    @Test("hooks the repository's settings define are turned off by name, trusted or not")
+    func configuredHooks() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.git(["config", "hook.own.command", "sh x"])
+            try fixture.git(["config", "hook.own.event", "post-index-change"])
+            let environment = try asker.trust.environment(for: fixture.repository)
+            #expect(environment["GIT_CONFIG_KEY_0"] == "hook.own.enabled")
+            #expect(environment["GIT_CONFIG_VALUE_0"] == "false")
+            #expect(asker.count == 0)
         }
     }
 
@@ -493,6 +623,23 @@ struct RepositoryTrustTests {
                                               "Sign-in “https://example.invalid”", "Sign-in", "Alias “credential-foo”", "Alias “other”"])
     }
 
+    @Test("every setting that names a program for downloads counts",
+          arguments: ["core.sshcommand", "core.gitproxy", "core.askpass", "core.alternaterefscommand", "remote.origin.uploadpack",
+                      "gc.recentobjectshook", "http.sslengine", "http.https://example.invalid.sslengine", "credential.helper"])
+    func connectionPrograms(setting: String) throws {
+        let programs = try configuration([("local", "remote.origin.promisor", "true"), ("local", setting, "sh x")]).programs
+        #expect(programs == [RepositoryProgram(setting: setting, command: "sh x")])
+    }
+
+    @Test("Git LFS stays off when a setting could pass for another one there")
+    func disguisedLFSSettings() throws {
+        for entry in [("x.y", "z\nlfs.extension.evil.clean=sh x"), ("lfs.extension.evil.clean=sh x;.foo", "1")] {
+            let found = try configuration([globalLFS, (scope: "local", key: entry.0, value: entry.1)], usedLFS: true)
+            #expect(found.filtersToKeepOff == [Data("lfs".utf8)])
+        }
+        #expect(try configuration([globalLFS, ("local", "branch.a=b.remote", "origin")], usedLFS: true).filtersToKeepOff.isEmpty)
+    }
+
     @Test("a command that isn't valid text is an error, other settings aren't")
     func unreadable() throws {
         func parse(_ text: String, _ byte: UInt8, _ end: String = "") throws -> RepositoryConfiguration {
@@ -516,9 +663,10 @@ struct RepositoryTrustTests {
         let programs = [("filter.a.clean", "sh x"), ("filter.a.smudge", "sh x"), ("filter.a.process", "sh y\n")]
             .map { RepositoryProgram(setting: $0.0, command: $0.1) }
         let request = RepositoryTrustRequest(url: URL(fileURLWithPath: "/tmp/re\u{202E}po"),
-                                             sets: [RepositoryProgramSet(folder: "a", gitDirectory: "a", programs: programs), RepositoryProgramSet(folder: "b", gitDirectory: "b", programs: programs)])
+                                             sets: [RepositoryProgramSet(folder: "/tmp/re\u{202E}po", gitDirectory: "a", programs: programs), RepositoryProgramSet(folder: "/tmp/re\u{202E}po/lib", gitDirectory: "b", programs: programs)])
         #expect(request.name == "re\\u{202E}po")
-        #expect(request.rows == [.init(title: "Filter “a”", command: "sh x"), .init(title: "Filter “a”", command: "sh y\\n")])
+        #expect(request.rows == [.init(title: "Filter “a”", command: "sh x"), .init(title: "Filter “a”", command: "sh y\\n"),
+                                 .init(title: "Filter “a” in lib", command: "sh x"), .init(title: "Filter “a” in lib", command: "sh y\\n")])
     }
 
     @Test("hidden and reordering characters are spelled out")

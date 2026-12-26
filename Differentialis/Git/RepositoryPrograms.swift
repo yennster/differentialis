@@ -37,7 +37,6 @@ struct RepositoryProgram: Codable, Hashable, Sendable {
         case ("core", "sshcommand"): return "SSH"
         case ("core", "askpass"): return "Password prompt"
         case ("core", "gitproxy"): return "Proxy"
-        case ("hook", _): return named("Hook")
         default: return setting
         }
     }
@@ -80,12 +79,18 @@ struct RepositoryTrustRequest: Identifiable, Sendable {
 
     var name: String { RepositoryProgram.visible(url.lastPathComponent) }
 
-    /// One row per command, submodules' included.
+    /// One row per command. A submodule's says where it is, as a relative command differs there.
     var rows: [Row] {
         var seen: Set<Row> = []
-        return sets.flatMap(\.programs)
-            .map { Row(title: RepositoryProgram.visible($0.title), command: RepositoryProgram.visible($0.command)) }
-            .filter { seen.insert($0).inserted }
+        let root = url.resolvingSymlinksInPath().path
+        return sets.flatMap { set -> [Row] in
+            let folder = URL(fileURLWithPath: set.folder).resolvingSymlinksInPath()
+            let place = folder.path == root ? "" : " in \(folder.lastPathComponent)"
+            return set.programs.map {
+                Row(title: RepositoryProgram.visible($0.title + place), command: RepositoryProgram.visible($0.command))
+            }
+        }
+        .filter { seen.insert($0).inserted }
     }
 }
 
@@ -123,6 +128,10 @@ struct RepositoryConfiguration {
     /// used Git LFS. They go off without a question, which would come up in every repository with, say,
     /// its own SSH key once Git LFS is installed.
     private(set) var filtersToKeepOff: Set<Data> = []
+    /// Hooks the repository's settings define. They never run, trusted or not.
+    private(set) var hooks: Set<Data> = []
+    /// Where the settings say the working tree is, relative to the git directory.
+    private(set) var workTree: String?
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -161,6 +170,8 @@ struct RepositoryConfiguration {
                 personal.insert(entry)
             } else {
                 own.append(Setting(key: key, fullKey: fullKey, value: value))
+                if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
+                if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
                 if (key.section == "include" || key.section == "includeif") && key.name == "path" {
                     includes.append((String(decoding: value, as: UTF8.self), file))
                 }
@@ -172,6 +183,11 @@ struct RepositoryConfiguration {
             $0.key.section == "alias" && $0.key.aliasName.lowercased().hasPrefix("credential-")
         }
         let hasLFS = !lfsFilters.isEmpty
+        // Git LFS before 3.8 reads settings a line at a time, up to the first equals sign, so one setting
+        // can pass for another there.
+        if own.contains(where: {
+            $0.value.contains(0x0A) || ($0.fullKey.contains(UInt8(ascii: "=")) && !["branch", "submodule"].contains($0.key.section))
+        }) { filtersToKeepOff = lfsFilters }
         var seen: Set<RepositoryProgram> = []
         for setting in own where !setting.value.isEmpty && !personal.contains(setting.fullKey + [0x0A] + setting.value) {
             let value = String(decoding: setting.value, as: UTF8.self)
@@ -212,7 +228,6 @@ struct RepositoryConfiguration {
         case "core": return ["sshcommand", "gitproxy", "askpass", "alternaterefscommand"].contains(key.name)
         case "remote": return key.name == "uploadpack" && value != "git-upload-pack"
         case "gc": return key.name == "recentobjectshook"
-        case "hook": return key.name == "command"
         case "http": return key.name == "sslengine"
         case "credential": return key.name == "helper" && !isInstalledHelper(value)
         default: return false
@@ -240,8 +255,11 @@ final class RepositoryTrust: @unchecked Sendable {
         var sets: [RepositoryProgramSet] = []
         var filters: Set<Data> = []
         var filtersToKeepOff: Set<Data> = []
+        var hooks: Set<Data> = []
         /// Something couldn't be looked into, so everything stays off whatever is trusted.
         var isIncomplete = false
+        /// Why a submodule can't be checked. Git may only run commands that don't enter submodules.
+        var uncheckedSubmodule: String?
         /// The state of every file the answer was read from; nil when they can't all be told.
         var evidence: [String: FileState]? = [:]
     }
@@ -299,29 +317,37 @@ final class RepositoryTrust: @unchecked Sendable {
     }
 
     /// The environment to run git with. Until the person trusts a repository that names programs, it
-    /// keeps them from running. Throws when that can't be done.
-    func environment(for repository: GitRepository) throws -> [String: String] {
+    /// keeps them from running. Throws when that can't be done for `arguments`.
+    func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
         let inspection = try inspect(repository)
         let blocked = lock.withLock { inspection.sets.filter { !isTrusted($0) } }
         let unasked = unanswered(blocked)
         if !unasked.isEmpty { lock.withLock { observer }?(repository.url, unasked) }
-        let isBlocked = !blocked.isEmpty || inspection.isIncomplete
+        if let reason = inspection.uncheckedSubmodule, !Self.staysOutOfSubmodules(arguments) {
+            throw GitError.commandFailed(reason)
+        }
+        let isBlocked = !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedSubmodule != nil
         var environment = isBlocked ? Self.noDownloads : ["GIT_ALLOW_PROTOCOL": Self.allowedProtocols]
         var count = 0
-        // Through the environment, since `-c` would split a filter's name at an equals sign. All filters
-        // go, as Git LFS from the person's own configuration runs programs the repository's names.
-        // `required` would turn a filter that is off into an error.
-        for name in (isBlocked ? inspection.filters : inspection.filtersToKeepOff).sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+        // Through the environment, since `-c` would split a name at an equals sign.
+        func set(_ section: String, _ name: Data, _ values: [(key: String, value: String)]) throws {
             // Foundation may not hand other characters to git as the same bytes.
             guard name.allSatisfy({ $0 < 0x80 }) else {
-                throw GitError.commandFailed("The filter “\(String(decoding: name, as: UTF8.self))” can’t be turned off because of its name, and it isn’t trusted.")
+                throw GitError.commandFailed("The \(section) “\(String(decoding: name, as: UTF8.self))” can’t be turned off because of its name, and it isn’t trusted.")
             }
-            let filter = String(decoding: name, as: UTF8.self)
-            for (key, value) in [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")] {
-                environment["GIT_CONFIG_KEY_\(count)"] = "filter.\(filter).\(key)"
+            for (key, value) in values {
+                environment["GIT_CONFIG_KEY_\(count)"] = "\(section).\(String(decoding: name, as: UTF8.self)).\(key)"
                 environment["GIT_CONFIG_VALUE_\(count)"] = value
                 count += 1
             }
+        }
+        for name in inspection.hooks.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+            try set("hook", name, [("enabled", "false")])
+        }
+        // All filters go, as Git LFS from the person's own configuration runs programs the repository's
+        // names. `required` would turn a filter that is off into an error.
+        for name in (isBlocked ? inspection.filters : inspection.filtersToKeepOff).sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+            try set("filter", name, [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")])
         }
         if count > 0 { environment["GIT_CONFIG_COUNT"] = "\(count)" }
         return environment
@@ -330,6 +356,15 @@ final class RepositoryTrust: @unchecked Sendable {
     /// Whether anything of the repository's is off right now.
     func isRestricted(_ repository: GitRepository) -> Bool {
         (try? environment(for: repository))?["GIT_ALLOW_PROTOCOL"] != Self.allowedProtocols
+    }
+
+    /// Whether git runs `arguments` without looking for changes in submodules, which runs git there.
+    private static func staysOutOfSubmodules(_ arguments: [String]) -> Bool {
+        var rest = arguments[...]
+        while let first = rest.first, first.hasPrefix("-") { rest = rest.dropFirst(first == "-c" ? 2 : 1) }
+        guard let command = rest.first else { return true }
+        return ["cat-file", "check-ignore", "config", "diff-tree", "for-each-ref", "hash-object", "log", "ls-files",
+                "ls-tree", "merge-base", "rev-parse", "symbolic-ref"].contains(command)
     }
 
     /// The transports built into git. Every other one is a program a URL names (`ext::sh …`, or `x://` for
@@ -418,62 +453,86 @@ final class RepositoryTrust: @unchecked Sendable {
         guard visited.insert(RepositoryProgramSet(folder: folder, gitDirectory: gitDirectory, programs: []).place).inserted else { return }
         guard visited.count <= 2_000 else { throw GitError.commandFailed("“\(url.lastPathComponent)” has too many submodules to check.") }
 
-        // With absolute paths, the files settings came from are given as absolute ones too.
-        var located = ["GIT_DIR": gitDirectory]
-        located["GIT_WORK_TREE"] = root
         let usedLFS = FileManager.default.fileExists(atPath: joined(common, "lfs"))
         let configuration = try RepositoryConfiguration(
-            listing: git(["config", "--list", "-z", "--show-scope", "--show-origin"], in: folder, located), usedLFS: usedLFS)
+            listing: git(["config", "--list", "-z", "--show-scope", "--show-origin"], in: url.path, start), usedLFS: usedLFS)
         inspection.filters.formUnion(configuration.filters)
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
+        inspection.hooks.formUnion(configuration.hooks)
         if !configuration.programs.isEmpty {
             inspection.sets.append(RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs))
         }
         note(joined(common, "config"))
         note(joined(common, "lfs"))
         for name in ["config.worktree", "commondir", "index"] { note(joined(gitDirectory, name)) }
+        // A split index is only a list of changes to another file.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: gitDirectory)) ?? [] where name.hasPrefix("sharedindex.") {
+            note(joined(gitDirectory, name))
+        }
+        // Each of these can lead through a link, which could be pointed elsewhere.
+        func noteDestination(_ path: String?, from folder: String) {
+            guard let path else { return }
+            note(path.hasPrefix("/") ? path : joined(folder, path))
+        }
+        func contents(_ file: String) -> String? {
+            (try? Data(contentsOf: URL(fileURLWithPath: file))).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines) }
+        }
+        noteDestination(contents(joined(url.path, ".git")).map { String($0.dropFirst("gitdir: ".count)) }, from: url.path)
+        noteDestination(contents(joined(gitDirectory, "commondir")), from: gitDirectory)
+        noteDestination(configuration.workTree, from: gitDirectory)
         let home = NSHomeDirectory()
         for personal in [".gitconfig", ".config/git/config"] { note(joined(home, personal)) }
-        configuration.origins.forEach(note)
+        // Git gives the repository's own files relative to where it runs: here, or the working tree's root.
+        let origins = Set(configuration.origins.flatMap { $0.hasPrefix("/") ? [$0] : [joined(url.path, $0), joined(folder, $0)] })
+        origins.forEach(note)
         // An included file that isn't there yet, or whose condition isn't met yet, can't be watched for.
         for include in configuration.includes {
             let file = include.path.hasPrefix("~/") ? joined(home, String(include.path.dropFirst(2)))
                 : include.path.hasPrefix("/") ? include.path
                 : joined((include.from as NSString).deletingLastPathComponent, include.path)
-            if !configuration.origins.contains(file) { inspection.evidence = nil }
+            if !origins.contains(file.hasPrefix("/") ? file : joined(folder, file)) { inspection.evidence = nil }
         }
 
         guard let root else { return }
         let index: Data
         do {
-            index = try git(["ls-files", "--stage", "--sparse", "-z"], in: root, located)
+            index = try git(["ls-files", "--stage", "--sparse", "-z"], in: root, ["GIT_DIR": gitDirectory, "GIT_WORK_TREE": root])
         } catch where !isSubmodule {
             inspection.evidence = nil
             inspection.isIncomplete = true   // A damaged index still leaves the history to read.
             return
         }
-        for submodule in try Self.submodules(in: index) {
-            let folder = joined(root, submodule)
-            note(joined(folder, ".git"))
-            guard FileManager.default.fileExists(atPath: joined(folder, ".git")) else { continue }
+        for submodule in Self.submodules(in: index) {
             do {
+                let path = try Self.checkedPath(submodule)
+                let folder = joined(root, path)
+                note(joined(folder, ".git"))
+                guard FileManager.default.fileExists(atPath: joined(folder, ".git")) else { continue }
                 try inspect(URL(fileURLWithPath: folder, isDirectory: true), isSubmodule: true, into: &inspection, visited: &visited)
             } catch GitError.commandFailed(let message) {
-                throw GitError.commandFailed("The submodule “\(submodule)” can’t be checked for programs it would run. \(message)")
+                inspection.evidence = nil
+                inspection.uncheckedSubmodule = "The submodule “\(String(decoding: submodule, as: UTF8.self))” can’t be checked for programs it would run. \(message)"
             }
         }
     }
 
     /// The paths of submodules in `git ls-files --stage -z` output.
-    private static func submodules(in listing: Data) throws -> [String] {
+    private static func submodules(in listing: Data) -> [Data] {
         let mode = Data("160000 ".utf8)
-        return try listing.split(separator: 0).filter { $0.starts(with: mode) }.compactMap { record in
-            guard let tab = record.firstIndex(of: 0x09) else { return nil }
-            guard let path = String(validating: record[record.index(after: tab)...], as: UTF8.self) else {
-                throw GitError.commandFailed("A submodule’s path isn’t valid text, so its settings can’t be checked.")
-            }
-            return path
+        return listing.split(separator: 0).filter { $0.starts(with: mode) }.compactMap { record in
+            record.firstIndex(of: 0x09).map { Data(record[($0 + 1)...]) }
         }
+    }
+
+    /// Git doesn't check the paths in an index it reads, and follows one that leads out of the repository.
+    private static func checkedPath(_ bytes: Data) throws -> String {
+        guard let path = String(validating: bytes, as: UTF8.self) else {
+            throw GitError.commandFailed("Its path isn’t valid text.")
+        }
+        guard !path.isEmpty, !path.utf8.starts(with: "/".utf8), !path.split(separator: "/").contains("..") else {
+            throw GitError.commandFailed("Its path leads out of the repository.")
+        }
+        return path
     }
 }
 

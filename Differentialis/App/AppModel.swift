@@ -617,12 +617,9 @@ final class AppModel {
     func answer(_ request: RepositoryTrustRequest, trust: Bool) {
         guard let index = trustRequests.firstIndex(where: { $0.id == request.id }) else { return }
         trustRequests.remove(at: index)
-        guard trust else {
-            RepositoryTrust.shared.keepOff(request.sets)
-            trustRequests.removeAll { RepositoryTrust.shared.unanswered($0.sets).isEmpty }
-            return
-        }
-        RepositoryTrust.shared.trust(request.sets)
+        if trust { RepositoryTrust.shared.trust(request.sets) } else { RepositoryTrust.shared.keepOff(request.sets) }
+        trustRequests.removeAll { RepositoryTrust.shared.unanswered($0.sets).isEmpty }
+        guard trust else { return }
         trustRevision += 1
         for changeset in changesets where changeset.repoPath == request.url.standardizedFileURL.path {
             Task { await refreshChangeset(changeset.id) }
