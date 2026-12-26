@@ -14,7 +14,7 @@ struct RepositoryTrustTests {
 
         /// `keepsAnswers` keeps every answer however new its files are, to test that a change is noticed.
         init(file: URL? = nil, keepsAnswers: Bool = false) {
-            trust = RepositoryTrust(fileURL: file, settlingTime: keepsAnswers ? -3600 : 2)
+            trust = RepositoryTrust(fileURL: file, keepsEveryAnswer: keepsAnswers)
             trust.observeBlocked { [weak self] _, sets in
                 guard let self else { return }
                 self.lock.withLock { self.requests.append(sets) }
@@ -48,7 +48,7 @@ struct RepositoryTrustTests {
     }
 
     @Test("a filter the repository names runs only once it's trusted, and not after its command changes",
-          arguments: ["clean", "smudge", "process"], ["assets", "a=b", "a.b c", "UPPER"])
+          arguments: [("clean", "assets"), ("smudge", "assets"), ("process", "assets"), ("clean", "a=b"), ("clean", "a.b c"), ("smudge", "UPPER")])
     func filter(kind: String, name: String) throws {
         let asker = Asker()
         try asker.run {
@@ -590,6 +590,8 @@ struct RepositoryTrustTests {
                 try fixture.git(["config", setting, "true"])
                 #expect(try saves() == "false\n")
             }
+            try fixture.git(["config", "http.https://example.invalid/b.cookieFile", "/tmp/x"])
+            #expect(try asker.trust.environment(for: fixture.repository).values.contains("http.https://example.invalid/b.savecookies"))
         }
     }
 

@@ -130,8 +130,8 @@ struct RepositoryConfiguration {
     private(set) var filtersToKeepOff: Set<Data> = []
     /// Hooks the repository's settings define. They never run, trusted or not.
     private(set) var hooks: Set<Data> = []
-    /// URLs the repository's settings have git save cookies for, to a file they name: never done, trusted or
-    /// not. Git prefers these to the plain setting, which `GitRepository` turns off.
+    /// URLs the repository's settings have git save cookies for, or name a cookie file for: never saved,
+    /// trusted or not. Git prefers these to the plain setting, which `GitRepository` turns off.
     private(set) var cookieURLs: Set<Data> = []
     /// Where the settings say the working tree is, relative to the git directory.
     private(set) var workTree: String?
@@ -174,7 +174,7 @@ struct RepositoryConfiguration {
             } else {
                 own.append(Setting(key: key, fullKey: fullKey, value: value))
                 if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
-                if key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty {
+                if key.section == "http" && ["savecookies", "cookiefile"].contains(key.name) && !key.subsection.isEmpty {
                     cookieURLs.insert(Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)))
                 }
                 if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
@@ -273,17 +273,17 @@ final class RepositoryTrust: @unchecked Sendable {
 
     private let lock = NSLock()
     private let fileURL: URL?
-    private let settlingTime: TimeInterval
+    private let keepsEveryAnswer: Bool
     private var trusted: [RepositoryProgramSet.Place: Set<RepositoryProgram>] = [:]
     private var declined: Set<RepositoryProgramSet.Place> = []
     private var inspections: [Data: Inspection] = [:]
     private var observer: (@Sendable (URL, [RepositoryProgramSet]) -> Void)?
 
-    /// With no file, trust is forgotten when the app quits. An answer read from files that changed less
-    /// than `settlingTime` ago isn't kept: a later change could leave them looking the same.
-    init(fileURL: URL?, settlingTime: TimeInterval = 2) {
+    /// With no file, trust is forgotten when the app quits. `keepsEveryAnswer` is for tests of noticing a
+    /// change: otherwise an answer isn't kept when a file it came from has only just changed.
+    init(fileURL: URL?, keepsEveryAnswer: Bool = false) {
         self.fileURL = fileURL
-        self.settlingTime = settlingTime
+        self.keepsEveryAnswer = keepsEveryAnswer
         guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
         guard let sets = try? JSONDecoder().decode([LenientDecodable<RepositoryProgramSet>].self, from: data) else {
             let backup = fileURL.appendingPathExtension("corrupt")
@@ -415,7 +415,7 @@ final class RepositoryTrust: @unchecked Sendable {
         var visited: Set<RepositoryProgramSet.Place> = []
         try inspect(repository.url, isSubmodule: false, into: &inspection, visited: &visited)
         // The files were looked at after they were read, which only older ones make up for.
-        if inspection.evidence?.values.allSatisfy({ $0.changed < started - settlingTime }) == false {
+        if !keepsEveryAnswer, inspection.evidence?.values.allSatisfy({ $0.isSettled(at: started) }) == false {
             inspection.evidence = nil
         }
         lock.withLock { inspections[key] = inspection.evidence == nil ? nil : inspection }
@@ -442,9 +442,13 @@ final class RepositoryTrust: @unchecked Sendable {
 
         let start = isSubmodule ? ["GIT_DIR": ".git"] : [:]
         note(joined(url.path, ".git"))
+        // One run answers all three, unless a path has a line break or there is no working tree.
+        let answers = (try? path(git(["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir",
+                                      "--show-toplevel"], in: url.path, start)))?.split(separator: "\n").map(String.init) ?? []
+        let known = answers.count == 3 ? answers : nil
         let gitDirectory: String
         do {
-            gitDirectory = try path(git(["rev-parse", "--absolute-git-dir"], in: url.path, start))
+            gitDirectory = try known?[0] ?? path(git(["rev-parse", "--absolute-git-dir"], in: url.path, start))
         } catch GitError.commandFailed(let message) where isSubmodule
             ? message.hasPrefix("fatal: not a git repository") : GitRepository.repositoryStatus(failureMessage: message) == .notARepository {
             // Git doesn't enter such a submodule. Elsewhere `git init` may be about to change the answer.
@@ -452,10 +456,10 @@ final class RepositoryTrust: @unchecked Sendable {
             if !isSubmodule { inspection.isIncomplete = true }
             return
         }
-        let common = try path(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: url.path, start))
+        let common = try known?[1] ?? path(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: url.path, start))
         let root: String?
         do {
-            root = try path(git(["rev-parse", "--show-toplevel"], in: url.path, start))
+            root = try known?[2] ?? path(git(["rev-parse", "--show-toplevel"], in: url.path, start))
         } catch GitError.commandFailed(let message) where message.contains("must be run in a work tree") {
             root = nil
         }
@@ -557,8 +561,14 @@ private struct FileState: Equatable {
     private var link: Status?
     private var target: Status?
 
-    /// When the newer of the two last changed.
-    var changed: TimeInterval { max(link?.changed ?? 0, target?.changed ?? 0) }
+    /// Whether the last change was long enough before `time` that another one can't have the same time: two
+    /// seconds on a volume that keeps whole seconds.
+    func isSettled(at time: TimeInterval) -> Bool {
+        [link, target].allSatisfy { status in
+            guard let changed = status?.changed else { return true }
+            return changed < time - (changed == changed.rounded(.down) ? 2 : 0.05)
+        }
+    }
 
     init(of path: String) {
         link = Self.status { lstat(path, &$0) }
