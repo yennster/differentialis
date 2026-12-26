@@ -1954,12 +1954,22 @@ final class TemporaryGitRepository {
         var initArguments = ["init", "--quiet"]
         if let objectFormat { initArguments.append("--object-format=\(objectFormat)") }
         try git(initArguments)
-        try git(["config", "user.name", "Differentialis Tests"])
-        try git(["config", "user.email", "tests@example.invalid"])
-        try git(["config", "commit.gpgSign", "false"])
-        try git(["config", "tag.gpgSign", "false"])
-        try git(["config", "tag.forceSignAnnotated", "false"])
-        try git(["config", "core.autocrlf", "false"])
+        let config = try FileHandle(forWritingTo: directory.appendingPathComponent(".git/config"))
+        try config.seekToEnd()
+        try config.write(contentsOf: Data("""
+            [user]
+            name = Differentialis Tests
+            email = tests@example.invalid
+            [commit]
+            gpgSign = false
+            [tag]
+            gpgSign = false
+            forceSignAnnotated = false
+            [core]
+            autocrlf = false
+
+            """.utf8))
+        try config.close()
     }
 
     deinit {
@@ -1973,9 +1983,11 @@ final class TemporaryGitRepository {
         try Data(text.utf8).write(to: destination)
     }
 
+    /// Sets something up, without the check for untrusted programs that the app's own git runs get: a Mac
+    /// starts git slowly enough for it to double the time the tests take.
     @discardableResult
     func git(_ arguments: [String]) throws -> String {
-        try repository.run(arguments)
+        String(decoding: try repository.launch(arguments), as: UTF8.self)
     }
 
     func commitAll(_ message: String) throws {

@@ -585,7 +585,7 @@ struct RepositoryTrustTests {
         try asker.run {
             let fixture = try TemporaryGitRepository()
             func saves() throws -> String {
-                try fixture.git(["config", "--get-urlmatch", "http.saveCookies", "https://example.invalid/a/b"])
+                try fixture.repository.run(["config", "--get-urlmatch", "http.saveCookies", "https://example.invalid/a/b"])
             }
             for setting in ["http.saveCookies", "http.https://example.invalid.saveCookies", "http.https://example.invalid/a.saveCookies"] {
                 try fixture.git(["config", setting, "true"])
