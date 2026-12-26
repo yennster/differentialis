@@ -130,8 +130,8 @@ struct RepositoryConfiguration {
     private(set) var filtersToKeepOff: Set<Data> = []
     /// Hooks the repository's settings define. They never run, trusted or not.
     private(set) var hooks: Set<Data> = []
-    /// URLs the repository's settings have git save cookies for, or name a cookie file for: never saved,
-    /// trusted or not. Git prefers these to the plain setting, which `GitRepository` turns off.
+    /// URLs the repository's settings have git save cookies for, and when they name a cookie file, the ones
+    /// anyone's settings do: never saved, trusted or not. Git prefers these to the plain setting, which `GitRepository` turns off.
     private(set) var cookieURLs: Set<Data> = []
     /// Where the settings say the working tree is, relative to the git directory.
     private(set) var workTree: String?
@@ -149,6 +149,8 @@ struct RepositoryConfiguration {
         var personal: Set<Data> = []
         var canDownload = false
         var lfsFilters: Set<Data> = []
+        var personalCookieURLs: Set<Data> = []
+        var namesCookieFile = false
         let tokens = listing.split(separator: 0, omittingEmptySubsequences: false)
         guard tokens.count % 3 == 1 else { throw GitError.commandFailed("The repository’s settings can’t be read.") }
         for index in stride(from: 0, to: tokens.count - 1, by: 3) {
@@ -169,20 +171,23 @@ struct RepositoryConfiguration {
             // Any of these makes git download objects it finds missing.
             if (key.section == "remote" && ["promisor", "partialclonefilter"].contains(key.name))
                 || (key.section == "extensions" && key.name == "partialclone") { canDownload = true }
+            let savesCookiesFor = key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty
+                ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             if scope == "system" || scope == "global" {
                 personal.insert(entry)
+                if let savesCookiesFor { personalCookieURLs.insert(savesCookiesFor) }
             } else {
                 own.append(Setting(key: key, fullKey: fullKey, value: value))
                 if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
-                if key.section == "http" && ["savecookies", "cookiefile"].contains(key.name) && !key.subsection.isEmpty {
-                    cookieURLs.insert(Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)))
-                }
+                if let savesCookiesFor { cookieURLs.insert(savesCookiesFor) }
+                if key.section == "http" && key.name == "cookiefile" { namesCookieFile = true }
                 if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
                 if (key.section == "include" || key.section == "includeif") && key.name == "path" {
                     includes.append((String(decoding: value, as: UTF8.self), file))
                 }
             }
         }
+        if namesCookieFile { cookieURLs.formUnion(personalCookieURLs) }
 
         // An alias can stand in for a helper that isn't installed, and lead to another alias.
         let aliasesHelper = own.contains {
@@ -442,10 +447,11 @@ final class RepositoryTrust: @unchecked Sendable {
 
         let start = isSubmodule ? ["GIT_DIR": ".git"] : [:]
         note(joined(url.path, ".git"))
-        // One run answers all three, unless a path has a line break or there is no working tree.
-        let answers = (try? path(git(["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir",
-                                      "--show-toplevel"], in: url.path, start)))?.split(separator: "\n").map(String.init) ?? []
-        let known = answers.count == 3 ? answers : nil
+        // One run answers all three, unless there is no working tree or a path has a line break, which
+        // makes more than three lines.
+        let answers = (try? git(["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir",
+                                 "--show-toplevel"], in: url.path, start))?.split(separator: 0x0A, omittingEmptySubsequences: false) ?? []
+        let known = answers.count == 4 && answers[3].isEmpty ? try answers.prefix(3).map { try path(Data($0)) } : nil
         let gitDirectory: String
         do {
             gitDirectory = try known?[0] ?? path(git(["rev-parse", "--absolute-git-dir"], in: url.path, start))
@@ -560,19 +566,30 @@ private struct FileState: Equatable {
 
     private var link: Status?
     private var target: Status?
+    private var isLocal: Bool
 
     /// Whether the last change was long enough before `time` that another one can't have the same time: two
-    /// seconds on a volume that keeps whole seconds.
+    /// seconds on a volume that keeps whole seconds, or on a server, whose clock can differ.
     func isSettled(at time: TimeInterval) -> Bool {
         [link, target].allSatisfy { status in
             guard let changed = status?.changed else { return true }
-            return changed < time - (changed == changed.rounded(.down) ? 2 : 0.05)
+            return changed < time - (isLocal && changed != changed.rounded(.down) ? 0.05 : 2)
         }
     }
 
     init(of path: String) {
         link = Self.status { lstat(path, &$0) }
         target = Self.status { stat(path, &$0) }
+        isLocal = Self.isLocal(path) && Self.isLocal((path as NSString).deletingLastPathComponent)
+    }
+
+    private static func isLocal(_ path: String) -> Bool {
+        #if canImport(Darwin)
+        var info = statfs()
+        return statfs(path, &info) == 0 && info.f_flags & UInt32(MNT_LOCAL) != 0
+        #else
+        return true
+        #endif
     }
 
     private static func status(_ read: (inout stat) -> Int32) -> Status? {
