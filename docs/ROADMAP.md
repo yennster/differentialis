@@ -5,7 +5,7 @@ one at a time. Read [AGENTS.md](../AGENTS.md#autonomous-roadmap-work) before cla
 
 _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the code and confirmed not yet implemented._
 
-## Where we are (v0.8.0)
+## Where we are (v0.9.0)
 
 Shipped: Myers text diff with word-level highlights and syntax highlighting (split/unified), moved-block detection,
 Wrap Lines, Find and Go to Line, ignore whitespace/case/blank lines, regex text filters, Show Invisibles, a change
@@ -14,10 +14,10 @@ with per-change copy and unified patch export (with file modes), image diff (Two
 changed-pixel count and tolerance, sharp pixels, 1:1, and canvas backgrounds), rendered Markdown preview, binary summaries and property lists as
 text, View As overrides, recursive folder diff with ignore patterns, `.gitignore` support, and sorting,
 three-way merge with conflict navigation, Show Base, syntax colors, keyboard choices, undo/redo, Resolve All, word-level
-Resolve Simple Conflicts, and optional Mergiraf merges, git history (paged, any branch or tag, with ref labels) and
+Resolve Simple Conflicts, and optional Mergiraf merges, git history (paged, any branch or tag, with ref labels, whole-commit patches) and
 changed-files views (All / Staged / Unstaged, checkpoints, reviewed marks, conflicts open in 3-way merge),
 file history across renames, Custom Comparison (ref/commit/working copy, since common ancestor,
-saved), automatic refresh when files change on disk, themes (including colorblind ones) and fonts, a bundled
+saved), asking before a repository runs its own programs, automatic refresh when files change on disk, themes (including colorblind ones) and fonts, a bundled
 `differentialis` CLI launcher that also works as git difftool/mergetool (`--wait`, `--output`), and Sparkle self-update.
 See the [changelog](../CHANGELOG.md). Bugs and committed work are tracked as GitHub issues; this file is the feature backlog.
 

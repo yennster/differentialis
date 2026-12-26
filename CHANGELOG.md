@@ -10,6 +10,12 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-26
+
+This release closes several ways a repository from someone else could run programs on your Mac when you
+opened it, so everyone should update. It also copies or exports a whole commit as a patch, and sorts
+Settings into tabs.
+
 ### Added
 - **A whole commit as a patch.** Right-click a commit in a repository's history and choose **Copy as
   Patch** or **Export as Patch…**. The patch has every file the commit changed, including images and
@@ -1039,7 +1045,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/yennster/differentialis/releases/tag/v0.9.0
 [0.8.0]: https://github.com/yennster/differentialis/releases/tag/v0.8.0
 [0.7.0]: https://github.com/yennster/differentialis/releases/tag/v0.7.0
 [0.6.0]: https://github.com/yennster/differentialis/releases/tag/v0.6.0
