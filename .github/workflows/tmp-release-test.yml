@@ -1,0 +1,116 @@
+name: Temporary release test
+on:
+  push:
+    branches: [claude/project-thread-1ydzdw]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    env:
+      TAG: v0.8.0
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - name: Select Xcode 26
+        run: |
+          if [ -d "/Applications/Xcode_26.5.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.5.app
+          fi
+          xcodebuild -version
+          swift --version
+      - name: Install build tools
+        # Pinned and checked, because they run beside the signing keys.
+        run: |
+          fetch() {   # url, sha256, file
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$3" "$1"
+            echo "$2  $RUNNER_TEMP/$3" | shasum -a 256 --check
+          }
+          fetch https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b xcodegen.zip
+          fetch https://github.com/create-dmg/create-dmg/archive/refs/tags/v1.3.0.tar.gz \
+            c50d2bc97c3d6292642bac55f530d247eaf4bf65ee605f26b4caf339383e381c create-dmg.tar.gz
+          fetch https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz \
+            d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98 sparkle.tar.xz
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          tar -xf "$RUNNER_TEMP/create-dmg.tar.gz" -C "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/sparkle"
+          tar -xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/create-dmg-1.3.0" >> "$GITHUB_PATH"
+      - name: Resolve version
+        run: |
+          VERSION="${TAG#v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag."; exit 1; }
+          # Monotonic CFBundleVersion for Sparkle's version comparison (marketing version
+          # alone isn't what Sparkle compares). Commit count is strictly increasing.
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Building $TAG (build $BUILD_NUMBER)"
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build (Release)
+        run: |
+          xcodebuild \
+            -project Differentialis.xcodeproj \
+            -scheme Differentialis \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+      - name: Create DMG
+        run: |
+          chmod +x scripts/make-dmg.sh
+          scripts/make-dmg.sh \
+            "build/Build/Products/Release/Differentialis.app" \
+            "dist/Differentialis-$VERSION.dmg"
+      - name: Generate and sign the Sparkle appcast
+        continue-on-error: true
+        run: |
+          SPARKLE_ED_PRIVATE_KEY="$(openssl rand -base64 32)"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_ed_private"
+
+          # Release notes for the in-app update banner: this version's CHANGELOG section,
+          # written next to the DMG with the same base name so generate_appcast picks it up.
+          # --embed-release-notes puts it in the item's <description> (sparkle:format="markdown")
+          # instead of linking a notes file we never upload. If the section is missing the
+          # appcast simply has no notes and the banner shows its generic line.
+          NOTES="dist/Differentialis-${VERSION}.md"
+          scripts/changelog.sh "$VERSION" > "$NOTES" || true
+          if [ ! -s "$NOTES" ]; then
+            echo "::warning::No CHANGELOG.md section for ${VERSION}; the appcast will have no release notes."
+            rm -f "$NOTES"
+          fi
+          RELEASE_URL="https://github.com/yennster/differentialis/releases/tag/${TAG}"
+          CHANGELOG_URL="https://github.com/yennster/differentialis/blob/${TAG}/CHANGELOG.md"
+
+          # generate_appcast reads the DMG in dist/, pulls CFBundleVersion/ShortVersionString
+          # from the app inside, EdDSA-signs the DMG, and writes dist/appcast.xml with the
+          # enclosure pointing at this release's asset. <link> is this release's page (the
+          # banner's "Notes" button); <sparkle:fullReleaseNotesLink> is the whole changelog
+          # (Sparkle's "Version History" button).
+          "$RUNNER_TEMP/sparkle/bin/generate_appcast" \
+            --ed-key-file "$RUNNER_TEMP/sparkle_ed_private" \
+            --download-url-prefix "https://github.com/yennster/differentialis/releases/download/${TAG}/" \
+            --link "$RELEASE_URL" \
+            --full-release-notes-url "$CHANGELOG_URL" \
+            --embed-release-notes \
+            dist/
+          rm -f "$RUNNER_TEMP/sparkle_ed_private"
+
+          echo "---- generated appcast.xml ----"
+          cat dist/appcast.xml
+      - name: release.sh with a stand-in gh
+        run: |
+          mkdir -p /tmp/b; printf '#!/bin/bash\ncase "$*" in *releases/latest*) echo v0.7.0;; *matching*) ;; *) echo "WOULD PUBLISH $*";; esac\n' > /tmp/b/gh; chmod +x /tmp/b/gh
+          export PATH="/tmp/b:$PATH" GITHUB_REPOSITORY=yennster/differentialis
+          ls -l dist
+          if scripts/release.sh publish "dist/Differentialis-$VERSION.dmg" dist/appcast.xml; then echo "NOT REFUSED"; exit 1; fi
+          curl -fsSL -o dist/appcast.xml https://github.com/yennster/differentialis/releases/download/v0.8.0/appcast.xml
+          scripts/release.sh publish "dist/Differentialis-$VERSION.dmg" dist/appcast.xml
+          bash scripts/check-release.sh
