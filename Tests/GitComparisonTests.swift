@@ -63,7 +63,7 @@ struct GitComparisonTests {
         }
         try fixture.write("two\n", to: "file.txt")
         try fixture.write("two\n", to: "lib/lib.txt")
-        // It does run, and hides both edits, where git is left to the repository's settings.
+        // It does run, and hides both edits, once the monitor is turned back on.
         #expect(try fixture.git(monitored + ["status", "--porcelain"]).isEmpty)
         #expect(FileManager.default.fileExists(atPath: ran.path))
         try FileManager.default.removeItem(at: ran)
@@ -77,6 +77,33 @@ struct GitComparisonTests {
             .range(of: Data("-dirty".utf8)) != nil)
         let commit = try #require(try repository.commits(limit: 1).first)
         _ = try repository.changeset(forCommit: commit)
+        #expect(!FileManager.default.fileExists(atPath: ran.path))
+    }
+
+    @Test("a repository's hooks never run", arguments: [false, true])
+    func hooks(inFolderNamedBySettings: Bool) throws {
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "file.txt")
+        try fixture.commitAll("base")
+        let folder = fixture.directory.appendingPathComponent(inFolderNamedBySettings ? ".git/own-hooks" : ".git/hooks")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ran = fixture.directory.appendingPathComponent(".git/hook-ran")
+        let hook = folder.appendingPathComponent("post-index-change")
+        try Data("#!/bin/sh\ntouch '\(ran.path)'\n".utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        if inFolderNamedBySettings { try fixture.git(["config", "core.hooksPath", folder.path]) }
+        // A new date on an unchanged file makes `git diff` refresh the index, which runs the hook.
+        func touchFile(year: Double) throws {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: year * 31_557_600)],
+                                                  ofItemAtPath: fixture.directory.appendingPathComponent("file.txt").path)
+        }
+        try touchFile(year: 40)
+        try fixture.git(["-c", "core.hooksPath=\(folder.path)", "diff", "--raw"])
+        #expect(FileManager.default.fileExists(atPath: ran.path))
+        try FileManager.default.removeItem(at: ran)
+
+        try touchFile(year: 41)
+        #expect(try fixture.repository.workingChanges(scope: .all).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: ran.path))
     }
 

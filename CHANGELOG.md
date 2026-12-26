@@ -25,10 +25,11 @@ When cutting a release, add a section here and use it as the release notes:
   as `⌘+` does ([#204](https://github.com/yennster/differentialis/issues/204)).
 
 ### Security
-- **Opening a repository no longer runs its file system monitor.** Git starts the program a repository's
-  `core.fsmonitor` setting names whenever it looks for changed files, so a repository from an untrusted
-  archive could run code as soon as it was opened. Differentialis now turns that setting off for every git
-  command it runs. In a very large repository that relies on a monitor, listing changes can take longer.
+- **Opening a repository no longer runs its file system monitor or hooks.** Git starts the program a
+  repository's `core.fsmonitor` setting names, and its `post-index-change` hook, while it looks for changed
+  files, so a repository from an untrusted archive could run code as soon as it was opened. Differentialis
+  now turns both off for every git command it runs. Filters a repository configures, such as Git LFS, still
+  run. In a very large repository that relies on a monitor, listing changes can take longer.
 
 ## [0.8.0] — 2026-12-24
 

@@ -266,10 +266,9 @@ extension GitRepository {
     ///
     /// An opened repository's configuration isn't trusted here. Programs it names to compare or convert
     /// files don't run, and settings that would leave out what `git apply` needs are overridden, including
-    /// ones `diff-tree` ignores today. Git also reads a
-    /// file from the working copy instead of its blob when the index calls it unchanged, which
-    /// configuration can make true of an edited file, so it is given an index that doesn't exist:
-    /// otherwise uncommitted text could end up in the patch.
+    /// ones `diff-tree` ignores today. Git also reads a file from the working copy instead of its blob
+    /// when the index calls it unchanged, which configuration can make true of an edited file, so it is
+    /// given an index that doesn't exist: otherwise uncommitted text could end up in the patch.
     func patch(forCommit commit: GitCommit) throws -> Data {
         let options = ["-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "diff-tree",
                        "--no-commit-id", "-r", "--root", "-M", "-U3", "--binary", "--full-index", "--no-ext-diff",

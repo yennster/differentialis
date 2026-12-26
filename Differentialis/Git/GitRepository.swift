@@ -1033,11 +1033,12 @@ struct GitRepository: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Settings every git run overrides, submodules it looks into included. `core.fsmonitor` names a
-    /// program that git starts whenever it looks for changed files, so just opening a repository (from
-    /// an archive, say) would run whatever its settings name, and what the program answers can hide
-    /// changes.
-    private static let safeConfiguration = ["-c", "core.fsmonitor=false"]
+    /// Settings every git run overrides, submodules it looks into included, so that just opening a
+    /// repository (from an archive, say) doesn't run programs it brought along: `core.fsmonitor` names
+    /// one that git starts whenever it looks for changed files, whose answer can also hide changes, and
+    /// `git diff` runs the `post-index-change` hook when it refreshes the index. Clean and smudge
+    /// filters still run, since Git LFS is one.
+    private static let safeConfiguration = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 
     /// Variables that point git at one repository or change what it reads there, whatever `-C` says:
     /// `git rev-parse --local-env-vars`, plus the pathspec and external-diff ones.
