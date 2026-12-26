@@ -40,6 +40,46 @@ struct GitComparisonTests {
     }
     #endif
 
+    @Test("a file system monitor the repository or its submodule names never runs, and can't hide a change")
+    func fileSystemMonitor() throws {
+        let library = try TemporaryGitRepository()
+        try library.write("one\n", to: "lib.txt")
+        try library.commitAll("library")
+        let fixture = try TemporaryGitRepository()
+        try fixture.write("one\n", to: "file.txt")
+        try fixture.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library.directory.path, "lib"])
+        try fixture.commitAll("base")
+
+        let ran = fixture.directory.appendingPathComponent(".git/monitor-ran")
+        let monitor = fixture.directory.appendingPathComponent(".git/monitor.sh")
+        try Data("#!/bin/sh\ntouch '\(ran.path)'\nprintf 'token\\0'\n".utf8).write(to: monitor)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
+        let monitored = ["-c", "core.fsmonitor=\(monitor.path)"]
+        for (folder, file) in [(fixture.directory, "file.txt"), (fixture.directory.appendingPathComponent("lib"), "lib.txt")] {
+            let repository = GitRepository(url: folder)
+            try repository.run(["config", "core.fsmonitor", monitor.path])
+            try repository.run(monitored + ["update-index", "--fsmonitor"])
+            try repository.run(monitored + ["update-index", "--fsmonitor-valid", file])
+        }
+        try fixture.write("two\n", to: "file.txt")
+        try fixture.write("two\n", to: "lib/lib.txt")
+        // It does run, and hides both edits, where git is left to the repository's settings.
+        #expect(try fixture.git(monitored + ["status", "--porcelain"]).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: ran.path))
+        try FileManager.default.removeItem(at: ran)
+
+        let repository = fixture.repository
+        #expect(GitRepository.repositoryStatus(fixture.directory) == .repository)
+        #expect(Set(try repository.workingChanges(scope: .all).map(\.path)) == ["file.txt", "lib"])
+        #expect(try repository.workingChanges(scope: .staged).isEmpty)
+        _ = repository.workingEntries(paths: ["file.txt", "lib"])
+        #expect(try GitRepository.submoduleWorkingData(at: fixture.directory.appendingPathComponent("lib"))
+            .range(of: Data("-dirty".utf8)) != nil)
+        let commit = try #require(try repository.commits(limit: 1).first)
+        _ = try repository.changeset(forCommit: commit)
+        #expect(!FileManager.default.fileExists(atPath: ran.path))
+    }
+
     @Test("staged and unstaged comparisons load their actual snapshots")
     func indexAndWorkingTreeSnapshots() throws {
         let fixture = try TemporaryGitRepository()

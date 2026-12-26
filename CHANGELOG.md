@@ -24,6 +24,12 @@ When cutting a release, add a section here and use it as the release notes:
 - **`⌘=` zooms images.** Over an image comparison it enlarged the code font instead; now it zooms,
   as `⌘+` does ([#204](https://github.com/yennster/differentialis/issues/204)).
 
+### Security
+- **Opening a repository no longer runs its file system monitor.** Git starts the program a repository's
+  `core.fsmonitor` setting names whenever it looks for changed files, so a repository from an untrusted
+  archive could run code as soon as it was opened. Differentialis now turns that setting off for every git
+  command it runs. In a very large repository that relies on a monitor, listing changes can take longer.
+
 ## [0.8.0] — 2026-12-24
 
 ### Added

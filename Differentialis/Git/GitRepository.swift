@@ -1033,6 +1033,12 @@ struct GitRepository: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Settings every git run overrides, submodules it looks into included. `core.fsmonitor` names a
+    /// program that git starts whenever it looks for changed files, so just opening a repository (from
+    /// an archive, say) would run whatever its settings name, and what the program answers can hide
+    /// changes.
+    private static let safeConfiguration = ["-c", "core.fsmonitor=false"]
+
     /// Variables that point git at one repository or change what it reads there, whatever `-C` says:
     /// `git rev-parse --local-env-vars`, plus the pathspec and external-diff ones.
     static let repositoryVariables = [
@@ -1059,7 +1065,7 @@ struct GitRepository: Sendable {
                  environment: [String: String] = [:]) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.gitPath)
-        process.arguments = ["-C", url.path] + args
+        process.arguments = ["-C", url.path] + Self.safeConfiguration + args
 
         var env = Self.withoutRepositoryVariables(ProcessInfo.processInfo.environment)
         env["PATH"] = Self.appendingSearchPaths(Self.filterSearchPaths, to: env["PATH"])

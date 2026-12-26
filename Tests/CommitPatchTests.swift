@@ -147,10 +147,12 @@ struct CommitPatchTests {
         try fixture.commitAll("change")
         let monitor = try Program(in: fixture, printing: "token\\0")
         try fixture.git(["config", "core.fsmonitor", monitor.path])
-        try fixture.git(["update-index", "--fsmonitor"])
-        try fixture.git(["update-index", "--fsmonitor-valid", "file.txt"])
+        // The app's own git runs turn the monitor off, so these turn it back on.
+        let monitored = ["-c", "core.fsmonitor=\(monitor.path)"]
+        try fixture.git(monitored + ["update-index", "--fsmonitor"])
+        try fixture.git(monitored + ["update-index", "--fsmonitor-valid", "file.txt"])
         try fixture.write("uncommitted secret\n", to: "file.txt")
-        #expect(try fixture.git(["diff-tree", "-p", "HEAD~1", "HEAD"]).contains("+uncommitted secret"))
+        #expect(try fixture.git(monitored + ["diff-tree", "-p", "HEAD~1", "HEAD"]).contains("+uncommitted secret"))
         #expect(monitor.hasRun)
         monitor.forget()
 
