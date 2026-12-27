@@ -195,7 +195,8 @@ struct RepositoryConfiguration {
             let savesCookiesFor = key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             let isPersonal = scope == "system" || scope == "global"
-            if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty {
+            // One without a value changes nothing for Git LFS.
+            if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty && end < entry.endIndex {
                 lfsStorage = String(decoding: value, as: UTF8.self)
                 ownsLFSStorage = !isPersonal
             }
@@ -288,7 +289,7 @@ final class RepositoryTrust: @unchecked Sendable {
     @TaskLocal static var shared = RepositoryTrust(fileURL: defaultFileURL)
 
     private struct Inspection {
-        /// The repository's own set first, then its submodules'; ones that name nothing are left out.
+        /// The repository's own set first, then its submodules' when there's something to look for.
         var sets: [(set: RepositoryProgramSet, writes: RepositoryWrites)] = []
         var filters: Set<Data> = []
         var filtersToKeepOff: Set<Data> = []
@@ -359,9 +360,17 @@ final class RepositoryTrust: @unchecked Sendable {
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
-        let sets = inspection.sets.compactMap { set, writes -> RepositoryProgramSet? in
-            var set = set
-            do { set.programs += try writes.outsidePlaces() } catch { inspection.isIncomplete = true }
+        var lfsStorage: String?
+        // What's set for the repository also holds for git in its submodules, whose own filters may be Git LFS's.
+        let usesLFS = inspection.sets.contains { $0.writes.usesLFS }
+        let sets = inspection.sets.enumerated().compactMap { index, found -> RepositoryProgramSet? in
+            var (set, writes) = found
+            if index == 0 { writes.usesLFS = usesLFS }
+            do {
+                let found = try writes.outsidePlaces()
+                set.programs += found.places
+                if index == 0 { lfsStorage = found.lfsStorage }
+            } catch { inspection.isIncomplete = true }
             return set.programs.isEmpty ? nil : set
         }
         let blocked = lock.withLock { sets.filter { !isTrusted($0) } }
@@ -387,6 +396,11 @@ final class RepositoryTrust: @unchecked Sendable {
         }
         for name in inspection.hooks.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
             try set("hook", name, [("enabled", "false")])
+        }
+        if let lfsStorage {
+            environment["GIT_CONFIG_KEY_\(count)"] = "lfs.storage"
+            environment["GIT_CONFIG_VALUE_\(count)"] = lfsStorage
+            count += 1
         }
         for url in inspection.cookieURLs.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
             try set("http", url, [("savecookies", "false")])
@@ -514,15 +528,15 @@ final class RepositoryTrust: @unchecked Sendable {
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
         inspection.cookieURLs.formUnion(configuration.cookieURLs)
-        let usesLFS = !configuration.lfsFilters.isEmpty && (usedLFS || configuration.lfsStorage != nil)
-        // Git LFS adds a setting the first time it runs.
-        if !usesLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {
+        let usesLFS = !configuration.lfsFilters.isEmpty
+        if !usedLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {
             inspection.filtersToKeepOff.formUnion(configuration.lfsFilters)
         }
-        if !configuration.programs.isEmpty || configuration.canDownload || usesLFS {
+        if !isSubmodule || !configuration.programs.isEmpty || configuration.canDownload || usesLFS {
             inspection.sets.append((
                 RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs),
-                RepositoryWrites(gitDirectory: gitDirectory, commonDirectory: common, downloadsObjects: configuration.canDownload, usesLFS: usesLFS,
+                RepositoryWrites(gitDirectory: gitDirectory, commonDirectory: common, downloadsObjects: configuration.canDownload,
+                                 usesLFS: usesLFS, hasUsedLFS: usedLFS,
                                  lfsStorage: configuration.lfsStorage, ownsLFSStorage: configuration.ownsLFSStorage)))
         }
         // `git diff` saves the file times it looked up in the index, through a link too.
@@ -539,7 +553,7 @@ final class RepositoryTrust: @unchecked Sendable {
         // Each of these can lead through a link, which could be pointed elsewhere.
         func noteDestination(_ path: String?, from folder: String) {
             guard let path else { return }
-            note(path.hasPrefix("/") ? path : joined(folder, path))
+            note(path.isAbsolutePath ? path : joined(folder, path))
         }
         func contents(_ file: String) -> String? {
             (try? Data(contentsOf: URL(fileURLWithPath: file))).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines) }
@@ -550,14 +564,14 @@ final class RepositoryTrust: @unchecked Sendable {
         let home = NSHomeDirectory()
         for personal in [".gitconfig", ".config/git/config"] { note(joined(home, personal)) }
         // Git gives the repository's own files relative to where it runs: here, or the working tree's root.
-        let origins = Set(configuration.origins.flatMap { $0.hasPrefix("/") ? [$0] : [joined(url.path, $0), joined(folder, $0)] })
+        let origins = Set(configuration.origins.flatMap { $0.isAbsolutePath ? [$0] : [joined(url.path, $0), joined(folder, $0)] })
         origins.forEach(note)
         // An included file that isn't there yet, or whose condition isn't met yet, can't be watched for.
         for include in configuration.includes {
             let file = include.path.hasPrefix("~/") ? joined(home, String(include.path.dropFirst(2)))
-                : include.path.hasPrefix("/") ? include.path
-                : joined((include.from as NSString).deletingLastPathComponent, include.path)
-            if !origins.contains(file.hasPrefix("/") ? file : joined(folder, file)) { inspection.evidence = nil }
+                : include.path.isAbsolutePath ? include.path
+                : joined(include.from.pathParts.folder, include.path)
+            if !origins.contains(file.isAbsolutePath ? file : joined(folder, file)) { inspection.evidence = nil }
         }
 
         guard let root else { return }
@@ -626,7 +640,7 @@ private struct FileState: Equatable {
     init(of path: String) {
         link = Self.status { lstat(path, &$0) }
         target = Self.status { stat(path, &$0) }
-        isLocal = Self.isLocal(path) && Self.isLocal((path as NSString).deletingLastPathComponent)
+        isLocal = Self.isLocal(path) && Self.isLocal(path.pathParts.folder)
     }
 
     private static func isLocal(_ path: String) -> Bool {

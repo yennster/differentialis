@@ -14,8 +14,9 @@ struct RepositoryWrites {
     var commonDirectory: String
     /// Whether git downloads missing objects.
     var downloadsObjects = false
-    /// Whether Git LFS can run.
+    /// Whether Git LFS can run, and whether it has. It adds a setting the first time.
     var usesLFS = false
+    var hasUsedLFS = false
     /// Where settings put Git LFS's files, relative to the git directory, and whether the repository's do.
     var lfsStorage: String?
     var ownsLFSStorage = false
@@ -25,10 +26,11 @@ struct RepositoryWrites {
     /// The most places to list. An archive could hold any number, and nobody would read them.
     private static let limit = 50
 
-    /// Every place outside the git directory that a download would write to. Throws when that can't be told
-    /// or nobody could answer for it.
-    func outsidePlaces() throws -> [RepositoryProgram] {
-        guard downloadsObjects || usesLFS else { return [] }
+    /// Every place outside the git directory that a download would write to, and the folder Git LFS must be
+    /// told to use: the one looked at here. Left to find it by itself, it reads settings and paths a little
+    /// differently and could use another. Throws when a place can't be told or nobody could answer for it.
+    func outsidePlaces() throws -> (places: [RepositoryProgram], lfsStorage: String?) {
+        guard downloadsObjects || usesLFS else { return ([], nil) }
         guard let base = Self.realPath(commonDirectory), let own = Self.realPath(gitDirectory) else { throw Unreadable() }
         let inside = [base, own]
         var places: [RepositoryProgram] = []
@@ -75,7 +77,7 @@ struct RepositoryWrites {
             try walk(folder, name, depth: 3, within: inside)
         }
 
-        try check(commonDirectory + "/config", "config", within: inside)
+        if downloadsObjects || hasUsedLFS { try check(commonDirectory + "/config", "config", within: inside) }
         if downloadsObjects {
             let objects = commonDirectory + "/objects"
             try check(commonDirectory + "/shallow", "shallow", within: inside)
@@ -88,24 +90,21 @@ struct RepositoryWrites {
                 }
             }
         }
-        if usesLFS {
-            for directory in Set([commonDirectory, gitDirectory]).sorted() {
-                try walkLFS(directory + "/lfs", "lfs")
-                guard let lfsStorage, !lfsStorage.isEmpty else { continue }
-                let path = try Self.unambiguous(lfsStorage.hasPrefix("/") ? lfsStorage : directory + "/" + lfsStorage)
-                let destination = Self.destination(of: path)
-                let isInside = destination.map { place in inside.contains { Self.contains($0, place) } } ?? false
-                if !isInside, ownsLFSStorage { try add("lfs.storage", destination ?? path) }
-                if isInside || ownsLFSStorage { try walkLFS(path, "lfs.storage") }
-            }
-            // Git LFS reads this file itself, and not quite as git does.
-            if let text = try? String(contentsOfFile: gitDirectory + "/commondir", encoding: .utf8) {
-                let shared = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let path = try Self.unambiguous(shared.hasPrefix("/") ? shared : gitDirectory + "/" + shared)
-                guard Self.realPath(path) == base else { throw Unreadable() }
-            }
+        guard usesLFS else { return (places, nil) }
+        for directory in Set([commonDirectory, gitDirectory]).sorted() { try walkLFS(directory + "/lfs", "lfs") }
+        // Git LFS also keeps a log next to the shared git directory, which it finds by itself.
+        if let data = FileManager.default.contents(atPath: gitDirectory + "/commondir") {
+            guard let text = String(validating: data, as: UTF8.self) else { throw Unreadable() }
+            let shared = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.realPath(try Self.unambiguous(shared, in: gitDirectory)) == base else { throw Unreadable() }
         }
-        return places
+        guard let lfsStorage, !lfsStorage.isEmpty else { return (places, commonDirectory + "/lfs") }
+        let storage = try Self.unambiguous(lfsStorage, in: commonDirectory)
+        let destination = Self.destination(of: storage)
+        let isInside = destination.map { place in inside.contains { Self.contains($0, place) } } ?? false
+        if !isInside, ownsLFSStorage { try add("lfs.storage", destination ?? storage) }
+        if isInside || ownsLFSStorage { try walkLFS(storage, "lfs.storage") }
+        return (places, storage)
     }
 
     /// Whether `path` is a link that leads out of `folder`.
@@ -147,13 +146,15 @@ struct RepositoryWrites {
 
     /// `path` without `..`. Git LFS drops the folder before one as text and the system follows it, so where
     /// that differs the path could be read two ways.
-    private static func unambiguous(_ path: String) throws -> String {
-        var parts: [Substring] = []
-        for part in path.split(separator: "/") where part != "." {
+    private static func unambiguous(_ path: String, in folder: String) throws -> String {
+        let path = path.isAbsolutePath ? path : folder + "/" + path
+        let all = path.utf8.split(separator: UInt8(ascii: "/")).map { String(decoding: $0, as: UTF8.self) }
+        var parts: [String] = []
+        for part in all where part != "." {
             if part == ".." { _ = parts.popLast() } else { parts.append(part) }
         }
         let clean = "/" + parts.joined(separator: "/")
-        guard path.split(separator: "/").contains("..") else { return clean }
+        guard all.contains("..") else { return clean }
         guard let followed = destination(of: path), let dropped = destination(of: clean),
               followed.utf8.elementsEqual(dropped.utf8) else { throw Unreadable() }
         return clean
@@ -178,14 +179,14 @@ struct RepositoryWrites {
     private static func destination(of path: String) -> String? {
         var current = path
         for _ in 0..<40 {
-            let folder = (current as NSString).deletingLastPathComponent, name = (current as NSString).lastPathComponent
+            let (folder, name) = current.pathParts
             guard kind(of: current) == .link else {
                 if let resolved = realPath(current) { return resolved }
                 guard name != "..", name != ".", let parent = destination(of: folder, depth: 1) else { return nil }
                 return parent == "/" ? "/" + name : parent + "/" + name
             }
             guard let text = linkText(current) else { return nil }
-            current = text.hasPrefix("/") ? text : folder + "/" + text
+            current = text.isAbsolutePath ? text : folder + "/" + text
         }
         return nil
     }
@@ -193,7 +194,7 @@ struct RepositoryWrites {
     /// `destination` for the folder of a file that isn't there, itself perhaps still to be made.
     private static func destination(of folder: String, depth: Int) -> String? {
         if let resolved = realPath(folder) { return resolved }
-        let parent = (folder as NSString).deletingLastPathComponent, name = (folder as NSString).lastPathComponent
+        let (parent, name) = folder.pathParts
         guard depth < 100, !folder.isEmpty, name != "..", name != ".", kind(of: folder) == nil,
               let resolved = destination(of: parent, depth: depth + 1) else { return nil }
         return resolved == "/" ? "/" + name : resolved + "/" + name
@@ -224,5 +225,20 @@ struct RepositoryWrites {
             if let kind { result.append((name, kind)) }
         }
         return result
+    }
+}
+
+/// Paths taken apart as the system does, by byte. Swift joins a slash to a combining mark after it.
+extension String {
+    var isAbsolutePath: Bool { utf8.first == UInt8(ascii: "/") }
+
+    /// The last name in a path, and the folder it's in.
+    var pathParts: (folder: String, name: String) {
+        let slash = UInt8(ascii: "/")
+        let bytes = Array(utf8)
+        guard let end = bytes.lastIndex(where: { $0 != slash }) else { return (self, "") }
+        guard let last = bytes[...end].lastIndex(of: slash) else { return ("", String(decoding: bytes[...end], as: UTF8.self)) }
+        let folder = bytes[..<last].lastIndex { $0 != slash }.map { String(decoding: bytes[...$0], as: UTF8.self) } ?? "/"
+        return (folder, String(decoding: bytes[(last + 1)...end], as: UTF8.self))
     }
 }

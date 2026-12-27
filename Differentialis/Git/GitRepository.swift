@@ -1042,7 +1042,7 @@ struct GitRepository: Sendable {
     /// for git 2.54, which has no switch for an event. Autocorrection would let an alias with a similar
     /// name stand in for a missing command, and saving cookies during a download would write to any file
     /// the repository picks. After a download git also tidies up and writes a commit graph, and settings can
-    /// have it fetch bundles or packs from other addresses, or reopen a file next to a new pack (`unpackLimit`): a viewer needs none of it, and each can write
+    /// have it fetch bundles or packs from other addresses, or reopen a file next to a new pack (`unpackLimit`), or change its permissions (`sharedRepository`): a viewer needs none of it, and each can write
     /// through a link planted in the git directory. Filters and programs that download missing objects, which
     /// some repositories need, are up to `RepositoryTrust`.
     private static let safeConfiguration = [
@@ -1050,7 +1050,7 @@ struct GitRepository: Sendable {
         "-c", "help.autocorrect=0", "-c", "log.showSignature=false",
         "-c", "http.saveCookies=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
         "-c", "fetch.writeCommitGraph=false", "-c", "fetch.bundleURI=", "-c", "fetch.uriProtocols=",
-        "-c", "fetch.unpackLimit=2147483647",
+        "-c", "fetch.unpackLimit=2147483647", "-c", "core.sharedRepository=umask",
     ]
 
     /// Variables that point git at one repository or change what it reads there, whatever `-C` says:

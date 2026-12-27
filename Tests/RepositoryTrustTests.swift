@@ -159,7 +159,7 @@ struct RepositoryTrustTests {
             #expect(environment["GIT_ALLOW_PROTOCOL"] == "")
 
             asker.trust.trust(asker.last)
-            #expect(try asker.trust.environment(for: clone) == ["GIT_ALLOW_PROTOCOL": Self.transports])
+            #expect(try asker.trust.environment(for: clone)["GIT_ALLOW_PROTOCOL"] == Self.transports)
             _ = try? clone.blobData(ref: "HEAD", path: "file.txt")
             #expect(exists(ran))
         }
@@ -598,7 +598,7 @@ struct RepositoryTrustTests {
 
     enum Outside: CaseIterable {
         case part, linkedPart, nestedLink, linkedFolder, missingFile, chain, hardLink, logs, objectFolder, storage, linkInStorage, config
-        case hardLinkBehindLink, hardLinkElsewhere, parentInStorage, ambiguousStorage, pack, packFile, objects, shallow
+        case hardLinkBehindLink, hardLinkElsewhere, parentInStorage, ambiguousStorage, markInStorage, storageWithoutValue, pack, packFile, objects, shallow
     }
 
     @Test("a download that would write outside the git directory waits for trust", arguments: Outside.allCases)
@@ -675,6 +675,16 @@ struct RepositoryTrustTests {
                 try link("x", to: "a/b")
                 try fixture.git(["config", "lfs.storage", "x/../store"])
                 place = nil
+            case .markInStorage:
+                // Swift takes a slash and the mark after it for one character.
+                try folder(git.appendingPathComponent("a/b"))
+                try link("x", to: "a/b")
+                try fixture.git(["config", "lfs.storage", "x/../\u{338}store"])
+                place = nil
+            case .storageWithoutValue:
+                try link("store/incomplete/x.part", to: file.path)
+                let config = git.appendingPathComponent("config")
+                try (Data(contentsOf: config) + Data("[lfs]\nstorage = store\nstorage\n".utf8)).write(to: config)
             case .logs, .objectFolder:
                 try link(kind == .logs ? "lfs/logs" : "lfs/objects/ab/cd", to: outside.path + "/folder")
                 place = root + "/folder"
@@ -735,6 +745,52 @@ struct RepositoryTrustTests {
             try Data("up/../../../../..\n".utf8).write(to: git.appendingPathComponent("commondir"))
             #expect(try asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"] == "")
         }
+    }
+
+    @Test("Git LFS is told to use the folder that was looked at", arguments: [nil, "store", "/shared", "a//b/./c", "é/\u{338}x"])
+    func givenStorage(setting: String?) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            func storage() throws -> String? {
+                let environment = try asker.trust.environment(for: fixture.repository)
+                return (0..<(Int(environment["GIT_CONFIG_COUNT"] ?? "") ?? 0)).last { environment["GIT_CONFIG_KEY_\($0)"] == "lfs.storage" }
+                    .flatMap { environment["GIT_CONFIG_VALUE_\($0)"] }
+            }
+            try fixture.git(["config", "filter.lfs.process", "git-lfs filter-process"])
+            if let setting { try fixture.git(["config", "lfs.storage", setting]) }
+            let git = try fixture.git(["rev-parse", "--absolute-git-dir"]).trimmingCharacters(in: .newlines)
+            let expected = setting == nil ? git + "/lfs" : setting == "/shared" ? "/shared"
+                : git + "/" + (setting == "a//b/./c" ? "a/b/c" : setting ?? "")
+            #expect(try storage().map { Array($0.utf8) } == Array(expected.utf8))
+        }
+    }
+
+    @Test("a submodule's Git LFS uses the repository's folder, looked at even if only the submodule needs it")
+    func submoduleStorage() throws {
+        let asker = Asker()
+        try asker.run {
+            let library = try TemporaryGitRepository()
+            try library.write("one\n", to: "f")
+            try library.commitAll("base")
+            let fixture = try TemporaryGitRepository()
+            try fixture.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library.directory.path, "lib"])
+            try GitRepository(url: fixture.directory.appendingPathComponent("lib")).launch(["config", "filter.lfs.process", "git-lfs filter-process"])
+            let partial = fixture.directory.appendingPathComponent(".git/lfs/incomplete")
+            try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: partial.path + "/x.part", withDestinationPath: "/x")
+            #expect(try asker.trust.environment(for: fixture.repository)["GIT_ALLOW_PROTOCOL"] == "")
+            #expect(asker.last.flatMap(\.programs).contains { $0.isOutsidePlace && $0.command == "/x" })
+        }
+    }
+
+    @Test("paths are taken apart by byte")
+    func pathParts() {
+        for (path, folder, name) in [("/a/b", "/a", "b"), ("/a", "/", "a"), ("a", "", "a"), ("/a//b/", "/a", "b"), ("/", "/", ""),
+                                     ("/a/\u{338}b", "/a", "\u{338}b"), ("/\u{338}", "/", "\u{338}")] {
+            #expect(Array(path.pathParts.folder.utf8) == Array(folder.utf8) && Array(path.pathParts.name.utf8) == Array(name.utf8))
+        }
+        #expect("/\u{338}a".isAbsolutePath)
     }
 
     @Test("links that stay inside the git directory, or that no download follows, never ask")
@@ -826,8 +882,8 @@ struct RepositoryTrustTests {
         }
     }
 
-    @Test("a download doesn't reopen a file that lies where its pack will go")
-    func planted() throws {
+    @Test("a download doesn't write to a file that lies where its pack will go", arguments: [".promisor", ".rev"])
+    func planted(suffix: String) throws {
         let asker = Asker()
         try asker.run {
             let origin = try TemporaryGitRepository()
@@ -838,19 +894,22 @@ struct RepositoryTrustTests {
             let fixture = try TemporaryGitRepository()
             let mine = fixture.directory.appendingPathComponent("mine")
             try Data("mine\n".utf8).write(to: mine)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mine.path)
             var name = ""
             for number in 0..<2 {
                 let folder = fixture.directory.appendingPathComponent("clone\(number)")
                 try fixture.git(["clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://\(origin.directory.path)", folder.path])
                 try GitRepository(url: folder).launch(["config", "fetch.unpackLimit", "1"])
+                try GitRepository(url: folder).launch(["config", "core.sharedRepository", "0666"])
                 let packs = folder.appendingPathComponent(".git/objects/pack")
                 func files() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: packs.path)) }
                 let before = try files()
                 if number == 1 { try FileManager.default.linkItem(at: mine, to: packs.appendingPathComponent(name)) }
                 _ = try? GitRepository(url: folder).blobData(ref: "HEAD", path: "a")
-                if number == 0 { name = try #require(try files().subtracting(before).first { $0.hasSuffix(".promisor") }) }
+                if number == 0 { name = try #require(try files().subtracting(before).first { $0.hasSuffix(suffix) }) }
             }
             #expect(try Data(contentsOf: mine) == Data("mine\n".utf8))
+            #expect(try FileManager.default.attributesOfItem(atPath: mine.path)[.posixPermissions] as? Int == 0o600)
         }
     }
 
@@ -914,6 +973,8 @@ struct RepositoryTrustTests {
         #expect(own.lfsStorage == "theirs" && own.ownsLFSStorage)
         let personal = try configuration([("global", "lfs.storage", "/mine")])
         #expect(personal.lfsStorage == "/mine" && !personal.ownsLFSStorage)
+        let bare = Data("local\0file:/x\0lfs.storage\ntheirs\0local\0file:/x\0lfs.storage\0".utf8)
+        #expect(try RepositoryConfiguration(listing: bare, usedLFS: false).lfsStorage == "theirs")
         #expect(try configuration([("local", "extensions.partialclone", "origin"), ("local", "credential.helper", "Store")]).programs.count == 1)
     }
 
