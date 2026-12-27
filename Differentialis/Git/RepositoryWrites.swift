@@ -26,9 +26,10 @@ struct RepositoryWrites {
     /// The most places to list. An archive could hold any number, and nobody would read them.
     private static let limit = 50
 
-    /// Every place outside the git directory that a download would write to, and the folder Git LFS must be
-    /// told to use: the one looked at here. Left to find it by itself, it reads settings and paths a little
-    /// differently and could use another. Throws when a place can't be told or nobody could answer for it.
+    /// Every place outside the git directory that a download would write to. Where the repository's settings
+    /// pick Git LFS's folder, also the folder to tell it to use: the one looked at here, as it reads settings
+    /// a little differently. (Elsewhere that would keep it from finding files in a remote on this Mac.)
+    /// Throws when a place can't be told or nobody could answer for it.
     func outsidePlaces() throws -> (places: [RepositoryProgram], lfsStorage: String?) {
         guard downloadsObjects || usesLFS else { return ([], nil) }
         guard let base = Self.realPath(commonDirectory), let own = Self.realPath(gitDirectory) else { throw Unreadable() }
@@ -92,18 +93,26 @@ struct RepositoryWrites {
         }
         guard usesLFS else { return (places, nil) }
         for directory in Set([commonDirectory, gitDirectory]).sorted() { try walkLFS(directory + "/lfs", "lfs") }
-        // Git LFS also keeps a log next to the shared git directory, which it finds by itself.
+        // Git LFS finds the shared git directory by itself, and passes it over for one with its own objects.
+        guard base == own || Self.kind(of: gitDirectory + "/objects") == nil else { throw Unreadable() }
         if let data = FileManager.default.contents(atPath: gitDirectory + "/commondir") {
             guard let text = String(validating: data, as: UTF8.self) else { throw Unreadable() }
             let shared = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard Self.realPath(try Self.unambiguous(shared, in: gitDirectory)) == base else { throw Unreadable() }
         }
-        guard let lfsStorage, !lfsStorage.isEmpty else { return (places, commonDirectory + "/lfs") }
+        guard let lfsStorage, !lfsStorage.isEmpty else { return (places, nil) }
         let storage = try Self.unambiguous(lfsStorage, in: commonDirectory)
         let destination = Self.destination(of: storage)
         let isInside = destination.map { place in inside.contains { Self.contains($0, place) } } ?? false
         if !isInside, ownsLFSStorage { try add("lfs.storage", destination ?? storage) }
-        if isInside || ownsLFSStorage { try walkLFS(storage, "lfs.storage") }
+        guard ownsLFSStorage else {
+            // Relative, it's a folder that came with the repository, wherever it is.
+            if isInside || !lfsStorage.isAbsolutePath { try walkLFS(storage, "lfs.storage") }
+            return (places, nil)
+        }
+        try walkLFS(storage, "lfs.storage")
+        // Git LFS before 3.8 would take what follows a line break for another setting.
+        guard !storage.utf8.contains(0x0A) else { throw Unreadable() }
         return (places, storage)
     }
 

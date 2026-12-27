@@ -361,15 +361,14 @@ final class RepositoryTrust: @unchecked Sendable {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
         var lfsStorage: String?
-        // What's set for the repository also holds for git in its submodules, whose own filters may be Git LFS's.
-        let usesLFS = inspection.sets.contains { $0.writes.usesLFS }
         let sets = inspection.sets.enumerated().compactMap { index, found -> RepositoryProgramSet? in
-            var (set, writes) = found
-            if index == 0 { writes.usesLFS = usesLFS }
+            let writes = found.writes
+            var set = found.set
             do {
-                let found = try writes.outsidePlaces()
-                set.programs += found.places
-                if index == 0 { lfsStorage = found.lfsStorage }
+                let outside = try writes.outsidePlaces()
+                set.programs += outside.places
+                // It holds for git in the submodules too.
+                if index == 0 { lfsStorage = outside.lfsStorage }
             } catch { inspection.isIncomplete = true }
             return set.programs.isEmpty ? nil : set
         }
