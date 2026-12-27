@@ -594,6 +594,200 @@ struct RepositoryTrustTests {
         }
     }
 
+    // MARK: - Writing outside the git directory
+
+    enum Outside: CaseIterable {
+        case part, linkedPart, nestedLink, linkedFolder, missingFile, chain, hardLink, logs, objectFolder, storage, linkInStorage, config
+        case pack, packFile, objects, shallow
+    }
+
+    @Test("a download that would write outside the git directory waits for trust", arguments: Outside.allCases)
+    func outsidePlace(kind: Outside) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            let outside = FileManager.default.temporaryDirectory
+                .appendingPathComponent("DifferentialisGitTests-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: outside) }
+            let git = fixture.directory.appendingPathComponent(".git")
+            func folder(_ url: URL) throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            func link(_ path: String, to destination: String) throws {
+                let link = git.appendingPathComponent(path)
+                try folder(link.deletingLastPathComponent())
+                try? FileManager.default.removeItem(at: link)
+                try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: destination)
+            }
+            try folder(outside.appendingPathComponent("folder"))
+            let file = outside.appendingPathComponent("file")
+            try Data("mine\n".utf8).write(to: file)
+            let real = try #require(realpath(outside.path, nil))
+            let root = String(cString: real)
+            free(real)
+            func environment() throws -> [String: String] { try asker.trust.environment(for: fixture.repository) }
+
+            switch kind {
+            case .pack, .packFile, .objects, .shallow: try fixture.git(["config", "remote.origin.promisor", "true"])
+            default:
+                try fixture.git(["config", "filter.lfs.process", "git-lfs filter-process"])
+                try folder(git.appendingPathComponent("lfs/incomplete"))
+            }
+            _ = try environment()
+            asker.trust.trust(asker.last)
+            #expect(try environment()["GIT_ALLOW_PROTOCOL"] == Self.transports)
+
+            var place: String? = root + "/file"
+            switch kind {
+            case .part: try link("lfs/incomplete/x.part", to: file.path)
+            case .linkedPart:
+                try link("elsewhere/x.part", to: file.path)
+                try link("lfs/incomplete", to: "../elsewhere")
+            case .nestedLink:
+                try link("lfs/incomplete", to: outside.appendingPathComponent("folder").path)
+                try FileManager.default.createSymbolicLink(atPath: outside.path + "/folder/x.part", withDestinationPath: "../file")
+            case .linkedFolder:
+                try link("lfs", to: outside.appendingPathComponent("folder").path)
+                place = root + "/folder"
+            case .missingFile:
+                try link("lfs/incomplete/x.part", to: outside.path + "/new/file")
+                place = root + "/new/file"
+            case .chain:
+                try link("second", to: file.path)
+                try link("lfs/incomplete/x.part", to: "../../second")
+            case .hardLink:
+                try FileManager.default.linkItem(at: file, to: git.appendingPathComponent("lfs/incomplete/x.part"))
+                place = nil
+            case .logs, .objectFolder:
+                try link(kind == .logs ? "lfs/logs" : "lfs/objects/ab/cd", to: outside.path + "/folder")
+                place = root + "/folder"
+            case .storage:
+                try fixture.git(["config", "lfs.storage", outside.path + "/folder"])
+                place = root + "/folder"
+            case .linkInStorage:
+                try fixture.git(["config", "lfs.storage", "store"])
+                try link("store/incomplete/x.part", to: file.path)
+            case .config:
+                try FileManager.default.moveItem(at: git.appendingPathComponent("config"), to: outside.appendingPathComponent("config"))
+                try link("config", to: outside.path + "/config")
+                place = root + "/config"
+            case .pack, .objects:
+                let path = kind == .pack ? "objects/pack" : "objects"
+                try FileManager.default.moveItem(at: git.appendingPathComponent(path), to: outside.appendingPathComponent("moved"))
+                try link(path, to: outside.path + "/moved")
+                place = root + "/moved"
+            case .packFile: try link("objects/pack/pack-x.pack.temp", to: file.path)
+            case .shallow: try link("shallow", to: outside.path + "/new"); place = root + "/new"
+            }
+
+            #expect(try environment()["GIT_ALLOW_PROTOCOL"] == "")
+            guard let place else { return }
+            #expect(asker.last.flatMap(\.programs).contains { $0.isOutsidePlace && $0.command == place })
+            asker.trust.trust(asker.last)
+            #expect(try environment()["GIT_ALLOW_PROTOCOL"] == Self.transports)
+        }
+    }
+
+    @Test("links that stay inside the git directory, or that no download follows, never ask")
+    func insidePlace() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            func link(_ path: String, to destination: String) throws {
+                try FileManager.default.createSymbolicLink(
+                    atPath: fixture.directory.appendingPathComponent(".git/\(path)").path, withDestinationPath: destination)
+            }
+            try link("lfs", to: "/")
+            try link("shallow", to: "/nowhere")
+            _ = try asker.trust.environment(for: fixture.repository)
+            #expect(asker.count == 0)
+
+            try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent(".git/lfs"))
+            try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent(".git/shallow"))
+            try fixture.git(["config", "remote.origin.promisor", "true"])
+            try fixture.git(["config", "lfs.storage", "store"])
+            try link("objects/pack/a.temp", to: "../b")
+            try link("lfs", to: "store")
+            #expect(try asker.trust.environment(for: fixture.repository)["GIT_ALLOW_PROTOCOL"] == Self.transports)
+            #expect(asker.count == 0)
+        }
+    }
+
+    @Test("more places than anyone would read turn downloads off without asking")
+    func manyPlaces() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.git(["config", "remote.origin.promisor", "true"])
+            for number in 0..<60 {
+                try FileManager.default.createSymbolicLink(
+                    atPath: fixture.directory.appendingPathComponent(".git/objects/pack/\(number)").path, withDestinationPath: "/x")
+            }
+            #expect(try asker.trust.environment(for: fixture.repository)["GIT_ALLOW_PROTOCOL"] == "")
+            #expect(asker.count == 0)
+        }
+    }
+
+    @Test("an index that is a link elsewhere leaves the history, and git doesn't write to it")
+    func linkedIndex() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let index = fixture.directory.appendingPathComponent(".git/index")
+            let moved = fixture.directory.appendingPathComponent("moved")
+            try FileManager.default.moveItem(at: index, to: moved)
+            try FileManager.default.createSymbolicLink(at: index, withDestinationURL: moved)
+            let before = try Data(contentsOf: moved)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
+                                                  ofItemAtPath: fixture.directory.appendingPathComponent("file.txt").path)
+            #expect(throws: GitError.self) { try fixture.repository.workingChanges(scope: .all) }
+            #expect(try Data(contentsOf: moved) == before)
+            #expect(try fixture.repository.run(["log", "--format=%s"]) == "base\n")
+        }
+    }
+
+    @Test("a download doesn't tidy the repository up or fetch bundles")
+    func downloadOnly() throws {
+        let asker = Asker()
+        try asker.run {
+            let origin = try TemporaryGitRepository()
+            for name in ["a", "b", "c"] { try origin.write("\(name)\n", to: name) }
+            try origin.commitAll("base")
+            try origin.git(["config", "uploadpack.allowFilter", "true"])
+            try origin.git(["config", "uploadpack.allowAnySHA1InWant", "true"])
+            let fixture = try TemporaryGitRepository()
+            let folder = fixture.directory.appendingPathComponent("clone")
+            try fixture.git(["clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://\(origin.directory.path)", folder.path])
+            let bundle = fixture.directory.appendingPathComponent("x.bundle")
+            try origin.git(["bundle", "create", "--quiet", bundle.path, "--all"])
+            let clone = GitRepository(url: folder)
+            for (key, value) in [("fetch.writeCommitGraph", "true"), ("gc.auto", "1"), ("gc.autoPackLimit", "1"), ("gc.autoDetach", "false"),
+                                 ("maintenance.autoDetach", "false"), ("fetch.bundleURI", "file://\(bundle.path)")] {
+                try clone.launch(["config", key, value])
+            }
+            let references = try clone.launch(["for-each-ref"])
+            for name in ["a", "b", "c"] { #expect(try clone.blobData(ref: "HEAD", path: name) == Data("\(name)\n".utf8)) }
+            #expect(try clone.launch(["for-each-ref"]) == references)
+            let info = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(".git/objects/info").path)
+            #expect(!info.contains { $0.hasPrefix("commit-graph") })
+            let packs = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(".git/objects/pack").path)
+            #expect(packs.filter { $0.hasSuffix(".pack") }.count == 4)
+        }
+    }
+
+    @Test("the question says what it asks about")
+    func question() {
+        func request(_ settings: [String]) -> RepositoryTrustRequest {
+            RepositoryTrustRequest(url: URL(fileURLWithPath: "/x/app"), sets: [RepositoryProgramSet(
+                folder: "/x/app", gitDirectory: "/x/app/.git", programs: settings.map { RepositoryProgram(setting: $0, command: "c") })])
+        }
+        #expect(request(["filter.a.clean"]).question == "Let “app” run its own programs?")
+        #expect(request(["outside:lfs"]).question == "Let “app” write outside its folder?")
+        #expect(request(["filter.a.clean", "outside:lfs"]).question == "Let “app” run its own programs and write outside its folder?")
+        #expect(request(["outside:lfs/logs", "outside:lfs.storage", "outside:objects/pack", "outside:config"]).rows.map(\.title)
+                == ["Git LFS files", "Downloads", "Settings file"])
+    }
+
     // MARK: - Configuration
 
     private func configuration(_ entries: [(scope: String, key: String, value: String)],

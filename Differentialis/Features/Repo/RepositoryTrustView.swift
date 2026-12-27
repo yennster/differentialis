@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Asks, when a repository opens, whether the programs its own settings name may run. They stay off
+/// Asks, when a repository opens, whether the programs its own settings name may run, and whether downloads
+/// may follow links out of its git directory. They stay off
 /// unless the person picks Trust; Return and Escape both keep them off.
 struct RepositoryTrustView: View {
     let request: RepositoryTrustRequest
@@ -13,7 +14,7 @@ struct RepositoryTrustView: View {
             Image(systemName: "shield.lefthalf.filled")
                 .font(.system(size: 34)).foregroundStyle(.orange)
                 .accessibilityHidden(true)
-            Text("Let “\(request.name)” run its own programs?")
+            Text(request.question)
                 .font(.system(size: 15, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)

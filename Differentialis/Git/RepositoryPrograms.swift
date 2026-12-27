@@ -6,12 +6,17 @@ import Glibc
 #endif
 
 /// A program a repository's own configuration names, which git (or Git LFS) would run while the app
-/// reads the repository.
+/// reads the repository. Or a place outside its git directory that a download would write to
+/// (`RepositoryWrites`), which is asked about the same way.
 struct RepositoryProgram: Codable, Hashable, Sendable {
-    /// The configuration key, such as `filter.assets.clean`.
+    /// The configuration key, such as `filter.assets.clean`, or `outsidePrefix` and what leads outside.
     var setting: String
-    /// Its value: a shell command.
+    /// Its value: a shell command, or the place.
     var command: String
+
+    /// No configuration key can start with it.
+    static let outsidePrefix = "outside:"
+    var isOutsidePlace: Bool { setting.utf8.starts(with: Self.outsidePrefix.utf8) }
 
     // Byte for byte: `String` also calls differently composed text equal, which a shell doesn't.
     static func == (a: Self, b: Self) -> Bool {
@@ -25,6 +30,10 @@ struct RepositoryProgram: Codable, Hashable, Sendable {
 
     /// What the program is for, as the trust dialog names it.
     var title: String {
+        if isOutsidePlace {
+            let place = setting.dropFirst(Self.outsidePrefix.count)
+            return place == "config" ? "Settings file" : place.hasPrefix("lfs") ? "Git LFS files" : "Downloads"
+        }
         let key = ConfigurationKey(Data(setting.utf8))
         func named(_ kind: String) -> String { key.subsection.isEmpty ? kind : "\(kind) “\(key.subsection)”" }
         switch (key.section, key.name) {
@@ -78,6 +87,13 @@ struct RepositoryTrustRequest: Identifiable, Sendable {
     let sets: [RepositoryProgramSet]
 
     var name: String { RepositoryProgram.visible(url.lastPathComponent) }
+
+    var question: String {
+        let programs = sets.flatMap(\.programs)
+        guard programs.contains(where: \.isOutsidePlace) else { return "Let “\(name)” run its own programs?" }
+        return programs.allSatisfy(\.isOutsidePlace) ? "Let “\(name)” write outside its folder?"
+            : "Let “\(name)” run its own programs and write outside its folder?"
+    }
 
     /// One row per command. A submodule's says where it is, as a relative command differs there.
     var rows: [Row] {
@@ -135,6 +151,12 @@ struct RepositoryConfiguration {
     private(set) var cookieURLs: Set<Data> = []
     /// Where the settings say the working tree is, relative to the git directory.
     private(set) var workTree: String?
+    /// Whether git downloads objects it finds missing.
+    private(set) var canDownload = false
+    /// Git LFS's filters, whoever defined them.
+    private(set) var lfsFilters: Set<Data> = []
+    /// Where the repository's settings put Git LFS's files.
+    private(set) var lfsStorage: String?
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -147,8 +169,6 @@ struct RepositoryConfiguration {
         struct Setting { var key: ConfigurationKey, fullKey: Data, value: Data }
         var own: [Setting] = []
         var personal: Set<Data> = []
-        var canDownload = false
-        var lfsFilters: Set<Data> = []
         var personalCookieURLs: Set<Data> = []
         var namesCookieFile = false
         let tokens = listing.split(separator: 0, omittingEmptySubsequences: false)
@@ -181,6 +201,7 @@ struct RepositoryConfiguration {
                 if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
                 if let savesCookiesFor { cookieURLs.insert(savesCookiesFor) }
                 if key.section == "http" && key.name == "cookiefile" { namesCookieFile = true }
+                if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty { lfsStorage = String(decoding: value, as: UTF8.self) }
                 if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
                 if (key.section == "include" || key.section == "includeif") && key.name == "path" {
                     includes.append((String(decoding: value, as: UTF8.self), file))
@@ -263,15 +284,15 @@ final class RepositoryTrust: @unchecked Sendable {
 
     private struct Inspection {
         /// The repository's own set first, then its submodules'; ones that name nothing are left out.
-        var sets: [RepositoryProgramSet] = []
+        var sets: [(set: RepositoryProgramSet, writes: RepositoryWrites)] = []
         var filters: Set<Data> = []
         var filtersToKeepOff: Set<Data> = []
         var hooks: Set<Data> = []
         var cookieURLs: Set<Data> = []
         /// Something couldn't be looked into, so everything stays off whatever is trusted.
         var isIncomplete = false
-        /// Why a submodule can't be checked. Git may only run commands that don't enter submodules.
-        var uncheckedSubmodule: String?
+        /// Why git may only run commands that don't look for changes, such as a submodule that can't be checked.
+        var uncheckedChanges: String?
         /// The state of every file the answer was read from; nil when they can't all be told.
         var evidence: [String: FileState]? = [:]
     }
@@ -331,14 +352,20 @@ final class RepositoryTrust: @unchecked Sendable {
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
-        let inspection = try inspect(repository)
-        let blocked = lock.withLock { inspection.sets.filter { !isTrusted($0) } }
+        var inspection = try inspect(repository)
+        // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
+        let sets = inspection.sets.compactMap { set, writes -> RepositoryProgramSet? in
+            var set = set
+            do { set.programs += try writes.outsidePlaces() } catch { inspection.isIncomplete = true }
+            return set.programs.isEmpty ? nil : set
+        }
+        let blocked = lock.withLock { sets.filter { !isTrusted($0) } }
         let unasked = unanswered(blocked)
         if !unasked.isEmpty { lock.withLock { observer }?(repository.url, unasked) }
-        if let reason = inspection.uncheckedSubmodule, !Self.staysOutOfSubmodules(arguments) {
+        if let reason = inspection.uncheckedChanges, !Self.staysOutOfSubmodules(arguments) {
             throw GitError.commandFailed(reason)
         }
-        let isBlocked = !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedSubmodule != nil
+        let isBlocked = !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedChanges != nil
         var environment = isBlocked ? Self.noDownloads : ["GIT_ALLOW_PROTOCOL": Self.allowedProtocols]
         var count = 0
         // Through the environment, since `-c` would split a name at an equals sign.
@@ -473,15 +500,28 @@ final class RepositoryTrust: @unchecked Sendable {
         guard visited.insert(RepositoryProgramSet(folder: folder, gitDirectory: gitDirectory, programs: []).place).inserted else { return }
         guard visited.count <= 2_000 else { throw GitError.commandFailed("“\(url.lastPathComponent)” has too many submodules to check.") }
 
-        let usedLFS = FileManager.default.fileExists(atPath: joined(common, "lfs"))
+        let lfs = joined(common, "lfs")
+        let usedLFS = RepositoryWrites.isLink(lfs) || FileManager.default.fileExists(atPath: lfs)
         let configuration = try RepositoryConfiguration(
             listing: git(["config", "--list", "-z", "--show-scope", "--show-origin"], in: url.path, start), usedLFS: usedLFS)
         inspection.filters.formUnion(configuration.filters)
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
         inspection.cookieURLs.formUnion(configuration.cookieURLs)
-        if !configuration.programs.isEmpty {
-            inspection.sets.append(RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs))
+        let usesLFS = !configuration.lfsFilters.isEmpty && (usedLFS || configuration.lfsStorage != nil)
+        // Git LFS adds a setting the first time it runs.
+        if !usesLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {
+            inspection.filtersToKeepOff.formUnion(configuration.lfsFilters)
+        }
+        if !configuration.programs.isEmpty || configuration.canDownload || usesLFS {
+            inspection.sets.append((
+                RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs),
+                RepositoryWrites(gitDirectory: common, downloadsObjects: configuration.canDownload, usesLFS: usesLFS,
+                                 lfsStorage: configuration.lfsStorage)))
+        }
+        // `git diff` saves the file times it looked up in the index, through a link too.
+        if !isSubmodule, RepositoryWrites.leavesFolder(joined(gitDirectory, "index"), gitDirectory) {
+            inspection.uncheckedChanges = "The index of “\(url.lastPathComponent)” is a link to a file outside its git directory, so its changes can’t be read."
         }
         note(joined(common, "config"))
         note(joined(common, "lfs"))
@@ -532,7 +572,7 @@ final class RepositoryTrust: @unchecked Sendable {
                 try inspect(URL(fileURLWithPath: folder, isDirectory: true), isSubmodule: true, into: &inspection, visited: &visited)
             } catch GitError.commandFailed(let message) {
                 inspection.evidence = nil
-                inspection.uncheckedSubmodule = "The submodule “\(String(decoding: submodule, as: UTF8.self))” can’t be checked for programs it would run. \(message)"
+                inspection.uncheckedChanges = "The submodule “\(String(decoding: submodule, as: UTF8.self))” can’t be checked for programs it would run. \(message)"
             }
         }
     }

@@ -10,6 +10,15 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Security
+- **Downloads can't write outside a repository without asking.** A repository from someone else could hold
+  links that lead out of its git folder. When Git LFS or git downloaded a file for it, the download could
+  replace one of your own files as soon as you opened the repository. Such a repository now opens with its
+  downloads off, and the app lists every place outside it that they would write to. Choose **Trust** if you
+  put a link there yourself, such as to a shared Git LFS folder. Repositories without such links never ask.
+- **Viewing doesn't tidy a repository up.** After it downloaded a missing file, git could also repack the
+  repository, or fetch more from addresses its settings name. The app now leaves that to your own git.
+
 ## [0.9.0] — 2026-12-26
 
 This release closes several ways a repository from someone else could run programs on your Mac when you
