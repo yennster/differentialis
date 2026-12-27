@@ -674,7 +674,6 @@ struct RepositoryTrustTests {
                 try folder(git.appendingPathComponent("a/store"))
                 try link("x", to: "a/b")
                 try fixture.git(["config", "lfs.storage", "x/../store"])
-                try link("store/incomplete/x.part", to: file.path)
                 place = nil
             case .logs, .objectFolder:
                 try link(kind == .logs ? "lfs/logs" : "lfs/objects/ab/cd", to: outside.path + "/folder")
