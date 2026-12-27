@@ -95,9 +95,11 @@ struct RepositoryWrites {
         for directory in Set([commonDirectory, gitDirectory]).sorted() { try walkLFS(directory + "/lfs", "lfs") }
         // Git LFS finds the shared git directory by itself, and passes it over for one with its own objects.
         guard base == own || Self.kind(of: gitDirectory + "/objects") == nil else { throw Unreadable() }
-        if let data = FileManager.default.contents(atPath: gitDirectory + "/commondir") {
-            guard let text = String(validating: data, as: UTF8.self) else { throw Unreadable() }
-            let shared = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let data = FileManager.default.contents(atPath: gitDirectory + "/commondir"), !data.isEmpty {
+            // Which characters count as space around it differs, so there may be none.
+            let end = data.lastIndex { $0 != 0x0A && $0 != 0x0D } ?? data.startIndex
+            guard let shared = String(validating: data[...end], as: UTF8.self), shared.utf8.first != 0x20, shared.utf8.last != 0x20,
+                  shared.utf8.elementsEqual(RepositoryProgram.visible(shared).utf8) else { throw Unreadable() }
             guard Self.realPath(try Self.unambiguous(shared, in: gitDirectory)) == base else { throw Unreadable() }
         }
         guard let lfsStorage, !lfsStorage.isEmpty else { return (places, nil) }

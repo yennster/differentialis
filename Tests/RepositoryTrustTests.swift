@@ -751,8 +751,12 @@ struct RepositoryTrustTests {
 
             try FileManager.default.createDirectory(at: git.appendingPathComponent("a/b/c"), withIntermediateDirectories: true)
             try FileManager.default.createSymbolicLink(atPath: git.appendingPathComponent("up").path, withDestinationPath: "a/b/c")
-            try Data("up/../../../../..\n".utf8).write(to: git.appendingPathComponent("commondir"))
-            #expect(try asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"] == "")
+            for (text, isAllowed) in [("up/../../../../..\n", false), ("../..\u{200B}", false), ("../..\u{338}\n", false),
+                                      ("../.. \n", false), ("../..\r\n", true), ("../..", true), ("../..\n", true)] {
+                try Data(text.utf8).write(to: git.appendingPathComponent("commondir"))
+                let answer = try? asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"]
+                #expect(isAllowed ? answer == Self.transports : answer != Self.transports)
+            }
         }
     }
 
