@@ -155,8 +155,9 @@ struct RepositoryConfiguration {
     private(set) var canDownload = false
     /// Git LFS's filters, whoever defined them.
     private(set) var lfsFilters: Set<Data> = []
-    /// Where the repository's settings put Git LFS's files.
+    /// Where settings put Git LFS's files, and whether they are the repository's.
     private(set) var lfsStorage: String?
+    private(set) var ownsLFSStorage = false
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -193,7 +194,12 @@ struct RepositoryConfiguration {
                 || (key.section == "extensions" && key.name == "partialclone") { canDownload = true }
             let savesCookiesFor = key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
-            if scope == "system" || scope == "global" {
+            let isPersonal = scope == "system" || scope == "global"
+            if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty {
+                lfsStorage = String(decoding: value, as: UTF8.self)
+                ownsLFSStorage = !isPersonal
+            }
+            if isPersonal {
                 personal.insert(entry)
                 if let savesCookiesFor { personalCookieURLs.insert(savesCookiesFor) }
             } else {
@@ -201,7 +207,6 @@ struct RepositoryConfiguration {
                 if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
                 if let savesCookiesFor { cookieURLs.insert(savesCookiesFor) }
                 if key.section == "http" && key.name == "cookiefile" { namesCookieFile = true }
-                if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty { lfsStorage = String(decoding: value, as: UTF8.self) }
                 if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
                 if (key.section == "include" || key.section == "includeif") && key.name == "path" {
                     includes.append((String(decoding: value, as: UTF8.self), file))
@@ -267,9 +272,9 @@ struct RepositoryConfiguration {
     }
 
     /// A bare name is a helper installed with git (or an alias, which is asked about); anything else can
-    /// be a shell command or have it write somewhere.
+    /// be a shell command or have it write somewhere. `store` keeps passwords in a plain file.
     private static func isInstalledHelper(_ value: String) -> Bool {
-        value.wholeMatch(of: /[A-Za-z0-9-]+|cache --timeout[= ][0-9]+/) != nil
+        value.lowercased() != "store" && value.wholeMatch(of: /[A-Za-z0-9-]+|cache --timeout[= ][0-9]+/) != nil
     }
 }
 
@@ -500,8 +505,9 @@ final class RepositoryTrust: @unchecked Sendable {
         guard visited.insert(RepositoryProgramSet(folder: folder, gitDirectory: gitDirectory, programs: []).place).inserted else { return }
         guard visited.count <= 2_000 else { throw GitError.commandFailed("“\(url.lastPathComponent)” has too many submodules to check.") }
 
-        let lfs = joined(common, "lfs")
-        let usedLFS = RepositoryWrites.isLink(lfs) || FileManager.default.fileExists(atPath: lfs)
+        let usedLFS = [common, gitDirectory].contains {
+            RepositoryWrites.isLink(joined($0, "lfs")) || FileManager.default.fileExists(atPath: joined($0, "lfs"))
+        }
         let configuration = try RepositoryConfiguration(
             listing: git(["config", "--list", "-z", "--show-scope", "--show-origin"], in: url.path, start), usedLFS: usedLFS)
         inspection.filters.formUnion(configuration.filters)
@@ -516,8 +522,8 @@ final class RepositoryTrust: @unchecked Sendable {
         if !configuration.programs.isEmpty || configuration.canDownload || usesLFS {
             inspection.sets.append((
                 RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs),
-                RepositoryWrites(gitDirectory: common, downloadsObjects: configuration.canDownload, usesLFS: usesLFS,
-                                 lfsStorage: configuration.lfsStorage)))
+                RepositoryWrites(gitDirectory: gitDirectory, commonDirectory: common, downloadsObjects: configuration.canDownload, usesLFS: usesLFS,
+                                 lfsStorage: configuration.lfsStorage, ownsLFSStorage: configuration.ownsLFSStorage)))
         }
         // `git diff` saves the file times it looked up in the index, through a link too.
         if !isSubmodule, RepositoryWrites.leavesFolder(joined(gitDirectory, "index"), gitDirectory) {
@@ -525,7 +531,7 @@ final class RepositoryTrust: @unchecked Sendable {
         }
         note(joined(common, "config"))
         note(joined(common, "lfs"))
-        for name in ["config.worktree", "commondir", "index"] { note(joined(gitDirectory, name)) }
+        for name in ["config.worktree", "commondir", "index", "lfs"] { note(joined(gitDirectory, name)) }
         // A split index is only a list of changes to another file.
         for name in (try? FileManager.default.contentsOfDirectory(atPath: gitDirectory)) ?? [] where name.hasPrefix("sharedindex.") {
             note(joined(gitDirectory, name))

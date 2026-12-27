@@ -9,14 +9,16 @@ import Glibc
 /// lead somewhere else. Both follow such a link, so one planted in an archive could have a download
 /// replace any file of the person's (`~/.zshrc`, say) with content from a server the repository picks.
 struct RepositoryWrites {
-    /// The shared git directory.
+    /// The git directory, and the one a linked worktree shares. Git LFS can take either for its own.
     var gitDirectory: String
+    var commonDirectory: String
     /// Whether git downloads missing objects.
     var downloadsObjects = false
     /// Whether Git LFS can run.
     var usesLFS = false
-    /// Where the repository's settings put Git LFS's files, relative to the git directory.
+    /// Where settings put Git LFS's files, relative to the git directory, and whether the repository's do.
     var lfsStorage: String?
+    var ownsLFSStorage = false
 
     struct Unreadable: Error {}
 
@@ -27,24 +29,30 @@ struct RepositoryWrites {
     /// or nobody could answer for it.
     func outsidePlaces() throws -> [RepositoryProgram] {
         guard downloadsObjects || usesLFS else { return [] }
-        guard let base = Self.realPath(gitDirectory) else { throw Unreadable() }
+        guard let base = Self.realPath(commonDirectory), let own = Self.realPath(gitDirectory) else { throw Unreadable() }
+        let inside = [base, own]
         var places: [RepositoryProgram] = []
+        // A file with a second name is that other file, wherever it is, so none may be written to. The ones
+        // git and Git LFS themselves give a second name aren't looked at: they are only ever put there whole.
         func check(_ path: String, _ name: String, within allowed: [String]) throws {
             guard Self.kind(of: path) == .link else { return }
             let destination = Self.destination(of: path)
-            if let destination, allowed.contains(where: { Self.contains($0, destination) }) { return }
+            if let destination, allowed.contains(where: { Self.contains($0, destination) }) {
+                guard !Self.hasOtherNames(destination) else { throw Unreadable() }
+                return
+            }
             guard let shown = destination ?? Self.linkText(path) else { throw Unreadable() }
             try add(name, shown)
         }
         func add(_ name: String, _ destination: String) throws {
+            let place = RepositoryProgram(setting: RepositoryProgram.outsidePrefix + name, command: destination)
+            guard !places.contains(place) else { return }
             guard places.count < Self.limit else { throw Unreadable() }
-            places.append(RepositoryProgram(setting: RepositoryProgram.outsidePrefix + name, command: destination))
+            places.append(place)
         }
         /// Checks what's in `folder`, and in the folders there, or that links there lead to, down to `depth`.
-        /// A file with a second name is that other file, wherever it is, so one that is written in place
-        /// can't have one.
         func walk(_ folder: String, _ name: String, depth: Int, within allowed: [String],
-                  isWrittenInPlace: (String) -> Bool) throws {
+                  mayHaveOtherNames: (String) -> Bool = { _ in false }) throws {
             let allowed = allowed + (Self.realPath(folder).map { [$0] } ?? [])
             for entry in try Self.entries(of: folder) {
                 let path = folder + "/" + entry.name, entryName = name + "/" + entry.name
@@ -53,36 +61,48 @@ struct RepositoryWrites {
                     try check(path, entryName, within: allowed)
                     if depth > 1 { fallthrough }
                 case .folder where depth > 1:
-                    try walk(path, entryName, depth: depth - 1, within: allowed, isWrittenInPlace: isWrittenInPlace)
-                case .file where isWrittenInPlace(entryName):
+                    try walk(path, entryName, depth: depth - 1, within: allowed, mayHaveOtherNames: mayHaveOtherNames)
+                case .file where !mayHaveOtherNames(entry.name):
                     if Self.hasOtherNames(path) { throw Unreadable() }
                 default: break
                 }
             }
         }
 
-        try check(gitDirectory + "/config", "config", within: [base])
+        func walkLFS(_ folder: String, _ name: String) throws {
+            try check(folder, name, within: inside)
+            // Down to the folders that hold downloaded files.
+            try walk(folder, name, depth: 3, within: inside)
+        }
+
+        try check(commonDirectory + "/config", "config", within: inside)
         if downloadsObjects {
-            let objects = gitDirectory + "/objects"
-            try check(gitDirectory + "/shallow", "shallow", within: [base])
-            try check(objects, "objects", within: [base])
-            try walk(objects, "objects", depth: 1, within: [base]) { _ in false }
-            for folder in ["pack", "info"] {
-                try walk(objects + "/" + folder, "objects/" + folder, depth: 1, within: [base]) { $0.hasSuffix(".temp") }
+            let objects = commonDirectory + "/objects"
+            try check(commonDirectory + "/shallow", "shallow", within: inside)
+            try check(objects, "objects", within: inside)
+            // A local clone shares its packs, and the files about them, with the original.
+            let shared = [".pack", ".idx", ".rev", ".bitmap", ".promisor", ".keep", ".mtimes"]
+            for folder in ["", "/pack", "/info"] {
+                try walk(objects + folder, "objects" + folder, depth: 1, within: inside) { name in
+                    folder == "/info" || name == "multi-pack-index" || shared.contains { name.hasSuffix($0) }
+                }
             }
         }
         if usesLFS {
-            var folders = [(path: gitDirectory + "/lfs", name: "lfs")]
-            if let lfsStorage, !lfsStorage.isEmpty {
-                let path = lfsStorage.hasPrefix("/") ? lfsStorage : gitDirectory + "/" + lfsStorage
-                folders.append((path, "lfs.storage"))
+            for directory in Set([commonDirectory, gitDirectory]).sorted() {
+                try walkLFS(directory + "/lfs", "lfs")
+                guard let lfsStorage, !lfsStorage.isEmpty else { continue }
+                let path = try Self.unambiguous(lfsStorage.hasPrefix("/") ? lfsStorage : directory + "/" + lfsStorage)
                 let destination = Self.destination(of: path)
-                if destination.map({ Self.contains(base, $0) }) != true { try add("lfs.storage", destination ?? path) }
+                let isInside = destination.map { place in inside.contains { Self.contains($0, place) } } ?? false
+                if !isInside, ownsLFSStorage { try add("lfs.storage", destination ?? path) }
+                if isInside || ownsLFSStorage { try walkLFS(path, "lfs.storage") }
             }
-            for folder in folders {
-                try check(folder.path, folder.name, within: [base])
-                // Down to the folders that hold downloaded files, which are only ever put there whole.
-                try walk(folder.path, folder.name, depth: 3, within: [base]) { $0.contains("/incomplete/") }
+            // Git LFS reads this file itself, and not quite as git does.
+            if let text = try? String(contentsOfFile: gitDirectory + "/commondir", encoding: .utf8) {
+                let shared = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let path = try Self.unambiguous(shared.hasPrefix("/") ? shared : gitDirectory + "/" + shared)
+                guard Self.realPath(path) == base else { throw Unreadable() }
             }
         }
         return places
@@ -121,7 +141,23 @@ struct RepositoryWrites {
         }
     }
 
-    private static func hasOtherNames(_ path: String) -> Bool { status(path).map { $0.st_nlink > 1 } ?? true }
+    private static func hasOtherNames(_ path: String) -> Bool {
+        status(path).map { $0.st_mode & S_IFMT == S_IFREG && $0.st_nlink > 1 } ?? false
+    }
+
+    /// `path` without `..`. Git LFS drops the folder before one as text and the system follows it, so where
+    /// that differs the path could be read two ways.
+    private static func unambiguous(_ path: String) throws -> String {
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        let clean = "/" + parts.joined(separator: "/")
+        guard path.split(separator: "/").contains("..") else { return clean }
+        guard let followed = destination(of: path), let dropped = destination(of: clean),
+              followed.utf8.elementsEqual(dropped.utf8) else { throw Unreadable() }
+        return clean
+    }
 
     private static func realPath(_ path: String) -> String? {
         guard let resolved = realpath(path, nil) else { return nil }

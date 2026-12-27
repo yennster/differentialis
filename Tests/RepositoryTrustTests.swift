@@ -598,7 +598,7 @@ struct RepositoryTrustTests {
 
     enum Outside: CaseIterable {
         case part, linkedPart, nestedLink, linkedFolder, missingFile, chain, hardLink, logs, objectFolder, storage, linkInStorage, config
-        case pack, packFile, objects, shallow
+        case hardLinkBehindLink, hardLinkElsewhere, parentInStorage, ambiguousStorage, pack, packFile, objects, shallow
     }
 
     @Test("a download that would write outside the git directory waits for trust", arguments: Outside.allCases)
@@ -656,6 +656,26 @@ struct RepositoryTrustTests {
             case .hardLink:
                 try FileManager.default.linkItem(at: file, to: git.appendingPathComponent("lfs/incomplete/x.part"))
                 place = nil
+            case .hardLinkBehindLink:
+                try FileManager.default.linkItem(at: file, to: git.appendingPathComponent("hard"))
+                try link("lfs/incomplete/x.part", to: "../../hard")
+                place = nil
+            case .hardLinkElsewhere:
+                try folder(git.appendingPathComponent("lfs/INCOMPLETE"))
+                try FileManager.default.linkItem(at: file, to: git.appendingPathComponent("lfs/INCOMPLETE/x.part"))
+                place = nil
+            case .parentInStorage:
+                try fixture.git(["config", "lfs.storage", "a/../../../\(outside.lastPathComponent)/folder"])
+                try folder(git.appendingPathComponent("a"))
+                place = root + "/folder"
+            case .ambiguousStorage:
+                // Git LFS uses `.git/store`, and the system `.git/a/store`.
+                try folder(git.appendingPathComponent("a/b"))
+                try folder(git.appendingPathComponent("a/store"))
+                try link("x", to: "a/b")
+                try fixture.git(["config", "lfs.storage", "x/../store"])
+                try link("store/incomplete/x.part", to: file.path)
+                place = nil
             case .logs, .objectFolder:
                 try link(kind == .logs ? "lfs/logs" : "lfs/objects/ab/cd", to: outside.path + "/folder")
                 place = root + "/folder"
@@ -683,6 +703,38 @@ struct RepositoryTrustTests {
             #expect(asker.last.flatMap(\.programs).contains { $0.isOutsidePlace && $0.command == place })
             asker.trust.trust(asker.last)
             #expect(try environment()["GIT_ALLOW_PROTOCOL"] == Self.transports)
+        }
+    }
+
+    @Test("a linked worktree's own Git LFS folder counts, and where Git LFS and git disagree on the shared one")
+    func worktreePlace() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            try fixture.git(["config", "filter.lfs.process", "git-lfs filter-process"])
+            let folder = fixture.directory.appendingPathComponent("tree")
+            try fixture.git(["worktree", "add", "--quiet", "--detach", folder.path])
+            let tree = GitRepository(url: folder)
+            let git = fixture.directory.appendingPathComponent(".git/worktrees/tree")
+            let partial = git.appendingPathComponent("lfs/incomplete")
+            try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+            _ = try asker.trust.environment(for: tree)
+            asker.trust.trust(asker.last)
+            #expect(try asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"] == Self.transports)
+
+            let link = partial.appendingPathComponent("x.part")
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/x")
+            #expect(try asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"] == "")
+            #expect(asker.last.flatMap(\.programs).contains { $0.isOutsidePlace && $0.command == "/x" })
+            try FileManager.default.removeItem(at: link)
+            #expect(try asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"] == Self.transports)
+
+            try FileManager.default.createDirectory(at: git.appendingPathComponent("a/b/c"), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: git.appendingPathComponent("up").path, withDestinationPath: "a/b/c")
+            try Data("up/../../../../..\n".utf8).write(to: git.appendingPathComponent("commondir"))
+            #expect(try asker.trust.environment(for: tree)["GIT_ALLOW_PROTOCOL"] == "")
         }
     }
 
@@ -775,6 +827,34 @@ struct RepositoryTrustTests {
         }
     }
 
+    @Test("a download doesn't reopen a file that lies where its pack will go")
+    func planted() throws {
+        let asker = Asker()
+        try asker.run {
+            let origin = try TemporaryGitRepository()
+            try origin.write("a\n", to: "a")
+            try origin.commitAll("base")
+            try origin.git(["config", "uploadpack.allowFilter", "true"])
+            try origin.git(["config", "uploadpack.allowAnySHA1InWant", "true"])
+            let fixture = try TemporaryGitRepository()
+            let mine = fixture.directory.appendingPathComponent("mine")
+            try Data("mine\n".utf8).write(to: mine)
+            var name = ""
+            for number in 0..<2 {
+                let folder = fixture.directory.appendingPathComponent("clone\(number)")
+                try fixture.git(["clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://\(origin.directory.path)", folder.path])
+                try GitRepository(url: folder).launch(["config", "fetch.unpackLimit", "1"])
+                let packs = folder.appendingPathComponent(".git/objects/pack")
+                func files() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: packs.path)) }
+                let before = try files()
+                if number == 1 { try FileManager.default.linkItem(at: mine, to: packs.appendingPathComponent(name)) }
+                _ = try? GitRepository(url: folder).blobData(ref: "HEAD", path: "a")
+                if number == 0 { name = try #require(try files().subtracting(before).first { $0.hasSuffix(".promisor") }) }
+            }
+            #expect(try Data(contentsOf: mine) == Data("mine\n".utf8))
+        }
+    }
+
     @Test("the question says what it asks about")
     func question() {
         func request(_ settings: [String]) -> RepositoryTrustRequest {
@@ -827,6 +907,15 @@ struct RepositoryTrustTests {
         let unused = try configuration([globalLFS, ("global", "filter.other.clean", "cat"), ssh])
         #expect(unused.programs.isEmpty)
         #expect(unused.filtersToKeepOff == [Data("lfs".utf8)])
+    }
+
+    @Test("where Git LFS keeps its files, and whose choice that is")
+    func storage() throws {
+        let own = try configuration([("global", "lfs.storage", "/mine"), ("local", "lfs.storage", "theirs")])
+        #expect(own.lfsStorage == "theirs" && own.ownsLFSStorage)
+        let personal = try configuration([("global", "lfs.storage", "/mine")])
+        #expect(personal.lfsStorage == "/mine" && !personal.ownsLFSStorage)
+        #expect(try configuration([("local", "extensions.partialclone", "origin"), ("local", "credential.helper", "Store")]).programs.count == 1)
     }
 
     @Test("Git LFS settings and helpers that run a program")
