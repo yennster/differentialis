@@ -1088,7 +1088,8 @@ struct GitRepository: Sendable {
             let trust = try RepositoryTrust.shared.environment(for: self, running: args)
             do {
                 return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
-            } catch GitError.commandFailed(let message) where message.contains("lazy fetching disabled") && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
+            } catch GitError.commandFailed(let message) 
+                where (message.contains("lazy fetching disabled") || message.contains("not allowed")) && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
                 throw GitError.commandFailed("This needs a file the repository doesn’t have. Downloading it made git start itself again and again, so downloads are off until you reopen Differentialis.")
             }
         }
@@ -1194,9 +1195,8 @@ extension GitRepository {
 private struct RunawayPrograms: Error {}
 
 /// Stops a git process, with everything it started, from another queue: after a timeout, or when it starts
-/// programs without end. A partial clone whose server doesn't speak git's protocol has git download an
-/// object with a git that downloads the same object, and so on, and each goes on when the one before it is
-/// stopped. `Process` is thread-safe for `isRunning` and `terminate()`, but is not marked `Sendable`.
+/// programs without end. A partial clone's server can have git download an object with a git that needs
+/// another download for it, and so on, and each goes on when the one before it is stopped. `Process` is thread-safe for `isRunning` and `terminate()`, but is not marked `Sendable`.
 private final class ProcessBox: @unchecked Sendable {
     private let process: Process
     let identifier: pid_t
@@ -1294,8 +1294,8 @@ enum ProcessGroup {
     struct Member {
         var identifier: pid_t
         var parent: pid_t
-        /// Cut to 15 bytes, as the system does.
-        var name: String
+        /// Whether it is git downloading an object that a partial clone lacks.
+        var isDownload = false
     }
 
     /// Far more than git, Git LFS, and a filter that works on many files at once ever run.
@@ -1316,9 +1316,9 @@ enum ProcessGroup {
 
     static func isRunningAway(_ group: pid_t) -> Bool { isRunningAway(members(of: group)) }
 
-    /// Whether a download runs inside another download, which never ends well, or the programs are nested
-    /// too deep. Their number alone tells little: a server can have each download start several that end
-    /// quickly, and never have many at once.
+    /// Whether a download runs inside another download, or the programs are nested too deep. A download asks
+    /// for everything it needs, so an honest server never causes the first. The number of programs alone tells
+    /// little: a server can have each download start several that end quickly, and never have many at once.
     static func isRunningAway(_ members: [Member]) -> Bool {
         if members.count > countLimit { return true }
         let byIdentifier = Dictionary(members.map { ($0.identifier, $0) }) { first, _ in first }
@@ -1327,7 +1327,7 @@ enum ProcessGroup {
             var next: Member? = member
             while let current = next {
                 depth += 1
-                if current.name.hasPrefix("git-remote-") { downloads += 1 }
+                if current.isDownload { downloads += 1 }
                 if downloads > 1 || depth > depthLimit { return true }
                 next = byIdentifier[current.parent]
             }
@@ -1344,8 +1344,7 @@ enum ProcessGroup {
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(identifier, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != UInt32(SZOMB) else { return nil }
-            let name = withUnsafeBytes(of: info.pbi_comm) { String(decoding: $0.prefix { $0 != 0 }.prefix(15), as: UTF8.self) }
-            return Member(identifier: identifier, parent: pid_t(info.pbi_ppid), name: name)
+            return Member(identifier: identifier, parent: pid_t(info.pbi_ppid), isDownload: isDownload(arguments(of: identifier)))
         }
         #else
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
@@ -1354,11 +1353,32 @@ enum ProcessGroup {
                   let file = FileManager.default.contents(atPath: "/proc/\(entry)/stat") else { return nil }
             // `number (name) state parent …`
             let text = String(decoding: file, as: UTF8.self)
-            guard let open = text.firstIndex(of: "("), let close = text.lastIndex(of: ")") else { return nil }
+            guard let close = text.lastIndex(of: ")") else { return nil }
             let rest = text[text.index(after: close)...].split(separator: " ")
             guard rest.count > 1, rest[0] != "Z", let parent = pid_t(rest[1]) else { return nil }
-            return Member(identifier: identifier, parent: parent, name: String(text[text.index(after: open)..<close]))
+            return Member(identifier: identifier, parent: parent, isDownload: isDownload(arguments(of: identifier)))
         }
+        #endif
+    }
+
+    /// Git runs `git -c fetch.negotiationAlgorithm=noop fetch …` for each such download.
+    private static func isDownload(_ arguments: Data) -> Bool {
+        let words = arguments.split(separator: 0)
+        return words.contains(Data("fetch".utf8)) && words.contains(Data("fetch.negotiationAlgorithm=noop".utf8))
+    }
+
+    /// A program's arguments, each ended by a zero byte.
+    private static func arguments(of identifier: pid_t) -> Data {
+        #if canImport(Darwin)
+        // The number of arguments and the program's path come first, and its environment can follow.
+        var name = [CTL_KERN, KERN_PROCARGS2, identifier]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 0 else { return Data() }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0 else { return Data() }
+        return Data(bytes.prefix(size).dropFirst(MemoryLayout<Int32>.size))
+        #else
+        return FileManager.default.contents(atPath: "/proc/\(identifier)/cmdline") ?? Data()
         #endif
     }
 }

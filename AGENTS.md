@@ -804,8 +804,8 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   or Git LFS writes to goes there; housekeeping a viewer doesn't need is off in `safeConfiguration`. A new setting that makes git run a program goes in
   `RepositoryConfiguration`, and a new file it reads settings from in `inspect`'s evidence, each with a
   test. Run git only through it. While git runs, `ProcessBox` watches its process group. A download inside a download,
-  very deep nesting, or hundreds of programs (`ProcessGroup.isRunningAway`; a count alone is easy to stay
-  under) stops them all, and `runData` tries again with that repository's downloads and filters off until
+  very deep nesting, or hundreds of programs (`ProcessGroup.isRunningAway`; a server can stay under a
+  count alone) stops them all, and `runData` tries again with that repository's downloads and filters off until
   the app is next started. A timeout or quitting (`GitRuns`) stops the whole group too, never only git,
   because what git started goes on without it. That is safe only while the app just reads with git. Drain stdout/stderr concurrently before
   waiting to avoid pipe deadlocks. Use `runData` for bytes; `run` is lossy UTF-8 for

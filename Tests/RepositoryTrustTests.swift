@@ -625,34 +625,78 @@ struct RepositoryTrustTests {
         }
     }
 
-    /// A web server that only hands out files, slowly, and so doesn't speak git's protocol. With `branches`, it
-    /// fails some requests, which makes each download start several others and keeps few running at once.
-    private func plainServer(_ folder: URL, branches: Bool) throws -> (server: Process, port: String, requests: () throws -> Int) {
+    /// Servers that make a download need another one.
+    enum LoopingServer: String, CaseIterable {
+        /// A web server that hands out files, slowly, and doesn't speak git's protocol.
+        case slow
+        /// The same, but it fails some requests, so each download starts several and few run at once.
+        case branching
+        /// Speaks git's protocol, and answers with changes to objects the clone doesn't have either, up to a
+        /// depth. Git asks every remote for them.
+        case protocolDeltas
+    }
+
+    private func start(_ kind: LoopingServer, for folder: URL) throws -> (server: Process, port: String, requests: () throws -> Int) {
         let script = folder.appendingPathComponent("server.py"), log = folder.appendingPathComponent("requests"), port = folder.appendingPathComponent("port")
-        try Data("""
-            import http.server, os, sys, threading, time
-            folder, branches = sys.argv[1], sys.argv[2] == "true"
+        try Data(#"""
+            import hashlib, http.server, os, socketserver, struct, sys, threading, time, zlib
+            folder, kind = sys.argv[1], sys.argv[2]
             lock, count = threading.Lock(), 0
-            class Handler(http.server.SimpleHTTPRequestHandler):
+
+            def record():
+                global count
+                with lock:
+                    count += 1
+                    with open(folder + "/requests", "a") as log: log.write(".")
+                    return count
+
+            class Files(http.server.SimpleHTTPRequestHandler):
                 def do_GET(self):
-                    global count
-                    with lock:
-                        count += 1
-                        number = count
-                        open(folder + "/requests", "a").write(".")
-                    if not branches: time.sleep(0.2)
+                    number = record()
+                    if kind == "slow": time.sleep(0.2)
                     elif number > 24 and "info/refs" in self.path: return self.send_error(500)
                     super().do_GET()
                 def log_message(self, *arguments): pass
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *a: Handler(*a, directory=folder))
-            open(folder + "/port.new", "w").write(str(server.server_port))
+
+            def packet(data): return b"%04x" % (len(data) + 4) + data
+
+            class Deltas(socketserver.StreamRequestHandler):
+                def read(self):
+                    head = self.rfile.read(4)
+                    if len(head) < 4: return None
+                    size = int(head, 16)
+                    return head if size < 4 else self.rfile.read(size - 4)
+                def handle(self):
+                    self.read()
+                    record()
+                    self.wfile.write(packet(b"version 2\n") + packet(b"ls-refs\n") + packet(b"fetch=filter\n") + packet(b"object-format=sha1\n") + b"0000")
+                    wanted, command = b"", b""
+                    while True:
+                        line = self.read()
+                        if line is None: return
+                        if line == b"0000":
+                            if command != b"ls-refs": break
+                            self.wfile.write(b"0000")
+                        if line.startswith(b"command="): command = line.strip()[8:]
+                        if line.startswith(b"want "): wanted = line[5:].strip()
+                    # The object's name tells how deep this is.
+                    depth = int(wanted[2:4], 16) if wanted.startswith(b"ee") else 0
+                    if depth >= 7: return self.wfile.write(packet(b"ERR no\n"))
+                    base = bytes([0xee, depth + 1]) + os.urandom(18)
+                    pack = b"PACK" + struct.pack(">II", 2, 1) + bytes([0x74]) + base + zlib.compress(bytes([1, 1, 1, 65]))
+                    self.wfile.write(packet(b"packfile\n") + packet(b"\x01" + pack + hashlib.sha1(pack).digest()) + b"0000")
+
+            class Server(socketserver.ThreadingTCPServer): daemon_threads = True
+            handler = Deltas if kind == "protocolDeltas" else lambda *a: Files(*a, directory=folder)
+            server = Server(("127.0.0.1", 0), handler)
+            with open(folder + "/port.new", "w") as file: file.write(str(server.server_address[1]))
             os.rename(folder + "/port.new", folder + "/port")
             threading.Timer(25, lambda: os._exit(0)).start()
             server.serve_forever()
-            """.utf8).write(to: script)
+            """#.utf8).write(to: script)
         let server = Process()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        server.arguments = [script.path, folder.path, "\(branches)"]
+        server.arguments = [script.path, folder.path, kind.rawValue]
         server.standardOutput = FileHandle.nullDevice
         server.standardError = FileHandle.nullDevice
         try server.run()
@@ -661,16 +705,22 @@ struct RepositoryTrustTests {
         return (server, try String(contentsOf: port, encoding: .utf8), { (try? Data(contentsOf: log).count) ?? 0 })
     }
 
-    @Test("a download that starts itself again is stopped, from a slow server or one that keeps few running", arguments: [false, true])
-    func recursiveDownload(branches: Bool) throws {
+    @Test("a download that needs another download, and so on, is stopped", arguments: LoopingServer.allCases)
+    func recursiveDownload(kind: LoopingServer) throws {
         let asker = Asker()
         try asker.run {
             let fixture = try TemporaryGitRepository()
             let (clone, origin) = try partialClone(in: fixture)
             try origin.git(["update-server-info"])
-            let (server, port, requests) = try plainServer(origin.directory, branches: branches)
-            defer { server.terminate() }
-            try clone.launch(["config", "remote.origin.url", "http://127.0.0.1:\(port)/.git"])
+            let (server, port, requests) = try start(kind, for: origin.directory)
+            // The server inherits blocked signals from the thread that starts it, so it can't be asked to stop.
+            defer { kill(server.processIdentifier, SIGKILL) }
+            let url = kind == .protocolDeltas ? "git://127.0.0.1:\(port)/x" : "http://127.0.0.1:\(port)/.git"
+            try clone.launch(["config", "remote.origin.url", url])
+            for number in 1...7 where kind == .protocolDeltas {
+                try clone.launch(["config", "remote.r\(number).url", url])
+                try clone.launch(["config", "remote.r\(number).promisor", "true"])
+            }
 
             let begin = Date()
             #expect { try clone.blobData(ref: "HEAD", path: "file.txt") } throws: { "\($0)".contains("again and again") }
@@ -691,16 +741,16 @@ struct RepositoryTrustTests {
 
     @Test("what counts as programs that don't stop")
     func runawayShapes() {
-        func chain(_ names: [String]) -> [ProcessGroup.Member] {
-            names.enumerated().map { .init(identifier: pid_t($0.offset + 10), parent: pid_t($0.offset + 9), name: $0.element) }
+        func chain(_ downloads: [Bool]) -> [ProcessGroup.Member] {
+            downloads.enumerated().map { .init(identifier: pid_t($0.offset + 10), parent: pid_t($0.offset + 9), isDownload: $0.element) }
         }
-        let download = ["git", "git", "git", "git-remote-http", "git", "git"]
+        let download = [false, true, false, false]
         #expect(!ProcessGroup.isRunningAway([]))
         #expect(!ProcessGroup.isRunningAway(chain(download)))
         #expect(ProcessGroup.isRunningAway(chain(download + download)))
-        #expect(!ProcessGroup.isRunningAway(chain(Array(repeating: "git", count: 20))))
-        #expect(ProcessGroup.isRunningAway(chain(Array(repeating: "git", count: 21))))
-        let siblings = (0..<401).map { ProcessGroup.Member(identifier: pid_t($0 + 10), parent: 9, name: "git-remote-http") }
+        #expect(!ProcessGroup.isRunningAway(chain(Array(repeating: false, count: 20))))
+        #expect(ProcessGroup.isRunningAway(chain(Array(repeating: false, count: 21))))
+        let siblings = (0..<401).map { ProcessGroup.Member(identifier: pid_t($0 + 10), parent: 9, isDownload: true) }
         #expect(!ProcessGroup.isRunningAway(Array(siblings.dropLast())))
         #expect(ProcessGroup.isRunningAway(siblings))
     }

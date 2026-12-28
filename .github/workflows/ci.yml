@@ -67,6 +67,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Some git tests need a server that misbehaves.
+      - name: Install Python
+        run: apt-get update -q && apt-get install -qy --no-install-recommends python3
+
       - name: Build and run the tests that don't need a Mac
         run: scripts/test-linux.sh
 
