@@ -305,6 +305,8 @@ private struct Reader {
     private var scanner: MDXScanner
     private var open: [Open] = []
     private var fence = MarkdownFence()
+    /// How much indentation came off the line that opened the fence. Code keeps the rest of its own.
+    private var fenceIndent = 0
     /// A line that can start code: the first, or one after a blank line or other code.
     private var isFresh = true
 
@@ -346,8 +348,10 @@ private struct Reader {
             // An HTML element's content goes at least as far in as the element; past that it was never closed.
             while !fence.isOpen, let last = open.last, !last.isComponent, let content = last.content, content > last.indent,
                   first - index <= last.indent, !bytes[first...].starts(with: last.closing) { open.removeLast() }
-            let start = dedented(index, first)
-            fence.begin(bytes[start..<end])
+            // Whether the fence goes on is told by the line as the fence's own indentation leaves it.
+            var start = index + min(first - index, fenceIndent)
+            if fence.isOpen { fence.begin(bytes[start..<end]) }
+            if !fence.isOpen { start = dedented(index, first) }
             if !fence.isOpen, has("<!--", at: first) {
                 // A comment is kept as it is, whatever it holds.
                 var stop = first + 4
@@ -366,6 +370,7 @@ private struct Reader {
             let wasFenced = fence.isOpen
             let stop = wasFenced ? nil : closingTag(first..<end)
             fence.read(bytes[start..<end])
+            if !wasFenced, fence.isOpen { fenceIndent = start - index }
             output.append(wasFenced || fence.isOpen ? string(start..<end) : text(start..<(stop ?? end)))
             isFresh = !fence.isOpen && (wasFenced || bytes[first] == UInt8(ascii: "#"))
             if let stop, !fence.isOpen {
@@ -381,6 +386,8 @@ private struct Reader {
     private mutating func dedented(_ line: Int, _ first: Int) -> Int {
         guard let last = open.indices.last else { return line }
         if open[last].content == nil { open[last].content = first - line }
+        // The content starts as far in as its least indented line so far, or nesting would be lost.
+        for index in open.indices { open[index].content = min(open[index].content ?? first - line, first - line) }
         let extra = open.reduce(0) { $0 + max(0, ($1.content ?? $1.indent) - $1.indent) }
         return line + min(first - line, extra)
     }

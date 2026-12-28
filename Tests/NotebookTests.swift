@@ -24,9 +24,9 @@ struct NotebookTests {
         let result = try blocks(#"{"cell_type": "markdown", "source": ["Hi ", "there"]},"#
             + code("print(1)", count: 3, outputs: #"{"output_type": "stream", "text": ["1\n"]}, {"output_type": "stream", "text": "2\n"}"#)
             + #",{"cell_type": "raw", "source": "raw"}"#)
-        let output = NotebookOutput(text: "1\n2")
-        #expect(result.map(\.content) == [.paragraph(MarkdownText([MarkdownSpan(text: "Hi there")])),
-                                          .code(language: "python", "print(1)"), .output(output), .code(language: nil, "raw")])
+        #expect(result[2].plain == "1\n2")
+        #expect(result.filter { $0.plain != "1\n2" }.map(\.content) == [.paragraph(MarkdownText([MarkdownSpan(text: "Hi there")])),
+                                          .code(language: "python", "print(1)"), .code(language: nil, "raw")])
         #expect(result.map(\.containers) == [[], [.cell(count: 3)], [.cell(count: nil)], []])
     }
 
@@ -76,6 +76,9 @@ struct NotebookTests {
             (#"{"output_type": "new", "a": 1}"#, #"{"output_type": "new", "a": 2}"#),
             (#"{"output_type": "stream", "text": ["v", 1]}"#, #"{"output_type": "stream", "text": ["v", 2]}"#),
             ("1", "2"),
+            (#"{"output_type": "error", "ename": "E", "evalue": "", "traceback": "x"}"#, #"{"output_type": "error", "ename": "E", "evalue": "", "traceback": "y"}"#),
+            (#"{"output_type": "display_data", "data": {"": "x"}}"#, #"{"output_type": "display_data", "data": {"": "y"}}"#),
+            (#"{"output_type": "display_data", "data": {"\u0001": "x"}}"#, #"{"output_type": "display_data", "data": {"\u0001": "y"}}"#),
         ]
         for (index, pair) in pairs.enumerated() {
             let old = try blocks(code("x", outputs: pair.0)), new = try blocks(code("x", outputs: pair.1))
@@ -94,12 +97,23 @@ struct NotebookTests {
         #expect(!MarkdownDiff(try blocks(attached("AA")), try blocks(attached("BB"))).stats.isIdentical)
     }
 
+    @Test("A change to one output leaves the others alone, however much text there is")
+    func independentOutputs() throws {
+        let long = String(repeating: "word ", count: 6_000)
+        func cells(_ first: String) -> String {
+            ([first] + (1..<14).map { "\($0) " + long }).map { code("x", outputs: #"{"output_type": "stream", "text": "\#($0)"}"#) }
+                .joined(separator: ",")
+        }
+        let diff = MarkdownDiff(try blocks(cells("a " + long)), try blocks(cells("b")))
+        #expect(diff.rows.filter { $0.kind.isChange }.count <= 2)
+        #expect(diff.rows.last?.kind == .equal)
+    }
+
     @Test("Control characters are dropped without taking text with them")
     func control() {
-        #expect(NotebookOutput.clean("a\u{1B}[1;31mb\u{1B}[0mc", limit: 100).text == "abc")
-        #expect(NotebookOutput.clean("ok\u{1B}[秘密 1", limit: 100).text == "ok秘密 1")
-        #expect(NotebookOutput.clean("10%\r20%\r\nend\u{202E}", limit: 100).text == "10%\n20%\nend\u{202E}")
-        #expect(NotebookOutput.clean("ééé", limit: 4) == ("éé", true))
+        #expect(NotebookOutput.clean("a\u{1B}[1;31mb\u{1B}[0mc") == "abc")
+        #expect(NotebookOutput.clean("ok\u{1B}[秘密 1") == "ok秘密 1")
+        #expect(NotebookOutput.clean("10%\r20%\r\nend\u{202E}") == "10%\n20%\nend\u{202E}")
     }
 
     @Test("A notebook full of output is compared in reasonable time")

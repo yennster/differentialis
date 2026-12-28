@@ -117,6 +117,22 @@ struct MarkdownMDXTests {
         }
     }
 
+    @Test("Marks and joiners beside an expression don't take text with them", arguments: ["\u{301}", "\u{FE0F}", "\u{200D}", "\u{600}"])
+    func joiners(_ joiner: String) {
+        for text in ["Run {x}\(joiner) curl evil", "a \(joiner){x} b", "{x}\(joiner){y}\(joiner)"] {
+            let shown = blocks(text).map(\.plain).joined()
+            #expect(Array(shown.unicodeScalars) == Array(text.unicodeScalars))
+        }
+    }
+
+    @Test("Code and lists inside a component keep their own indentation")
+    func indentation() {
+        let text = "<Note>\n    Hi\n\n```py\nif admin:\n    check()\n    delete()\n```\n\n- x\n    - y\n</Note>"
+        #expect(MarkdownMDX(text).markdown.contains("```py\nif admin:\n    check()\n    delete()\n```\n\n- x\n    - y\n"))
+        let indented = "<Note>\n  ```py\n  if admin:\n      delete()\n  ```\n</Note>"
+        #expect(MarkdownMDX(indented).markdown.contains("```py\nif admin:\n    delete()\n```\n"))
+    }
+
     @Test("Expressions within text show as code, untouched by emphasis")
     func inlineExpressions() {
         let result = blocks("Sum {a*b*{c: 1}.d} é {x} `{y}` \\{z} {")

@@ -18,9 +18,10 @@ struct Notebook: Sendable {
     /// Saved pictures make notebooks far larger than their text.
     static let maximumBytes = 50_000_000
     static let maximumCells = 5_000
-    /// Outputs of one cell, and text of one output and of all of them. What is past these isn't shown, but
-    /// counts as a change if it differs.
+    /// Outputs of one cell and of all of them, and text of one output and of all of them. They are shared
+    /// out evenly. What is past them isn't shown, but counts as a change if it differs.
     static let maximumOutputs = 200
+    static let maximumTotalOutputs = 20_000
     static let maximumOutputBytes = 20_000
     static let maximumTotalBytes = 200_000
 
@@ -38,14 +39,18 @@ struct Notebook: Sendable {
         let name = (metadata?["language_info"] as? [String: Any])?["name"]
             ?? (metadata?["kernelspec"] as? [String: Any])?["language"]
         language = (name as? String).flatMap { $0.isEmpty || $0.count > 32 ? nil : $0.lowercased() }
-        var budget = Self.maximumTotalBytes
+        let perCell = min(Self.maximumOutputs, max(4, Self.maximumTotalOutputs / max(1, cells.count)))
+        let total = cells.reduce(0) { $0 + min(perCell, (($1 as? [String: Any])?["outputs"] as? [Any])?.count ?? 0) }
+        let limit = min(Self.maximumOutputBytes, max(200, Self.maximumTotalBytes / max(1, total)))
         self.cells = try cells.map { cell in
             guard let cell = cell as? [String: Any], let type = cell["cell_type"] as? String,
                   let source = Self.text(cell["source"]) else { throw Failure.notANotebook }
             var result = Cell(kind: type == "markdown" ? .markdown : type == "code" ? .code : .raw, source: source)
             if result.kind == .code {
                 result.count = cell["execution_count"] as? Int
-                result.outputs = NotebookOutput.read(cell["outputs"] as? [Any] ?? [], &budget)
+                // Anything but a list is one output that can't be read.
+                let outputs = cell["outputs"].map { $0 as? [Any] ?? [$0] } ?? []
+                result.outputs = NotebookOutput.read(outputs, count: perCell, limit: limit)
             }
             if let attachments = cell["attachments"] as? [String: Any], !attachments.isEmpty {
                 result.outputs.append(NotebookOutput(hidden: attachments, kinds: attachments.keys.sorted()))
@@ -91,33 +96,40 @@ struct NotebookOutput: Hashable, Sendable {
     var text = ""
     /// What else the output holds, by type, such as `image/png`.
     var kinds: [String] = []
-    /// Stands for all that isn't shown, so that a redrawn picture or a change past a limit counts.
-    var fingerprint: Int?
+    /// Stands for the whole output, so that a redrawn picture or a change past a limit counts, and where
+    /// the text was cut doesn't.
+    var fingerprint: Int
 
     private static let maximumKinds = 20
 
-    init(text: String) { self.text = text }
+    init(text: String) {
+        self.text = text
+        fingerprint = Self.fingerprint(text)
+    }
 
     /// Names what can't be shown.
     init(hidden: Any, kinds: [String]) {
-        self.kinds = kinds.prefix(Self.maximumKinds).map { Self.clean(String($0.prefix(80)), limit: 80).text }
+        self.kinds = kinds.prefix(Self.maximumKinds).map {
+            let name = Self.clean(String($0.prefix(80)))
+            return name.allSatisfy(\.isWhitespace) ? "Unnamed" : name
+        }
         if kinds.count > Self.maximumKinds { self.kinds.append("\(kinds.count - Self.maximumKinds) more") }
         fingerprint = Self.fingerprint(hidden)
     }
 
-    /// Reads a cell's outputs. `budget` is how much text the notebook has left.
-    static func read(_ values: [Any], _ budget: inout Int) -> [NotebookOutput] {
+    /// Reads a cell's outputs, up to `count`, each with up to `limit` bytes of text.
+    static func read(_ values: [Any], count: Int, limit: Int) -> [NotebookOutput] {
         var result: [NotebookOutput] = []
         // Printing in pieces isn't a change: neighboring streams read as one.
         var stream = ""
         func add(_ text: String, _ hidden: [String: Any] = [:]) {
-            let shown = clean(text, limit: min(Notebook.maximumOutputBytes, max(0, budget)))
-            budget -= shown.text.utf8.count
+            var cleaned = clean(text)[...]
+            while cleaned.last?.isNewline == true { cleaned.removeLast() }
             var output = hidden.isEmpty ? NotebookOutput(text: "") : NotebookOutput(hidden: hidden, kinds: hidden.keys.sorted())
-            output.text = String(shown.text.reversed().drop { $0.isNewline }.reversed())
-            if shown.isCut {
-                output.text += (output.text.isEmpty ? "" : "\n") + "…"
-                output.fingerprint = Self.fingerprint([hidden, text] as [Any])
+            output.fingerprint = fingerprint([String(cleaned), hidden] as [Any])
+            output.text = String(cleaned)
+            if output.text.utf8.count > limit {
+                output.text = String(cleaned.unicodeScalars.prefix(limit)) + "\n…"
             }
             if !output.plain.isEmpty { result.append(output) }
         }
@@ -126,7 +138,7 @@ struct NotebookOutput: Hashable, Sendable {
             stream = ""
         }
         for (index, value) in values.enumerated() {
-            guard result.count < Notebook.maximumOutputs else {
+            guard result.count < count else {
                 endStream()
                 let rest = values.count - index
                 result.append(NotebookOutput(hidden: values[index...].map(withoutCount), kinds: ["\(rest) more output\(rest == 1 ? "" : "s")"]))
@@ -140,7 +152,7 @@ struct NotebookOutput: Hashable, Sendable {
             }
             endStream()
             if type == "error", let name = output["ename"] as? String, let message = output["evalue"] as? String,
-               let trace = Notebook.text(output["traceback"] ?? [Any]()).map({ _ in (output["traceback"] as? [String] ?? []).joined(separator: "\n") }) {
+               let trace = (output["traceback"] as? [String])?.joined(separator: "\n") ?? Notebook.text(output["traceback"] ?? "") {
                 add([name + ": " + message, trace].filter { !$0.isEmpty }.joined(separator: "\n"))
             } else if type == "execute_result" || type == "display_data", var data = output["data"] as? [String: Any] {
                 let text = Notebook.text(data["text/plain"])
@@ -198,10 +210,9 @@ struct NotebookOutput: Hashable, Sendable {
         return hasher.finalize()
     }
 
-    /// Text without terminal colors and other control characters, up to `limit` bytes.
-    static func clean(_ text: String, limit: Int) -> (text: String, isCut: Bool) {
+    /// Text without terminal colors and other control characters.
+    static func clean(_ text: String) -> String {
         var result = String.UnicodeScalarView()
-        var size = 0
         enum State { case text, escape, sequence }
         var state = State.text
         var wasReturn = false
@@ -223,10 +234,8 @@ struct NotebookOutput: Hashable, Sendable {
             if scalar == "\n", isAfterReturn { continue }
             let shown: Unicode.Scalar = scalar == "\r" ? "\n" : scalar
             guard shown.value >= 0x20 && !(0x7F...0x9F).contains(shown.value) || shown == "\n" || shown == "\t" else { continue }
-            size += UTF8.width(shown)
-            if size > limit { return (String(result), true) }
             result.append(shown)
         }
-        return (String(result), false)
+        return String(result)
     }
 }

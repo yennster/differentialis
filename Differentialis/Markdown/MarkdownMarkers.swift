@@ -21,29 +21,58 @@ struct MarkdownMarkers: Sendable {
         return "‹\(word)\(sources.count - 1)›"
     }
 
+    private static let start = Array("‹".utf8), end = Array("›".utf8)
+
+    /// Whether the text holds a marker. By bytes, since a mark or joiner beside one makes a single
+    /// `Character` of the two, which text search then misses.
+    private func isMarked(_ text: String) -> Bool { firstWord(ArraySlice(Array(text.utf8))) != nil }
+
+    private func firstWord(_ bytes: ArraySlice<UInt8>) -> Int? {
+        let word = Array(word.utf8)
+        var index = bytes.startIndex
+        while index + word.count <= bytes.endIndex {
+            if bytes[index] == word[0], bytes[index...].starts(with: word) { return index }
+            index += 1
+        }
+        return nil
+    }
+
     /// The text cut at each marker: plain text, or the number of the marker there.
     func pieces(_ text: String) -> [(text: String, marker: Int?)] {
-        guard text.contains(word) else { return [(text, nil)] }
-        let parts = text.components(separatedBy: "‹" + word)
-        var pieces: [(text: String, marker: Int?)] = parts[0].isEmpty ? [] : [(parts[0], nil)]
-        for part in parts.dropFirst() {
-            let digits = part.prefix { $0 != "›" }
-            guard digits.endIndex < part.endIndex, let index = Int(digits), sources.indices.contains(index) else { continue }
-            pieces.append((sources[index], index))
-            let rest = part[part.index(after: digits.endIndex)...]
-            if !rest.isEmpty { pieces.append((String(rest), nil)) }
+        var rest = ArraySlice(Array(text.utf8))
+        var pieces: [(text: String, marker: Int?)] = []
+        var plain: [UInt8] = []
+        func endPlain() {
+            if !plain.isEmpty { pieces.append((String(decoding: plain, as: UTF8.self), nil)) }
+            plain = []
         }
-        return pieces
+        while let found = firstWord(rest) {
+            let after = rest[(found + word.utf8.count)...]
+            let digits = after.prefix { (0x30...0x39).contains($0) }
+            if rest[..<found].suffix(3).elementsEqual(Self.start), after[digits.endIndex...].starts(with: Self.end),
+               let index = Int(String(decoding: digits, as: UTF8.self)), sources.indices.contains(index) {
+                plain += rest[..<(found - 3)]
+                endPlain()
+                pieces.append((sources[index], index))
+                rest = after[(digits.endIndex + 3)...]
+            } else {
+                plain += rest[..<after.startIndex]
+                rest = after
+            }
+        }
+        plain += rest
+        endPlain()
+        return pieces.isEmpty ? [("", nil)] : pieces
     }
 
     /// The text with every marker as its source.
     func written(_ text: String) -> String {
-        text.contains(word) ? pieces(text).map(\.text).joined() : text
+        isMarked(text) ? pieces(text).map(\.text).joined() : text
     }
 
     /// An address, in which the parser writes a marker's punctuation as percent codes.
     func written(address: String) -> String {
-        guard address.contains(word) else { return address }
+        guard isMarked(address) else { return address }
         return written(address.replacingOccurrences(of: "%E2%80%B9" + word, with: "‹" + word)
             .replacingOccurrences(of: "%E2%80%BA", with: "›"))
     }
@@ -57,7 +86,7 @@ struct MarkdownMarkers: Sendable {
         case .code(nil, let code): text = code
         default: return nil
         }
-        guard text.contains(word) else { return nil }
+        guard isMarked(text) else { return nil }
         let pieces = pieces(text)
         guard pieces.allSatisfy({ $0.marker != nil || $0.text.allSatisfy(\.isWhitespace) }) else { return nil }
         return pieces.compactMap(\.marker)

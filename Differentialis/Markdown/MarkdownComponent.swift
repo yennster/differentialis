@@ -76,8 +76,8 @@ struct MarkdownComponent: Hashable, Sendable {
             right += marks.right.map { ($0.lowerBound + new.start)..<($0.upperBound + new.start) }
         }
         // A value whose property has none on the other side.
-        right += values.compactMap { index, value in
-            facing.firstIndex(of: index).flatMap { a.properties[$0].value == nil ? whole(value.text, value.start) : nil }
+        for (old, new) in facing.enumerated() where a.properties[old].value == nil {
+            if let new, let value = values[new] { right.append(whole(value.text, value.start)) }
         }
         return (left, right.sorted { $0.lowerBound < $1.lowerBound })
     }

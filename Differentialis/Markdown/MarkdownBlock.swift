@@ -235,7 +235,7 @@ struct MarkdownBlock: Hashable, Sendable {
         case .code(let language, let text): add("code"); add(language ?? ""); add(text)
         case .html(let text): add("html"); add(text)
         case .rule: add("rule")
-        case .output(let output): add("output"); add(output.plain); add("\(output.fingerprint ?? 0)")
+        case .output(let output): add("output"); add("\(output.fingerprint)")
         case .component(let component):
             add("component"); add(component.name)
             for property in component.properties {
