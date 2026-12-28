@@ -10,6 +10,10 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-28
+
+This release adds a pixel inspector to image comparisons and a tree view to folder comparisons.
+
 ### Added
 - **Pixel inspector for images.** The eyedropper button above an image comparison opens a panel for the pixel
   under the pointer: its position, its color on both sides as hex and RGBA, how much each channel changed, and
@@ -18,6 +22,10 @@ reaches `main` and CI publishes it.
 - **Tree view for folder comparisons.** A switch above the file list groups the files under their folders,
   with each folder's added, removed, and modified counts. Collapse the folders you're done with one at a
   time, all at once, or with `←` and `→`. A folder that holds only another folder shares its row.
+
+### Changed
+- **Difference reads the colors of grayscale and palette images more exactly.** It now uses the color space
+  stored in the image, so the changed-pixel count of such a pair can differ a little from before.
 
 ### Fixed
 - **Zoomed-in images line up.** Zooming far into an image from Fit could draw it a few screen pixels off,
@@ -1097,7 +1105,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/yennster/differentialis/releases/tag/v0.10.0
 [0.9.2]: https://github.com/yennster/differentialis/releases/tag/v0.9.2
 [0.9.1]: https://github.com/yennster/differentialis/releases/tag/v0.9.1
 [0.9.0]: https://github.com/yennster/differentialis/releases/tag/v0.9.0
