@@ -89,8 +89,11 @@ changelog aren't in the download yet.
   files when both use the same RGB color space; otherwise they are converted to one, and the panel names it.
   A pair that needs more than 512 MB once decoded shows no colors.
 - **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
-  Its tolerance slider hides compression noise. A pair that would take more than 4 GB of memory to compare
-  shows a message instead. A rotated photo that would take more than 2 GB to turn upright isn't opened.
+  Its tolerance slider hides compression noise. A result of over 200 million pixels is drawn smaller, but every
+  pixel is still compared and counted. A pair that would take more than 4 GB of memory to compare
+  shows how much it needs and what your Mac has; **Compare Anyway** goes ahead with that pair until it reloads,
+  and isn't offered above four times your Mac's memory. A rotated photo that would take more than 2 GB to
+  turn upright isn't opened.
 
 ![The Difference image mode showing only changed pixels](../site/assets/screens/image-difference.webp)
 
