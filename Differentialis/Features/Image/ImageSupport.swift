@@ -342,7 +342,8 @@ enum ImageDiffRenderer {
 
     /// The full-resolution pixels of `image`. Prefers the largest bitmap representation so the
     /// result doesn't depend on the image's point size (DPI); falls back to rendering at the
-    /// representation's pixel size for vector or otherwise non-bitmap images.
+    /// representation's pixel size for vector or otherwise non-bitmap images, up to 1 GB: past
+    /// 2 GB it could come out blank, which nothing later on would notice.
     static func cgImage(from image: NSImage) -> CGImage? {
         let bitmaps = image.representations.compactMap { $0 as? NSBitmapImageRep }
         if let best = bitmaps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }),
@@ -352,6 +353,7 @@ enum ImageDiffRenderer {
         // An identity CTM keeps AppKit from picking up the main screen's backing scale, so the
         // fallback rasterizes at the same size on every Mac.
         var rect = CGRect(origin: .zero, size: image.pixelSize)
+        guard rect.width * rect.height * 4 <= Double(1 << 30) else { return nil }
         return image.cgImage(forProposedRect: &rect, context: nil, hints: [.ctm: NSAffineTransform()])
     }
 
@@ -428,16 +430,14 @@ enum ImageDiffRenderer {
         // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or
         // quantized into false "no change" before the subtraction.
         var colorSpace = workingColorSpace(a, b)
-        var pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace,
-                              shouldStop: shouldStop)
-        if pair == nil, !shouldStop(), let p3 = CGColorSpace(name: CGColorSpace.displayP3), p3 != colorSpace {
-            // A shared space a 16-bit integer context can't use (extended/HDR float images).
+        if rgba16Context(nil, width: 1, height: 1, colorSpace: colorSpace) == nil,
+           let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
             colorSpace = p3
-            pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: p3,
-                              shouldStop: shouldStop)
         }
-        guard let pixels = pair, !shouldStop() else { return nil }
-        let (aPixels, bPixels) = pixels
+        guard let aPixels = topLeftRGBA16(of: a, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace,
+                                          shouldStop: shouldStop), !shouldStop(),
+              let bPixels = topLeftRGBA16(of: b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace,
+                                          shouldStop: shouldStop), !shouldStop() else { return nil }
 
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
         let outWidth = halved(overlapWidth), outHeight = halved(overlapHeight)
@@ -514,15 +514,6 @@ enum ImageDiffRenderer {
         return (composed, stats, 1 << halvings)
     }
 
-    private static func rgba16Pair(_ a: CGImage, _ b: CGImage, width: Int, height: Int,
-                                   colorSpace: CGColorSpace, shouldStop: () -> Bool) -> ([UInt16], [UInt16])? {
-        guard let pa = topLeftRGBA16(of: a, width: width, height: height, colorSpace: colorSpace), !shouldStop(),
-              let pb = topLeftRGBA16(of: b, width: width, height: height, colorSpace: colorSpace) else {
-            return nil
-        }
-        return (pa, pb)
-    }
-
     /// The space both bitmaps are compared in, in Difference and in the pixel inspector.
     static func workingColorSpace(_ a: CGImage, _ b: CGImage) -> CGColorSpace {
         workingColorSpace(for: [a, b])
@@ -552,34 +543,45 @@ enum ImageDiffRenderer {
 
     /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA
     /// buffer with 16 bits per channel (little-endian, the byte order of every Mac) in `colorSpace`.
-    /// In bands, because Core Graphics draws nothing, without an error, into a bitmap of over 2 GB.
-    /// `nil` when one of several bands of an opaque image stays empty: two empty ones would count as identical.
+    ///
+    /// In bands, because Core Graphics draws nothing, without an error, into a bitmap of over 2 GB. Two
+    /// undrawn buffers would count as identical, so each band's first and last pixel hold a value no
+    /// image can (red without alpha), and the result is `nil` when `draw` leaves one behind.
     static func topLeftRGBA16(of image: CGImage, width: Int, height: Int, colorSpace: CGColorSpace,
-                              maximumBandBytes: Int = 1 << 30) -> [UInt16]? {
+                              maximumBandBytes: Int = 1 << 30, shouldStop: () -> Bool = { false },
+                              draw: (CGContext, CGImage, CGRect) -> Void = { $0.draw($1, in: $2) }) -> [UInt16]? {
         guard width > 0, height > 0 else { return nil }
         var buffer = [UInt16](repeating: 0, count: width * height * 4)
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGImageByteOrderInfo.order16Little.rawValue
         let rowBytes = width * 8
         let bandHeight = max(1, maximumBandBytes / rowBytes)
-        let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) && !image.isMask
-        let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
+        let drawn = buffer.withUnsafeMutableBufferPointer { pixels -> Bool in
             for top in stride(from: 0, to: height, by: bandHeight) {
                 let rows = min(bandHeight, height - top)
-                guard let ctx = CGContext(data: raw.baseAddress! + top * rowBytes, width: width, height: rows,
-                                          bitsPerComponent: 16, bytesPerRow: rowBytes,
-                                          space: colorSpace, bitmapInfo: bitmapInfo) else {
-                    return false
-                }
+                let first = top * width * 4
+                let last = first + (rows * width - 1) * 4
+                guard !shouldStop(), let ctx = rgba16Context(pixels.baseAddress! + first, width: width, height: rows,
+                                                             colorSpace: colorSpace) else { return false }
+                pixels[first] = .max
+                pixels[last] = .max
                 ctx.interpolationQuality = .none
+                ctx.setBlendMode(.copy)
                 // Core Graphics counts up from the bottom: the image's top edge goes `top` rows above
                 // the band's, and what is outside the band is cropped.
-                ctx.draw(image, in: CGRect(x: 0, y: CGFloat(rows + top - image.height),
-                                           width: CGFloat(image.width), height: CGFloat(image.height)))
-                if isOpaque, height > bandHeight, raw.load(fromByteOffset: top * rowBytes + 6, as: UInt16.self) == 0 { return false }
+                draw(ctx, image, CGRect(x: 0, y: CGFloat(rows + top - image.height),
+                                        width: CGFloat(image.width), height: CGFloat(image.height)))
+                ctx.flush()
+                for marked in [first, last] where pixels[marked] == .max && pixels[marked + 3] == 0 { return false }
             }
             return true
         }
         return drawn ? buffer : nil
+    }
+
+    /// `nil` in a space that a 16-bit integer context can't use (extended/HDR float images).
+    private static func rgba16Context(_ data: UnsafeMutableRawPointer?, width: Int, height: Int,
+                                      colorSpace: CGColorSpace) -> CGContext? {
+        CGContext(data: data, width: width, height: height, bitsPerComponent: 16, bytesPerRow: width * 8, space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGImageByteOrderInfo.order16Little.rawValue)
     }
 
     static func canvasSize(_ a: CGImage, _ b: CGImage) -> CGSize {

@@ -342,16 +342,51 @@ struct ImageDiffTests {
         #expect(isBlack(row[9]) && !isBlack(row[10]) && !isBlack(row[19]))
     }
 
-    @Test("Pixels read in bands are the same as pixels read at once")
-    func bandedPixels() throws {
+    @Test("Pixels read in bands are the same as pixels read at once", arguments: [255, 0] as [UInt8])
+    func bandedPixels(firstAlpha: UInt8) throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let source = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
+        var bytes = try #require(source.dataProvider?.data as Data?)
+        // Transparent where every band starts, or an image without alpha.
+        if firstAlpha == 0 { for y in 0..<30 { bytes.replaceSubrange(y * 160..<y * 160 + 4, with: [0, 0, 0, 0]) } }
+        let provider = try #require(CGDataProvider(data: bytes as CFData))
+        let alpha: CGImageAlphaInfo = firstAlpha == 0 ? .premultipliedLast : .noneSkipLast
+        let image = try #require(CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 160,
+                                         space: space, bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue),
+                                         provider: provider,
+                                         decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        func read(rowsPerBand rows: Int) -> [UInt16]? {
+            ImageDiffRenderer.topLeftRGBA16(of: image, width: 37, height: 26, colorSpace: space,
+                                            maximumBandBytes: rows * 37 * 8)
+        }
+        let whole = try #require(read(rowsPerBand: 26))
+        #expect(whole[3] == UInt16(firstAlpha) * 257)
+        for y in 0..<26 {
+            for x in 0..<37 {
+                let expected = (0..<4).map { UInt16(bytes[(y * 40 + x) * 4 + $0]) * 257 }
+                #expect(Array(whole[(y * 37 + x) * 4..<(y * 37 + x) * 4 + 4]) == expected, "\(x), \(y)")
+            }
+        }
+        for rows in [1, 4, 25] { #expect(read(rowsPerBand: rows) == whole, "\(rows) rows a band") }
+    }
+
+    @Test("A band that Core Graphics leaves undrawn is a failure, not two identical images")
+    func undrawnBand() throws {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let image = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
-        let whole = try #require(ImageDiffRenderer.topLeftRGBA16(of: image, width: 37, height: 26, colorSpace: space))
-        #expect(Set(whole).count > 2)
-        for rows in [1, 4, 25, 26] {
-            #expect(ImageDiffRenderer.topLeftRGBA16(of: image, width: 37, height: 26, colorSpace: space,
-                                                    maximumBandBytes: rows * 37 * 8) == whole, "\(rows) rows a band")
+        for undrawn in 0...3 {
+            var band = 0
+            let pixels = ImageDiffRenderer.topLeftRGBA16(of: image, width: 40, height: 30, colorSpace: space,
+                                                         maximumBandBytes: 10 * 320, draw: { context, image, rect in
+                if band != undrawn { context.draw(image, in: rect) }
+                band += 1
+            })
+            #expect((pixels == nil) == (undrawn < 3), "band \(undrawn)")
         }
+        var polls = 0
+        #expect(ImageDiffRenderer.topLeftRGBA16(of: image, width: 40, height: 30, colorSpace: space,
+                                                maximumBandBytes: 320, shouldStop: { polls += 1; return polls > 2 }) == nil)
+        #expect(polls == 3, "stops between bands")
     }
 
     @Test("Results are halved only past what macOS draws")
