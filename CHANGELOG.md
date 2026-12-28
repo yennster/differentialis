@@ -15,6 +15,9 @@ reaches `main` and CI publishes it.
   under the pointer: its position, its color on both sides as hex and RGBA, how much each channel changed, and
   the pixels around it enlarged. In Two-Up a ring marks the same pixel in the other image. The panel moves
   aside when the pointer comes near.
+- **Tree view for folder comparisons.** A switch above the file list groups the files under their folders,
+  with each folder's added, removed, and modified counts. Collapse the folders you're done with one at a
+  time, all at once, or with `←` and `→`. A folder that holds only another folder shares its row.
 
 ### Fixed
 - **Zoomed-in images line up.** Zooming far into an image from Fit could draw it a few screen pixels off,
