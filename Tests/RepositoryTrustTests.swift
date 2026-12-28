@@ -616,13 +616,93 @@ struct RepositoryTrustTests {
             #expect(try fixture.repository.workingChanges(scope: .all).map(\.path) == ["file.txt"])
             func started() throws -> Int { try Data(contentsOf: log).count }
             let count = try started()
-            #expect(count > 50 && count < 2_900)
+            #expect(count > 5 && count < 2_900)
             Thread.sleep(forTimeInterval: 0.3)
             #expect(try started() == count)
             _ = try fixture.repository.workingChanges(scope: .all)
             #expect(try started() == count)
             #expect(asker.trust.isRestricted(fixture.repository))
         }
+    }
+
+    /// A web server that only hands out files, slowly, and so doesn't speak git's protocol. With `branches`, it
+    /// fails some requests, which makes each download start several others and keeps few running at once.
+    private func plainServer(_ folder: URL, branches: Bool) throws -> (server: Process, port: String, requests: () throws -> Int) {
+        let script = folder.appendingPathComponent("server.py"), log = folder.appendingPathComponent("requests"), port = folder.appendingPathComponent("port")
+        try Data("""
+            import http.server, os, sys, threading, time
+            folder, branches = sys.argv[1], sys.argv[2] == "true"
+            lock, count = threading.Lock(), 0
+            class Handler(http.server.SimpleHTTPRequestHandler):
+                def do_GET(self):
+                    global count
+                    with lock:
+                        count += 1
+                        number = count
+                        open(folder + "/requests", "a").write(".")
+                    if not branches: time.sleep(0.2)
+                    elif number > 24 and "info/refs" in self.path: return self.send_error(500)
+                    super().do_GET()
+                def log_message(self, *arguments): pass
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *a: Handler(*a, directory=folder))
+            open(folder + "/port.new", "w").write(str(server.server_port))
+            os.rename(folder + "/port.new", folder + "/port")
+            threading.Timer(25, lambda: os._exit(0)).start()
+            server.serve_forever()
+            """.utf8).write(to: script)
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = [script.path, folder.path, "\(branches)"]
+        server.standardOutput = FileHandle.nullDevice
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        let begin = Date()
+        while !FileManager.default.fileExists(atPath: port.path), Date().timeIntervalSince(begin) < 20 { Thread.sleep(forTimeInterval: 0.02) }
+        return (server, try String(contentsOf: port, encoding: .utf8), { (try? Data(contentsOf: log).count) ?? 0 })
+    }
+
+    @Test("a download that starts itself again is stopped, from a slow server or one that keeps few running", arguments: [false, true])
+    func recursiveDownload(branches: Bool) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            let (clone, origin) = try partialClone(in: fixture)
+            try origin.git(["update-server-info"])
+            let (server, port, requests) = try plainServer(origin.directory, branches: branches)
+            defer { server.terminate() }
+            try clone.launch(["config", "remote.origin.url", "http://127.0.0.1:\(port)/.git"])
+
+            let begin = Date()
+            #expect { try clone.blobData(ref: "HEAD", path: "file.txt") } throws: { "\($0)".contains("again and again") }
+            #expect(Date().timeIntervalSince(begin) < 15)
+            Thread.sleep(forTimeInterval: 0.5)
+            let count = try requests()
+            #expect(count > 1)
+            #expect(asker.count == 0)
+            #expect(asker.trust.isRestricted(clone))
+            // However the folder is written.
+            let link = fixture.directory.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: clone.url)
+            #expect(throws: (any Error).self) { try GitRepository(url: link).blobData(ref: "HEAD", path: "file.txt") }
+            #expect(try requests() == count)
+            #expect(try clone.run(["log", "--format=%s"]) == "base\n")
+        }
+    }
+
+    @Test("what counts as programs that don't stop")
+    func runawayShapes() {
+        func chain(_ names: [String]) -> [ProcessGroup.Member] {
+            names.enumerated().map { .init(identifier: pid_t($0.offset + 10), parent: pid_t($0.offset + 9), name: $0.element) }
+        }
+        let download = ["git", "git", "git", "git-remote-http", "git", "git"]
+        #expect(!ProcessGroup.isRunningAway([]))
+        #expect(!ProcessGroup.isRunningAway(chain(download)))
+        #expect(ProcessGroup.isRunningAway(chain(download + download)))
+        #expect(!ProcessGroup.isRunningAway(chain(Array(repeating: "git", count: 20))))
+        #expect(ProcessGroup.isRunningAway(chain(Array(repeating: "git", count: 21))))
+        let siblings = (0..<401).map { ProcessGroup.Member(identifier: pid_t($0 + 10), parent: 9, name: "git-remote-http") }
+        #expect(!ProcessGroup.isRunningAway(Array(siblings.dropLast())))
+        #expect(ProcessGroup.isRunningAway(siblings))
     }
 
     @Test("quitting stops git with everything it started, and git that starts later")

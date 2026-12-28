@@ -798,8 +798,7 @@ struct GitRepository: Sendable {
     /// - a filter that cannot run (`git-lfs` not installed, no network to fetch the object) makes
     ///   git fail for a `required` filter, and a filter still running after
     ///   `filteredReadTimeout` is stopped, so an offline LFS fetch can't stall the comparison.
-    /// A timed-out filter is stopped by terminating git; a filter process git started may run on
-    /// until it notices the closed pipe.
+    /// A timed-out filter is stopped along with git.
     func checkoutData(object: String, timeout: TimeInterval = Self.filteredReadTimeout) throws -> Data {
         // Only a blob small enough to be an LFS pointer is read up front; anything larger is read
         // raw only if filtering fails, so a large blob never has two copies in memory at once.
@@ -1081,19 +1080,23 @@ struct GitRepository: Sendable {
     /// is written before git starts, so it has to fit in a pipe's buffer (a link's destination does).
     /// `environment` is added last, so it can set one of `repositoryVariables` for this run.
     /// Programs the repository's own configuration names stay off unless it is trusted (`RepositoryTrust`).
-    /// If git starts more programs than any real repository needs, all of them are stopped and it runs again
-    /// with downloads and filters off.
+    /// If git keeps starting programs without end, all of them are stopped and it runs again with downloads
+    /// and filters off.
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
         func run() throws -> Data {
             let trust = try RepositoryTrust.shared.environment(for: self, running: args)
-            return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+            do {
+                return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+            } catch GitError.commandFailed(let message) where message.contains("lazy fetching disabled") && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
+                throw GitError.commandFailed("This needs a file the repository doesn’t have. Downloading it made git start itself again and again, so downloads are off until you reopen Differentialis.")
+            }
         }
         do {
             return try run()
         } catch is RunawayPrograms {
-            RepositoryTrust.shared.stopPrograms(in: self)
-            do { return try run() } catch is RunawayPrograms { throw GitError.commandFailed("git started too many programs") }
+            try RepositoryTrust.shared.stopPrograms(in: self)
+            do { return try run() } catch is RunawayPrograms { throw GitError.commandFailed("git kept starting more programs") }
         }
     }
 
@@ -1125,15 +1128,13 @@ struct GitRepository: Sendable {
         process.standardOutput = stdout
         process.standardError = stderr
 
+        let runs = GitRuns.shared
+        let running: ProcessBox
         do {
-            try process.run()
+            running = try runs.start(process)
         } catch {
             throw GitError.commandFailed("Failed to launch git: \(error.localizedDescription)")
         }
-
-        let running = ProcessBox(process)
-        let runs = GitRuns.shared
-        runs.add(running)
         running.watch()
         defer {
             running.stopWatching()
@@ -1164,8 +1165,8 @@ struct GitRepository: Sendable {
         process.waitUntilExit()
         if running.ranAway { throw RunawayPrograms() }
         if running.timedOut, process.terminationReason == .uncaughtSignal {
-            // A filter git started (git-lfs, a smudge command) inherits stderr and can outlive the
-            // terminated git, so don't wait on that pipe; its background read ends with the child.
+            // A program that left git's process group isn't stopped and can hold stderr open, so don't
+            // wait on that pipe; its background read ends with that program.
             throw GitError.commandFailed("git timed out after \(Int(timeout ?? 0)) seconds")
         }
         queue.sync {}   // ensure the stderr read has finished before we touch errSink
@@ -1193,8 +1194,8 @@ extension GitRepository {
 private struct RunawayPrograms: Error {}
 
 /// Stops a git process, with everything it started, from another queue: after a timeout, or when it starts
-/// too many programs. A partial clone whose server doesn't speak git's protocol has git download an object
-/// with a git that downloads the same object, without end, and each goes on when the one before it is
+/// programs without end. A partial clone whose server doesn't speak git's protocol has git download an
+/// object with a git that downloads the same object, and so on, and each goes on when the one before it is
 /// stopped. `Process` is thread-safe for `isRunning` and `terminate()`, but is not marked `Sendable`.
 private final class ProcessBox: @unchecked Sendable {
     private let process: Process
@@ -1204,10 +1205,8 @@ private final class ProcessBox: @unchecked Sendable {
     private let lock = NSLock()
     private var didTimeOut = false
     private var didRunAway = false
+    private var isOver = false
     private var timer: DispatchSourceTimer?
-
-    /// Many more than git, Git LFS, and a filter's pipeline ever run at once.
-    private static let limit = 100
 
     init(_ process: Process) {
         self.process = process
@@ -1220,13 +1219,13 @@ private final class ProcessBox: @unchecked Sendable {
 
     func terminateIfRunning() {
         lock.withLock {
-            guard process.isRunning else { return }
+            guard isRunning() else { return }
             didTimeOut = true
             if leadsGroup { ProcessGroup.stop([identifier]) } else { process.terminate() }
         }
     }
 
-    /// Counts git's programs ten times a second.
+    /// Looks at git's programs ten times a second.
     func watch() {
         guard leadsGroup else { return }
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
@@ -1236,14 +1235,24 @@ private final class ProcessBox: @unchecked Sendable {
         timer.resume()
     }
 
-    func stopWatching() { timer?.cancel() }
+    func stopWatching() {
+        timer?.cancel()
+        lock.withLock { isOver = true }
+    }
 
     private func stopIfRunningAway() {
         lock.withLock {
-            guard !didRunAway, process.isRunning, ProcessGroup.count(identifier) > Self.limit else { return }
+            guard isRunning(), !didRunAway, ProcessGroup.isRunningAway(identifier) else { return }
             didRunAway = true
             ProcessGroup.stop([identifier])
         }
+    }
+
+    /// Whether git, or something it started, still runs. Once nothing does, its number can go to another
+    /// program, so the answer stays no.
+    private func isRunning() -> Bool {
+        if !isOver, !process.isRunning { isOver = !leadsGroup || kill(-identifier, 0) != 0 }
+        return !isOver
     }
 }
 
@@ -1256,19 +1265,22 @@ final class GitRuns: @unchecked Sendable {
     private var running: [ObjectIdentifier: ProcessBox] = [:]
     private var hasEnded = false
 
-    fileprivate func add(_ box: ProcessBox) {
-        let isLate = lock.withLock {
+    /// Starts and records it in one step, so none can start unseen while the app quits.
+    fileprivate func start(_ process: Process) throws -> ProcessBox {
+        try lock.withLock {
+            guard !hasEnded else { throw CancellationError() }
+            try process.run()
+            let box = ProcessBox(process)
             running[ObjectIdentifier(box)] = box
-            return hasEnded
+            return box
         }
-        if isLate { box.terminateIfRunning() }
     }
 
     fileprivate func remove(_ box: ProcessBox) {
         _ = lock.withLock { running.removeValue(forKey: ObjectIdentifier(box)) }
     }
 
-    /// Stops them, and any started from now on.
+    /// Stops them, and lets no other start.
     func end() {
         lock.withLock {
             hasEnded = true
@@ -1278,7 +1290,19 @@ final class GitRuns: @unchecked Sendable {
 }
 
 /// The programs of one process group.
-private enum ProcessGroup {
+enum ProcessGroup {
+    struct Member {
+        var identifier: pid_t
+        var parent: pid_t
+        /// Cut to 15 bytes, as the system does.
+        var name: String
+    }
+
+    /// Far more than git, Git LFS, and a filter that works on many files at once ever run.
+    private static let countLimit = 400
+    /// A download is about six deep, and each level of submodules adds one.
+    private static let depthLimit = 20
+
     /// Asks them to stop, which lets git remove its temporary files, then stops what is left. It repeats
     /// because one that is just being started can miss a signal.
     static func stop(_ groups: [pid_t]) {
@@ -1290,14 +1314,51 @@ private enum ProcessGroup {
         }
     }
 
-    static func count(_ group: pid_t) -> Int {
+    static func isRunningAway(_ group: pid_t) -> Bool { isRunningAway(members(of: group)) }
+
+    /// Whether a download runs inside another download, which never ends well, or the programs are nested
+    /// too deep. Their number alone tells little: a server can have each download start several that end
+    /// quickly, and never have many at once.
+    static func isRunningAway(_ members: [Member]) -> Bool {
+        if members.count > countLimit { return true }
+        let byIdentifier = Dictionary(members.map { ($0.identifier, $0) }) { first, _ in first }
+        return members.contains { member in
+            var depth = 0, downloads = 0
+            var next: Member? = member
+            while let current = next {
+                depth += 1
+                if current.name.hasPrefix("git-remote-") { downloads += 1 }
+                if downloads > 1 || depth > depthLimit { return true }
+                next = byIdentifier[current.parent]
+            }
+            return false
+        }
+    }
+
+    /// Those still running; ones that ended and wait for their parent to notice are left out.
+    private static func members(of group: pid_t) -> [Member] {
         #if canImport(Darwin)
         var identifiers = [pid_t](repeating: 0, count: 1_024)
         let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(group), &identifiers, Int32(identifiers.count * MemoryLayout<pid_t>.size))
-        return max(0, Int(bytes)) / MemoryLayout<pid_t>.size
+        return identifiers.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size).compactMap { identifier in
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(identifier, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != UInt32(SZOMB) else { return nil }
+            let name = withUnsafeBytes(of: info.pbi_comm) { String(decoding: $0.prefix { $0 != 0 }.prefix(15), as: UTF8.self) }
+            return Member(identifier: identifier, parent: pid_t(info.pbi_ppid), name: name)
+        }
         #else
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
-        return entries.count { Int32($0).map { getpgid($0) == group } ?? false }
+        return entries.compactMap { entry in
+            guard let identifier = pid_t(entry), getpgid(identifier) == group,
+                  let file = FileManager.default.contents(atPath: "/proc/\(entry)/stat") else { return nil }
+            // `number (name) state parent …`
+            let text = String(decoding: file, as: UTF8.self)
+            guard let open = text.firstIndex(of: "("), let close = text.lastIndex(of: ")") else { return nil }
+            let rest = text[text.index(after: close)...].split(separator: " ")
+            guard rest.count > 1, rest[0] != "Z", let parent = pid_t(rest[1]) else { return nil }
+            return Member(identifier: identifier, parent: parent, name: String(text[text.index(after: open)..<close]))
+        }
         #endif
     }
 }
