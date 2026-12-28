@@ -168,14 +168,20 @@ struct ImageAlignmentTests {
         return try #require(NSImage(data: data as Data))
     }
 
-    @Test("A small PDF is sharp when Fit enlarges it")
-    @MainActor
-    func vectorSharpness() throws {
-        let out = try render(ZoomableImageLayer(image: try makePDF(), zoom: ZoomPanState(),
-                                                viewSize: CGSize(width: 400, height: 400)), displayScale: 1)
-        let row = out[270].map { Int($0.a) }
-        #expect(row[100] == 255 && row[300] < 128)
-        #expect(row.filter { $0 > 10 && $0 < 245 }.count <= 4, "\(row)")
+    // ImageRenderer draws a PDF at its own size and enlarges that, unlike a window, so this checks the
+    // layout rather than rendered pixels.
+    @Test("A PDF is laid out as large as Fit shows it, and only zooming enlarges that")
+    func vectorEnlargement() throws {
+        let pdf = try makePDF(), bitmap = makeImage(width: 20, height: 20)
+        func enlargement(_ image: NSImage, _ scale: CGFloat, zoom: CGFloat) -> CGFloat {
+            PlacedImage.enlargement(of: image, pixels: 20, screenPixelsPerPixel: scale, zoomScale: zoom)
+        }
+        #expect(enlargement(pdf, 20, zoom: 1) == 1 && enlargement(pdf, 10, zoom: 0.5) == 1)
+        #expect(enlargement(pdf, 60, zoom: 3) == 3)
+        // 20 x 1.02 is 20.4 screen pixels before zooming, laid out as 20.
+        #expect(abs(enlargement(pdf, 1.02 * 24, zoom: 24) - 20.4 * 24 / 20) < 0.0001)
+        #expect(enlargement(pdf, 0, zoom: 2) == 1)
+        #expect(enlargement(bitmap, 20, zoom: 1) == 20 && enlargement(bitmap, 0.5, zoom: 2) == 1)
     }
 
     @Test("At 1:1, an image that can't be centered on whole pixels stays crisp", arguments: [1, 2] as [CGFloat])

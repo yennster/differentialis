@@ -57,8 +57,11 @@ struct PlacedImage: View {
     var body: some View {
         let pixels = image.pixelSize
         let points = placement.pointsPerPixel
-        let enlarged = CGSize(width: enlargement(pixels: pixels.width, pointsPerPixel: points.width),
-                              height: enlargement(pixels: pixels.height, pointsPerPixel: points.height))
+        let enlarged = CGSize(
+            width: Self.enlargement(of: image, pixels: pixels.width,
+                                    screenPixelsPerPixel: points.width * displayScale, zoomScale: zoomScale),
+            height: Self.enlargement(of: image, pixels: pixels.height,
+                                     screenPixelsPerPixel: points.height * displayScale, zoomScale: zoomScale))
         Image(nsImage: image)
             .resizable()
             .interpolation(Self.interpolation(for: image, pointsPerPixel: points.width, displayScale: displayScale))
@@ -71,9 +74,10 @@ struct PlacedImage: View {
     /// How far to enlarge the image after layout. SwiftUI rounds a frame to whole screen pixels, and
     /// enlarging it enlarges the error too, so only frames that are already whole are enlarged: one
     /// screen pixel per image pixel, or a vector image, which has no pixels, as large as before zooming.
-    private func enlargement(pixels: CGFloat, pointsPerPixel: CGFloat) -> CGFloat {
-        if image.hasPixels { return max(1, pointsPerPixel * displayScale) }
-        let size = pixels * pointsPerPixel * displayScale
+    nonisolated static func enlargement(of image: NSImage, pixels: CGFloat, screenPixelsPerPixel: CGFloat,
+                                        zoomScale: CGFloat) -> CGFloat {
+        if image.hasPixels { return max(1, screenPixelsPerPixel) }
+        let size = pixels * screenPixelsPerPixel
         guard zoomScale > 1, size > 0 else { return 1 }
         return size / max(1, (size / zoomScale).rounded())
     }
