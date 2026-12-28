@@ -295,9 +295,10 @@ struct ImageDiffTests {
     @Test("A pair over the limit is compared once the user allows it")
     func allowedPairIsCompared() throws {
         // A long strip each, whose pixels in common would need more than the limit.
+        let provider = try #require(CGDataProvider(data: Data(count: 50_000_000) as CFData))
         let huge = try #require(CGImage(width: 200_000, height: 2_000, bitsPerComponent: 1, bitsPerPixel: 1,
                                         bytesPerRow: 25_000, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
-                                        provider: try #require(CGDataProvider(data: Data(count: 50_000_000) as CFData)),
+                                        provider: provider,
                                         decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let image = ImageDiffRenderer.bitmapImage(huge)
         #expect(ImageDiffRenderer.isTooLarge(image, image))
@@ -315,9 +316,10 @@ struct ImageDiffTests {
         let a = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
         var bytes = try #require(a.dataProvider?.data as Data?)
         bytes[(17 * 40 + 33) * 4] ^= 0x80
+        let space = try #require(a.colorSpace)
+        let provider = try #require(CGDataProvider(data: bytes as CFData))
         let b = try #require(CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 160,
-                                     space: try #require(a.colorSpace), bitmapInfo: a.bitmapInfo,
-                                     provider: try #require(CGDataProvider(data: bytes as CFData)),
+                                     space: space, bitmapInfo: a.bitmapInfo, provider: provider,
                                      decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let result = try #require(ImageDiffRenderer.differenceWithStats(a, b, maximumOutputPixels: 100))
         #expect(result.image.width == 10 && result.image.height == 8)
