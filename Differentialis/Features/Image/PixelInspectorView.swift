@@ -162,8 +162,8 @@ private struct PixelInspectorPanel: View {
         }
         .glassCard(cornerRadius: 16)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Pixel inspector")
-        .accessibilityValue(spokenValue(sides))
+        .accessibilityLabel(spokenValues(sides))
+        .accessibilityAddTraits(.isStaticText)
     }
 
     private var sampler: PixelSampler? {
@@ -276,7 +276,7 @@ private struct PixelInspectorPanel: View {
         .overlay(shape.strokeBorder(.primary.opacity(0.25)))
     }
 
-    private func spokenValue(_ sides: [Side]) -> String {
+    private func spokenValues(_ sides: [Side]) -> String {
         var parts = ["Pixel \(pixel.x), \(pixel.y)"]
         parts += sides.map { "\($0.id) \($0.color?.hex ?? "no pixel")" }
         if let delta = delta(sides) {
