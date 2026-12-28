@@ -3,7 +3,7 @@ set_() { defaults write $ID "$1" "${@:2}"; }
 P="$D/old/basket.md $D/new/basket.md"
 set_ markdownPreviewLayout -string page
 look light; set_ diffLayoutUnified -bool false; start $P; preview; size 1307 960; shot drawings-split; pgrep -fl DifferentialisDrawing; stop
-log show --last 3m --predicate 'eventMessage CONTAINS "DRAWTRACE"' --style compact | cut -c1-260
+cat /tmp/drawtrace.txt | cut -c1-300
 codesign -dvv --entitlements - "$BUNDLE/Contents/XPCServices/DifferentialisDrawing.xpc"
 ls -R "$BUNDLE/Contents/XPCServices" | head -60; du -sh "$BUNDLE/Contents/XPCServices"
 ls ~/Library/Logs/DiagnosticReports | head

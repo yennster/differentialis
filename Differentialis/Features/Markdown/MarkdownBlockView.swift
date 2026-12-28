@@ -67,6 +67,7 @@ struct MarkdownBlockView: View, Equatable {
     private func drawFormulas() async {
         let wanted = block.formulas.prefix(Self.maximumFormulas)
         guard !wanted.isEmpty else { return }
+        drawTrace("view \(id) wants \(wanted.map(\.source))")
         var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
         var bytes = 0
         var shown = ContinuousClock.now
@@ -74,6 +75,7 @@ struct MarkdownBlockView: View, Equatable {
             let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: true, isDisplay: formula.isDisplay)
             let result = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark,
                                                                   fontSize: textSize * Self.formulaScale))
+            drawTrace("view \(id) \(formula.source) \(result.map { "\($0.size) image \($0.image != nil)" } ?? "nil") cancelled \(Task.isCancelled)")
             guard !Task.isCancelled else { return }
             bytes += result?.bytes ?? 0
             guard bytes <= Self.maximumFormulaBytes else { break }
@@ -86,6 +88,7 @@ struct MarkdownBlockView: View, Equatable {
             }
         }
         formulas = drawn
+        drawTrace("view \(id) done \(formulas.keys.map(\.source))")
     }
 
     /// A formula as part of a line of text, tinted if it changed.

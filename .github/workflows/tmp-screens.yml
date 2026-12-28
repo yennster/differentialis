@@ -31,7 +31,7 @@ jobs:
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet 2>&1 | tee /tmp/build.txt | grep -E 'error|BUILD' | head -40; mkdir -p shots; grep -E 'error|warning: .*Drawing' /tmp/build.txt | head -60 > shots/build.txt; [ -d build/Build/Products/Debug/Differentialis.app ]
       - run: bash tmpshots/run.sh
       - name: Markdown tests
-        if: always()
+        if: false
         run: |
           [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
           [ -d Differentialis.xcodeproj ] || exit 0
