@@ -16,8 +16,10 @@ reaches `main` and CI publishes it.
 
 ### Security
 - **A huge image can't use up your Mac's memory in Difference.** A small file from someone else can hold an
-  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows a message
-  instead. A rotated photo that would take more than 2 GB to turn upright isn't opened.
+  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows how much
+  it needs and what your Mac has, and is only compared if you choose **Compare Anyway**. A rotated photo that
+  would take more than 2 GB to turn upright isn't opened. A PDF named like an image is measured by its page
+  size, not by the images inside it.
 
 ## [0.10.0] — 2026-12-28
 

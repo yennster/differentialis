@@ -291,7 +291,7 @@ private struct SizeMismatchHatch: View {
 enum ImageDiffRenderer {
     private static let context = CIContext(options: nil)
 
-    /// The most memory one render may take. Images can come from anyone, and a small file can hold
+    /// The most memory one render may take unless the user allows more. Images can come from anyone, and a small file can hold
     /// an enormous one.
     static let maximumBytes = 4 << 30
 
@@ -302,6 +302,10 @@ enum ImageDiffRenderer {
         let canvas = max(a.width, b.width) * max(a.height, b.height)
         // Both sides at 16 bits per channel, the difference at 8, and a canvas with the hatch.
         return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0)
+    }
+
+    static func memoryNeed(_ a: NSImage, _ b: NSImage) -> MemoryNeed {
+        MemoryNeed(needed: renderBytes(DecodedSize(a), DecodedSize(b)))
     }
 
     /// `kept` is an earlier render that stays in memory meanwhile.
@@ -334,14 +338,15 @@ enum ImageDiffRenderer {
     /// `tolerance` (a fraction of full scale, see `PixelDifference.threshold(forTolerance:)`).
     /// Pixels within the tolerance render dark and aren't counted.
     /// `shouldStop` is polled between rows; when it returns true the render gives up with `nil`.
+    /// `allowsAnySize` skips the memory limit, for a pair the user chose to compare anyway.
     static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
-                                    tolerance: Double = 0,
+                                    tolerance: Double = 0, allowsAnySize: Bool = false,
                                     shouldStop: () -> Bool = { false }) -> (image: NSImage, stats: PixelDifferenceStats)? {
         // Before anything is decoded, since a PDF is drawn at its full size here.
-        guard !isTooLarge(a, b), !shouldStop(),
+        guard allowsAnySize || !isTooLarge(a, b), !shouldStop(),
               let ca = cgImage(from: a), !shouldStop(), let cb = cgImage(from: b), !shouldStop(),
               let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
-                                               shouldStop: shouldStop) else { return nil }
+                                               allowsAnySize: allowsAnySize, shouldStop: shouldStop) else { return nil }
         return (bitmapImage(result.image), result.stats)
     }
 
@@ -376,13 +381,13 @@ enum ImageDiffRenderer {
     /// `shouldStop` is polled between rows, so a superseded render (a newer tolerance) stops early
     /// and returns `nil` instead of finishing work nobody will see.
     static func differenceWithStats(_ a: CGImage, _ b: CGImage, amplify: Bool = true,
-                                    tolerance: Double = 0,
+                                    tolerance: Double = 0, allowsAnySize: Bool = false,
                                     shouldStop: () -> Bool = { false }) -> (image: CGImage, stats: PixelDifferenceStats)? {
         let canvas = canvasSize(a, b)
         let overlapWidth = min(a.width, b.width)
         let overlapHeight = min(a.height, b.height)
         guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0,
-              renderBytes(DecodedSize(a), DecodedSize(b)) <= Double(maximumBytes) else { return nil }
+              allowsAnySize || renderBytes(DecodedSize(a), DecodedSize(b)) <= Double(maximumBytes) else { return nil }
 
         // Compare in a 16-bit-per-channel buffer in a wide working space, so neither out-of-sRGB
         // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or

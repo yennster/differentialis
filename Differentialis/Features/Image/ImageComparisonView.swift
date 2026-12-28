@@ -38,7 +38,7 @@ enum DiffRenderState {
     /// The renderer couldn't produce an image, so Difference shows an error instead of a spinner.
     case failed
     /// Comparing the pair would take more memory than `ImageDiffRenderer.maximumBytes`.
-    case tooLarge
+    case tooLarge(MemoryNeed)
 
     /// The outcome of one render: `nil` from the renderer is a failure, never a pending state.
     init(rendered: RenderedDifference?) {
@@ -75,6 +75,11 @@ struct ImageComparisonView: View {
     @State private var loadError: String?
     @State private var loadToken: UUID?
     @State private var imageRevision: UUID?
+    /// Cancels the decoding of a load that a newer one replaces.
+    @State private var decoding: RenderCancellation?
+    /// The loaded pair the user chose to compare despite its size. Any reload ends the permission, since
+    /// the files may have changed.
+    @State private var allowedRevision: UUID?
     /// The sources the shown images came from: reloading the same ones (a changeset refresh) keeps
     /// zoom and pan, as a change on disk does.
     @State private var loadedSources: [ComparisonSource]?
@@ -166,8 +171,9 @@ struct ImageComparisonView: View {
 
     private var taskKey: LoadKey { LoadKey(a: a, b: b, revision: changesetRevision) }
     private var differenceTaskKey: String {
-        "\(mode.rawValue)|\(imageRevision?.uuidString ?? "loading")|\(tolerancePercent)"
+        "\(mode.rawValue)|\(imageRevision?.uuidString ?? "loading")|\(tolerancePercent)|\(allowsAnySize)"
     }
+    private var allowsAnySize: Bool { imageRevision != nil && allowedRevision == imageRevision }
     private var tolerance: Double { tolerancePercent / 100 }
     private var displayedA: ComparisonSource { swapped ? b : a }
     private var displayedB: ComparisonSource { swapped ? a : b }
@@ -284,10 +290,11 @@ struct ImageComparisonView: View {
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
                                    description: Text("These images couldn’t be compared pixel by pixel. Two-Up, One-Up, and Split still show both sides."))
-        case .tooLarge:
-            ContentUnavailableView("Images too large to compare",
-                                   systemImage: "photo.badge.exclamationmark",
-                                   description: Text("Comparing every pixel would take more than 4 GB of memory."))
+        case .tooLarge(let need):
+            TooLargeView(need: need) {
+                diffState = .idle
+                allowedRevision = imageRevision
+            }
         case .idle:
             ProgressView("Computing difference…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -501,6 +508,8 @@ struct ImageComparisonView: View {
     private func load(inPlace: Bool = false) async {
         let token = UUID()
         loadToken = token
+        decoding?.cancel()
+        decoding = nil
         let keepShowing = (inPlace || loadedSources == [a, b]) && loadError == nil
             && (loadedAImage != nil || loadedBImage != nil)
         if !keepShowing {
@@ -519,6 +528,7 @@ struct ImageComparisonView: View {
         let data = await offMain { (try? a.loadData(), try? b.loadData()) }
         guard !Task.isCancelled, token == loadToken else { return }
         let stop = RenderCancellation()
+        decoding = stop
         let images = await withTaskCancellationHandler {
             await LargeWork.decoding.run {
                 let first = stop.isCancelled ? nil : data.0.flatMap { ImageDecoder.image(from: $0) }
@@ -580,8 +590,9 @@ struct ImageComparisonView: View {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
         }
-        guard !ImageDiffRenderer.isTooLarge(ai, bi) else {
-            diffState = .tooLarge
+        let allowsAnySize = allowsAnySize
+        guard allowsAnySize || !ImageDiffRenderer.isTooLarge(ai, bi) else {
+            diffState = .tooLarge(ImageDiffRenderer.memoryNeed(ai, bi))
             return
         }
         if ImageDiffRenderer.isTooLarge(ai, bi, besides: diffState.rendered?.image) { diffState = .idle }
@@ -594,7 +605,7 @@ struct ImageComparisonView: View {
         let result = await withTaskCancellationHandler {
             await LargeWork.rendering.run {
                 Unchecked(ImageDiffRenderer.differenceWithStats(pair.value.0, pair.value.1, tolerance: tolerance,
-                                                                shouldStop: { stop.isCancelled }))
+                                                                allowsAnySize: allowsAnySize, shouldStop: { stop.isCancelled }))
             }.value
         } onCancel: {
             stop.cancel()

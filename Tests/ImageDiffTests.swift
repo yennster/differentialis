@@ -292,6 +292,41 @@ struct ImageDiffTests {
         #expect(ImageDiffRenderer.renderBytes(size(40000, 40000, bits: 1), size(40000, 40000, bits: 1)) > limit)
     }
 
+    @Test("A pair over the limit is compared once the user allows it")
+    func allowedPairIsCompared() throws {
+        // A canvas just over the limit from two tiny images.
+        let wide = makeImage(width: 33_000, height: 1, patternWidth: 1, patternHeight: 1)
+        let tall = makeImage(width: 1, height: 33_000, patternWidth: 1, patternHeight: 1)
+        var polls = 0
+        #expect(ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { polls += 1; return true }) == nil)
+        #expect(polls == 0, "refused before any work")
+        // Stopped before the canvas, which would take 4 GB.
+        #expect(ImageDiffRenderer.differenceWithStats(wide, tall, allowsAnySize: true,
+                                                      shouldStop: { polls += 1; return polls == 4 }) == nil)
+        #expect(polls == 4, "reached the last step")
+    }
+
+    @Test("The memory bar shows what this Mac covers and what is missing")
+    func memoryNeedShares() {
+        let gigabyte = Double(1 << 30)
+        let over = MemoryNeed(needed: 48 * gigabyte, installed: 16 * gigabyte)
+        #expect(abs(over.shares.covered - 1.0 / 3) < 0.0001 && abs(over.shares.missing - 2.0 / 3) < 0.0001)
+        let fits = MemoryNeed(needed: 6 * gigabyte, installed: 24 * gigabyte)
+        #expect(fits.shares.covered == 0.25 && fits.shares.missing == 0)
+        #expect(over.canBeAllowed && fits.canBeAllowed)
+        #expect(MemoryNeed(needed: 64 * gigabyte, installed: 16 * gigabyte).canBeAllowed)
+        #expect(!MemoryNeed(needed: 65 * gigabyte, installed: 16 * gigabyte).canBeAllowed)
+        #expect(!MemoryNeed(needed: .nan, installed: 16 * gigabyte).canBeAllowed)
+    }
+
+    @Test("Memory amounts round up")
+    func memoryNeedText() {
+        let gigabyte = Double(1 << 30), locale = Locale(identifier: "en_US")
+        #expect(MemoryNeed.text(4 * gigabyte + 1, locale: locale) == "4.1 GB")
+        #expect(MemoryNeed.text(8 * gigabyte, locale: locale) == "8 GB")
+        #expect(MemoryNeed.text(47.68 * gigabyte, locale: locale) == "48 GB")
+    }
+
     @Test("Large work runs one call at a time")
     func oneAtATime() async {
         final class Counter: Sendable { let running = Atomic<Int>(0), most = Atomic<Int>(0) }
