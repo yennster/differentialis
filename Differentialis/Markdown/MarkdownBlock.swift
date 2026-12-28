@@ -48,7 +48,8 @@ struct MarkdownText: Hashable, Sendable {
     mutating func append(_ span: MarkdownSpan) {
         guard !span.text.isEmpty else { return }
         guard let last = spans.last else { spans.append(span); return }
-        if last.looksLike(span) {
+        // Two formulas side by side stay two.
+        if span.formula == nil, last.looksLike(span) {
             spans[spans.count - 1].text += span.text
             return
         }
@@ -220,7 +221,7 @@ struct MarkdownBlock: Hashable, Sendable {
                 add(span.link.map { "l" + $0 } ?? "")
                 add(span.image.map { "i" + $0 } ?? "")
                 if let picture = span.picture { add(picture) }
-                if let formula = span.formula { add(formula.isDisplay ? "display formula" : "formula") }
+                if let formula = span.formula { add((formula.isDisplay ? "display formula " : "formula ") + formula.source) }
             }
         }
         for container in containers {

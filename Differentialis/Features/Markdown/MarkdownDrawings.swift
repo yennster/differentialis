@@ -9,8 +9,8 @@ struct MarkdownDrawn: @unchecked Sendable {
     let baseline: Double
 
     /// Nil unless the pixels are what they say they are: the process that sent them may have been taken over.
-    init?(pixels: Data?, width: Int, height: Int, baseline: Double) {
-        guard let pixels, DrawingLimits.allows(width: width, height: height), pixels.count == width * height * 4,
+    init?(pixels: Data?, width: Int, height: Int, baseline: Double, isInline: Bool = false) {
+        guard let pixels, DrawingLimits.allows(width: width, height: height, isInline: isInline), pixels.count == width * height * 4,
               baseline.isFinite, let provider = CGDataProvider(data: pixels as CFData),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
@@ -20,6 +20,8 @@ struct MarkdownDrawn: @unchecked Sendable {
         size = CGSize(width: Double(width) / DrawingLimits.scale, height: Double(height) / DrawingLimits.scale)
         self.baseline = min(max(0, baseline), size.height)
     }
+
+    var bytes: Int { image.bytesPerRow * image.height }
 }
 
 /// Asks the drawing process for formulas and diagrams, one at a time, so that one it can't survive takes no
@@ -56,32 +58,66 @@ actor MarkdownDrawings {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     /// When the process last broke off, to leave it alone for a while if it keeps doing so.
     private var breaks: [ContinuousClock.Instant] = []
-    private static let maximumBreaks = 10
+    private static let maximumBreaks = 5
+    private static let rest = Duration.seconds(30)
 
-    /// Nil when it can't be drawn.
+    /// Nil when it can't be drawn. Waits while the process rests.
     func draw(_ request: Request) async -> MarkdownDrawn? {
+        while !Task.isCancelled {
+            switch await attempt(request) {
+            case .picture(let drawn): return drawn
+            case .broke: return nil
+            case .resting(let duration): try? await Task.sleep(for: duration)
+            }
+        }
+        return nil
+    }
+
+    func attempt(_ request: Request) async -> Answer {
         let key = Key(request)
-        if let known = cache.object(forKey: key) { return known.drawn }
+        if let known = cache.object(forKey: key) { return .picture(known.drawn) }
         if isBusy { await withCheckedContinuation { waiting.append($0) } } else { isBusy = true }
         defer { if waiting.isEmpty { isBusy = false } else { waiting.removeFirst().resume() } }
-        if let known = cache.object(forKey: key) { return known.drawn }
-        breaks.removeAll { ContinuousClock.now - $0 > .seconds(60) }
-        guard !Task.isCancelled, breaks.count < Self.maximumBreaks else { return nil }
+        if let known = cache.object(forKey: key) { return .picture(known.drawn) }
+        guard !Task.isCancelled else { return .picture(nil) }
+        breaks.removeAll { ContinuousClock.now - $0 > Self.rest }
+        if breaks.count >= Self.maximumBreaks { return .resting(Self.rest - (ContinuousClock.now - breaks[0])) }
         let drawn: MarkdownDrawn?
-        switch await ask(request) {
+        switch await askTwice(request) {
         case .picture(let picture): drawn = picture
-        case .broke:
+        case .broke, .resting:
             breaks.append(.now)
-            connection?.invalidate()
-            connection = nil
             drawn = nil
         }
         // Also what broke it, so that scrolling back doesn't break it again.
-        cache.setObject(Entry(drawn), forKey: key, cost: drawn.map { $0.image.bytesPerRow * $0.image.height } ?? 100)
-        return drawn
+        cache.setObject(Entry(drawn), forKey: key, cost: drawn?.bytes ?? 100)
+        return .picture(drawn)
     }
 
-    private enum Answer: Sendable { case picture(MarkdownDrawn?), broke }
+    enum Answer: Sendable {
+        /// Nil when it can't be drawn.
+        case picture(MarkdownDrawn?)
+        /// The process ended, or took too long.
+        case broke
+        /// Too many drawings broke the process. Ask again after this long.
+        case resting(Duration)
+    }
+
+    /// A request can reach a process that is still going down because of the one before it, and break off for
+    /// no fault of its own. So it gets another try, unless it took so long that it hung.
+    private func askTwice(_ request: Request) async -> Answer {
+        for attempt in 1...2 {
+            let start = ContinuousClock.now
+            let answer = await ask(request)
+            guard case .broke = answer else { return answer }
+            connection?.invalidate()
+            connection = nil
+            if attempt == 2 || ContinuousClock.now - start > .seconds(DrawingLimits.seconds / 2) { return answer }
+            // Not cut short by scrolling away, which would leave the next one the same dying process.
+            await Task.detached { try? await Task.sleep(for: .milliseconds(300)) }.value
+        }
+        return .broke
+    }
 
     private func ask(_ request: Request) async -> Answer {
         let connection = connection ?? Self.connect()
@@ -92,8 +128,9 @@ actor MarkdownDrawings {
             guard let service else { return answer.give(.broke) }
             DispatchQueue.global().asyncAfter(deadline: .now() + DrawingLimits.patience) { answer.give(.broke) }
             service.draw(request.drawing.kind.rawValue, source: request.drawing.source, isInline: request.drawing.isInline,
-                         isDark: request.isDark, fontSize: request.fontSize) { pixels, width, height, baseline in
-                answer.give(.picture(MarkdownDrawn(pixels: pixels, width: width, height: height, baseline: baseline)))
+                         isDisplay: request.drawing.isDisplay, isDark: request.isDark, fontSize: request.fontSize) { pixels, width, height, baseline in
+                answer.give(.picture(MarkdownDrawn(pixels: pixels, width: width, height: height, baseline: baseline,
+                                                    isInline: request.drawing.isInline)))
             }
         }
     }
@@ -131,6 +168,8 @@ struct MarkdownDrawingView<Source: View>: View {
     @ViewBuilder let source: Source
     @Environment(\.colorScheme) private var colorScheme
     @State private var drawn: MarkdownDrawn?
+    /// Kept while the drawing is off screen, so that scrolling back doesn't move the page.
+    @State private var size: CGSize?
     @State private var isPending = true
 
     private static var maximumHeight: Double { 700 }
@@ -141,28 +180,43 @@ struct MarkdownDrawingView<Source: View>: View {
 
     var body: some View {
         Group {
-            if let drawn {
+            if let size {
                 let shape = RoundedRectangle(cornerRadius: 6)
-                Image(decorative: drawn.image, scale: DrawingLimits.scale)
-                    .resizable().interpolation(.high)
-                    .aspectRatio(drawn.size, contentMode: .fit)
-                    .frame(maxWidth: drawn.size.width, maxHeight: min(drawn.size.height, Self.maximumHeight))
-                    .padding(border == nil ? 0 : 8)
-                    .overlay { if let border { shape.strokeBorder(border, lineWidth: 2) } }
-                    .frame(maxWidth: .infinity, alignment: drawing.kind == .math ? .center : .leading)
-                    .padding(.vertical, 4)
-                    .accessibilityElement()
-                    .accessibilityLabel(drawing.source)
-                    .accessibilityAddTraits(.isImage)
+                ZStack {
+                    if let drawn {
+                        Image(decorative: drawn.image, scale: DrawingLimits.scale).resizable().interpolation(.high)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .aspectRatio(size, contentMode: .fit)
+                .frame(maxWidth: size.width, maxHeight: min(size.height, Self.maximumHeight))
+                .padding(border == nil ? 0 : 8)
+                .overlay { if let border { shape.strokeBorder(border, lineWidth: 2) } }
+                .frame(maxWidth: .infinity, alignment: drawing.kind == .math ? .center : .leading)
+                .padding(.vertical, 4)
+                .accessibilityElement()
+                .accessibilityLabel(drawing.source)
+                .accessibilityAddTraits(.isImage)
             } else {
                 source.opacity(isPending ? 0.35 : 1)
             }
         }
         .task(id: request) {
-            let result = await MarkdownDrawings.shared.draw(request)
-            guard !Task.isCancelled else { return }
-            drawn = result
-            isPending = false
+            while !Task.isCancelled {
+                let answer = await MarkdownDrawings.shared.attempt(request)
+                guard !Task.isCancelled else { return }
+                isPending = false
+                if case .resting(let duration) = answer {
+                    try? await Task.sleep(for: duration)
+                    continue
+                }
+                if case .picture(let picture) = answer { drawn = picture } else { drawn = nil }
+                size = drawn?.size
+                return
+            }
         }
+        // A lazy stack keeps the state of rows that scrolled away.
+        .onDisappear { drawn = nil }
     }
 }

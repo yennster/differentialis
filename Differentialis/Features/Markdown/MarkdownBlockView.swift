@@ -41,7 +41,8 @@ struct MarkdownBlockView: View, Equatable {
         margined
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkTooltip(links: links))
-            .task(id: FormulaStyle(isDark: colorScheme == .dark, size: formulaSize)) { await drawFormulas() }
+            .task(id: FormulaStyle(isDark: colorScheme == .dark, size: textSize * Self.formulaScale)) { await drawFormulas() }
+            .onDisappear { formulas = [:] }
     }
 
     // MARK: - Formulas and diagrams
@@ -51,30 +52,40 @@ struct MarkdownBlockView: View, Equatable {
         var size: Double
     }
 
-    /// Their letters are small for their size.
-    private var formulaSize: Double { size * 1.15 }
-    /// Formulas drawn in one block's text, and the widest one, which can't wrap.
+    /// Formulas' letters are small for their size.
+    private static let formulaScale = 1.15
+    /// Formulas drawn in one block's text: each is a view of its own, unlike text. And the memory they may take.
     private static let maximumFormulas = 200
-    private static let maximumFormulaWidth = 560.0
+    private static let maximumFormulaBytes = 16 << 20
+
+    /// The size of the block's own text.
+    private var textSize: Double {
+        guard case .heading(let level, _) = block.content else { return size }
+        return size * [1.9, 1.45, 1.2, 1.05, 1, 1][min(max(level, 1), 6) - 1]
+    }
 
     private func drawFormulas() async {
         let wanted = block.formulas.prefix(Self.maximumFormulas)
         guard !wanted.isEmpty else { return }
+        formulas = [:]
         var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
+        var bytes = 0
         for formula in wanted {
-            let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: !formula.isDisplay)
-            drawn[formula] = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark, fontSize: formulaSize))
+            let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: true, isDisplay: formula.isDisplay)
+            let result = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark,
+                                                                  fontSize: textSize * Self.formulaScale))
             guard !Task.isCancelled else { return }
+            bytes += result?.bytes ?? 0
+            guard bytes <= Self.maximumFormulaBytes else { break }
+            drawn[formula] = result
         }
         formulas = drawn
     }
 
     /// A formula as part of a line of text, tinted if it changed.
-    private func formulaText(_ drawn: MarkdownDrawn, _ change: Change?) -> Text {
-        let scale = min(1, Self.maximumFormulaWidth / drawn.size.width)
-        let size = CGSize(width: drawn.size.width * scale, height: drawn.size.height * scale)
+    private func formulaText(_ drawn: MarkdownDrawn, _ source: String, _ change: Change?) -> Text {
         let fill = change.map { NSColor(highlight($0)) }
-        let image = NSImage(size: size, flipped: false) { rect in
+        let image = NSImage(size: drawn.size, flipped: false) { rect in
             if let fill {
                 fill.setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
@@ -82,7 +93,8 @@ struct MarkdownBlockView: View, Equatable {
             NSGraphicsContext.current?.cgContext.draw(drawn.image, in: rect)
             return true
         }
-        return Text(Image(nsImage: image)).baselineOffset(-(size.height - drawn.baseline * scale))
+        return Text(Image(nsImage: image)).baselineOffset(drawn.baseline - drawn.size.height)
+            .accessibilityLabel(Text(verbatim: source))
     }
 
     /// Set for a drawing that changed. It is marked whole.
@@ -94,7 +106,7 @@ struct MarkdownBlockView: View, Equatable {
 
     @ViewBuilder
     private func drawingView(_ drawing: MarkdownDrawing, @ViewBuilder source: () -> some View) -> some View {
-        MarkdownDrawingView(drawing: drawing, fontSize: formulaSize * 1.1,
+        MarkdownDrawingView(drawing: drawing, fontSize: size * Self.formulaScale * 1.1,
                             border: drawingChange.map { $0 == .removed ? Theme.removed : Theme.added }, source: source)
     }
 
@@ -328,8 +340,8 @@ struct MarkdownBlockView: View, Equatable {
     @ViewBuilder
     private var content: some View {
         switch block.content {
-        case .heading(let level, let text):
-            paragraph(text, size: size * [1.9, 1.45, 1.2, 1.05, 1, 1][min(max(level, 1), 6) - 1], weight: .bold)
+        case .heading(_, let text):
+            paragraph(text, size: textSize, weight: .bold)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             if layout == .icons, case .alert(let alert, isStart: true)? = block.containers.last {
@@ -543,7 +555,7 @@ struct MarkdownBlockView: View, Equatable {
             MarkdownTableLayout(columns: max(1, columns), minimum: minimumWidths(table, rows, columns)) {
                 ForEach(rows, id: \.self) { row in
                     ForEach(0..<columns, id: \.self) { column in
-                        cell(table, row, column, limit: limit)
+                        cell(table, row, column, limit: limit, maximumFormulas: 2 * Self.maximumFormulas / max(1, rows.count * columns))
                             .clipped()
                             .overlay { Rectangle().strokeBorder(line, lineWidth: 0.5) }
                     }
@@ -565,7 +577,7 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
-    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int) -> some View {
+    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int, maximumFormulas: Int) -> some View {
         let text = column < table.rows[row].count ? table.rows[row][column] : MarkdownText()
         let place = MarkdownMarks.Cell(row: row, column: column)
         let count = text.count
@@ -581,7 +593,8 @@ struct MarkdownBlockView: View, Equatable {
         }
         return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
                       range: MarkdownExcerpt.characters(count: count, focus: removed.cellFocus[place] ?? added.cellFocus[place],
-                                                        limit: limit))
+                                                        limit: limit),
+                      maximumFormulas: maximumFormulas)
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
             .padding(.horizontal, 8).padding(.vertical, 6)
@@ -618,21 +631,24 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func styled(_ text: MarkdownText, changes: [ChangedRange], size: CGFloat, weight: Font.Weight = .regular,
-                        range: Range<Int>) -> Text {
+                        range: Range<Int>, maximumFormulas: Int = Self.maximumFormulas) -> Text {
         var parts: [Text] = []
         var result = AttributedString()
         var offset = 0
-        var symbols = 0
+        var symbols = 0, drawnCount = 0
         let misleading = Set(text.links.lazy.filter(\.isMisleading).map(\.address))
         for span in text.spans {
             let characters = Array(span.text)
             defer { offset += characters.count }
             let shown = range.clamped(to: offset..<(offset + characters.count))
             guard !shown.isEmpty else { continue }
-            if let formula = span.formula, shown.count == characters.count, let drawn = formulas[formula] {
+            // A link's text has to stay text to be clicked.
+            if let formula = span.formula, span.link == nil, shown.count == characters.count, drawnCount < maximumFormulas,
+               let drawn = formulas[formula] {
+                drawnCount += 1
                 parts.append(Text(result))
                 result = AttributedString()
-                parts.append(formulaText(drawn, changes.first { $0.range.overlaps(shown) }?.change))
+                parts.append(formulaText(drawn, formula.source, changes.first { $0.range.overlaps(shown) }?.change))
                 continue
             }
             var attributes = AttributeContainer()

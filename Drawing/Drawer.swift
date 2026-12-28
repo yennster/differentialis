@@ -4,7 +4,7 @@ import SwaTex
 import SwaTexRender
 
 final class Drawer: NSObject, DrawingService {
-    func draw(_ kind: String, source: String, isInline: Bool, isDark: Bool, fontSize: Double,
+    func draw(_ kind: String, source: String, isInline: Bool, isDisplay: Bool, isDark: Bool, fontSize: Double,
               reply: @escaping @Sendable (Data?, Int, Int, Double) -> Void) {
         // Both packages follow nesting one call inside another, and the stack of the thread that calls this is
         // small.
@@ -12,7 +12,7 @@ final class Drawer: NSObject, DrawingService {
             let watchdog = Watchdog()
             let picture = autoreleasepool {
                 switch Kind(rawValue: kind) {
-                case .math: Self.formula(source, isInline: isInline, isDark: isDark, fontSize: fontSize)
+                case .math: Self.formula(source, isInline: isInline, isDisplay: isDisplay, isDark: isDark, fontSize: fontSize)
                 case .mermaid: Self.diagram(source, isDark: isDark)
                 case nil: nil as Picture?
                 }
@@ -34,13 +34,14 @@ final class Drawer: NSObject, DrawingService {
         var baseline = 0.0
     }
 
-    private static func formula(_ source: String, isInline: Bool, isDark: Bool, fontSize: Double) -> Picture? {
+    private static func formula(_ source: String, isInline: Bool, isDisplay: Bool, isDark: Bool, fontSize: Double) -> Picture? {
         guard (4...200).contains(fontSize) else { return nil }
         let ink: SwaTex.Color = isDark ? Color(r: 0.95, g: 0.95, b: 0.96) : Color(r: 0.11, g: 0.11, b: 0.12)
-        guard let list = try? SwaTexEngine.displayList(for: source, style: isInline ? .text : .display, color: ink) else { return nil }
+        guard let list = try? SwaTexEngine.displayList(for: source, style: isDisplay ? .display : .text, color: ink) else { return nil }
         // Slanted letters reach a little past their own box.
         let options = RenderOptions(fontSize: fontSize, padding: isInline ? 1 : 3)
         guard let image = ImageRenderer.image(for: list, options: options, displayScale: DrawingLimits.scale) else { return nil }
+        guard DrawingLimits.allows(width: image.width, height: image.height, isInline: isInline) else { return nil }
         return picture(width: image.width, height: image.height, baseline: DisplayListRenderer.metrics(for: list, options: options).baseline) {
             $0.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }

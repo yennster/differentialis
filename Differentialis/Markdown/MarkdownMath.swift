@@ -14,157 +14,230 @@ struct MarkdownMath: Sendable {
     private(set) var markdown: String
     private var markers: MarkdownMarkers
     private var formulas: [MarkdownFormula] = []
+    /// A link's label holds a `$`, and has to stay the same where the link is used.
+    private var hasLabels = false
 
-    /// Longer formulas stay as they are written.
+    /// Longer formulas stay as they are written, and so do those past the count.
     private static let maximumInline = 1_000
     private static let maximumDisplay = 10_000
     private static let maximumLines = 200
+    private static let maximumFormulas = 10_000
 
     init(_ text: String) {
         markers = MarkdownMarkers(for: text)
         markdown = text
-        guard text.utf8.contains(UInt8(ascii: "$")) else { return }
+        guard text.utf8.contains(Self.dollar) else { return }
+        let lines = LineDiff.split(text).map { Array($0.utf8) }
+        hasLabels = lines.contains { Self.label($0)?.contains(Self.dollar) == true }
         var fence = MarkdownFence()
-        let lines = LineDiff.split(text)
         var result: [String] = []
         var index = 0
-        /// No `$$` closes one opened before this line.
-        var unclosed = 0
         while index < lines.count {
-            let line = lines[index]
-            let bytes = Array(line.utf8)
-            fence.begin(bytes[...])
+            fence.begin(lines[index][...])
             let wasOpen = fence.isOpen
-            fence.read(bytes[...])
-            guard !wasOpen, !fence.isOpen else {
-                result.append(line)
-                index += 1
-                continue
-            }
-            if index >= unclosed, let start = Self.displayStart(bytes) {
-                switch Self.display(lines, from: index, start: start) {
-                case .success(let (formula, end)):
-                    let source = lines[index...end].joined(separator: "\n")
-                    formulas.append(MarkdownFormula(source: formula, isDisplay: true))
-                    result.append(String(decoding: bytes[..<start], as: UTF8.self)
-                        + markers.add(String(source.utf8.dropFirst(start)) ?? source))
-                    index = end + 1
-                    continue
-                case .failure(let none): unclosed = none.before
+            fence.read(lines[index][...])
+            var line = lines[index]
+            if !wasOpen, !fence.isOpen, line.contains(Self.dollar), Self.label(line) == nil {
+                var done: [UInt8] = []
+                let prefix = Prefix(line[...])
+                // Goes on with what follows a formula that ends on a later line.
+                while true {
+                    let (text, open) = marked(line)
+                    done += text
+                    guard let open else { break }
+                    if formulas.count < Self.maximumFormulas,
+                       let (formula, last, end) = Self.display(lines, from: index, after: line[(open + 2)...], prefix) {
+                        var source = Array(line[open...])
+                        for next in (index + 1)...last { source += [0x0A] + (next == last ? lines[next][..<end] : lines[next][...]) }
+                        formulas.append(MarkdownFormula(source: formula, isDisplay: true))
+                        done += markers.add(String(decoding: source, as: UTF8.self)).utf8
+                        line = Array(lines[last][end...])
+                        index = last
+                    } else {
+                        done += line[open..<(open + 2)]
+                        line = Array(line[(open + 2)...])
+                    }
                 }
+                line = done
             }
-            result.append(marked(bytes))
+            result.append(String(decoding: line, as: UTF8.self))
             index += 1
         }
         if !formulas.isEmpty { markdown = result.joined(separator: "\n") }
     }
 
-    private struct Unclosed: Error { var before: Int }
+    private static let dollar = UInt8(ascii: "$"), tick = UInt8(ascii: "`"), backslash = UInt8(ascii: "\\")
 
-    /// Where a line's opening `$$` is, if the line starts with it. Four spaces in, it is code.
-    private static func displayStart(_ line: [UInt8]) -> Int? {
-        let start = line.prefix { $0 == 0x20 }.count
-        return start < 4 && line[start...].starts(with: "$$".utf8) ? start : nil
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 }
+
+    /// Part of a word or a number, so a `$` beside it is a price or a variable. Letters beyond ASCII count.
+    private static func isWord(_ byte: UInt8) -> Bool {
+        byte >= 0x80 || (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
     }
 
-    /// A formula that starts a line and ends one. A blank line ends the paragraph, so none goes past it.
-    private static func display(_ lines: [String], from first: Int, start: Int) -> Result<(String, Int), Unclosed> {
-        var content: [UInt8] = []
-        var index = first
-        while index < min(lines.count, first + maximumLines), content.count <= maximumDisplay {
-            var line = Array(lines[index].utf8)
-            if index == first { line.removeFirst(start + 2) } else {
-                if line.allSatisfy({ $0 == 0x20 || $0 == 0x09 }) { break }
-                content.append(0x0A)
+    /// Whether a formula can end before `rest`. `$(pwd)/$(date)` and `$.50/$.60` hold none.
+    private static func canEnd(before rest: ArraySlice<UInt8>) -> Bool {
+        guard let next = rest.first else { return true }
+        if isWord(next) || "$({".utf8.contains(next) { return false }
+        return next != UInt8(ascii: ".") || !(rest.dropFirst().first.map { (0x30...0x39).contains($0) } ?? false)
+    }
+
+    /// The label of a line like `[label]: address`.
+    private static func label(_ line: [UInt8]) -> ArraySlice<UInt8>? {
+        let rest = Prefix(line[...]).content
+        guard rest.first == UInt8(ascii: "["), let end = rest.firstIndex(of: UInt8(ascii: "]")),
+              rest[(end + 1)...].first == UInt8(ascii: ":") else { return nil }
+        return rest[..<end]
+    }
+
+    /// The quotes and list markers a line starts with.
+    private struct Prefix {
+        var quotes = 0
+        /// Where the text of the line's list item starts, or the line's own.
+        var column = 0
+        var content: ArraySlice<UInt8>
+
+        init(_ line: ArraySlice<UInt8>) {
+            content = line.drop(while: MarkdownMath.isSpace)
+            while true {
+                if content.first == UInt8(ascii: ">") {
+                    quotes += 1
+                    content = content.dropFirst()
+                } else if let width = MarkdownFence.listMarker(content), width < content.count {
+                    content = content.dropFirst(width)
+                } else { break }
+                content = content.drop(while: MarkdownMath.isSpace)
             }
-            if let end = dollars(line) {
-                // Text after the end makes the formula part of a line, which `marked` reads.
-                guard line[(end + 2)...].allSatisfy({ $0 == 0x20 || $0 == 0x09 }) else { return .failure(Unclosed(before: index)) }
-                content += line[..<end]
-                let formula = String(decoding: content, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                return formula.isEmpty ? .failure(Unclosed(before: index)) : .success((formula, index))
-            }
-            content += line
-            index += 1
+            column = content.startIndex - line.startIndex
         }
-        return .failure(Unclosed(before: index))
+    }
+
+    /// The end of a formula that starts in line `first`: the formula, its last line, and where it ends there.
+    /// A blank line, another list item, or the end of the quote ends the paragraph, so none goes past it.
+    private static func display(_ lines: [[UInt8]], from first: Int, after start: ArraySlice<UInt8>, _ prefix: Prefix)
+        -> (String, Int, Int)? {
+        var content = Array(start)
+        for index in (first + 1)..<max(first + 1, min(lines.count, first + maximumLines)) {
+            guard content.count <= maximumDisplay else { return nil }
+            var rest = lines[index].drop(while: isSpace)
+            for _ in 0..<prefix.quotes {
+                guard rest.first == UInt8(ascii: ">") else { return nil }
+                rest = rest.dropFirst().drop(while: isSpace)
+            }
+            let isItem = MarkdownFence.listMarker(rest) != nil && rest.startIndex < prefix.column
+            guard !rest.isEmpty, !isItem else { return nil }
+            content.append(0x0A)
+            guard let end = dollars(rest) else {
+                content += rest
+                continue
+            }
+            content += rest[..<end]
+            let formula = String(decoding: content, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return formula.isEmpty || !canEnd(before: rest[(end + 2)...]) ? nil : (formula, index, end + 2)
+        }
+        return nil
     }
 
     /// The first `$$` that isn't escaped.
-    private static func dollars(_ line: [UInt8]) -> Int? {
-        var index = 0
-        while index + 1 < line.count {
-            if line[index] == UInt8(ascii: "\\") { index += 2; continue }
-            if line[index] == UInt8(ascii: "$"), line[index + 1] == UInt8(ascii: "$") { return index }
+    private static func dollars(_ line: ArraySlice<UInt8>) -> Int? {
+        var index = line.startIndex
+        while index + 1 < line.endIndex {
+            if line[index] == backslash { index += 2; continue }
+            if line[index] == dollar, line[index + 1] == dollar { return index }
             index += 1
         }
         return nil
     }
 
-    /// The line with a marker for each formula in it, outside code.
-    private mutating func marked(_ line: [UInt8]) -> String {
-        let dollar = UInt8(ascii: "$"), tick = UInt8(ascii: "`")
-        guard line.contains(dollar) else { return String(decoding: line, as: UTF8.self) }
-        func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 }
-        /// Part of a word or a number, so a `$` beside it is a price or a variable. Letters beyond ASCII count.
-        func isWord(_ byte: UInt8) -> Bool {
-            byte >= 0x80 || (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
-        }
-        let columns = line.count { $0 == UInt8(ascii: "|") }
+    /// The line with a marker for each formula in it, outside code, tags, and addresses. If a `$$` has no end
+    /// on the line, only the line up to it, and where it is.
+    private mutating func marked(_ line: [UInt8]) -> ([UInt8], open: Int?) {
         var result: [UInt8] = []
         var index = 0
-        /// Runs of backticks that nothing closes, by length.
+        /// Runs of backticks that nothing closes, by length, and ends that the rest of the line doesn't have.
         var openTicks = Set<Int>()
+        var missing = Set<UInt8>()
+        let columns = line.count { $0 == UInt8(ascii: "|") }
+
+        /// Copies the line up to and with the next `end`, if there is one.
+        func copy(to end: UInt8) -> Bool {
+            guard !missing.contains(end) else { return false }
+            guard let last = line[(index + 1)...].firstIndex(of: end) else {
+                missing.insert(end)
+                return false
+            }
+            result += line[index...last]
+            index = last + 1
+            return true
+        }
+
         while index < line.count {
             let byte = line[index]
-            if byte == UInt8(ascii: "\\"), index + 1 < line.count {
+            switch byte {
+            case Self.backslash where index + 1 < line.count:
                 result += line[index...(index + 1)]
                 index += 2
                 continue
-            }
-            if byte == tick {
-                let count = line[index...].prefix { $0 == tick }.count
+            case Self.tick:
+                let count = line[index...].prefix { $0 == Self.tick }.count
                 var end = index + count
                 if !openTicks.contains(count) {
                     var run = 0, next = end
                     while next < line.count {
-                        run = line[next] == tick ? run + 1 : 0
+                        run = line[next] == Self.tick ? run + 1 : 0
                         next += 1
-                        if run == count, next == line.count || line[next] != tick { end = next; break }
+                        if run == count, next == line.count || line[next] != Self.tick { end = next; break }
                     }
                     if end == index + count { openTicks.insert(count) }
                 }
                 result += line[index..<end]
                 index = end
                 continue
+            case UInt8(ascii: "[") where hasLabels:
+                if copy(to: UInt8(ascii: "]")) { continue }
+            // A link's address.
+            case UInt8(ascii: "(") where index > 0 && line[index - 1] == UInt8(ascii: "]"):
+                if copy(to: UInt8(ascii: ")")) { continue }
+            case UInt8(ascii: "<") where index + 1 < line.count && (Self.isWord(line[index + 1]) || "/!?".utf8.contains(line[index + 1])):
+                if copy(to: UInt8(ascii: ">")) { continue }
+            case UInt8(ascii: ":") where line[index...].starts(with: "://".utf8):
+                let end = line[index...].firstIndex(where: Self.isSpace) ?? line.count
+                result += line[index..<end]
+                index = end
+                continue
+            default: break
             }
-            guard byte == dollar else {
+            guard byte == Self.dollar else {
                 result.append(byte)
                 index += 1
                 continue
             }
-            let width = line[index...].prefix { $0 == dollar }.count
+            let width = line[index...].prefix { $0 == Self.dollar }.count
             let start = index + width
-            guard width <= 2, start < line.count, index == 0 || !isWord(line[index - 1]) else {
+            guard width <= 2, index == 0 || !Self.isWord(line[index - 1]), formulas.count < Self.maximumFormulas else {
                 result += line[index..<start]
                 index = start
                 continue
             }
-            let hasTicks = width == 1 && line[start] == tick
+            if width == 2, !missing.contains(Self.dollar), Self.dollars(line[start...]) == nil {
+                missing.insert(Self.dollar)
+                return (result, index)
+            }
+            let hasTicks = width == 1 && start < line.count && line[start] == Self.tick
             // The next `$` is the only one that can close it.
             var close = hasTicks ? start + 1 : start
-            while close < line.count, close - start <= Self.maximumInline, line[close] != dollar {
-                close += line[close] == UInt8(ascii: "\\") && !hasTicks ? 2 : 1
+            while close < line.count, close - start <= Self.maximumInline, line[close] != Self.dollar {
+                close += line[close] == Self.backslash && !hasTicks ? 2 : 1
             }
             let end = close + width
             var formula = line[start..<max(start, min(close, line.count))]
-            var isFormula = end <= line.count && close - start <= Self.maximumInline && line[close..<end].allSatisfy { $0 == dollar }
-                && (end == line.count || !isWord(line[end]) && line[end] != dollar)
+            var isFormula = end <= line.count && close - start <= Self.maximumInline
+                && line[close..<end].allSatisfy { $0 == Self.dollar } && Self.canEnd(before: line[end...])
             if hasTicks {
-                isFormula = isFormula && formula.count > 2 && formula.last == tick
+                isFormula = isFormula && formula.count > 2 && formula.last == Self.tick
                 formula = formula.dropFirst().dropLast()
             } else if width == 1 {
-                isFormula = isFormula && !formula.isEmpty && !isSpace(formula.first!) && !isSpace(formula.last!)
+                isFormula = isFormula && !formula.isEmpty && !Self.isSpace(formula.first!) && !Self.isSpace(formula.last!)
             }
             // In a table, a bar ends the cell, also inside a formula.
             let bars = formula.count { $0 == UInt8(ascii: "|") }
@@ -179,7 +252,7 @@ struct MarkdownMath: Sendable {
             result += markers.add(String(decoding: line[index..<end], as: UTF8.self)).utf8
             index = end
         }
-        return String(decoding: result, as: UTF8.self)
+        return (result, nil)
     }
 
     // MARK: - Putting them back
@@ -187,8 +260,10 @@ struct MarkdownMath: Sendable {
     func restore(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
         guard !formulas.isEmpty else { return blocks }
         return blocks.map { block in
-            // A formula on its own is the same as a fence of `math`.
-            if case .paragraph = block.content, let only = markers.only(block), only.count == 1, formulas[only[0]].isDisplay {
+            // A formula on its own is the same as a fence of `math`, unless it is a link, a description, or styled.
+            if case .paragraph(let text) = block.content,
+               text.spans.allSatisfy({ $0.looksLike(MarkdownSpan(text: "")) }),
+               let only = markers.only(block), only.count == 1, formulas[only[0]].isDisplay {
                 var block = block
                 block.content = .code(language: MarkdownDrawing.Kind.math.rawValue, formulas[only[0]].source)
                 return block
@@ -218,8 +293,10 @@ struct MarkdownDrawing: Hashable, Sendable {
 
     var kind: Kind
     var source: String
-    /// Set small enough for a line of text.
+    /// Part of a line of text.
     var isInline = false
+    /// A formula set large.
+    var isDisplay = true
 
     /// Longer ones stay text.
     static let maximumBytes = 50_000

@@ -592,7 +592,7 @@ can't have. `MarkdownPictureFile` checks the format and pixel count from the hea
 
 Formulas (`MarkdownMath`, a pass like the others; not in MDX, where `$` is JavaScript's) and `mermaid` fences
 are drawn by the `Drawing/` service, never in the app: the packages crash on some broken input. The service has
-no files and no network, refuses to run without its sandbox, and ends itself past `DrawingLimits`' time or
+no access to the user's files or the network, refuses to run without its sandbox, and ends itself past `DrawingLimits`' time or
 memory. `MarkdownDrawings` asks for one at a time, remembers what broke it, and takes back plain pixels, whose
 size it checks. What can't be drawn shows its source. A formula is marked whole when any of it changed. When
 updating either package, read the changes, pin the new commit in `project.yml`, and update

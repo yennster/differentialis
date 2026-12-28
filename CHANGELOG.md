@@ -21,7 +21,7 @@ reaches `main` and CI publishes it.
   is a change even when the text is the same. Pictures come only from the repository, or for other files from
   beside the document; nothing is downloaded.
 - **Formulas and Mermaid diagrams in the Markdown preview.** `$x$`, `$$x$$`, and fences of `math` and `mermaid`
-  are drawn, old and new. That happens in a separate process with no access to files or the network, so a
+  are drawn, old and new. That happens in a separate process with no access to your files or the network, so a
   broken one can't harm the app; its source shows instead.
 - **Three layouts for the Markdown preview:** Finished Page, Title Cards, and Margin Icons, in
   **Settings ▸ Text** and the preview's highlighter menu.

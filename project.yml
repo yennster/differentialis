@@ -54,7 +54,7 @@ targets:
         COMBINE_HIDPI_IMAGES: "YES"
         ENABLE_PREVIEWS: "YES"
         DEAD_CODE_STRIPPING: "YES"
-  # Draws formulas and diagrams for the Markdown preview in a sandbox with no files and no network, so
+  # Draws formulas and diagrams for the Markdown preview in a sandbox without the user's files or the network, so
   # that a broken one can't harm or crash the app.
   DifferentialisDrawing:
     type: xpc-service

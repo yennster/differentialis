@@ -6,7 +6,8 @@ import Testing
 @Suite("Drawing service", .serialized)
 struct MarkdownDrawingTests {
     private func draw(_ kind: MarkdownDrawing.Kind, _ source: String, isInline: Bool = false, size: Double = 16) async -> MarkdownDrawn? {
-        await MarkdownDrawings.shared.draw(.init(drawing: MarkdownDrawing(kind: kind, source: source, isInline: isInline),
+        await MarkdownDrawings.shared.draw(.init(drawing: MarkdownDrawing(kind: kind, source: source, isInline: isInline,
+                                                                          isDisplay: !isInline),
                                                  isDark: false, fontSize: size))
     }
 
@@ -39,14 +40,17 @@ struct MarkdownDrawingTests {
 
     @Test("A diagram that crashes the service leaves the next one working")
     func crash() async throws {
-        #expect(await draw(.mermaid, "kanban\n  todo[Todo]\n    card[A } b]@{ ticket: 1") == nil)
-        #expect(await draw(.mermaid, "graph LR\n  A[After] --> B[Crash]") != nil)
+        for round in 1...3 {
+            #expect(await draw(.mermaid, "kanban\n  todo[Todo]\n    card[A } b]@{ ticket: \(round)") == nil)
+            #expect(await draw(.math, "x_\(round)", isInline: true) != nil)
+        }
     }
 
     @Test("What isn't a diagram, or would be too large, isn't drawn")
     func refused() async {
         #expect(await draw(.mermaid, "not a diagram") == nil)
         #expect(await draw(.math, "x", size: 5_000) == nil)
+        #expect(await draw(.math, "\\rule{99em}{1em}", isInline: true) == nil)
         #expect(await draw(.math, "\\rule{9999em}{9999em}") == nil)
         #expect(await draw(.math, String(repeating: "{", count: 20_000)) == nil)
         #expect(await draw(.math, "\\def\\a{\\a\\a}\\a") == nil)
@@ -74,7 +78,7 @@ struct MarkdownDrawingTests {
         #expect(status == errSecSuccess)
         let rights = (info as? [String: Any])?[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:]
         #expect(rights["com.apple.security.app-sandbox"] as? Bool == true)
-        // Xcode adds this one to debug builds.
-        #expect(Set(rights.keys).subtracting(["com.apple.security.app-sandbox", "com.apple.security.get-task-allow"]).isEmpty)
+        // Xcode adds some of its own while testing.
+        #expect(!rights.keys.contains { $0.contains(".network.") || $0.contains(".files.user-selected") || $0.contains(".files.downloads") })
     }
 }

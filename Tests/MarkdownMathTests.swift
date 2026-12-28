@@ -25,9 +25,12 @@ struct MarkdownMathTests {
 
     @Test("Formulas are found as GitHub finds them", arguments: [
         ("Let $x_1$ and $y$.", ["x_1", "y"]), ("($a+b$), $c$!", ["a+b", "c"]), ("so $`a_*b_*`$ too", ["a_*b_*"]),
-        ("$$\n\\frac{1}{n}\n$$", ["B:\\frac{1}{n}"]), ("$$x$$", ["B:x"]), ("  $$x\n+ y$$  ", ["B:x\n+ y"]),
+        ("$$\n\\frac{1}{n}\n$$", ["B:\\frac{1}{n}"]), ("$$x$$", ["B:x"]), ("$$x\n+ y$$", ["B:x\n+ y"]),
         ("see $$x$$ here", ["D:x"]), ("$\\text{a \\$5}$", ["\\text{a \\$5}"]), ("$|x|$", ["|x|"]), ("| $a$ | $b$ |", ["a", "b"]),
-        ("$$x$$ and $y$", ["D:x", "y"]),
+        ("$$x$$ and $y$", ["D:x", "y"]), ("- $$\n  x\n  $$\n- $$\n  y\n  $$", ["D:x", "D:y"]),
+        ("- a: $$\n  x\n  $$\n- b: $$\n  y\n  $$", ["D:x", "D:y"]), ("> $$\n> x\n> $$ and $y$", ["D:x", "y"]),
+        ("1. $$\n   x\n   - y\n   $$", ["D:x\n- y"]), ("$$x\ny$$ so $$z\nw$$", ["D:x\ny", "D:z\nw"]),
+        ("a $<b$ c", ["<b"]), ("[a](b) $x$", ["x"]), ("[$x$] $y$", ["x", "y"]),
     ])
     func found(_ text: String, _ expected: [String]) {
         #expect(formulas(text) == expected)
@@ -36,6 +39,8 @@ struct MarkdownMathTests {
     @Test("Prices, code, and unfinished formulas stay as they are written", arguments: [
         "It costs $5 and $10.", "$5-$10", "US$5 or CA$6", "`$x$` and ``a ` $y$``", "\\$x\\$", "$ x $", "$x", "$$", "$$\n\n$$", "$$x",
         "```\n$x$\n$$\ny\n$$\n```", "a $$$x$$$ b", "echo $HOME/$USER", "| $|x|$ | y |", "$x$$y$", "$x\ny$", "$``$",
+        "- $$\n  x\n- y\n  $$", "> $$\n> x\n\n$$", "> $$\nx\n$$", "$(pwd)/$(date)", "$.50/$.60", "https://a.example/$x$/b",
+        "[a](https://$host$/x)", "<a href=\"$x$\">", "[$x$]: https://a.example", "[$x$]: a\nsee [$x$] and [b][$x$]",
         "$$\na\n\nb\n$$", "$" + String(repeating: "a", count: 1_001) + "$",
     ])
     func left(_ text: String) {
@@ -72,6 +77,32 @@ struct MarkdownMathTests {
         #expect(MarkdownDiff(blocks("a $x$ b"), blocks("a $`x`$ b")).stats.isIdentical)
     }
 
+    @Test("What a formula on its own is part of still counts", arguments: [
+        MarkdownSpan(text: "", link: "https://a.example"), MarkdownSpan(text: "", image: "a.png"),
+        MarkdownSpan(text: "", style: .strikethrough), MarkdownSpan(text: "", style: .bold),
+    ])
+    func wrapped(_ look: MarkdownSpan) {
+        let math = MarkdownMath("$$x$$")
+        func block(_ look: MarkdownSpan) -> MarkdownBlock {
+            var span = look
+            span.text = math.markdown
+            return math.restore([MarkdownBlock(content: .paragraph(MarkdownText([span])))])[0]
+        }
+        let result = block(look)
+        #expect(result != block(MarkdownSpan(text: "")) && result.key != block(MarkdownSpan(text: "")).key)
+        guard case .paragraph(let text) = result.content else { Issue.record("not text"); return }
+        #expect(text.spans[0].link == look.link && text.spans[0].image == look.image && text.spans[0].style == look.style)
+    }
+
+    @Test("Formulas side by side stay apart")
+    func adjacent() {
+        let formula = MarkdownFormula(source: "a", isDisplay: false)
+        var two = MarkdownText()
+        two.append(MarkdownSpan(text: "a", formula: formula))
+        two.append(MarkdownSpan(text: "a", formula: formula))
+        #expect(two.spans.count == 2)
+    }
+
     @Test("Fences of math and mermaid are drawings, and two versions of one don't combine")
     func drawings() {
         func fence(_ language: String?, _ text: String) -> MarkdownBlock { MarkdownBlock(content: .code(language: language, text)) }
@@ -85,7 +116,7 @@ struct MarkdownMathTests {
     }
 
     @Test("Text built to be slow is read quickly", arguments: [
-        "$", "$$", "$a ", "$$a\n", "`$", "$`", "$$\na\n", "\\$", "$a$ ", "$$a$$ b\n", "|$a|", "$$$ ",
+        "$", "$$", "$a ", "$$a\n", "`$", "$`", "$$\na\n", "\\$", "$a$ ", "$$a$$ b\n", "|$a|", "$$$ ", "$$\n- ", "- $$ a\n", "> $$ a\n", "](", "<a$", "[$", "[$]: a\n", "$$a\n$$ ",
     ])
     func hostile(_ piece: String) {
         let text = String(repeating: piece, count: 500_000 / piece.utf8.count)
