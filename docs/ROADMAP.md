@@ -5,7 +5,7 @@ one at a time. Read [AGENTS.md](../AGENTS.md#autonomous-roadmap-work) before cla
 
 _Last reviewed: 2026-10-10, at v0.3.1; every Open item was checked against the code and confirmed not yet implemented._
 
-## Where we are (v0.9.0)
+## Where we are (v0.9.1)
 
 Shipped: Myers text diff with word-level highlights and syntax highlighting (split/unified), moved-block detection,
 Wrap Lines, Find and Go to Line, ignore whitespace/case/blank lines, regex text filters, Show Invisibles, a change
