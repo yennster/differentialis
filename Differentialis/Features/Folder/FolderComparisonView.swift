@@ -6,7 +6,9 @@ struct FolderComparisonView: View {
     let b: ComparisonSource
 
     @State private var list = FolderList()
-    @State private var selection: FolderEntry.ID?
+    @State private var selection = FolderSelection()
+    @FocusState private var isListFocused: Bool
+    @AppStorage(FolderList.Layout.key) private var layout = FolderList.Layout.flat
     @State private var scanning = true
     /// A Refresh (⌘R) is rescanning with the current list still on screen.
     @State private var refreshing = false
@@ -78,14 +80,24 @@ struct FolderComparisonView: View {
             await scan()
         }
         .focusedSceneValue(\.reviewCommands, reviewCommands)
-        .onChange(of: selection) { _, _ in recheckShownEntry() }
+        .onChange(of: selection.file) { _, _ in recheckShownEntry() }
         .onChange(of: refreshRequests.count) { _, _ in refresh() }
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
         .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(honorGitignore)|\(autoRefresh)") {
             await watchFolders()
         }
-        .onChange(of: list.filter) { _, _ in keepSelectionVisible() }
+        .onChange(of: list.filter) { old, new in
+            selection.update(for: list)
+            // Clearing a search puts collapsed folders back, except around the open file.
+            if old.isActive, !new.isActive, selection.folder == nil, let id = selection.file { show(id) }
+        }
+        .onChange(of: layout, initial: true) { _, layout in
+            list.layout = layout
+            guard !scanning else { return }
+            selection.update(for: list)
+            if let id = selection.file { show(id) }
+        }
         .task(id: "\(sortKey.rawValue)|\(sortAscending)") { await resort() }
     }
 
@@ -135,26 +147,108 @@ struct FolderComparisonView: View {
                 placeholderView(placeholder)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(list.visible, selection: $selection) { entry in
-                    let review = self.review(for: entry)
-                    HStack(spacing: 8) {
-                        rowContent(entry).dimmed(whenReviewed: review)
-                        if let review { ReviewToggle(review: review) }
+                List(list.rows, selection: rowSelection) { row in
+                    Group {
+                        switch row.content {
+                        case .folder(let folder, let isCollapsed):
+                            FolderTreeRow(folder: folder, isCollapsed: isCollapsed) {
+                                selection.pick(folder.id)
+                                isListFocused = true   // For the arrow keys: a button takes no focus.
+                                list.setCollapsed(!isCollapsed, folder)
+                            }
+                        case .file(let entry):
+                            let review = self.review(for: entry)
+                            HStack(spacing: 8) {
+                                rowContent(entry).dimmed(whenReviewed: review)
+                                if let review { ReviewToggle(review: review) }
+                            }
+                            .padding(.leading, layout == .tree ? FolderTreeRow.disclosureWidth : 0)
+                            .contextMenu { fileMenu(for: entry) }
+                        }
                     }
-                    .tag(entry.id)
-                    .contextMenu { fileMenu(for: entry) }
+                    .padding(.leading, FolderTreeRow.indent(row.depth))
+                    .listRowSeparator(layout == .tree ? .hidden : .automatic)
+                    .tag(row.id)
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .focused($isListFocused)
+                .onKeyPress(.leftArrow) { step { $0.stepOut(from: $1) } }
+                .onKeyPress(.rightArrow) { step { $0.stepIn(from: $1) } }
                 .scrolls(to: reveal)
             }
         }
+        .floatingTopBar { layoutBar }
         .floatingBottomBar {
             VStack(spacing: 6) {
                 if !ignored.isEmpty { ignoredFooter }
                 folderFilterBar
             }
         }
+    }
+
+    private var layoutBar: some View {
+        HStack(spacing: 4) {
+            GlassSegmentedControl(
+                selection: $layout,
+                options: [.init(value: .tree, title: "Tree", systemImage: "list.bullet.indent"),
+                          .init(value: .flat, title: "Flat", systemImage: "list.bullet")],
+                compact: true)
+            .fixedSize()
+            .environment(\.showsSegmentTitles, false)
+            Spacer()
+            if layout == .tree {
+                treeButton("Expand All", systemImage: "arrow.up.and.line.horizontal.and.arrow.down",
+                           isEnabled: list.canExpand) {
+                    list.expandAll()
+                }
+                treeButton("Collapse All", systemImage: "arrow.down.and.line.horizontal.and.arrow.up",
+                           isEnabled: list.canCollapse) {
+                    list.collapseAll()
+                }
+            }
+        }
+    }
+
+    private func treeButton(_ title: String, systemImage: String, isEnabled: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            selection.update(for: list)
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!isEnabled)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private var rowSelection: Binding<FolderTree.Row.ID?> {
+        Binding { selection.row } set: { selection.pick($0) }
+    }
+
+    /// Selects a row from outside the list, with the folders above it open.
+    private func show(_ id: FolderTree.Row.ID) {
+        selection.pick(id)
+        list.reveal(id)
+        scroll(to: id)
+    }
+
+    /// Once the list has its new rows.
+    private func scroll(to id: FolderTree.Row.ID) {
+        Task { reveal = RevealRequest(id) }
+    }
+
+    private func step(_ move: (inout FolderList, FolderTree.Row.ID) -> FolderTree.Row.ID?) -> KeyPress.Result {
+        guard layout == .tree, let current = selection.row,
+              let next = move(&list, current) else { return .ignored }
+        selection.pick(next)
+        scroll(to: next)
+        return .handled
     }
 
     private func rowContent(_ entry: FolderEntry) -> some View {
@@ -169,12 +263,16 @@ struct FolderComparisonView: View {
                             in: RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
-                    Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .help(entry.opensLinkPath ? "Symbolic link" : "")
+                    if layout == .flat || entry.opensLinkPath {
+                        Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .help(entry.opensLinkPath ? "Symbolic link" : "")
+                    }
                     Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        .help(layout == .tree ? entry.relativePath : "")
+                        .accessibilityLabel(layout == .tree ? entry.relativePath : entry.name)
                 }
-                if !entry.directory.isEmpty {
+                if layout == .flat, !entry.directory.isEmpty {
                     Text(entry.directory).font(.system(size: 10)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
@@ -182,7 +280,7 @@ struct FolderComparisonView: View {
                     Text(error).font(.system(size: 9.5)).foregroundStyle(Theme.conflict).lineLimit(1)
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let detail = sortDetail(for: entry) {
                 Text(detail)
                     .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
@@ -379,13 +477,13 @@ struct FolderComparisonView: View {
         }
         return ReviewCommandActions(current: shownEntry.flatMap { review(for: $0) },
                                     selectNextUnreviewed: next.map { id in
-                                        { selection = id; reveal = RevealRequest(id) }
+                                        { show(id) }
                                     })
     }
 
     /// The entry whose comparison is on screen.
     private var shownEntry: FolderEntry? {
-        list.visible.first { $0.id == selection } ?? list.visible.first
+        list.visible.first { $0.id == selection.file } ?? list.visible.first
     }
 
     @ViewBuilder
@@ -524,7 +622,7 @@ struct FolderComparisonView: View {
         }
         guard let aRoot, let bRoot else {
             guard request == scanRequest else { return }
-            selection = nil
+            selection = FolderSelection()
             scanning = false
             refreshing = false
             return
@@ -566,13 +664,15 @@ struct FolderComparisonView: View {
         reviewItems = outcome.reviewItems
         reviews.adopt(outcome.reviewSnapshot)
         list.replace(entries: key == sortKey && ascending == sortAscending ? outcome.sorted : result.entries,
-                     issueCount: result.issues.count)
+                     issueCount: result.issues.count,
+                     sortedBy: key == sortKey && ascending == sortAscending ? key : .path,
+                     ascending: key == sortKey && ascending == sortAscending ? ascending : true)
         scanIssues = result.issues
         ignored = result.ignored
-        if selection == nil || !list.entries.contains(where: { $0.id == selection }) {
-            selection = list.entries.first(where: { $0.status.isChange })?.id
+        if !list.entries.contains(where: { $0.id == selection.file }) {
+            selection.file = (list.visible.first { $0.status.isChange } ?? list.entries.first { $0.status.isChange })?.id
         }
-        keepSelectionVisible()
+        selection.update(for: list)
         scanning = false
         // Even if a disk-change rescan took over the refresh, this is the scan that finished it.
         refreshing = false
@@ -588,133 +688,8 @@ struct FolderComparisonView: View {
         let sorted = await Task.detached { FolderEntry.sorted(current, by: key, ascending: ascending) }.value
         guard !Task.isCancelled, request == scanRequest, !scanning,
               key == sortKey, ascending == sortAscending else { return }
-        list.replace(entries: sorted, issueCount: list.issueCount)
-        keepSelectionVisible()
-    }
-
-    private func keepSelectionVisible() {
-        guard !list.visible.contains(where: { $0.id == selection }) else { return }
-        selection = list.visible.first?.id
-    }
-}
-
-/// What the folder list shows, worked out once when the entries or the filter change rather than on
-/// every read: a render reads it many times, and a scan can list tens of thousands of files.
-struct FolderList {
-    struct Filter: Equatable {
-        var changesOnly = true
-        var query = ""
-        var status: FolderStatus?
-
-        /// Whether a query or status narrows the list (Changes / All alone doesn't count).
-        var isActive: Bool { !query.isEmpty || status != nil }
-
-        /// Drops the query and status, keeping Changes / All.
-        mutating func clear() { self = Filter(changesOnly: changesOnly) }
-
-        /// Picking Identical also leaves Changes, which would hide every match.
-        mutating func select(_ newStatus: FolderStatus?) {
-            status = newStatus
-            if newStatus == .identical { changesOnly = false }
-        }
-    }
-
-    struct Stats: Equatable {
-        var added = 0
-        var removed = 0
-        var modified = 0
-    }
-
-    private(set) var entries: [FolderEntry] = []
-    /// How many items the scan couldn't read.
-    private(set) var issueCount = 0
-    var filter = Filter() {
-        didSet { if filter != oldValue { applyFilter() } }
-    }
-
-    /// The entries that pass the filter, in list order.
-    private(set) var visible: [FolderEntry] = []
-    /// Set only when `visible` is empty: says why, so identical folders don't read like a failed search.
-    private(set) var placeholder: FolderListPlaceholder? = .empty
-    private(set) var stats = Stats()
-    private var changeCount = 0
-
-    /// How many entries the Changes / All mode covers, before the query and status.
-    var modeEntryCount: Int { filter.changesOnly ? changeCount : entries.count }
-
-    mutating func replace(entries: [FolderEntry], issueCount: Int) {
-        self.entries = entries
-        self.issueCount = issueCount
-        stats = Stats()
-        changeCount = 0
-        for entry in entries where entry.status.isChange {
-            changeCount += 1
-            switch entry.status {
-            case .added: stats.added += 1
-            case .removed: stats.removed += 1
-            case .modified: stats.modified += 1
-            case .unknown, .identical: break
-            }
-        }
-        applyFilter()
-    }
-
-    private mutating func applyFilter() {
-        visible = FolderListPlaceholder.filter(entries, changesOnly: filter.changesOnly, query: filter.query,
-                                               statusFilter: filter.status)
-        placeholder = visible.isEmpty
-            ? FolderListPlaceholder.resolve(entries: entries, changesOnly: filter.changesOnly, query: filter.query,
-                                            statusFilter: filter.status, issueCount: issueCount)
-            : nil
-    }
-}
-
-/// Why the folder file list is empty. Resolved only when no entry passes the current mode and filters.
-enum FolderListPlaceholder: Equatable {
-    /// Changes mode with no filters and no differences: every file matches.
-    case identical(fileCount: Int)
-    /// No differences among what was read, but some items couldn't be read, so "identical" can't be claimed.
-    case noDifferencesFound(issueCount: Int)
-    /// Neither folder contains any files.
-    case empty
-    /// A search query or status filter matches only unchanged files, which Changes mode hides.
-    case hiddenByChangesMode(matchCount: Int)
-    /// A search query or status filter hides every entry.
-    case noMatches
-
-    /// True when the list is empty because of a query or status filter, not because of the folders.
-    var isFilterResult: Bool {
-        switch self {
-        case .hiddenByChangesMode, .noMatches: return true
-        case .identical, .noDifferencesFound, .empty: return false
-        }
-    }
-
-    /// The entries the folder list shows for a mode, search query, and status filter.
-    static func filter(_ entries: [FolderEntry], changesOnly: Bool, query: String,
-                       statusFilter: FolderStatus?) -> [FolderEntry] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).localizedLowercase
-        return entries.filter { entry in
-            if changesOnly && !entry.status.isChange { return false }
-            if let statusFilter, entry.status != statusFilter { return false }
-            return needle.isEmpty || entry.relativePath.localizedLowercase.contains(needle)
-        }
-    }
-
-    /// Why the list is empty, or nil when `filter` would show at least one entry.
-    static func resolve(entries: [FolderEntry], changesOnly: Bool, query: String,
-                        statusFilter: FolderStatus?, issueCount: Int) -> FolderListPlaceholder? {
-        guard filter(entries, changesOnly: changesOnly, query: query, statusFilter: statusFilter).isEmpty
-        else { return nil }
-        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasQuery || statusFilter != nil {
-            let hidden = changesOnly
-                ? filter(entries, changesOnly: false, query: query, statusFilter: statusFilter).count : 0
-            return hidden > 0 ? .hiddenByChangesMode(matchCount: hidden) : .noMatches
-        }
-        if issueCount > 0 { return .noDifferencesFound(issueCount: issueCount) }
-        if entries.isEmpty { return .empty }
-        return .identical(fileCount: entries.count)
+        list.replace(entries: sorted, issueCount: list.issueCount, sortedBy: key, ascending: ascending)
+        selection.update(for: list)
     }
 }
 

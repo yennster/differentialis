@@ -37,6 +37,14 @@ extension View {
             }
     }
 
+    /// The same over the top of a list.
+    func floatingTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        ZStack { self }
+            .safeAreaBar(edge: .top, spacing: 0) {
+                bar().padding(.horizontal, 10).padding(.vertical, 6)
+            }
+    }
+
     /// Tinted, interactive glass — used for accent chips and active controls.
     func tintedGlass(_ color: Color, cornerRadius: CGFloat = 12) -> some View {
         glassEffect(.regular.tint(color.opacity(0.55)).interactive(),

@@ -95,6 +95,7 @@ changelog aren't in the download yet.
 
 - A recursive scan marks every file **Added**, **Removed**, **Modified**, or **Identical**, or **Unknown**
   when the other side's subfolder can't be read.
+- List the files flat, or as a **tree** with change counts on every folder and Expand All / Collapse All.
 - Filter by name or status, or show only changes.
 - Sort by name, status, size, or date, or put tests first.
 - Mark files as reviewed as you go, as in a [git file list](#git).
