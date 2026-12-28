@@ -203,8 +203,12 @@ Differentialis uses the system `git`. To launch it from git, see
 - **Layout**, in the highlighter menu and **Settings ▸ Text**: **Finished Page**, **Title Cards**, or
   **Margin Icons**.
 - Links open only if they go to a web or mail address, and never if their text shows an `http` or `www`
-  address on another site. Hover a block to see where its links go. HTML shows as text and images as their
-  descriptions, so opening a document never runs or downloads anything.
+  address on another site. Hover a block to see where its links go. HTML shows as text, so opening a
+  document never runs or downloads anything.
+- Each side shows the pictures its own version has: from the same commit, the index, or the working copy, or
+  from beside the document outside a repository. A replaced picture is a change. PNG, JPEG, GIF, WebP, and
+  HEIC up to 20 MB show; pictures from the web, Git LFS pictures in a commit, and ones reached through a link
+  keep their descriptions.
 - Files over 500 KB, and ones with extreme nesting or tables, aren't previewed. The text diff still shows
   them.
 

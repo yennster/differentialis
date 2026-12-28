@@ -224,12 +224,13 @@ struct MarkdownDiff: Sendable {
         var style: MarkdownSpan.Style
         var link: String?
         var image: String?
+        var picture: String?
         var note: String?
     }
 
     private static func looks(_ text: MarkdownText) -> [Look] {
         text.spans.flatMap { span in
-            Array(repeating: Look(style: span.style, link: span.link, image: span.image, note: span.note), count: span.text.count)
+            Array(repeating: Look(style: span.style, link: span.link, image: span.image, picture: span.picture, note: span.note), count: span.text.count)
         }
     }
 

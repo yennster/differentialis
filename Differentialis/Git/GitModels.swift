@@ -356,6 +356,8 @@ struct GitLFSPointer: Equatable {
     static let smudgeLimit: Int64 = 256 * 1_024 * 1_024
 
     let size: Int64
+    /// The file's SHA-256.
+    let oid: String
 
     init?(data: Data) {
         guard Int64(data.count) <= Self.maximumSize,
@@ -365,12 +367,13 @@ struct GitLFSPointer: Equatable {
             return nil
         }
         var size: Int64?
-        var hasOID = false
+        var oid: String?
         for line in lines.dropFirst() {
-            if line.hasPrefix("oid ") { hasOID = true }
+            if line.hasPrefix("oid ") { oid = String(line.split(separator: ":").last ?? "") }
             if line.hasPrefix("size "), let value = Int64(line.dropFirst(5)), value >= 0 { size = value }
         }
-        guard hasOID, let size else { return nil }
+        guard let oid, let size else { return nil }
         self.size = size
+        self.oid = oid
     }
 }

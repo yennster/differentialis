@@ -703,6 +703,110 @@ struct GitRepository: Sendable {
         return nil
     }
 
+    /// Which of `paths` are there at `ref`, whether or not their contents are.
+    private func listedPaths(at ref: String, among paths: [String]) throws -> Set<Data> {
+        let isStage = ComparisonSource.isIndexReference(ref) || ref.hasPrefix(":")
+        let out = try runData(["--literal-pathspecs"] + (isStage
+            ? ["ls-files", "--stage", "-z", "--"] : ["ls-tree", "-z", "--full-tree", "--end-of-options", ref, "--"]) + paths)
+        // `… TAB <path>`
+        return Set(out.split(separator: 0).compactMap { record in
+            record.firstIndex(of: 0x09).map { Data(record[($0 + 1)...]) }
+        })
+    }
+
+    enum StoredBlob: Equatable { case read, missing, notRead }
+
+    /// Gives `body` the bytes git stores for each of `paths` at `ref` (see `entry(ref:path:)`), with its index,
+    /// in a few runs. Nothing is filtered or downloaded, and a link reads as its destination. What isn't on
+    /// this Mac, is over `limit` bytes, or comes after `totalLimit` of them isn't read.
+    func storedBlobs(at ref: String, paths: [String], limit: Int, totalLimit: Int,
+                     _ body: (Int, Data) -> Void) throws -> [StoredBlob] {
+        let start = ComparisonSource.isIndexReference(ref) ? ":0:" : ref + ":"
+        let deadline = Date(timeIntervalSinceNow: Self.filteredReadTimeout)
+        /// `cat-file` stops at an object it would have to download, so those runs are split to go around it.
+        func run(_ option: String, _ names: ArraySlice<String>, _ use: (Int, Data) -> Void) {
+            guard !names.isEmpty, !Task.isCancelled, Date() < deadline else { return }
+            let input = Data(names.map { $0 + "\n" }.joined().utf8)
+            // Written before git starts, so it has to fit in the smallest buffer a pipe has.
+            func read() -> Bool {
+                guard let out = try? runData(["cat-file", option], input: input, timeout: Self.filteredReadTimeout,
+                                             environment: ["GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""]) else { return false }
+                use(names.startIndex, out)
+                return true
+            }
+            if input.count <= 16_000 || names.count == 1 {
+                // Otherwise every answer stays in memory until the last one is read.
+                #if canImport(ObjectiveC)
+                if autoreleasepool(invoking: read) { return }
+                #else
+                if read() { return }
+                #endif
+            }
+            guard names.count > 1 else { return }
+            let middle = names.startIndex + names.count / 2
+            run(option, names[..<middle], use)
+            run(option, names[middle...], use)
+        }
+        /// `<object> SP <type> SP <size>`
+        func header(_ line: Data, type: String = "blob") -> (object: String, size: Int)? {
+            let fields = String(decoding: line, as: UTF8.self).split(separator: " ")
+            guard fields.count == 3, fields[1] == type, fields[0].allSatisfy(\.isHexDigit), let size = Int(fields[2]), size >= 0 else { return nil }
+            return (String(fields[0]), size)
+        }
+        guard !start.utf8.contains(0x0A), !paths.contains(where: { $0.utf8.contains(0x0A) || $0.utf8.count > 8_000 }) else {
+            throw GitError.commandFailed("A path has a line break or is too long.")
+        }
+        var result = Array(repeating: StoredBlob.notRead, count: paths.count)
+        var found: [(index: Int, object: String, size: Int)] = []
+        var unclear: [Int] = []
+        run("--batch-check", paths.map { start + $0 }[...]) { first, out in
+            for (offset, line) in out.split(separator: 0x0A).enumerated() where first + offset < paths.count {
+                if let (object, size) = header(line) {
+                    found.append((first + offset, object, size))
+                } else if header(line, type: "tree") != nil {
+                    // A folder.
+                    result[first + offset] = .missing
+                } else {
+                    unclear.append(first + offset)
+                }
+            }
+        }
+        // "Missing" is also said of an object that wasn't downloaded, which mustn't pass for no file.
+        let absent = unclear
+        if !absent.isEmpty, let listed = try? listedPaths(at: ref, among: absent.map { paths[$0] }) {
+            for index in absent where !listed.contains(Data(paths[index].utf8)) { result[index] = .missing }
+        }
+        var total = 0
+        found = found.filter { blob in
+            guard blob.size <= limit, total + blob.size <= totalLimit else { return false }
+            total += blob.size
+            return true
+        }
+        // Git's whole answer is in memory at once.
+        let group = 64 << 20
+        var rest = found[...]
+        while !rest.isEmpty {
+            var size = 0
+            let next = rest.prefix { size += $0.size; return size <= group }
+            let blobs = next.isEmpty ? rest.prefix(1) : next
+            rest = rest.dropFirst(blobs.count)
+            let base = blobs.startIndex
+            run("--batch", blobs.map(\.object)[...]) { first, out in
+                var position = base + first
+                var index = out.startIndex
+                while position < blobs.endIndex, let end = out[index...].firstIndex(of: 0x0A),
+                      let (object, size) = header(out[index..<end]), object == blobs[position].object,
+                      out.endIndex - end > size + 1 {
+                    result[blobs[position].index] = .read
+                    body(blobs[position].index, Data(out[(end + 1)..<(end + 1 + size)]))
+                    index = end + size + 2
+                    position += 1
+                }
+            }
+        }
+        return result
+    }
+
     /// What a submodule checked out at `directory` holds, as `git diff` shows it: its HEAD commit,
     /// marked `-dirty` when it has uncommitted or untracked changes.
     static func submoduleWorkingData(at directory: URL) throws -> Data {

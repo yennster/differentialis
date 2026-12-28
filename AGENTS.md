@@ -571,12 +571,19 @@ component) must still count as a change. `MarkdownAlert` is read off a quote's f
 `.ipynb` cells, and its Markdown cells go through the same parser. All but the parser itself build and are
 tested on Linux. New passes need a time test on text built to be slow (see `MarkdownMDXTests`).
 
-A document is untrusted: the preview never uses a web view, evaluates MDX or a notebook's code, runs HTML, or loads an image, and only
+A document is untrusted: the preview never uses a web view, evaluates MDX or a notebook's code, runs HTML, or downloads anything, and only
 `MarkdownLink.openable` links (web and mail) can be clicked. Keep it so. Foundation's parser is slow on
 large files and can't be cancelled, hence `MarkdownParser.maximumBytes`, and may recurse, hence
 `isTooDeep` and a thread with a large stack; a link whose text shows another site's address can't be
 clicked (`isMisleading`). Blocks are laid out whole, hence
 `MarkdownExcerpt`.
+
+Pictures come from the document's own version (`MarkdownPicture`): git objects without filters or
+downloads, or files through `ContainedFile`, which opens folder by folder, follows no link, and stops at a
+nested repository. Paths are bytes there (`PicturePath`), never split as Swift text: a slash beside a joining
+mark is another `Character`, but the system still sees a slash. Both sides name a picture by its SHA-256,
+part of the block's `key`, so a replaced one is a change; one that wasn't read gets an `id` the other side
+can't have. `MarkdownPictureFile` checks the format and pixel count from the header before anything decodes.
 
 ### Feature owners
 
