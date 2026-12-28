@@ -6,6 +6,17 @@ enum MarkdownAlert: String, CaseIterable, Hashable, Sendable {
 
     var label: String { rawValue.capitalized }
 
+    /// An SF Symbol.
+    var symbol: String {
+        switch self {
+        case .note: "info.circle"
+        case .tip: "lightbulb"
+        case .important: "exclamationmark.bubble"
+        case .warning: "exclamationmark.triangle"
+        case .caution: "exclamationmark.octagon"
+        }
+    }
+
     /// Takes the marker off the front of a quote's first paragraph, which can leave it empty.
     static func take(from text: inout MarkdownText) -> MarkdownAlert? {
         guard let first = text.spans.first, first.style.isEmpty, first.link == nil, first.image == nil,

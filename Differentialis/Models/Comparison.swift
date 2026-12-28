@@ -17,8 +17,8 @@ struct Comparison: Identifiable, Hashable {
 
     var symbol: String { Self.symbol(for: mode) }
 
-    /// Either side is a Markdown file by name, so View As offers its rendered preview.
-    var isMarkdown: Bool { a.syntaxLanguage == .markdown || b.syntaxLanguage == .markdown }
+    /// Either side is a Markdown file or a notebook by name, so View As offers its rendered preview.
+    var hasPreview: Bool { [a, b].contains { $0.syntaxLanguage == .markdown || $0.isNotebook } }
 
     static func symbol(for mode: Mode) -> String {
         switch mode {
@@ -37,10 +37,10 @@ struct Comparison: Identifiable, Hashable {
     /// as text (`decodeText` falls back to Latin-1) or summarized as binary, so text and binary are
     /// always alternatives. Image is offered for images and for binary detections (an image under
     /// an unknown extension sniffs as binary; `ImageComparisonView` shows a decode failure if it
-    /// isn't one), not for text, which is almost never an image. Text that is Markdown also has a preview.
-    static func viewAsModes(detected: Mode, isMarkdown: Bool = false) -> [Mode] {
+    /// isn't one), not for text, which is almost never an image. Markdown and notebooks also have a preview.
+    static func viewAsModes(detected: Mode, hasPreview: Bool = false) -> [Mode] {
         switch detected {
-        case .text: return isMarkdown ? [.text, .markdown, .binary] : [.text, .binary]
+        case .text: return hasPreview ? [.text, .markdown, .binary] : [.text, .binary]
         case .image, .binary: return [.text, .image, .binary]
         case .folder, .merge, .pasted, .markdown: return []
         }
@@ -48,8 +48,8 @@ struct Comparison: Identifiable, Hashable {
 
     /// The mode a comparison is shown in: the chosen `override` when the detected mode offers it
     /// (see `viewAsModes(detected:)`), otherwise the detected mode.
-    static func resolvedMode(detected: Mode, override: Mode?, isMarkdown: Bool = false) -> Mode {
-        guard let override, viewAsModes(detected: detected, isMarkdown: isMarkdown).contains(override) else { return detected }
+    static func resolvedMode(detected: Mode, override: Mode?, hasPreview: Bool = false) -> Mode {
+        guard let override, viewAsModes(detected: detected, hasPreview: hasPreview).contains(override) else { return detected }
         return override
     }
 

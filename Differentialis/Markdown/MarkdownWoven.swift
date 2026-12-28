@@ -20,6 +20,27 @@ enum MarkdownPreviewStyle: String, CaseIterable, Sendable {
     }
 }
 
+/// How the preview draws what isn't plain text: code, alerts, components, and notebook cells. Chosen in
+/// Settings and from the preview's own header.
+enum MarkdownPreviewLayout: String, CaseIterable, Sendable {
+    /// As the document would look once published.
+    case page
+    /// Each in a card under a title.
+    case cards
+    /// Each beside an icon in the margin.
+    case icons
+
+    static let storageKey = "markdownPreviewLayout"
+
+    var label: String {
+        switch self {
+        case .page: "Finished Page"
+        case .cards: "Title Cards"
+        case .icons: "Margin Icons"
+        }
+    }
+}
+
 /// Two versions of a block as one, holding both the removed and the added text.
 struct MarkdownWoven: Sendable {
     var block: MarkdownBlock
