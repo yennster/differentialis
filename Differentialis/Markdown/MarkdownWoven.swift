@@ -60,7 +60,14 @@ struct MarkdownWoven: Sendable {
     /// be drawn in one version.
     private static func shape(_ block: MarkdownBlock) -> [String] {
         block.containers.map { container in
-            guard case .item(let item) = container else { return "quote" }
+            let item: MarkdownBlock.Item
+            switch container {
+            case .quote: return "quote"
+            case .component: return "component"
+            case .note(_, let isStart): return "note \(isStart)"
+            case .alert(let alert, let isStart): return "\(alert.rawValue) \(isStart)"
+            case .item(let inner): item = inner
+            }
             return "\(item.number == nil) \(item.isStart) \(item.isChecked == nil)"
         }
     }

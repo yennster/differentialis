@@ -130,6 +130,7 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         "json": .json, "jsonc": .json,
         "yml": .yaml, "yaml": .yaml,
         "md": .markdown, "markdown": .markdown, "mdown": .markdown, "mkd": .markdown,
+        "mdx": .markdown, "qmd": .markdown, "rmd": .markdown,
         "sh": .shell, "bash": .shell, "zsh": .shell, "ksh": .shell, "command": .shell,
         "c": .cFamily, "h": .cFamily, "cc": .cFamily, "cpp": .cFamily, "cxx": .cFamily,
         "c++": .cFamily, "hpp": .cFamily, "hh": .cFamily, "hxx": .cFamily, "h++": .cFamily,
