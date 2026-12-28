@@ -11,5 +11,6 @@ def png(n,w,h,box):
     z+=c.flush()
     open(f'{d}/{n}','wb').write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',w,h,1,0,0,0,0))+ch(b'IDAT',z)+ch(b'IEND',b''))
 B=[(400,300,1200,900)]
+png('photo-a.png',16320,12240,B); png('photo-b.png',16320,12240,B+[(8000,3000,12000,8000)])
 png('wide.png',33000,2000,B); png('tall.png',2000,33000,[])
 png('small-a.png',20000,14000,B); png('small-b.png',20000,14000,B+[(12000,3000,16000,8000)])
