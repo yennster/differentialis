@@ -64,8 +64,8 @@ struct PixelPoint: Hashable, Sendable {
     }
 }
 
-/// Where an image's pixels are in its pane, after fitting, zooming, and panning. The math mirrors
-/// `AlignedImageLayer` and `ZoomableImageLayer`, which draw the image.
+/// Where an image's pixels are in its pane, after fitting, zooming, and panning. `PlacedImage` draws
+/// the image there, and the pixel inspector reads from there.
 struct ImagePlacement: Equatable {
     /// The pane position of the top-left corner of pixel (0, 0).
     let origin: CGPoint

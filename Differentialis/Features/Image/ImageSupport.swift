@@ -39,7 +39,8 @@ struct ZoomableImageLayer: View {
         PlacedImage(image: image,
                     placement: ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
                                               alignedWith: alignedWith?.pixelSize, viewSize: viewSize, zoom: zoom,
-                                              displayScale: displayScale))
+                                              displayScale: displayScale),
+                    zoomScale: zoom.scale)
             .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
     }
 }
@@ -49,14 +50,15 @@ struct ZoomableImageLayer: View {
 struct PlacedImage: View {
     let image: NSImage
     let placement: ImagePlacement
+    /// How much of the enlargement in `placement` is the user's zoom.
+    let zoomScale: CGFloat
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let pixels = image.pixelSize
         let points = placement.pointsPerPixel
-        // SwiftUI rounds a view's frame to whole screen pixels, and enlarging it afterwards enlarges
-        // the error too. So only a frame with one screen pixel per image pixel is ever enlarged.
-        let enlarged = CGSize(width: max(1, points.width * displayScale), height: max(1, points.height * displayScale))
+        let enlarged = CGSize(width: enlargement(pixels: pixels.width, pointsPerPixel: points.width),
+                              height: enlargement(pixels: pixels.height, pointsPerPixel: points.height))
         Image(nsImage: image)
             .resizable()
             .interpolation(Self.interpolation(for: image, pointsPerPixel: points.width, displayScale: displayScale))
@@ -64,6 +66,16 @@ struct PlacedImage: View {
                    height: pixels.height * points.height / enlarged.height)
             .scaleEffect(x: enlarged.width, y: enlarged.height, anchor: .topLeading)
             .offset(x: placement.origin.x, y: placement.origin.y)
+    }
+
+    /// How far to enlarge the image after layout. SwiftUI rounds a frame to whole screen pixels, and
+    /// enlarging it enlarges the error too, so only frames that are already whole are enlarged: one
+    /// screen pixel per image pixel, or a vector image, which has no pixels, as large as before zooming.
+    private func enlargement(pixels: CGFloat, pointsPerPixel: CGFloat) -> CGFloat {
+        if image.hasPixels { return max(1, pointsPerPixel * displayScale) }
+        let size = pixels * pointsPerPixel * displayScale
+        guard zoomScale > 1, size > 0 else { return 1 }
+        return size / max(1, (size / zoomScale).rounded())
     }
 
     nonisolated static func interpolation(for image: NSImage, pointsPerPixel: CGFloat,
@@ -203,7 +215,7 @@ struct AlignedImageLayer: View {
                     .scaleEffect(placement.pointsPerPixel.width / fitScale, anchor: .topLeading)
                     .offset(x: placement.origin.x, y: placement.origin.y)
             }
-            PlacedImage(image: image, placement: placement)
+            PlacedImage(image: image, placement: placement, zoomScale: zoom.scale)
         }
         .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
         .accessibilityHidden(true)

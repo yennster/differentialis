@@ -126,7 +126,7 @@ struct PixelInspectorOverlay: View {
                                                     panel: panelSize)
             if let pixel = inspector.pixel {
                 PixelInspectorPanel(pixel: pixel, reading: inspector.reading, showsA: showsA, showsB: showsB, swapped: swapped,
-                                    isTall: geo.size.height >= 500)
+                                    isTall: geo.size.height >= 530)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
                     .padding(PixelInspectorCorner.margin)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: alignment(corner))

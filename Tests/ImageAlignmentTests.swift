@@ -152,7 +152,11 @@ struct ImageAlignmentTests {
         #expect(PlacedImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 2) == .none)
         #expect(PlacedImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 1) == .high)
         #expect(PlacedImage.interpolation(for: bitmap, pointsPerPixel: 0.5, displayScale: 2) == .high)
+        #expect(PlacedImage.interpolation(for: try makePDF(), pointsPerPixel: 8, displayScale: 2) == .high)
+    }
 
+    /// A 20 x 20 point page with a black square from (2, 9) to (11, 18), counted from the top left.
+    private func makePDF() throws -> NSImage {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 20, height: 20)
         let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
@@ -161,8 +165,33 @@ struct ImageAlignmentTests {
         context.fill(CGRect(x: 2, y: 2, width: 9, height: 9))
         context.endPDFPage()
         context.closePDF()
-        let pdf = try #require(NSImage(data: data as Data))
-        #expect(PlacedImage.interpolation(for: pdf, pointsPerPixel: 8, displayScale: 2) == .high)
+        return try #require(NSImage(data: data as Data))
+    }
+
+    @Test("A small PDF is sharp when Fit enlarges it")
+    @MainActor
+    func vectorSharpness() throws {
+        let out = try render(ZoomableImageLayer(image: try makePDF(), zoom: ZoomPanState(),
+                                                viewSize: CGSize(width: 400, height: 400)), displayScale: 1)
+        let row = out[270].map { Int($0.a) }
+        #expect(row[100] == 255 && row[300] < 128)
+        #expect(row.filter { $0 > 10 && $0 < 245 }.count <= 4, "\(row)")
+    }
+
+    @Test("At 1:1, an image that can't be centered on whole pixels stays crisp", arguments: [1, 2] as [CGFloat])
+    @MainActor
+    func actualPixelsOffCenter(displayScale: CGFloat) throws {
+        let image = makeImage(width: 41, height: 23)
+        let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
+        let zoom = ZoomPanState()
+        zoom.showActualPixels()
+        zoom.offset = CGSize(width: 0.3, height: -0.3)
+        let viewSize = CGSize(width: 60 / displayScale, height: 40 / displayScale)
+        let origin = ImagePlacement(layout: AlignedCanvasLayout([image.pixelSize]), viewSize: viewSize, zoom: zoom,
+                                    displayScale: displayScale).origin
+        let x = Int((origin.x * displayScale).rounded()), y = Int((origin.y * displayScale).rounded())
+        let out = try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize), displayScale: displayScale)
+        expectSamePixels(out[y..<(y + 23)].map { Array($0[x..<(x + 41)]) }, source)
     }
 
     @Test("1:1 copies image pixels to screen pixels exactly", arguments: [1, 2] as [CGFloat])

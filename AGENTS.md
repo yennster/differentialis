@@ -664,8 +664,8 @@ Important feature invariants:
   A ready render carries its `PixelDifferenceStats` and the tolerance it used; moving the
   Tolerance slider re-renders after a short debounce while the previous render stays visible,
   and the count covers only the overlap (the hatched strip isn't compared).
-  `ImagePlacement` repeats the layout math of `AlignedImageLayer` and `ZoomableImageLayer`: change them
-  together (`PixelSamplerTests` compares it with what they draw). The inspector decodes the pair again
+  Images are drawn by `PlacedImage` at the `ImagePlacement` the inspector reads (`PixelSamplerTests` compares
+  the two). SwiftUI rounds frames to whole screen pixels, so never enlarge a rounded frame. The inspector decodes the pair again
   (`PixelSampler`, off-main, up to a size limit) only while it is open; panes reach it through the
   `pixelInspector` environment value.
   One-Up blinking is a `.task` loop that only runs while blinking. Preserve shared
