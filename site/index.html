@@ -123,13 +123,18 @@
         "mainEntity": [
           {
             "@type": "Question",
+            "name": "What is Differentialis?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Differentialis is a free, open-source Mac app for comparing and merging text files, images, and folders. It also does three-way merges and shows git history." }
+          },
+          {
+            "@type": "Question",
             "name": "Is Differentialis free?",
             "acceptedAnswer": { "@type": "Answer", "text": "Yes. Differentialis is free and open source under the MIT license, with no account or telemetry." }
           },
           {
             "@type": "Question",
             "name": "Which Macs does Differentialis run on?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel. There is no Windows or Linux version." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel." }
           },
           {
             "@type": "Question",
@@ -139,7 +144,7 @@
           {
             "@type": "Question",
             "name": "Does Differentialis upload my files?",
-            "acceptedAnswer": { "@type": "Answer", "text": "No. Comparing and merging happen on your Mac. The app goes online to check for updates and download them." }
+            "acceptedAnswer": { "@type": "Answer", "text": "No. Comparing and merging happen on your Mac. The app itself only goes online for updates. Git may download files your repository is missing." }
           },
           {
             "@type": "Question",
@@ -160,6 +165,11 @@
             "@type": "Question",
             "name": "How do I install and update Differentialis?",
             "acceptedAnswer": { "@type": "Answer", "text": "Download the .dmg from the latest release and drag the app to Applications. It is notarized by Apple and updates itself." }
+          },
+          {
+            "@type": "Question",
+            "name": "Is Differentialis available for Windows or Linux?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. Differentialis is a native Mac app and needs macOS 26 Tahoe or later." }
           }
         ]
       }
@@ -203,39 +213,39 @@
         <button type="button" role="tab" id="tab-merge" aria-controls="view-merge" aria-selected="false" tabindex="-1">Merge</button>
         <button type="button" role="tab" id="tab-git" aria-controls="view-git" aria-selected="false" tabindex="-1">Git</button>
       </div>
-      <div class="view on" role="tabpanel" id="view-text" aria-labelledby="tab-text">
+      <div class="view on" role="tabpanel" tabindex="0" id="view-text" aria-labelledby="tab-text">
         <h2>Compare text files</h2>
-        <p>Side by side or unified, with the changed words highlighted.</p>
+        <p>Side by side or unified, with syntax and changes highlighted.</p>
         <img src="assets/screens/text.webp" width="1800" height="1203" fetchpriority="high"
              alt="Two versions of a Swift file side by side, with the changed words highlighted" />
       </div>
-      <div class="view" role="tabpanel" id="view-paste" aria-labelledby="tab-paste">
+      <div class="view" role="tabpanel" tabindex="0" id="view-paste" aria-labelledby="tab-paste">
         <h2>Compare pasted text</h2>
         <p>Paste two snippets and compare them. No files needed.</p>
         <img src="assets/screens/paste.webp" width="1800" height="1203" loading="lazy" decoding="async"
              alt="Two pasted Swift snippets in editable panes, with the changed lines highlighted" />
       </div>
-      <div class="view" role="tabpanel" id="view-images" aria-labelledby="tab-images">
+      <div class="view" role="tabpanel" tabindex="0" id="view-images" aria-labelledby="tab-images">
         <h2>Compare images</h2>
         <p>Side by side, overlaid, or only the pixels that changed.</p>
         <img src="assets/screens/image-twoup.webp" width="1800" height="1203" loading="lazy" decoding="async"
              alt="Two versions of an illustration side by side" />
       </div>
-      <div class="view" role="tabpanel" id="view-folders" aria-labelledby="tab-folders">
+      <div class="view" role="tabpanel" tabindex="0" id="view-folders" aria-labelledby="tab-folders">
         <h2>Compare folders</h2>
-        <p>See which files were added, removed, or changed. Click one for its diff.</p>
+        <p>See which files were added, removed, or changed.</p>
         <img src="assets/screens/folder.webp" width="1800" height="1203" loading="lazy" decoding="async"
              alt="A folder comparison listing added, removed, and changed files beside the selected file's diff" />
       </div>
-      <div class="view" role="tabpanel" id="view-merge" aria-labelledby="tab-merge">
+      <div class="view" role="tabpanel" tabindex="0" id="view-merge" aria-labelledby="tab-merge">
         <h2>Three-way merge</h2>
-        <p>Three-way merge. You only deal with the conflicts.</p>
+        <p>One-sided changes merge themselves. You resolve conflicts.</p>
         <img src="assets/screens/merge.webp" width="1800" height="1203" loading="lazy" decoding="async"
              alt="A three-way merge with one conflict left to resolve" />
       </div>
-      <div class="view" role="tabpanel" id="view-git" aria-labelledby="tab-git">
+      <div class="view" role="tabpanel" tabindex="0" id="view-git" aria-labelledby="tab-git">
         <h2>Git history and branches</h2>
-        <p>Browse a repository's history, or compare any two branches, tags, or commits.</p>
+        <p>Browse history, or compare any two branches, tags, or commits.</p>
         <img src="assets/screens/repo.webp" width="1800" height="1203" loading="lazy" decoding="async"
              alt="A repository's commit history, the files in the newest commit, and the diff of one of them" />
       </div>
@@ -244,12 +254,16 @@
     <!-- Mirrors the FAQPage structured data in <head>. -->
     <section class="faq" id="faq" aria-label="Questions">
       <details>
+        <summary><h2>What is Differentialis?</h2></summary>
+        <p>Differentialis is a free, open-source Mac app for comparing and merging text files, images, and folders. It also does three-way merges and shows git history.</p>
+      </details>
+      <details>
         <summary><h2>Is Differentialis free?</h2></summary>
         <p>Yes. Differentialis is free and open source under the MIT license, with no account or telemetry.</p>
       </details>
       <details>
         <summary><h2>Which Macs does Differentialis run on?</h2></summary>
-        <p>Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel. There is no Windows or Linux version.</p>
+        <p>Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel.</p>
       </details>
       <details>
         <summary><h2>How do I compare two text files on a Mac?</h2></summary>
@@ -257,7 +271,7 @@
       </details>
       <details>
         <summary><h2>Does Differentialis upload my files?</h2></summary>
-        <p>No. Comparing and merging happen on your Mac. The app goes online to check for updates and download them.</p>
+        <p>No. Comparing and merging happen on your Mac. The app itself only goes online for updates. Git may download files your repository is missing.</p>
       </details>
       <details>
         <summary><h2>Can I use Differentialis as a git difftool or mergetool?</h2></summary>
@@ -275,6 +289,10 @@
         <summary><h2>How do I install and update Differentialis?</h2></summary>
         <p>Download the <code>.dmg</code> from the <a href="https://github.com/yennster/differentialis/releases/latest">latest release</a> and drag the app to Applications. It is notarized by Apple and updates itself.</p>
       </details>
+      <details>
+        <summary><h2>Is Differentialis available for Windows or Linux?</h2></summary>
+        <p>No. Differentialis is a native Mac app and needs macOS 26 Tahoe or later.</p>
+      </details>
     </section>
   </main>
 
@@ -288,6 +306,6 @@
     </nav>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js" onerror="document.documentElement.classList.remove('js')"></script>
 </body>
 </html>

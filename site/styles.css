@@ -108,11 +108,7 @@ kbd { font: inherit; color: var(--ink); }
 @media (max-width: 680px) {
   .js .tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 22px; }
   .tabs button { padding-inline: 0.4rem; }
-  .view h2 { font-size: 1.4rem; margin-top: 2rem; }
-.js .view h2 {
-  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%);
-}
-.view p { min-height: 3em; }
+  .view p { min-height: 3em; }
   .faq { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
