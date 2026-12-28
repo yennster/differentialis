@@ -208,7 +208,7 @@ Differentialis uses the system `git`. To launch it from git, see
 - Each side shows the pictures its own version has: from the same commit, the index, or the working copy, or
   from beside the document outside a repository. A replaced picture is a change. PNG, JPEG, GIF, WebP, and
   HEIC up to 20 MB show; pictures from the web, Git LFS pictures in a commit, and ones reached through a link
-  keep their descriptions.
+  keep their descriptions, as do all pictures in tables and in checkpoint comparisons.
 - Files over 500 KB, and ones with extreme nesting or tables, aren't previewed. The text diff still shows
   them.
 
