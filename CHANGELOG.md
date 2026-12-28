@@ -10,12 +10,20 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-12-28
+
+A security release: opening a repository from someone else could replace files of yours outside it, so
+everyone should update.
+
 ### Security
 - **Downloads can't write outside a repository without asking.** A repository from someone else could hold
   links that lead out of its git folder. When Git LFS or git downloaded a file for it, the download could
   replace one of your own files as soon as you opened the repository. Such a repository now opens with its
-  downloads off, and the app lists every place outside it that they would write to. Choose **Trust** if you
-  put a link there yourself, such as to a shared Git LFS folder. Repositories without such links never ask.
+  downloads off, and the app lists the places outside it that they would write to. Choose **Trust** if you
+  put a link there yourself, such as to a shared Git LFS folder. Links that stay inside the git folder never
+  ask. If the places can't all be listed, downloads and filters stay off without asking.
+- **Asks before a repository's own settings save passwords in a plain file.** Downloads for a repository
+  whose settings choose git's `store` password helper stay off until you choose **Trust**.
 - **Viewing doesn't tidy a repository up.** After it downloaded a missing file, git could also repack the
   repository, or fetch more from addresses its settings name. The app now leaves that to your own git.
 
@@ -1056,7 +1064,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/yennster/differentialis/releases/tag/v0.9.1
 [0.9.0]: https://github.com/yennster/differentialis/releases/tag/v0.9.0
 [0.8.0]: https://github.com/yennster/differentialis/releases/tag/v0.8.0
 [0.7.0]: https://github.com/yennster/differentialis/releases/tag/v0.7.0
