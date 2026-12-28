@@ -312,20 +312,21 @@ struct ImageDiffTests {
 
     @Test("Large work runs one call at a time")
     func oneAtATime() async {
-        let running = Atomic<Int>(0), most = Atomic<Int>(0)
+        final class Counter: Sendable { let running = Atomic<Int>(0), most = Atomic<Int>(0) }
+        let counter = Counter()
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<8 {
                 group.addTask {
                     await offMainOneAtATime {
-                        let now = running.add(1, ordering: .relaxed).newValue
-                        most.max(now, ordering: .relaxed)
+                        let now = counter.running.add(1, ordering: .relaxed).newValue
+                        counter.most.max(now, ordering: .relaxed)
                         Thread.sleep(forTimeInterval: 0.01)
-                        running.subtract(1, ordering: .relaxed)
+                        counter.running.subtract(1, ordering: .relaxed)
                     }
                 }
             }
         }
-        #expect(most.load(ordering: .relaxed) == 1)
+        #expect(counter.most.load(ordering: .relaxed) == 1)
     }
 
     @Test("A render stops at every step, never building the canvas for nobody")
