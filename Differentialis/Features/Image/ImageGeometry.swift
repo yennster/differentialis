@@ -98,6 +98,17 @@ struct ImagePlacement: Equatable {
                   displayScale: displayScale)
     }
 
+    private init(origin: CGPoint, pointsPerPixel: CGSize) {
+        self.origin = origin
+        self.pointsPerPixel = pointsPerPixel
+    }
+
+    /// The placement of a copy of the image that has one pixel for every `factor` × `factor` of its own.
+    func reduced(by factor: CGFloat) -> ImagePlacement {
+        ImagePlacement(origin: origin, pointsPerPixel: CGSize(width: pointsPerPixel.width * factor,
+                                                              height: pointsPerPixel.height * factor))
+    }
+
     /// `size` and `shift` are in image pixels; `scale` is points per pixel before zooming.
     private init(size: CGSize, shift: CGSize, scale: CGSize, viewSize: CGSize, zoom: ZoomPanState,
                  displayScale: CGFloat) {

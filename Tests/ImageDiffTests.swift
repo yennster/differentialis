@@ -294,25 +294,55 @@ struct ImageDiffTests {
 
     @Test("A pair over the limit is compared once the user allows it")
     func allowedPairIsCompared() throws {
-        // A canvas just over the limit from two tiny images.
-        let wide = makeImage(width: 33_000, height: 1, patternWidth: 1, patternHeight: 1)
-        let tall = makeImage(width: 1, height: 33_000, patternWidth: 1, patternHeight: 1)
+        // A long strip each, whose pixels in common would need more than the limit.
+        let huge = try #require(CGImage(width: 200_000, height: 2_000, bitsPerComponent: 1, bitsPerPixel: 1,
+                                        bytesPerRow: 25_000, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+                                        provider: try #require(CGDataProvider(data: Data(count: 50_000_000) as CFData)),
+                                        decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let image = ImageDiffRenderer.bitmapImage(huge)
+        #expect(ImageDiffRenderer.isTooLarge(image, image))
         var polls = 0
-        #expect(ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { polls += 1; return true }) == nil)
+        let stop = { polls += 1; return true }
+        #expect(ImageDiffRenderer.differenceWithStats(huge, huge, shouldStop: stop) == nil)
+        #expect(ImageDiffRenderer.differenceWithStats(image, image, shouldStop: stop) == nil)
         #expect(polls == 0, "refused before any work")
-        // Stopped before the canvas, which would take 4 GB.
-        #expect(ImageDiffRenderer.differenceWithStats(wide, tall, allowsAnySize: true,
-                                                      shouldStop: { polls += 1; return polls == 4 }) == nil)
-        #expect(polls == 4, "reached the last step")
+        #expect(ImageDiffRenderer.differenceWithStats(image, image, allowsAnySize: true, shouldStop: stop) == nil)
+        #expect(polls == 1, "allowed, then stopped before decoding")
+    }
 
-        // The same through the images the app holds, which are checked before they are read too.
-        let a = ImageDiffRenderer.bitmapImage(wide), b = ImageDiffRenderer.bitmapImage(tall)
-        polls = 0
-        #expect(ImageDiffRenderer.differenceWithStats(a, b, shouldStop: { polls += 1; return true }) == nil)
-        #expect(polls == 0)
-        #expect(ImageDiffRenderer.differenceWithStats(a, b, allowsAnySize: true,
-                                                      shouldStop: { polls += 1; return polls == 7 }) == nil)
-        #expect(polls == 7)
+    @Test("A result too large to draw is halved, and still shows and counts every change")
+    func halvedOutput() throws {
+        let a = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
+        var bytes = try #require(a.dataProvider?.data as Data?)
+        bytes[(17 * 40 + 33) * 4] ^= 0x80
+        let b = try #require(CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 160,
+                                     space: try #require(a.colorSpace), bitmapInfo: a.bitmapInfo,
+                                     provider: try #require(CGDataProvider(data: bytes as CFData)),
+                                     decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let result = try #require(ImageDiffRenderer.differenceWithStats(a, b, maximumOutputPixels: 100))
+        #expect(result.image.width == 10 && result.image.height == 8)
+        #expect(result.stats.changedPixels == 1 && result.stats.comparedPixels == 1200)
+        let rows = pixels(of: result.image)
+        for y in 0..<8 {
+            for x in 0..<10 { #expect(isBlack(rows[y][x]) == !(x == 33 / 4 && y == 17 / 4), "\(x), \(y)") }
+        }
+
+        // With sizes that differ, the hatch keeps its place on the halved canvas.
+        let wide = makeImage(width: 80, height: 30, patternWidth: 40, patternHeight: 30)
+        let hatched = try #require(ImageDiffRenderer.differenceWithStats(a, wide, maximumOutputPixels: 200))
+        #expect(hatched.image.width == 20 && hatched.image.height == 8)
+        let row = pixels(of: hatched.image)[3]
+        #expect(isBlack(row[9]) && !isBlack(row[10]) && !isBlack(row[19]))
+    }
+
+    @Test("Results are halved only past what macOS draws")
+    func outputHalvings() {
+        func halvings(_ width: Double, _ height: Double) -> Int {
+            ImageDiffRenderer.outputHalvings(canvas: CGSize(width: width, height: height))
+        }
+        #expect(halvings(16320, 12240) == 0 && halvings(16384, 16384) == 0)
+        #expect(halvings(16385, 16384) == 1 && halvings(40000, 40000) == 2)
+        #expect(halvings(0, 0) == 0 && halvings(.infinity, 5) == 0 && halvings(.nan, 5) == 0)
     }
 
     @Test("The memory bar shows what this Mac covers and what is missing")
@@ -387,12 +417,10 @@ struct ImageDiffTests {
         #expect(!drawn.value)
     }
 
-    @Test("A very wide image and a very tall one are refused: their shared canvas is enormous")
-    func hugeCanvasIsRefused() {
-        let wide = makeImage(width: 60_000, height: 1, patternWidth: 1, patternHeight: 1)
-        let tall = makeImage(width: 1, height: 60_000, patternWidth: 1, patternHeight: 1)
-        #expect(ImageDiffRenderer.differenceWithStats(wide, tall) == nil)
-        #expect(ImageDiffRenderer.isTooLarge(ImageDiffRenderer.bitmapImage(wide), ImageDiffRenderer.bitmapImage(tall)))
+    @Test("A very wide image and a very tall one never build their enormous shared canvas")
+    func hugeCanvasIsBounded() {
+        let need = ImageDiffRenderer.renderBytes(size(60_000, 1), size(1, 60_000))
+        #expect(need <= Double(ImageDiffRenderer.maximumOutputPixels * 4 + 1_000_000))
     }
 
     @Test("A render told to stop gives up instead of returning a partial image")

@@ -661,7 +661,7 @@ Important feature invariants:
   File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and
-  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner; "Compare Anyway" lifts the limit for that load only).
+  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner; "Compare Anyway" lifts the limit for that load only). macOS draws nothing for a bitmap of over 4 GB, so a huge result is halved (`outputHalvings`).
   Images can come from anyone and a small file can hold an enormous one: work out the
   memory (`DecodedSize`) and check a limit before anything decodes, rasterizes, or allocates a canvas
   (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `PixelSampler.maximumBytes`), and run

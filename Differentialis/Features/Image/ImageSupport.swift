@@ -201,6 +201,8 @@ extension AlignedCanvasLayout {
 struct AlignedImageLayer: View {
     let image: NSImage
     let layout: AlignedCanvasLayout
+    /// How many canvas pixels, across and down, one pixel of `image` stands for.
+    var reduction: CGFloat = 1
     let zoom: ZoomPanState
     let viewSize: CGSize
     @Environment(\.displayScale) private var displayScale
@@ -209,7 +211,8 @@ struct AlignedImageLayer: View {
         let fitScale = layout.fitScale(in: viewSize)
         let placement = ImagePlacement(layout: layout, viewSize: viewSize, zoom: zoom, displayScale: displayScale)
         ZStack(alignment: .topLeading) {
-            let uncovered = layout.uncoveredRects(for: image.pixelSize)
+            let uncovered = layout.uncoveredRects(for: CGSize(width: image.pixelSize.width * reduction,
+                                                              height: image.pixelSize.height * reduction))
             if !uncovered.isEmpty, fitScale > 0 {
                 // Under the image, so the hatch's edge, soft once enlarged, never covers its pixels.
                 // Drawn at the fit size and enlarged from there: at actual pixels a large canvas
@@ -219,7 +222,7 @@ struct AlignedImageLayer: View {
                     .scaleEffect(placement.pointsPerPixel.width / fitScale, anchor: .topLeading)
                     .offset(x: placement.origin.x, y: placement.origin.y)
             }
-            PlacedImage(image: image, placement: placement, zoomScale: zoom.scale)
+            PlacedImage(image: image, placement: placement.reduced(by: reduction), zoomScale: zoom.scale)
         }
         .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
         .accessibilityHidden(true)
@@ -230,11 +233,12 @@ struct AlignedImageLayer: View {
 struct AlignedImageView: View {
     let image: NSImage
     let layout: AlignedCanvasLayout
+    var reduction: CGFloat = 1
     let zoom: ZoomPanState
 
     var body: some View {
         GeometryReader { geo in
-            AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: geo.size)
+            AlignedImageLayer(image: image, layout: layout, reduction: reduction, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
                 .inspectsPixels(in: geo, extent: layout.canvas) {
@@ -291,17 +295,38 @@ private struct SizeMismatchHatch: View {
 enum ImageDiffRenderer {
     private static let context = CIContext(options: nil)
 
-    /// The most memory one render may take unless the user allows more. Images can come from anyone, and a small file can hold
-    /// an enormous one.
+    /// The most memory one render may take unless the user allows more. Images can come from anyone,
+    /// and a small file can hold an enormous one.
     static let maximumBytes = 4 << 30
+
+    /// The most pixels a difference image gets. macOS draws nothing for one of over 4 GB.
+    static let maximumOutputPixels = 1 << 28
+
+    /// How many times to halve the difference image of a `canvas` to stay within `maximumPixels`.
+    /// Every pixel is still compared and counted; each output pixel shows the largest change in its block.
+    static func outputHalvings(canvas: CGSize, maximumPixels: Int = maximumOutputPixels) -> Int {
+        guard canvas.width.isFinite, canvas.height.isFinite else { return 0 }
+        var halvings = 0
+        while outputPixels(canvas.width, canvas.height, halvings: halvings) > Double(maximumPixels) { halvings += 1 }
+        return halvings
+    }
+
+    private static func outputPixels(_ width: Double, _ height: Double, halvings: Int) -> Double {
+        let block = pow(2, Double(halvings))
+        return (width / block).rounded(.up) * (height / block).rounded(.up)
+    }
 
     /// The most memory comparing `a` and `b` takes, known before either is decoded. The canvas counts
     /// apart from the images: a very wide one and a very tall one are small, but their canvas isn't.
     static func renderBytes(_ a: DecodedSize, _ b: DecodedSize) -> Double {
         let overlap = min(a.width, b.width) * min(a.height, b.height)
-        let canvas = max(a.width, b.width) * max(a.height, b.height)
+        let canvas = CGSize(width: max(a.width, b.width), height: max(a.height, b.height))
+        let halvings = outputHalvings(canvas: canvas)
+        let outputOverlap = outputPixels(min(a.width, b.width), min(a.height, b.height), halvings: halvings)
+        let outputCanvas = outputPixels(canvas.width, canvas.height, halvings: halvings)
         // Both sides at 16 bits per channel, the difference at 8, and a canvas with the hatch.
-        return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0)
+        return a.bytes + b.bytes + overlap * (8 + 8) + outputOverlap * 4
+            + (canvas.width * canvas.height > overlap ? outputCanvas * 4 : 0)
     }
 
     static func memoryNeed(_ a: NSImage, _ b: NSImage) -> MemoryNeed {
@@ -380,10 +405,15 @@ enum ImageDiffRenderer {
     /// hatched size-mismatch strip is never counted, since nothing there is compared.
     /// `shouldStop` is polled between rows, so a superseded render (a newer tolerance) stops early
     /// and returns `nil` instead of finishing work nobody will see.
+    /// An image that would have over `maximumOutputPixels` comes out halved (`outputHalvings`).
     static func differenceWithStats(_ a: CGImage, _ b: CGImage, amplify: Bool = true,
                                     tolerance: Double = 0, allowsAnySize: Bool = false,
+                                    maximumOutputPixels: Int = maximumOutputPixels,
                                     shouldStop: () -> Bool = { false }) -> (image: CGImage, stats: PixelDifferenceStats)? {
-        let canvas = canvasSize(a, b)
+        let fullCanvas = canvasSize(a, b)
+        let halvings = outputHalvings(canvas: fullCanvas, maximumPixels: maximumOutputPixels)
+        func halved(_ length: Int) -> Int { (length + (1 << halvings) - 1) >> halvings }
+        let canvas = CGSize(width: halved(max(a.width, b.width)), height: halved(max(a.height, b.height)))
         let overlapWidth = min(a.width, b.width)
         let overlapHeight = min(a.height, b.height)
         guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0,
@@ -405,14 +435,16 @@ enum ImageDiffRenderer {
         let (aPixels, bPixels) = pixels
 
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let ctx = CGContext(data: nil, width: overlapWidth, height: overlapHeight,
-                                  bitsPerComponent: 8, bytesPerRow: overlapWidth * 4,
+        let outWidth = halved(overlapWidth), outHeight = halved(overlapHeight)
+        guard let ctx = CGContext(data: nil, width: outWidth, height: outHeight,
+                                  bitsPerComponent: 8, bytesPerRow: outWidth * 4,
                                   space: colorSpace, bitmapInfo: bitmapInfo),
               let base = ctx.data else {
             return nil
         }
         let outRowStride = ctx.bytesPerRow
-        let out = base.bindMemory(to: UInt8.self, capacity: outRowStride * overlapHeight)
+        let out = base.bindMemory(to: UInt8.self, capacity: outRowStride * outHeight)
+        out.update(repeating: 0, count: outRowStride * outHeight)
         // Compute true per-channel RGBA deltas instead of Porter-Duff CIDifferenceBlendMode:
         // identical semi-transparent pixels produce (0, 0, 0, 255) (pure black), and alpha-only
         // changes fold into RGB so transparent-vs-opaque changes on dark pixels stay visible.
@@ -430,29 +462,24 @@ enum ImageDiffRenderer {
                             stopped = true
                             return
                         }
-                        let row = out + y * outRowStride
+                        let row = out + (y >> halvings) * outRowStride
                         for x in 0..<overlapWidth {
                             let d = PixelDifference.deltas(pa, pb, pixel: y * overlapWidth + x)
-                            let o = x * 4
+                            let o = (x >> halvings) * 4
                             row[o + 3] = 255
                             if d.max > 0 { differing += 1 }
-                            guard PixelDifference.isChanged(d.max, threshold: threshold) else {
-                                row[o] = 0
-                                row[o + 1] = 0
-                                row[o + 2] = 0
-                                continue
-                            }
+                            guard PixelDifference.isChanged(d.max, threshold: threshold) else { continue }
                             changed += 1
                             let (dr, dg, db) = (d.r, d.g, d.b)
                             if amplify {
-                                row[o] = lut[dr]
-                                row[o + 1] = lut[dg]
-                                row[o + 2] = lut[db]
+                                row[o] = max(row[o], lut[dr])
+                                row[o + 1] = max(row[o + 1], lut[dg])
+                                row[o + 2] = max(row[o + 2], lut[db])
                             } else {
                                 // 16-bit → 8-bit with rounding; exact for 8-bit sources (×257).
-                                row[o] = UInt8((dr + 128) / 257)
-                                row[o + 1] = UInt8((dg + 128) / 257)
-                                row[o + 2] = UInt8((db + 128) / 257)
+                                row[o] = max(row[o], UInt8((dr + 128) / 257))
+                                row[o + 1] = max(row[o + 1], UInt8((dg + 128) / 257))
+                                row[o + 2] = max(row[o + 2], UInt8((db + 128) / 257))
                             }
                         }
                     }
