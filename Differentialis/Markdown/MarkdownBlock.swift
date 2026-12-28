@@ -115,6 +115,8 @@ struct MarkdownBlock: Hashable, Sendable {
         case table(MarkdownTable)
         /// From MDX. A component's content comes after it, in a `component` container.
         case component(MarkdownComponent)
+        /// What a notebook's code cell gave.
+        case output(NotebookOutput)
     }
 
     enum Container: Hashable, Sendable {
@@ -126,6 +128,8 @@ struct MarkdownBlock: Hashable, Sendable {
         case note(number: Int, isStart: Bool)
         /// The inside of a component.
         case component
+        /// A notebook's code cell, with its number if it was run.
+        case cell(count: Int?)
     }
 
     struct Item: Hashable, Sendable {
@@ -149,6 +153,7 @@ struct MarkdownBlock: Hashable, Sendable {
         case .heading(_, let text), .paragraph(let text): return text.plain
         case .code(_, let text), .html(let text): return text
         case .component(let component): return component.plain
+        case .output(let output): return output.plain
         case .rule: return ""
         case .table(let table):
             return table.rows.map { $0.map(\.plain).joined(separator: " ") }.joined(separator: "\n")
@@ -170,7 +175,7 @@ struct MarkdownBlock: Hashable, Sendable {
         switch content {
         case .heading(_, let text), .paragraph(let text): texts = [text]
         case .table(let table): texts = table.rows.flatMap { $0 }
-        case .code, .html, .rule, .component: texts = []
+        case .code, .html, .rule, .component, .output: texts = []
         }
         var seen = Set<MarkdownLink>()
         return texts.flatMap(\.links).filter { seen.insert($0).inserted }
@@ -217,6 +222,7 @@ struct MarkdownBlock: Hashable, Sendable {
             switch container {
             case .quote: add("quote")
             case .component: add("component")
+            case .cell: add("cell")
             case .note(_, let isStart): add(isStart ? "note start" : "note")
             // Another kind is one change, on the block with the label.
             case .alert(let alert, let isStart): add(isStart ? "alert \(alert.rawValue)" : "alert")
@@ -231,6 +237,7 @@ struct MarkdownBlock: Hashable, Sendable {
         case .code(let language, let text): add("code"); add(language ?? ""); add(text)
         case .html(let text): add("html"); add(text)
         case .rule: add("rule")
+        case .output(let output): add("output"); add(output.plain); add("\(output.fingerprint ?? 0)")
         case .component(let component):
             add("component"); add(component.name)
             for property in component.properties {

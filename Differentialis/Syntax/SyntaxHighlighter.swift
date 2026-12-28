@@ -127,7 +127,7 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         "js": .javaScript, "mjs": .javaScript, "cjs": .javaScript, "jsx": .javaScript,
         "ts": .typeScript, "tsx": .typeScript, "mts": .typeScript, "cts": .typeScript,
         "py": .python, "pyw": .python, "pyi": .python,
-        "json": .json, "jsonc": .json,
+        "json": .json, "jsonc": .json, "ipynb": .json,
         "yml": .yaml, "yaml": .yaml,
         "md": .markdown, "markdown": .markdown, "mdown": .markdown, "mkd": .markdown,
         "mdx": .markdown, "qmd": .markdown, "rmd": .markdown,

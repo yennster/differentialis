@@ -64,6 +64,7 @@ struct MarkdownWoven: Sendable {
             switch container {
             case .quote: return "quote"
             case .component: return "component"
+            case .cell: return "cell"
             case .note(_, let isStart): return "note \(isStart)"
             case .alert(let alert, let isStart): return "\(alert.rawValue) \(isStart)"
             case .item(let inner): item = inner

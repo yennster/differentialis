@@ -145,7 +145,7 @@ struct MarkdownFootnotes: Sendable {
             case .table(var table):
                 table.rows = table.rows.map { $0.map(restore) }
                 block.content = .table(table)
-            case .rule, .component: break
+            case .rule, .component, .output: break
             }
             if let open = note {
                 block.containers.insert(.note(number: open.number + 1, isStart: open.isStart), at: 0)

@@ -173,6 +173,13 @@ struct MarkdownDiff: Sendable {
             (left.text, right.text) = codeMarks(old, new)
         case (.html(let old), .html(let new)):
             (left.text, right.text) = codeMarks(old, new)
+        case (.output(let old), .output(let new)):
+            (left.text, right.text) = codeMarks(old.plain, new.plain)
+            // A redrawn picture has the same name, so the name is what to mark.
+            if left.text.isEmpty, right.text.isEmpty {
+                left.text = [old.plain.count - old.kinds.joined(separator: ", ").count..<old.plain.count]
+                right.text = [new.plain.count - new.kinds.joined(separator: ", ").count..<new.plain.count]
+            }
         case (.component(let old), .component(let new)):
             (left.text, right.text) = MarkdownComponent.marks(old, new)
         case (.table(let old), .table(let new)):
@@ -480,7 +487,8 @@ private struct MarkdownSimilarity {
     private func comparable(_ a: MarkdownBlock.Content, _ b: MarkdownBlock.Content) -> Bool {
         switch (a, b) {
         case (.heading, .heading), (.paragraph, .paragraph), (.heading, .paragraph), (.paragraph, .heading),
-             (.code, .code), (.html, .html), (.rule, .rule), (.table, .table), (.component, .component): return true
+             (.code, .code), (.html, .html), (.rule, .rule), (.table, .table), (.component, .component),
+             (.output, .output): return true
         default: return false
         }
     }
