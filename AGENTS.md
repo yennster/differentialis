@@ -998,11 +998,13 @@ summaries in step:
 - The FAQ appears twice in `site/index.html`: the visible `#faq` section and the
   `FAQPage` JSON-LD in `<head>`. Edit both; `scripts/check-site.py` fails if the
   questions drift apart.
+- Keep the page short and plain: one sentence per tab, no slogans, no cards that repeat the tabs. Details go in
+  `docs/features.md` and `llms.txt`.
 - `site/llms.txt` is a plain-text product summary for AI assistants; update it with
   feature or requirement changes.
 - Bump `<lastmod>` in `site/sitemap.xml` and the `WebPage` node's `dateModified` together when
   the page content changes; the check fails if they differ.
-- When `MARKETING_VERSION` changes, update the site's version too: both `data-version` spans,
+- When `MARKETING_VERSION` changes, update the site's version too: the `data-version` span,
   `softwareVersion` in the JSON-LD, and the "Current version" line in `llms.txt`. The check
   compares all three with `project.yml`, so a release bump fails CI until the site follows.
 - The FAQ check compares answer text as well as questions. Each visible answer is a single `<p>`
@@ -1021,7 +1023,7 @@ summaries in step:
 `scripts/changelog.sh <version>` extracts release notes from `CHANGELOG.md`; it
 does not publish a release. Bump `MARKETING_VERSION` in `project.yml` and update
 the changelog when cutting one, and in the same commit bump the site's version
-(both `data-version` spans and `softwareVersion` in `site/index.html`, and the
+(the `data-version` span and `softwareVersion` in `site/index.html`, and the
 "Current version" line in `site/llms.txt`); `scripts/check-site.py` fails CI
 until they match. The changelog section needs a date (`## [X.Y.Z] — YYYY-MM-DD`).
 
