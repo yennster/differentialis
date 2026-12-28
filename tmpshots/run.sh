@@ -3,7 +3,7 @@
 ROOT="$PWD"; OUT="$ROOT/shots"; mkdir -p "$OUT"; exec > >(tee "$OUT/log.txt") 2>&1
 BUNDLE="$ROOT/build/Build/Products/Debug/Differentialis.app"
 ID=app.differentialis.Differentialis
-for t in ax mouse winid; do swiftc -O tmpshots/$t.swift -o /tmp/$t || exit 1; done
+for t in ax mouse winid glide; do swiftc -O tmpshots/$t.swift -o /tmp/$t || exit 1; done
 clang -fobjc-arc -framework AppKit -framework CoreGraphics tmpshots/vdisplay.m -o /tmp/vdisplay || exit 1
 /tmp/vdisplay > /tmp/vd.txt 2>&1 & sleep 8; cat /tmp/vd.txt; system_profiler SPDisplaysDataType | tail -30
 
