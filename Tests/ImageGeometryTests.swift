@@ -11,6 +11,19 @@ struct ImageGeometryTests {
         ImagePlacement(layout: AlignedCanvasLayout(sizes), viewSize: view, zoom: zoom, displayScale: displayScale)
     }
 
+    @Test("A reduced copy is drawn over the same area as the image it stands for")
+    func reducedPlacement() {
+        let zoom = ZoomPanState()
+        zoom.scale = 3
+        zoom.offset = CGSize(width: 7, height: -4)
+        let full = ImagePlacement(layout: AlignedCanvasLayout([CGSize(width: 400, height: 200)]),
+                                  viewSize: CGSize(width: 100, height: 100), zoom: zoom, displayScale: 2)
+        let reduced = full.reduced(by: 4)
+        #expect(reduced.origin == full.origin)
+        #expect(reduced.pointsPerPixel.width * 100 == full.pointsPerPixel.width * 400)
+        #expect(reduced.pointsPerPixel.height * 50 == full.pointsPerPixel.height * 200)
+    }
+
     @Test("Fit centers the canvas and maps its corners")
     func fit() {
         let size = CGSize(width: 40, height: 40)   // 2.5 points per pixel, from (50, 0)
