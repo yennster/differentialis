@@ -124,8 +124,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); 1:1 rendered pixel for pixel, sharp or smooth drawing per scale and for vector images, Two-Up lined up at 1:1, Split with transparent images, the largest of several sizes in a file |
 | `Tests/ImageZoomTests.swift` | Fit and 1:1 scale math per screen scale, recentering, zoom limits, when pixels turn sharp, canvas backgrounds |
-| `Tests/ImageGeometryTests.swift` | Which pixel is under a point across Fit, 1:1, zoom, pan, screen scales, image sizes, and uneven DPI; where the pixel inspector's panel sits; hex colors and per-channel differences |
-| `Tests/PixelSamplerTests.swift` | Pixel inspector on real images: file values, color spaces, grayscale, the enlarged part at edges, and points checked against what the views draw |
+| `Tests/ImageGeometryTests.swift` | Which pixel is under a point across Fit, 1:1, zoom, pan, screen scales, image sizes, and uneven DPI; which corner the pixel inspector's panel takes; hex colors and per-channel differences |
+| `Tests/PixelSamplerTests.swift` | Pixel inspector on real images: file values, color spaces and agreement with Difference, grayscale, the size limit, the enlarged part at edges, and points checked against what the views draw |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` and `moved` colors, hex colors, observable settings clamping |
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |

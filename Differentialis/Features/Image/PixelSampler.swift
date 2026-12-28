@@ -4,32 +4,49 @@ import AppKit
 ///
 /// Decodes each image once, off the main actor, so that following the pointer only reads memory.
 final class PixelSampler: Sendable {
-    /// Images larger than this together aren't decoded a second time just to read colors.
-    static let maximumPixels = 100_000_000
+    /// The most memory the decoded pair may take. Images can come from anyone, and a small file can
+    /// hold an enormous one.
+    static let maximumBytes = 512 << 20
 
-    /// The name of the color space the values are in, unless it is the usual sRGB.
-    let colorSpaceName: String?
     let colorSpace: CGColorSpace
+    /// The name of the color space the values are in, unless they are sRGB values from the files.
+    let colorSpaceName: String?
     private let a: PixelBuffer?
     private let b: PixelBuffer?
 
-    init?(a imageA: NSImage?, b imageB: NSImage?) {
-        let images = [imageA, imageB].map { $0.flatMap(ImageDiffRenderer.cgImage(from:)) }
-        let sizes = images.compactMap { $0 }.map { $0.width.multipliedReportingOverflow(by: $0.height) }
-        guard !sizes.isEmpty, !sizes.contains(where: \.overflow),
-              sizes.allSatisfy({ $0.partialValue <= Self.maximumPixels }),
-              sizes.reduce(0, { $0 + $1.partialValue }) <= Self.maximumPixels else { return nil }
-        let shared = Self.colorSpace(for: images.compactMap { $0 })
+    /// `nil` when an image can't be read or the pair is too large, or once `shouldStop` returns true.
+    init?(a imageA: NSImage?, b imageB: NSImage?, shouldStop: () -> Bool = { false }) {
+        let sources = [imageA, imageB].map { $0.flatMap { $0.pixelSize.width > 0 && $0.pixelSize.height > 0 ? $0 : nil } }
+        // Before anything is decoded, since a PDF is drawn at its full size here.
+        let area = sources.compactMap { $0?.pixelSize }.reduce(0) { $0 + $1.width * $1.height }
+        guard area > 0, area * 4 <= CGFloat(Self.maximumBytes) else { return nil }
+
+        var images: [CGImage?] = []
+        for source in sources {
+            if shouldStop() { return nil }
+            let image = source.flatMap(ImageDiffRenderer.cgImage(from:))
+            guard (image == nil) == (source == nil) else { return nil }
+            images.append(image)
+        }
+        let present = images.compactMap { $0 }
+        let shared = ImageDiffRenderer.workingColorSpace(for: present)
         let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? shared
         // The second try is for a shared space a bitmap can't use, such as extended (HDR) ones.
         for space in [shared, p3] {
-            let buffers = images.map { image in image.flatMap { PixelBuffer($0, colorSpace: space) } }
+            let bytes = present.reduce(0.0) { $0 + PixelBuffer.bytes(for: $1, in: space) }
+            guard bytes <= Double(Self.maximumBytes) else { return nil }
+            var buffers: [PixelBuffer?] = []
+            for image in images {
+                if shouldStop() { return nil }
+                buffers.append(image.flatMap { PixelBuffer($0, colorSpace: space) })
+            }
             guard zip(images, buffers).allSatisfy({ ($0 == nil) == ($1 == nil) }) else { continue }
             a = buffers[0]
             b = buffers[1]
             colorSpace = space
-            colorSpaceName = space.name == CGColorSpace.sRGB || space == CGColorSpaceCreateDeviceRGB()
-                ? nil : NSColorSpace(cgColorSpace: space)?.localizedName
+            let isSRGB = space == CGColorSpace(name: CGColorSpace.sRGB)
+            let isConverted = present.contains { ImageDiffRenderer.sourceColorSpace(of: $0) != space }
+            colorSpaceName = isSRGB ? (isConverted ? "sRGB" : nil) : NSColorSpace(cgColorSpace: space)?.localizedName
             return
         }
         return nil
@@ -43,21 +60,6 @@ final class PixelSampler: Sendable {
     /// The pixels from `radius` before `pixel` to `radius` after it, on each side.
     func neighborhoods(of pixel: PixelPoint, radius: Int) -> (a: PixelNeighborhood?, b: PixelNeighborhood?) {
         (a?.neighborhood(of: pixel, radius: radius), b?.neighborhood(of: pixel, radius: radius))
-    }
-
-    /// The images' own space when they share one, so the values are those in the files, else
-    /// Display P3, which Difference compares in too.
-    static func colorSpace(for images: [CGImage]) -> CGColorSpace {
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? srgb
-        let spaces = images.map { image -> CGColorSpace in
-            guard var space = image.colorSpace else { return srgb }
-            if space.model == .indexed, let base = space.baseColorSpace { space = base }
-            if space.model == .monochrome { return srgb }
-            return space.model == .rgb && space.supportsOutput ? space : p3
-        }
-        guard let first = spaces.first else { return srgb }
-        return spaces.allSatisfy { $0 == first } ? first : p3
     }
 }
 
@@ -84,10 +86,19 @@ private final class PixelBuffer: @unchecked Sendable {
     /// The same pixels as an image, which shares the context's memory.
     private let image: CGImage
 
-    init?(_ image: CGImage, colorSpace: CGColorSpace) {
+    /// Whether 8 bits per channel would lose something: more depth in the file, colors multiplied by
+    /// alpha, or a conversion between color spaces. Difference compares at 16 bits.
+    private static func isDeep(_ image: CGImage, in space: CGColorSpace) -> Bool {
         let opaque = [.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
-        // Multiplying 8-bit colors by alpha would round them away in an 8-bit buffer.
-        let deep = image.bitsPerComponent > 8 || !opaque
+        return image.bitsPerComponent > 8 || !opaque || ImageDiffRenderer.sourceColorSpace(of: image) != space
+    }
+
+    static func bytes(for image: CGImage, in space: CGColorSpace) -> Double {
+        Double(image.width) * Double(image.height) * (isDeep(image, in: space) ? 8 : 4)
+    }
+
+    init?(_ image: CGImage, colorSpace: CGColorSpace) {
+        let deep = Self.isDeep(image, in: colorSpace)
         let alpha = CGImageAlphaInfo.premultipliedLast.rawValue
         let order = deep ? CGImageByteOrderInfo.order16Little.rawValue : CGImageByteOrderInfo.order32Big.rawValue
         let made = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: deep ? 16 : 8,

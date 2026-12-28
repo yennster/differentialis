@@ -116,18 +116,18 @@ struct ImageGeometryTests {
         }
     }
 
-    @Test("The inspector's panel moves up only while the pointer is where it sits")
-    func panelPosition() {
+    @Test("The inspector's panel takes the first corner clear of the pointer")
+    func panelCorner() {
         let canvas = CGRect(x: 250, y: 100, width: 800, height: 600)
-        let panel = CGSize(width: 480, height: 130)
-        func isAtTop(_ x: CGFloat, _ y: CGFloat) -> Bool {
-            PixelInspectorPosition.isAtTop(pointer: CGPoint(x: x, y: y), canvas: canvas, panel: panel)
+        func corner(_ x: CGFloat, _ y: CGFloat, height: CGFloat = 130) -> PixelInspectorCorner {
+            .clear(of: CGPoint(x: x, y: y), canvas: canvas, panel: CGSize(width: 350, height: height))
         }
-        #expect(isAtTop(300, 650) && isAtTop(740, 560))
-        // Including where it has moved to, so it goes back.
-        #expect(!isAtTop(300, 150) && !isAtTop(900, 650) && !isAtTop(650, 400))
-        #expect(!isAtTop(100, 650))
-        #expect(!PixelInspectorPosition.isAtTop(pointer: nil, canvas: canvas, panel: panel))
+        #expect(corner(300, 650) == .topLeft && corner(610, 560) == .topLeft)
+        #expect(corner(300, 150) == .bottomLeft && corner(900, 650) == .bottomLeft && corner(650, 400) == .bottomLeft)
+        #expect(corner(100, 650) == .bottomLeft)
+        // A panel over half as tall as the canvas covers the middle from both left corners.
+        #expect(corner(300, 400, height: 350) == .bottomRight)
+        #expect(PixelInspectorCorner.clear(of: nil, canvas: canvas, panel: .zero) == .bottomLeft)
     }
 }
 

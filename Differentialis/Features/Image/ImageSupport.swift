@@ -460,16 +460,31 @@ enum ImageDiffRenderer {
         return (pa, pb)
     }
 
-    /// The space both bitmaps are compared in: their own RGB space when they share one (no
-    /// conversion at all), otherwise Display P3, which holds sRGB and P3 sources without clipping.
+    /// The space both bitmaps are compared in, in Difference and in the pixel inspector.
     static func workingColorSpace(_ a: CGImage, _ b: CGImage) -> CGColorSpace {
-        if let sa = a.colorSpace, let sb = b.colorSpace, sa == sb,
-           sa.model == .rgb, sa.supportsOutput {
-            return sa
+        workingColorSpace(for: [a, b])
+    }
+
+    /// The images' own RGB space when they share one (no conversion at all), otherwise Display P3,
+    /// which holds sRGB and P3 sources without clipping. Grays fit in sRGB.
+    static func workingColorSpace(for images: [CGImage]) -> CGColorSpace {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? srgb
+        let spaces = images.map { image -> CGColorSpace in
+            let space = sourceColorSpace(of: image)
+            if space.model == .monochrome { return srgb }
+            return space.model == .rgb && space.supportsOutput ? space : p3
         }
-        return CGColorSpace(name: CGColorSpace.displayP3)
-            ?? CGColorSpace(name: CGColorSpace.sRGB)
-            ?? CGColorSpaceCreateDeviceRGB()
+        guard let first = spaces.first else { return srgb }
+        return spaces.allSatisfy { $0 == first } ? first : p3
+    }
+
+    /// The space an image's colors are given in: a palette's own, and sRGB for an untagged image.
+    static func sourceColorSpace(of image: CGImage) -> CGColorSpace {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard var space = image.colorSpace else { return srgb }
+        if space.model == .indexed, let base = space.baseColorSpace { space = base }
+        return space == CGColorSpaceCreateDeviceRGB() ? srgb : space
     }
 
     /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA

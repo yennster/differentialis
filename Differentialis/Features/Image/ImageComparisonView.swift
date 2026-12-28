@@ -532,7 +532,13 @@ struct ImageComparisonView: View {
         guard inspectsPixels, imageRevision != nil else { return }
         inspector.start(on: AlignedCanvasLayout([loadedAImage, loadedBImage].compactMap { $0?.pixelSize }))
         let pair = Unchecked((loadedAImage, loadedBImage))
-        let sampler = await offMain { PixelSampler(a: pair.value.0, b: pair.value.1) }
+        // As in `renderDifferenceIfNeeded`: a pair that is no longer shown stops being decoded.
+        let stop = RenderCancellation()
+        let sampler = await withTaskCancellationHandler {
+            await offMain { PixelSampler(a: pair.value.0, b: pair.value.1, shouldStop: { stop.isCancelled }) }
+        } onCancel: {
+            stop.cancel()
+        }
         guard !Task.isCancelled else { return }
         inspector.reading = sampler.map(PixelInspector.Reading.ready) ?? .unavailable
     }

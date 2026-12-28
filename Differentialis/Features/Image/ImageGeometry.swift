@@ -122,15 +122,26 @@ struct ImagePlacement: Equatable {
     }
 }
 
-/// Which end of the canvas the inspector's panel sits at, so it never covers the pixel pointed at.
-enum PixelInspectorPosition {
+/// Which corner of the canvas the inspector's panel sits in, so it doesn't cover the pointer.
+enum PixelInspectorCorner: CaseIterable {
+    /// In order of preference.
+    case bottomLeft, topLeft, bottomRight, topRight
+
     static let margin: CGFloat = 12
 
-    /// Whether the panel leaves its place at the bottom left for the top left: when the pointer is
-    /// there, or close to it. Both `pointer` and `canvas` are in the same coordinates.
-    static func isAtTop(pointer: CGPoint?, canvas: CGRect, panel: CGSize) -> Bool {
-        guard let pointer, canvas.contains(pointer) else { return false }
-        return CGRect(x: canvas.minX, y: canvas.maxY - margin * 2 - panel.height,
-                      width: margin * 2 + panel.width, height: margin * 2 + panel.height).contains(pointer)
+    /// The first corner where the panel stays clear of the pointer. `pointer` and `canvas` are in the
+    /// same coordinates.
+    static func clear(of pointer: CGPoint?, canvas: CGRect, panel: CGSize) -> PixelInspectorCorner {
+        guard let pointer, canvas.contains(pointer) else { return .bottomLeft }
+        return allCases.first { !$0.area(canvas: canvas, panel: panel).contains(pointer) } ?? .bottomLeft
+    }
+
+    /// The panel and the margin around it.
+    private func area(canvas: CGRect, panel: CGSize) -> CGRect {
+        let size = CGSize(width: panel.width + Self.margin * 2, height: panel.height + Self.margin * 2)
+        let isLeft = self == .bottomLeft || self == .topLeft
+        let isTop = self == .topLeft || self == .topRight
+        return CGRect(x: isLeft ? canvas.minX : canvas.maxX - size.width,
+                      y: isTop ? canvas.minY : canvas.maxY - size.height, width: size.width, height: size.height)
     }
 }

@@ -59,6 +59,15 @@ private struct PixelInspectionModifier: ViewModifier {
                     inspector.pointer = nil
                 }
             }
+            // Zooming moves the image under a pointer that stays still.
+            .onChange(of: placement(displayScale).pointsPerPixel) {
+                guard let inspector, let pointer = inspector.pointer else { return }
+                let point = local(pointer)
+                guard CGRect(origin: .zero, size: pane.size).contains(point),
+                      let pixel = placement(displayScale).pixel(at: point, within: extent) else { return }
+                inspector.pixel = pixel
+            }
+            .onDisappear { inspector?.pointer = nil }
             .overlay {
                 if let inspector {
                     PixelMark(inspector: inspector, extent: extent, placement: placement(displayScale), local: local)
@@ -113,17 +122,27 @@ struct PixelInspectorOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let isAtTop = PixelInspectorPosition.isAtTop(pointer: inspector.pointer, canvas: geo.frame(in: .global),
-                                                         panel: panelSize)
+            let corner = PixelInspectorCorner.clear(of: inspector.pointer, canvas: geo.frame(in: .global),
+                                                    panel: panelSize)
             if let pixel = inspector.pixel {
                 PixelInspectorPanel(pixel: pixel, reading: inspector.reading, showsA: showsA, showsB: showsB, swapped: swapped)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
-                    .padding(PixelInspectorPosition.margin)
-                    .frame(width: geo.size.width, height: geo.size.height, alignment: isAtTop ? .topLeading : .bottomLeading)
-                    .animation(.snappy(duration: 0.2), value: isAtTop)
+                    .padding(PixelInspectorCorner.margin)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: alignment(corner))
+                    .animation(.snappy(duration: 0.2), value: corner)
             }
         }
+        .clipped()
         .allowsHitTesting(false)
+    }
+
+    private func alignment(_ corner: PixelInspectorCorner) -> Alignment {
+        switch corner {
+        case .bottomLeft: .bottomLeading
+        case .topLeft: .topLeading
+        case .bottomRight: .bottomTrailing
+        case .topRight: .topTrailing
+        }
     }
 }
 
@@ -159,6 +178,8 @@ private struct PixelInspectorPanel: View {
             .padding(12)
             values(sides)
                 .padding(12)
+            compactValues(sides)
+                .padding(10)
         }
         .glassCard(cornerRadius: 16)
         .accessibilityElement(children: .ignore)
@@ -197,41 +218,64 @@ private struct PixelInspectorPanel: View {
     private func values(_ sides: [Side]) -> some View {
         Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 7) {
             GridRow {
-                HStack(spacing: 8) {
-                    Text(verbatim: "\(pixel.x), \(pixel.y)")
-                    if let space = sampler?.colorSpaceName {
-                        Text(space).font(.system(size: 10)).foregroundStyle(.secondary).truncationMode(.middle)
-                    }
-                }
-                .frame(width: 126, alignment: .leading)
+                position.frame(width: 126, alignment: .leading)
                 ForEach(["R", "G", "B", "A"], id: \.self) { channel($0).foregroundStyle(.secondary) }
             }
             if case .unavailable = reading {
-                Text("Colors can’t be read")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .gridCellAnchor(.leading)
+                unavailable.gridCellAnchor(.leading)
             } else {
                 ForEach(sides) { row($0) }
                 if sides.count == 2 { deltaRow(delta(sides)) }
+            }
+            if let space = sampler?.colorSpaceName {
+                Text(space)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 278, alignment: .leading)
+                    .gridCellColumns(5)
             }
         }
         .font(.system(size: 11, design: .monospaced))
         .lineLimit(1)
     }
 
+    /// For panes too small for a column per channel.
+    private func compactValues(_ sides: [Side]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            position
+            if case .unavailable = reading {
+                unavailable
+            } else {
+                ForEach(sides) { color($0) }
+            }
+        }
+        .font(.system(size: 11, design: .monospaced))
+        .lineLimit(1)
+    }
+
+    private var position: some View {
+        Text(verbatim: "\(pixel.x), \(pixel.y)")
+    }
+
+    private var unavailable: some View {
+        Text("Colors can’t be read").font(.system(size: 11)).foregroundStyle(.secondary)
+    }
+
+    private func color(_ side: Side) -> some View {
+        HStack(spacing: 8) {
+            Text(side.id)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Theme.badgeForeground)
+                .frame(width: 16, height: 16)
+                .background(side.tint, in: RoundedRectangle(cornerRadius: 4))
+            swatch(side.color)
+            Text(side.color?.hex ?? "–")
+        }
+    }
+
     private func row(_ side: Side) -> some View {
         GridRow {
-            HStack(spacing: 8) {
-                Text(side.id)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Theme.badgeForeground)
-                    .frame(width: 16, height: 16)
-                    .background(side.tint, in: RoundedRectangle(cornerRadius: 4))
-                swatch(side.color)
-                Text(side.color?.hex ?? "–")
-            }
-            .frame(width: 126, alignment: .leading)
+            color(side).frame(width: 126, alignment: .leading)
             let bytes = side.color?.bytes
             channel(bytes.map { String($0.r) })
             channel(bytes.map { String($0.g) })
@@ -278,12 +322,18 @@ private struct PixelInspectorPanel: View {
 
     private func spokenValues(_ sides: [Side]) -> String {
         var parts = ["Pixel \(pixel.x), \(pixel.y)"]
+        switch reading {
+        case .loading: return (parts + ["Reading colors"]).joined(separator: "; ")
+        case .unavailable: return (parts + ["Colors can’t be read"]).joined(separator: "; ")
+        case .ready: break
+        }
         parts += sides.map { "\($0.id) \($0.color?.hex ?? "no pixel")" }
         if let delta = delta(sides) {
             parts.append(delta.isChanged
                 ? "Difference red \(delta.r.text), green \(delta.g.text), blue \(delta.b.text), alpha \(delta.a.text)"
                 : "No difference")
         }
+        if let space = sampler?.colorSpaceName { parts.append(space) }
         return parts.joined(separator: "; ")
     }
 }
