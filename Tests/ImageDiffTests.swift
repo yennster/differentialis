@@ -394,8 +394,8 @@ struct ImageDiffTests {
         func halvings(_ width: Double, _ height: Double) -> Int {
             ImageDiffRenderer.outputHalvings(canvas: CGSize(width: width, height: height))
         }
-        #expect(halvings(16320, 12240) == 0 && halvings(16384, 16384) == 0)
-        #expect(halvings(16385, 16384) == 1 && halvings(40000, 40000) == 2)
+        #expect(halvings(16320, 12240) == 0 && halvings(20000, 10000) == 0)
+        #expect(halvings(20001, 10000) == 1 && halvings(16384, 16384) == 1 && halvings(40000, 40000) == 2)
         #expect(halvings(0, 0) == 0 && halvings(.infinity, 5) == 0 && halvings(.nan, 5) == 0)
     }
 
@@ -445,8 +445,8 @@ struct ImageDiffTests {
         let tall = makeImage(width: 1, height: 8, patternWidth: 1, patternHeight: 8)
         var polls = 0
         #expect(ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { polls += 1; return false }) != nil)
-        // Between the two images, after both, for the one shared row, and before the canvas.
-        #expect(polls == 4)
+        // Before and after each image, for the one shared row, and before the canvas.
+        #expect(polls == 6)
         for step in 1...polls {
             var count = 0
             let result = ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { count += 1; return count >= step })

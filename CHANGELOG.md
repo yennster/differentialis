@@ -13,8 +13,8 @@ reaches `main` and CI publishes it.
 ### Fixed
 - **The message for images that can't be opened fills the pane.** It left empty bands above the file names and
   below the zoom controls.
-- **Difference shows results of over 4 GB.** The picture stayed empty. Any result of over 268 million pixels is
-  now drawn smaller, with every change kept and counted.
+- **Difference shows very large results.** The picture could stay empty. One of over 200 million pixels is now
+  drawn smaller, with every change kept and counted.
 
 ### Security
 - **Difference asks before it compares huge images.** A small file from someone else can hold an

@@ -299,8 +299,9 @@ enum ImageDiffRenderer {
     /// and a small file can hold an enormous one.
     static let maximumBytes = 4 << 30
 
-    /// The most pixels a difference image gets: 1 GB, well under the 4 GB past which macOS draws nothing.
-    static let maximumOutputPixels = 1 << 28
+    /// The most pixels a difference image gets, 800 MB. macOS shows nothing for an image of 1 GB, without
+    /// an error; one of 799 MB was the largest seen drawn.
+    static let maximumOutputPixels = 200_000_000
 
     /// How many times to halve the difference image of a `canvas` to stay within `maximumPixels`.
     /// Every pixel is still compared and counted; each output pixel shows the largest change in its block.
