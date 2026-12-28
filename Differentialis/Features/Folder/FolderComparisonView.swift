@@ -290,7 +290,7 @@ struct FolderComparisonView: View {
                     Text(error).font(.system(size: 9.5)).foregroundStyle(Theme.conflict).lineLimit(1)
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let detail = sortDetail(for: entry) {
                 Text(detail)
                     .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)

@@ -4,16 +4,13 @@ for f in packages/core/src/parser/{lexer,tokens,grammar}.ts packages/core/src/in
 for f in docs/guide/install.md packages/core/src/parser/grammar.ts; do put 1.1/$f one; done
 rm $W/1.1/packages/core/src/parser/tokens.ts; put 1.1/packages/core/src/parser/precedence.ts new; put 1.1/packages/ui/src/components/dialogs/confirm/Confirm.tsx new
 ln -s ../README.md $W/1.1/docs/link.md
-start $D/release-1.0 $D/release-1.1; sleep 2; ax click MissionControl.swift; shot flat 2
-ax press Tree; shot tree 3
-key 'key code 123'; shot left1 1; key 'key code 123'; shot left2 1; key 'key code 124'; key 'key code 125'; shot rightdown 1
-ax press "Expand All"; ax press "Collapse All"; shot collapsed 2
-key 'keystroke "r" using {command down, option down, shift down}'; dump menus
-ax press "Sources/Rocket"; shot clickfolder 1
-ax press "All" 1; shot tree-all 2; stop
-start $W/1.0 $W/1.1; shot deep 3; ax press "Collapse All"; shot deep-collapsed 1
-ax click "Filter files"; key 'keystroke "parser"'; shot deep-search 2
-key 'keystroke "a" using command down'; key 'keystroke "zzz"'; shot deep-none 2; key 'keystroke "a" using command down'; key 'key code 51'; shot deep-cleared 2
-size 900 700; ax press "Expand All"; shot deep-narrow 2; ax press Flat; shot deep-flat 2; stop
-start $D/release-1.0 $D/release-1.0; shot identical 2; stop
-look light; defaults write $ID folderListLayout tree; start $D/release-1.0 $D/release-1.1; ax click MissionControl.swift; shot tree-light 2; stop
+start $D/release-1.0 $D/release-1.1; sleep 2; ax click MissionControl.swift; ax click Tree; shot tree 3
+ax click "Sources/Rocket"; shot folder-closed 1; ax click "Sources/Rocket"; shot folder-open 1
+key 'key code 125'; shot click-then-down 1; ax click "Tests/RocketTests"; key 'key code 124'; shot click-then-right 1
+ax click "Mark as Reviewed"; ax click "Mark as Reviewed"; ax click "Collapse All"; shot reviewed 1; key 'keystroke "r" using {command down, option down}'; dump m
+ax menu View "Next Unreviewed File"; shot next 1; stop
+start $W/1.0 $W/1.1; ax click "Collapse All"; shot deep-collapsed 1
+/tmp/mouse 450 873; sleep 1; key 'keystroke "parser"'; shot deep-search 2
+key 'keystroke "zzz"'; shot deep-none 2; key 'keystroke "a" using command down'; key 'key code 51'; shot deep-cleared 2
+ax click "Expand All"; echo three > $W/1.1/packages/core/src/parser/late.ts; ax click "packages/ui/src"; shot deep-watch 4; ax click Flat; shot deep-flat 2; stop
+look light; start $D/release-1.0 $D/release-1.1; ax click Tree; ax click MissionControl.swift; shot tree-light 2; ax click "Sources/Rocket"; shot folder-light 1; stop
