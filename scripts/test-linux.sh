@@ -23,7 +23,9 @@ sources=(
     App/CommandLineToolStatus.swift
     App/Concurrency.swift
     App/SidebarOrder.swift
+    Features/Image/ImageGeometry.swift
     Features/Image/ImageZoom.swift
+    Features/Image/PixelColor.swift
     Features/Image/PixelDifference.swift
     Features/Text/PastedTextAnalysis.swift
     Models/AvailableUpdate.swift
@@ -66,6 +68,7 @@ mac_only=(
     MenuCommandTests
     MergeSessionTests
     PathBarControlsTests
+    PixelSamplerTests
     ThemeImportTests
 )
 

@@ -176,59 +176,7 @@ struct CheckerboardBackground: View {
     }
 }
 
-/// Geometry for showing images of possibly different sizes on one shared canvas, the way
-/// `ImageDiffRenderer.difference` lays them out: a `max(widths) × max(heights)` canvas in **pixel
-/// space**, every image pinned to its **top-left** corner, and one fit factor for the whole canvas.
-/// Identical pixels in A and B therefore land on the same spot on screen, so Split, One-Up, and
-/// Difference line up with each other and a size change only shows at the right or bottom edge.
-/// Coordinates here are top-down (SwiftUI), unlike Core Image's bottom-up ones.
-struct AlignedCanvasLayout: Equatable {
-    /// The shared canvas in pixels.
-    let canvas: CGSize
-    /// The part from the top-left corner that every image covers, in pixels.
-    let overlap: CGSize
-
-    init(_ pixelSizes: [CGSize]) {
-        canvas = CGSize(width: pixelSizes.map(\.width).max() ?? 0,
-                        height: pixelSizes.map(\.height).max() ?? 0)
-        overlap = CGSize(width: pixelSizes.map(\.width).min() ?? 0,
-                         height: pixelSizes.map(\.height).min() ?? 0)
-    }
-
-    /// How far to move a centered canvas, in whole canvas pixels, so the part every image covers is
-    /// centered instead. 1:1 starts there: centering the canvas could leave a much smaller image
-    /// outside the pane. Whole pixels keep 1:1 exact.
-    var overlapShift: CGSize {
-        CGSize(width: ((canvas.width - overlap.width) / 2).rounded(.down),
-               height: ((canvas.height - overlap.height) / 2).rounded(.down))
-    }
-
-    /// One scale for the whole canvas (points per pixel) so it fits `viewSize`, like
-    /// `.scaledToFit()` does for a single image.
-    func fitScale(in viewSize: CGSize) -> CGFloat {
-        guard canvas.width > 0, canvas.height > 0, viewSize.width > 0, viewSize.height > 0 else { return 0 }
-        return min(viewSize.width / canvas.width, viewSize.height / canvas.height)
-    }
-
-    /// The canvas regions, in canvas pixels, that an image of `pixelSize` doesn't cover: a strip on
-    /// the right (full height) and a strip along the bottom (under the image), the same split as
-    /// `ImageDiffRenderer.uncoveredRects` but top-down.
-    func uncoveredRects(for pixelSize: CGSize) -> [CGRect] {
-        let w = min(max(pixelSize.width, 0), canvas.width)
-        let h = min(max(pixelSize.height, 0), canvas.height)
-        guard w > 0, h > 0 else {
-            return canvas.width > 0 && canvas.height > 0 ? [CGRect(origin: .zero, size: canvas)] : []
-        }
-        var rects: [CGRect] = []
-        if w < canvas.width {
-            rects.append(CGRect(x: w, y: 0, width: canvas.width - w, height: canvas.height))
-        }
-        if h < canvas.height {
-            rects.append(CGRect(x: 0, y: h, width: w, height: canvas.height - h))
-        }
-        return rects
-    }
-
+extension AlignedCanvasLayout {
     /// Stripe width, in canvas pixels, of the size-mismatch hatch, matching Difference mode.
     var hatchStripeWidth: CGFloat { ImageDiffRenderer.hatchStripeWidth(forCanvas: canvas) }
 }
