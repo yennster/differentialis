@@ -754,7 +754,7 @@ struct RepositoryTrustTests {
         #expect(isStopped(nested, nested))
         // The outer one goes on while those inside it change.
         #expect(isStopped(nested, chain(download) + [.init(identifier: 90, parent: 13, isDownload: true)]))
-        // A helper that has only just been started still looks like the download that started it.
+        // One look alone never stops anything.
         let justStarted = chain([false, true, true])
         #expect(!isStopped(justStarted))
         #expect(!isStopped(justStarted, chain(download), justStarted))
@@ -764,6 +764,54 @@ struct RepositoryTrustTests {
         let siblings = (0..<401).map { ProcessGroup.Member(identifier: pid_t($0 + 10), parent: 9, isDownload: true) }
         #expect(!isStopped(Array(siblings.dropLast()), Array(siblings.dropLast())))
         #expect(isStopped(siblings))
+    }
+
+    @Test("a copy of a download that hasn't started its own program yet isn't a download")
+    func slowStart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+        // As git does, the shell copies itself, and the copy turns into the next program, here once let go.
+        // Both end by themselves if nothing stops them.
+        func wait(for name: String) -> String { "n=0; until [ -e '\(path(name))' ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n+1)); done" }
+        let download = ["-c", "fetch.negotiationAlgorithm=noop", "fetch"]
+        try Data("\(wait(for: "end"))\n".utf8).write(to: URL(fileURLWithPath: path("inner")))
+        try Data("""
+            (\(wait(for: "go")); exec sh '\(path("inner"))' \(download.joined(separator: " "))) &
+            echo $! > '\(path("new"))'; mv '\(path("new"))' '\(path("copy"))'
+            \(wait(for: "end"))
+
+            """.utf8).write(to: URL(fileURLWithPath: path("outer")))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [path("outer")] + download
+        try process.run()
+        let group = process.processIdentifier
+        try #require(getpgid(group) == group)
+        defer { kill(-group, SIGKILL) }
+
+        func waitUntil(_ isDone: () throws -> Bool) rethrows -> Bool {
+            let begin = Date()
+            while Date().timeIntervalSince(begin) < 20 {
+                if try isDone() { return true }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            return false
+        }
+        #expect(waitUntil { FileManager.default.fileExists(atPath: path("copy")) })
+        let copy = try #require(pid_t(try String(contentsOfFile: path("copy"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        func isDownload(_ identifier: pid_t) -> Bool? {
+            ProcessGroup.members(of: group).first { $0.identifier == identifier }?.isDownload
+        }
+        for _ in 0..<5 {
+            #expect(isDownload(group) == true)
+            #expect(isDownload(copy) == false)
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        try Data().write(to: URL(fileURLWithPath: path("go")))
+        #expect(waitUntil { isDownload(copy) == true })
+        #expect(isDownload(group) == true)
     }
 
     @Test("quitting stops git with everything it started, and git that starts later")

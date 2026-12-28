@@ -10,6 +10,11 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Fixed
+- **A slow start no longer makes a normal download look endless.** In a partial clone, when git's helper
+  programs were slow to start, Differentialis could stop an ordinary download and keep that repository's
+  downloads and filters off until you reopened the app.
+
 ## [0.9.2] — 2026-12-28
 
 A security release: opening a repository from someone else could start programs without end, even after you
