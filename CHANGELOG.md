@@ -10,6 +10,11 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.9.2] — 2026-12-28
+
+A security release: opening a repository from someone else could start programs without end, even after you
+quit the app, so everyone should update.
+
 ### Security
 - **A repository can't keep git starting itself forever.** A partial clone from someone else could make git
   start hundreds of copies of itself every second as soon as you opened the repository, and they went on
@@ -1071,7 +1076,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/yennster/differentialis/releases/tag/v0.9.2
 [0.9.1]: https://github.com/yennster/differentialis/releases/tag/v0.9.1
 [0.9.0]: https://github.com/yennster/differentialis/releases/tag/v0.9.0
 [0.8.0]: https://github.com/yennster/differentialis/releases/tag/v0.8.0
