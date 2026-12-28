@@ -37,13 +37,17 @@ This list follows the latest code; features under Unreleased in the changelog ar
 
 ## FAQ
 
-- Is Differentialis free? Yes, free and open source under the MIT license, with no account, subscription, or telemetry.
-- Which Macs does it run on? macOS 26 Tahoe or later, natively on Apple silicon and Intel.
-- Is there a Windows or Linux version? No. It is a native macOS app.
-- How do I compare two text files on a Mac? Choose New Text Comparison (⌘N) and pick the files, or drag both onto the window. From Terminal: `differentialis file1 file2`.
+- What is Differentialis? Differentialis is a free, open-source Mac app for comparing and merging text files, images, and folders. It also does three-way merges and shows git history.
+- Is Differentialis free? Yes. Differentialis is free and open source under the MIT license, with no account or telemetry.
+- Which Macs does Differentialis run on? Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel.
+- How do I compare two text files on a Mac? Open Differentialis and drag both files onto the window, or press ⌘N and pick them. To compare text that isn't in a file, press ⌘T and paste it.
+- Does Differentialis upload my files? No. Comparing and merging happen on your Mac. The app itself only goes online for updates. Git may download files your repository is missing.
+- Can I use Differentialis as a git difftool or mergetool? Yes, since 0.5.0: the command-line launcher takes --wait (git waits until you finish) and --output for merges; the command-line guide linked below has the ~/.gitconfig snippet. If the app menu offers Update Command Line Tool…, choose it.
+- How do I resolve a merge conflict on a Mac? Open the repository in Differentialis and open the conflicted file in a three-way merge, or pick a base, left, and right file yourself. Changes made on one side merge automatically. For each conflict, take left, right, both, or the base, then save.
+- How is Differentialis different from FileMerge? FileMerge (opendiff) comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and adds image and pasted-text comparison, git history and branch comparisons, and color themes with custom and .tmTheme import.
+- How do I install and update Differentialis? Download the .dmg from the latest release and drag the app to Applications. It is notarized by Apple and updates itself.
+- Is Differentialis available for Windows or Linux? No. Differentialis is a native Mac app and needs macOS 26 Tahoe or later.
 - Can I compare text without saving files? Yes. Paste Text (⌘T) diffs two editable panes live.
-- Can it be used as git difftool or mergetool? Yes, since 0.5.0: the command-line launcher takes --wait (git waits until you finish) and --output for merges; the command-line guide linked below has the ~/.gitconfig snippet. If the app menu offers Update Command Line Tool…, choose it.
-- How is it different from FileMerge? FileMerge (opendiff) comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and adds image and pasted-text comparison, git history and branch comparisons, and color themes with custom and .tmTheme import.
 
 ## Docs
 
