@@ -299,7 +299,7 @@ enum ImageDiffRenderer {
     /// and a small file can hold an enormous one.
     static let maximumBytes = 4 << 30
 
-    /// The most pixels a difference image gets. macOS draws nothing for one of over 4 GB.
+    /// The most pixels a difference image gets: 1 GB, well under the 4 GB past which macOS draws nothing.
     static let maximumOutputPixels = 1 << 28
 
     /// How many times to halve the difference image of a `canvas` to stay within `maximumPixels`.
@@ -334,7 +334,8 @@ enum ImageDiffRenderer {
     }
 
     /// `kept` is an earlier render that stays in memory meanwhile.
-    static func isTooLarge(_ a: NSImage, _ b: NSImage, besides kept: NSImage? = nil) -> Bool {
+    static func isTooLarge(_ a: NSImage, _ b: NSImage, besides kept: NSImage? = nil,
+                           maximumBytes: Int = maximumBytes) -> Bool {
         let keptBytes = kept.map { DecodedSize($0).bytes } ?? 0
         return !(renderBytes(DecodedSize(a), DecodedSize(b)) + keptBytes <= Double(maximumBytes))
     }
@@ -366,13 +367,15 @@ enum ImageDiffRenderer {
     /// `allowsAnySize` skips the memory limit, for a pair the user chose to compare anyway.
     static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
                                     tolerance: Double = 0, allowsAnySize: Bool = false,
-                                    shouldStop: () -> Bool = { false }) -> (image: NSImage, stats: PixelDifferenceStats)? {
+                                    maximumBytes: Int = maximumBytes, shouldStop: () -> Bool = { false })
+        -> (image: NSImage, stats: PixelDifferenceStats, reduction: Int)? {
         // Before anything is decoded, since a PDF is drawn at its full size here.
-        guard allowsAnySize || !isTooLarge(a, b), !shouldStop(),
+        guard allowsAnySize || !isTooLarge(a, b, maximumBytes: maximumBytes), !shouldStop(),
               let ca = cgImage(from: a), !shouldStop(), let cb = cgImage(from: b), !shouldStop(),
               let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
-                                               allowsAnySize: allowsAnySize, shouldStop: shouldStop) else { return nil }
-        return (bitmapImage(result.image), result.stats)
+                                               allowsAnySize: allowsAnySize, maximumBytes: maximumBytes,
+                                               shouldStop: shouldStop) else { return nil }
+        return (bitmapImage(result.image), result.stats, result.reduction)
     }
 
     /// One point per pixel, held as a bitmap: `NSImage(cgImage:size:)` reports its pixel dimensions
@@ -405,11 +408,13 @@ enum ImageDiffRenderer {
     /// hatched size-mismatch strip is never counted, since nothing there is compared.
     /// `shouldStop` is polled between rows, so a superseded render (a newer tolerance) stops early
     /// and returns `nil` instead of finishing work nobody will see.
-    /// An image that would have over `maximumOutputPixels` comes out halved (`outputHalvings`).
+    /// An image that would have over `maximumOutputPixels` comes out halved (`outputHalvings`);
+    /// `reduction` is how many canvas pixels one of its pixels then covers each way.
     static func differenceWithStats(_ a: CGImage, _ b: CGImage, amplify: Bool = true,
                                     tolerance: Double = 0, allowsAnySize: Bool = false,
-                                    maximumOutputPixels: Int = maximumOutputPixels,
-                                    shouldStop: () -> Bool = { false }) -> (image: CGImage, stats: PixelDifferenceStats)? {
+                                    maximumBytes: Int = maximumBytes, maximumOutputPixels: Int = maximumOutputPixels,
+                                    shouldStop: () -> Bool = { false })
+        -> (image: CGImage, stats: PixelDifferenceStats, reduction: Int)? {
         let fullCanvas = canvasSize(a, b)
         let halvings = outputHalvings(canvas: fullCanvas, maximumPixels: maximumOutputPixels)
         func halved(_ length: Int) -> Int { (length + (1 << halvings) - 1) >> halvings }
@@ -492,7 +497,7 @@ enum ImageDiffRenderer {
                                          comparedPixels: overlapWidth * overlapHeight, threshold: threshold)
 
         if a.width == b.width && a.height == b.height {
-            return (overlapImage, stats)
+            return (overlapImage, stats, 1 << halvings)
         }
 
         // Core Image's origin is bottom-left: lift the overlap so its top edge sits at canvas top.
@@ -506,7 +511,7 @@ enum ImageDiffRenderer {
         }
 
         guard !shouldStop(), let composed = context.createCGImage(output, from: bounds) else { return nil }
-        return (composed, stats)
+        return (composed, stats, 1 << halvings)
     }
 
     private static func rgba16Pair(_ a: CGImage, _ b: CGImage, width: Int, height: Int,

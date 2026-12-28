@@ -309,6 +309,11 @@ struct ImageDiffTests {
         #expect(polls == 0, "refused before any work")
         #expect(ImageDiffRenderer.differenceWithStats(image, image, allowsAnySize: true, shouldStop: stop) == nil)
         #expect(polls == 1, "allowed, then stopped before decoding")
+
+        let a = ImageDiffRenderer.bitmapImage(makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30))
+        #expect(ImageDiffRenderer.differenceWithStats(a, a, maximumBytes: 1) == nil)
+        let allowed = try #require(ImageDiffRenderer.differenceWithStats(a, a, allowsAnySize: true, maximumBytes: 1))
+        #expect(allowed.stats.comparedPixels == 1200 && allowed.reduction == 1)
     }
 
     @Test("A result too large to draw is halved, and still shows and counts every change")
@@ -322,7 +327,7 @@ struct ImageDiffTests {
                                      space: space, bitmapInfo: a.bitmapInfo, provider: provider,
                                      decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let result = try #require(ImageDiffRenderer.differenceWithStats(a, b, maximumOutputPixels: 100))
-        #expect(result.image.width == 10 && result.image.height == 8)
+        #expect(result.image.width == 10 && result.image.height == 8 && result.reduction == 4)
         #expect(result.stats.changedPixels == 1 && result.stats.comparedPixels == 1200)
         let rows = pixels(of: result.image)
         for y in 0..<8 {

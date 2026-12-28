@@ -28,6 +28,8 @@ struct RenderedDifference {
     let image: NSImage
     let stats: PixelDifferenceStats
     let tolerance: Double
+    /// How many canvas pixels one pixel of `image` covers each way.
+    var reduction = 1
 }
 
 /// Where Difference mode's rendering stands for the loaded pair.
@@ -287,7 +289,7 @@ struct ImageComparisonView: View {
             // On the pair's canvas, which the render fills, so 1:1 starts where the other modes do.
             let layout = AlignedCanvasLayout([aImage, bImage].compactMap { $0?.pixelSize })
             AlignedImageView(image: rendered.image, layout: layout,
-                             reduction: CGFloat(1 << ImageDiffRenderer.outputHalvings(canvas: layout.canvas)), zoom: zoom)
+                             reduction: CGFloat(rendered.reduction), zoom: zoom)
         case .failed:
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
@@ -623,7 +625,7 @@ struct ImageComparisonView: View {
               tolerance == self.tolerance,
               key == taskKey else { return }
         diffState = DiffRenderState(rendered: result.map {
-            RenderedDifference(image: $0.image, stats: $0.stats, tolerance: tolerance)
+            RenderedDifference(image: $0.image, stats: $0.stats, tolerance: tolerance, reduction: $0.reduction)
         })
     }
 }
