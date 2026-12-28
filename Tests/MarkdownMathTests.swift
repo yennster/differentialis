@@ -31,7 +31,7 @@ struct MarkdownMathTests {
         ("- a: $$\n  x\n  $$\n- b: $$\n  y\n  $$", ["D:x", "D:y"]), ("> $$\n> x\n> $$ and $y$", ["D:x", "y"]),
         ("1. $$\n   x\n   - y\n   $$", ["D:x\n- y"]), ("$$x\ny$$", ["B:x\ny"]), ("$$\n|x|\n=\n- y\n$$", ["B:|x|\n=\n- y"]), ("[^1]: where $x$ is", ["x"]),
         ("$$\nx\n<y\n$$\nSo the *limit* is:\n$$\nz\n$$", ["D:z"]), ("$$\na\n\nb\n$$\n- one\n- two\n$$\nz\n$$", ["D:z"]),
-        ("$$\na\n\n$$\nz\n$$", ["B:z"]),
+        ("$$\na\n\n$$\nz\n$$", ["B:z"]), ("$$\nx\n<y\n$$.\n\nThus:\n$$\nz\n$$\nSo here:\n$$\nw\n$$", ["D:z", "D:w"]),
         ("a $<b$ c", ["<b"]), ("[a](b) $x$", ["x"]), ("[$x$] $y$", ["x", "y"]),
     ])
     func found(_ text: String, _ expected: [String]) {

@@ -67,7 +67,6 @@ struct MarkdownBlockView: View, Equatable {
     private func drawFormulas() async {
         let wanted = block.formulas.prefix(Self.maximumFormulas)
         guard !wanted.isEmpty else { return }
-        drawTrace("view \(id) wants \(wanted.map(\.source))")
         var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
         var bytes = 0
         var shown = ContinuousClock.now
@@ -75,7 +74,6 @@ struct MarkdownBlockView: View, Equatable {
             let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: true, isDisplay: formula.isDisplay)
             let result = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark,
                                                                   fontSize: textSize * Self.formulaScale))
-            drawTrace("view \(id) \(formula.source) \(result.map { "\($0.size) image \($0.image != nil)" } ?? "nil") cancelled \(Task.isCancelled)")
             guard !Task.isCancelled else { return }
             bytes += result?.bytes ?? 0
             guard bytes <= Self.maximumFormulaBytes else { break }
@@ -88,7 +86,6 @@ struct MarkdownBlockView: View, Equatable {
             }
         }
         formulas = drawn
-        drawTrace("view \(id) done \(formulas.keys.map(\.source))")
     }
 
     /// A formula as part of a line of text, tinted if it changed.
@@ -562,11 +559,13 @@ struct MarkdownBlockView: View, Equatable {
             || rows.contains { row in table.rows[row].prefix(columns).contains { $0.count > limit } }
         let withFormulas = rows.reduce(0) { $0 + table.rows[$1].prefix(columns).count { $0.spans.contains { $0.formula != nil } } }
         let maximumFormulas = 2 * Self.maximumFormulas / max(1, withFormulas)
+        // Read here: cells that read it themselves aren't all redrawn when it changes.
+        let formulas = formulas
         return VStack(alignment: .leading, spacing: 6) {
             MarkdownTableLayout(columns: max(1, columns), minimum: minimumWidths(table, rows, columns)) {
                 ForEach(rows, id: \.self) { row in
                     ForEach(0..<columns, id: \.self) { column in
-                        cell(table, row, column, limit: limit, maximumFormulas: maximumFormulas)
+                        cell(table, row, column, limit: limit, formulas: formulas, maximumFormulas: maximumFormulas)
                             .clipped()
                             .overlay { Rectangle().strokeBorder(line, lineWidth: 0.5) }
                     }
@@ -588,7 +587,8 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
-    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int, maximumFormulas: Int) -> some View {
+    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int,
+                      formulas: [MarkdownFormula: MarkdownDrawn], maximumFormulas: Int) -> some View {
         let text = column < table.rows[row].count ? table.rows[row][column] : MarkdownText()
         let place = MarkdownMarks.Cell(row: row, column: column)
         let count = text.count
@@ -605,6 +605,7 @@ struct MarkdownBlockView: View, Equatable {
         return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
                       range: MarkdownExcerpt.characters(count: count, focus: removed.cellFocus[place] ?? added.cellFocus[place],
                                                         limit: limit),
+                      formulas: formulas,
                       // All of a cell's or none.
                       maximumFormulas: text.spans.count { $0.formula != nil } <= maximumFormulas ? maximumFormulas : 0)
             .multilineTextAlignment(alignment.text)
@@ -643,7 +644,9 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func styled(_ text: MarkdownText, changes: [ChangedRange], size: CGFloat, weight: Font.Weight = .regular,
-                        range: Range<Int>, maximumFormulas: Int = Self.maximumFormulas) -> Text {
+                        range: Range<Int>, formulas: [MarkdownFormula: MarkdownDrawn]? = nil,
+                        maximumFormulas: Int = Self.maximumFormulas) -> Text {
+        let formulas = formulas ?? self.formulas
         var parts: [Text] = []
         var result = AttributedString()
         var offset = 0

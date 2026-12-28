@@ -97,10 +97,7 @@ actor MarkdownDrawings {
         breaks.removeAll { ContinuousClock.now - $0 > Self.rest }
         if breaks.count >= Self.maximumBreaks { return .resting(Self.rest - (ContinuousClock.now - breaks[0])) }
         let drawn: MarkdownDrawn?
-        drawTrace("ask \(request.drawing.source.debugDescription) waiting \(waiting.count)")
-        let traced = await askTwice(request)
-        drawTrace("got \(request.drawing.source.debugDescription) \(String(describing: traced).prefix(70)) hasAnswered \(hasAnswered) breaks \(breaks.count)")
-        switch traced {
+        switch await askTwice(request) {
         case .picture(let picture):
             drawn = picture
             hasAnswered = true
@@ -238,10 +235,4 @@ struct MarkdownDrawingView<Source: View>: View {
         // A lazy stack keeps the state of rows that scrolled away. Their size stays, so the page doesn't move.
         .onDisappear { drawn = drawn?.emptied }
     }
-}
-
-func drawTrace(_ text: String) {
-    guard let file = fopen("/tmp/drawtrace.txt", "a") else { return }
-    fputs("\(Date().timeIntervalSince1970) \(text)\n", file)
-    fclose(file)
 }
