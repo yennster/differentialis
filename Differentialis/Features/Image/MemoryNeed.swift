@@ -46,6 +46,7 @@ struct TooLargeView: View {
             if need.canBeAllowed {
                 Button("Compare Anyway", action: allow)
                     .buttonStyle(.glassProminent).tint(Theme.brand)
+                    .help("Your Mac may slow down, and Differentialis may quit if memory runs out")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -78,6 +79,7 @@ private struct MemoryBar: View {
             .lineLimit(1)
         }
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("Needs up to \(MemoryNeed.text(need.needed)) of memory. This Mac has \(MemoryNeed.text(need.installed)).")
     }
 

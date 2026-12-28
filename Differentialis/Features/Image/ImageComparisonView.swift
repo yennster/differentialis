@@ -38,7 +38,8 @@ enum DiffRenderState {
     /// The renderer couldn't produce an image, so Difference shows an error instead of a spinner.
     case failed
     /// Comparing the pair would take more memory than `ImageDiffRenderer.maximumBytes`.
-    case tooLarge(MemoryNeed)
+    /// `revision` is the loaded pair the numbers are for.
+    case tooLarge(MemoryNeed, revision: UUID)
 
     /// The outcome of one render: `nil` from the renderer is a failure, never a pending state.
     init(rendered: RenderedDifference?) {
@@ -290,10 +291,11 @@ struct ImageComparisonView: View {
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
                                    description: Text("These images couldn’t be compared pixel by pixel. Two-Up, One-Up, and Split still show both sides."))
-        case .tooLarge(let need):
+        case .tooLarge(let need, let revision):
             TooLargeView(need: need) {
+                guard revision == imageRevision else { return }
                 diffState = .idle
-                allowedRevision = imageRevision
+                allowedRevision = revision
             }
         case .idle:
             ProgressView("Computing difference…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -545,6 +547,7 @@ struct ImageComparisonView: View {
         diffState = .idle
         loadError = nil
         if loadedAImage == nil && loadedBImage == nil {
+            imageRevision = nil
             loadError = "Neither side could be decoded as an image, or both are too large."
             return
         }
@@ -590,9 +593,12 @@ struct ImageComparisonView: View {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
         }
-        let allowsAnySize = allowsAnySize
+        // A reload during the sleep above belongs to the next task.
+        guard !Task.isCancelled, revision == imageRevision else { return }
+        let need = ImageDiffRenderer.memoryNeed(ai, bi)
+        let allowsAnySize = allowsAnySize && need.canBeAllowed
         guard allowsAnySize || !ImageDiffRenderer.isTooLarge(ai, bi) else {
-            diffState = .tooLarge(ImageDiffRenderer.memoryNeed(ai, bi))
+            diffState = .tooLarge(need, revision: revision)
             return
         }
         if ImageDiffRenderer.isTooLarge(ai, bi, besides: diffState.rendered?.image) { diffState = .idle }

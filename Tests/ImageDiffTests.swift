@@ -304,6 +304,15 @@ struct ImageDiffTests {
         #expect(ImageDiffRenderer.differenceWithStats(wide, tall, allowsAnySize: true,
                                                       shouldStop: { polls += 1; return polls == 4 }) == nil)
         #expect(polls == 4, "reached the last step")
+
+        // The same through the images the app holds, which are checked before they are read too.
+        let a = ImageDiffRenderer.bitmapImage(wide), b = ImageDiffRenderer.bitmapImage(tall)
+        polls = 0
+        #expect(ImageDiffRenderer.differenceWithStats(a, b, shouldStop: { polls += 1; return true }) == nil)
+        #expect(polls == 0)
+        #expect(ImageDiffRenderer.differenceWithStats(a, b, allowsAnySize: true,
+                                                      shouldStop: { polls += 1; return polls == 7 }) == nil)
+        #expect(polls == 7)
     }
 
     @Test("The memory bar shows what this Mac covers and what is missing")

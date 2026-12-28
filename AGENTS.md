@@ -667,7 +667,7 @@ Important feature invariants:
   (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `PixelSampler.maximumBytes`), and run
   work that can take gigabytes through `LargeWork`, since a limit per call doesn't bound overlapping calls.
   A ready render carries its `PixelDifferenceStats` and the tolerance it used; moving the
-  Tolerance slider re-renders after a short debounce while the previous render stays visible,
+  Tolerance slider re-renders after a short debounce while the previous render stays visible (unless keeping it would pass the memory limit),
   and the count covers only the overlap (the hatched strip isn't compared).
   Images are drawn by `PlacedImage` at the `ImagePlacement` the inspector reads (`PixelSamplerTests` compares
   the two). SwiftUI rounds frames to whole screen pixels, so never enlarge a rounded frame. The inspector decodes the pair again
