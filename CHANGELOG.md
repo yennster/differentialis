@@ -10,6 +10,11 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Added
+- **Tree view for folder comparisons.** A switch above the file list groups the files under their folders,
+  with each folder's added, removed, and modified counts. Collapse the folders you're done with one at a
+  time, all at once, or with `←` and `→`. A folder that holds only another folder shares its row.
+
 ### Fixed
 - **A slow start no longer makes a normal download look endless.** In a partial clone, when git's helper
   programs were slow to start, Differentialis could stop an ordinary download and keep that repository's

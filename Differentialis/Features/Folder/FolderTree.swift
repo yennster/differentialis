@@ -118,6 +118,8 @@ struct FolderTree {
         return rows
     }
 
+    static func isFolder(_ id: Row.ID) -> Bool { id.utf8.last == UInt8(ascii: "/") }
+
     static func folderIDs(above entryID: FolderEntry.ID) -> [String] {
         entryID.utf8.indices.filter { entryID.utf8[$0] == UInt8(ascii: "/") }
             .map { String(entryID[..<$0]) + "/" }

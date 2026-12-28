@@ -153,14 +153,14 @@ struct FolderListTreeTests {
     func layouts() {
         var list = FolderList()
         list.replace(entries: [entry("a.txt"), entry("b/c.txt"), entry("d.txt", .identical)], issueCount: 0)
-        #expect(list.layout == .flat && list.rows.isEmpty)
+        #expect(list.layout == .flat && outline(list.rows) == ["a.txt", "c.txt"])
         #expect(list.visible.map(\.id) == ["a.txt", "b/c.txt"])
         list.layout = .tree
         #expect(list.visible.map(\.id) == ["b/c.txt", "a.txt"])
         #expect(outline(list.rows) == ["v b ~1", "  c.txt", "a.txt"])
         #expect(list.modeEntryCount == 2 && list.placeholder == nil)
         list.layout = .flat
-        #expect(list.rows.isEmpty && list.visible.map(\.id) == ["a.txt", "b/c.txt"])
+        #expect(list.rows.map(\.id) == ["a.txt", "b/c.txt"] && list.visible.map(\.id) == ["a.txt", "b/c.txt"])
     }
 
     @Test("folders stay collapsed across refreshes, and their files stay in the list")
@@ -210,6 +210,20 @@ struct FolderListTreeTests {
         #expect(outline(list.rows) == ["> a/b ~1"])
         list.setCollapsed(false, folder("a/", in: list))
         #expect(outline(list.rows) == ["v a/b ~1", "  x"])
+    }
+
+    @Test("arrow keys close and open folders, and step out of and into them")
+    func arrowKeys() {
+        var list = list([entry("a/b/x"), entry("a/y"), entry("c")])
+        #expect(list.stepOut(from: "a/b/x") == "a/b/")
+        #expect(list.stepOut(from: "a/b/") == "a/b/")
+        #expect(outline(list.rows) == ["v a ~2", "  > b ~1", "  y", "c"])
+        #expect(list.stepOut(from: "a/b/") == "a/")
+        #expect(list.stepIn(from: "a/b/") == "a/b/")
+        #expect(outline(list.rows) == ["v a ~2", "  v b ~1", "    x", "  y", "c"])
+        #expect(list.stepIn(from: "a/b/") == "a/b/x")
+        #expect(list.stepIn(from: "a/b/x") == nil)
+        #expect(list.stepOut(from: "c") == nil && list.stepOut(from: "gone") == nil)
     }
 
     @Test("revealing a file opens only the folders above it")

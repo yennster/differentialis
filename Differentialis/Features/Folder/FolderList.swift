@@ -50,7 +50,7 @@ struct FolderList {
     }
     /// The entries that pass the filter, top to bottom as listed, with those in collapsed folders.
     private(set) var visible: [FolderEntry] = []
-    /// The rows of the tree; empty in Flat.
+    /// What's listed: `visible` in Flat, and in Tree the folders with what's in the open ones.
     private(set) var rows: [FolderTree.Row] = []
     private var matches: [FolderEntry] = []
     private var tree = FolderTree()
@@ -104,11 +104,12 @@ struct FolderList {
         case .flat:
             tree = FolderTree()
             visible = matches
+            rows = matches.map { FolderTree.Row(content: .file($0), depth: 0) }
         case .tree:
             tree = FolderTree(matches, sortedBy: sortKey, ascending: sortAscending)
             visible = tree.files
+            updateRows()
         }
-        updateRows()
     }
 
     // MARK: Collapsing folders
@@ -142,6 +143,26 @@ struct FolderList {
         guard !hiding.isEmpty else { return }
         activeCollapsed.subtract(hiding)
         updateRows()
+    }
+
+    /// ← on a row: closes an open folder, or else goes to the folder the row is in. Returns the row to
+    /// select, or nil if there's nothing to do.
+    mutating func stepOut(from id: FolderTree.Row.ID) -> FolderTree.Row.ID? {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        if case .folder(let folder, isCollapsed: false) = rows[index].content {
+            setCollapsed(true, folder)
+            return id
+        }
+        return rows[..<index].last { $0.depth < rows[index].depth }?.id
+    }
+
+    /// → on a row: opens a collapsed folder, or else goes to an open one's first row.
+    mutating func stepIn(from id: FolderTree.Row.ID) -> FolderTree.Row.ID? {
+        guard let index = rows.firstIndex(where: { $0.id == id }),
+              case .folder(let folder, let isCollapsed) = rows[index].content else { return nil }
+        guard isCollapsed else { return rows[index + 1].id }
+        setCollapsed(false, folder)
+        return id
     }
 
     private mutating func updateRows() { rows = tree.rows(collapsed: activeCollapsed) }

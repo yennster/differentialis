@@ -7,6 +7,9 @@ struct FolderComparisonView: View {
 
     @State private var list = FolderList()
     @State private var selection: FolderEntry.ID?
+    /// The folder highlighted in the tree instead of the open file, which stays open.
+    @State private var folderSelection: FolderTree.Folder.ID?
+    @AppStorage(FolderList.Layout.key) private var layout = FolderList.Layout.flat
     @State private var scanning = true
     /// A Refresh (⌘R) is rescanning with the current list still on screen.
     @State private var refreshing = false
@@ -86,6 +89,13 @@ struct FolderComparisonView: View {
             await watchFolders()
         }
         .onChange(of: list.filter) { _, _ in keepSelectionVisible() }
+        .onChange(of: layout, initial: true) { _, layout in
+            list.layout = layout
+            dropHiddenFolderSelection()
+            guard let id = shownEntry?.id else { return }
+            // After the list has its new rows.
+            Task { reveal = RevealRequest(id) }
+        }
         .task(id: "\(sortKey.rawValue)|\(sortAscending)") { await resort() }
     }
 
@@ -135,26 +145,122 @@ struct FolderComparisonView: View {
                 placeholderView(placeholder)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(list.visible, selection: $selection) { entry in
-                    let review = self.review(for: entry)
-                    HStack(spacing: 8) {
-                        rowContent(entry).dimmed(whenReviewed: review)
-                        if let review { ReviewToggle(review: review) }
+                List(list.rows, selection: rowSelection) { row in
+                    Group {
+                        switch row.content {
+                        case .folder(let folder, let isCollapsed):
+                            FolderTreeRow(folder: folder, isCollapsed: isCollapsed) {
+                                folderSelection = folder.id
+                                list.setCollapsed(!isCollapsed, folder)
+                            }
+                        case .file(let entry):
+                            let review = self.review(for: entry)
+                            HStack(spacing: 8) {
+                                rowContent(entry).dimmed(whenReviewed: review)
+                                if let review { ReviewToggle(review: review) }
+                            }
+                            .padding(.leading, layout == .tree ? FolderTreeRow.disclosureWidth : 0)
+                            .contextMenu { fileMenu(for: entry) }
+                        }
                     }
-                    .tag(entry.id)
-                    .contextMenu { fileMenu(for: entry) }
+                    .padding(.leading, FolderTreeRow.indent(row.depth))
+                    .listRowSeparator(layout == .tree ? .hidden : .automatic)
+                    .tag(row.id)
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .onKeyPress(.leftArrow) { step { $0.stepOut(from: $1) } }
+                .onKeyPress(.rightArrow) { step { $0.stepIn(from: $1) } }
                 .scrolls(to: reveal)
             }
         }
+        .floatingTopBar { layoutBar }
         .floatingBottomBar {
             VStack(spacing: 6) {
                 if !ignored.isEmpty { ignoredFooter }
                 folderFilterBar
             }
         }
+    }
+
+    private var layoutBar: some View {
+        HStack(spacing: 4) {
+            GlassSegmentedControl(
+                selection: $layout,
+                options: [.init(value: .tree, title: "Tree", systemImage: "list.bullet.indent"),
+                          .init(value: .flat, title: "Flat", systemImage: "list.bullet")],
+                compact: true)
+            .fixedSize()
+            .environment(\.showsSegmentTitles, false)
+            Spacer()
+            if layout == .tree {
+                treeButton("Expand All", systemImage: "arrow.up.and.line.horizontal.and.arrow.down", isEnabled: list.canExpand) {
+                    list.expandAll()
+                }
+                treeButton("Collapse All", systemImage: "arrow.down.and.line.horizontal.and.arrow.up",
+                           isEnabled: list.canCollapse) {
+                    list.collapseAll()
+                }
+            }
+        }
+    }
+
+    private func treeButton(_ title: String, systemImage: String, isEnabled: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            dropHiddenFolderSelection()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!isEnabled)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    /// The highlighted row: a folder in the tree, or the open file.
+    private var rowSelection: Binding<FolderTree.Row.ID?> {
+        Binding {
+            folderSelection ?? selection
+        } set: { id in
+            // Collapsing a folder can take the highlighted row away; its file stays open.
+            if id == nil, let current = folderSelection ?? selection,
+               !list.rows.contains(where: { $0.id == current }) { return }
+            select(id)
+        }
+    }
+
+    private func select(_ id: FolderTree.Row.ID?) {
+        if let id, FolderTree.isFolder(id) {
+            folderSelection = id
+        } else {
+            folderSelection = nil
+            selection = id
+        }
+    }
+
+    /// Opens a file from outside the list, with the folders above it, and scrolls to it.
+    private func open(_ id: FolderEntry.ID) {
+        select(id)
+        list.reveal(id)
+        reveal = RevealRequest(id)
+    }
+
+    private func step(_ move: (inout FolderList, FolderTree.Row.ID) -> FolderTree.Row.ID?) -> KeyPress.Result {
+        guard layout == .tree, let current = folderSelection ?? selection,
+              let next = move(&list, current) else { return .ignored }
+        select(next)
+        reveal = RevealRequest(next)
+        return .handled
+    }
+
+    private func dropHiddenFolderSelection() {
+        guard let folderSelection, !list.rows.contains(where: { $0.id == folderSelection }) else { return }
+        self.folderSelection = nil
     }
 
     private func rowContent(_ entry: FolderEntry) -> some View {
@@ -169,12 +275,14 @@ struct FolderComparisonView: View {
                             in: RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
-                    Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .help(entry.opensLinkPath ? "Symbolic link" : "")
+                    if layout == .flat || entry.opensLinkPath {
+                        Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .help(entry.opensLinkPath ? "Symbolic link" : "")
+                    }
                     Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                 }
-                if !entry.directory.isEmpty {
+                if layout == .flat, !entry.directory.isEmpty {
                     Text(entry.directory).font(.system(size: 10)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
@@ -379,7 +487,7 @@ struct FolderComparisonView: View {
         }
         return ReviewCommandActions(current: shownEntry.flatMap { review(for: $0) },
                                     selectNextUnreviewed: next.map { id in
-                                        { selection = id; reveal = RevealRequest(id) }
+                                        { open(id) }
                                     })
     }
 
@@ -566,11 +674,13 @@ struct FolderComparisonView: View {
         reviewItems = outcome.reviewItems
         reviews.adopt(outcome.reviewSnapshot)
         list.replace(entries: key == sortKey && ascending == sortAscending ? outcome.sorted : result.entries,
-                     issueCount: result.issues.count)
+                     issueCount: result.issues.count,
+                     sortedBy: key == sortKey && ascending == sortAscending ? key : .path,
+                     ascending: key == sortKey && ascending == sortAscending ? ascending : true)
         scanIssues = result.issues
         ignored = result.ignored
         if selection == nil || !list.entries.contains(where: { $0.id == selection }) {
-            selection = list.entries.first(where: { $0.status.isChange })?.id
+            selection = (list.visible.first { $0.status.isChange } ?? list.entries.first { $0.status.isChange })?.id
         }
         keepSelectionVisible()
         scanning = false
@@ -588,11 +698,12 @@ struct FolderComparisonView: View {
         let sorted = await Task.detached { FolderEntry.sorted(current, by: key, ascending: ascending) }.value
         guard !Task.isCancelled, request == scanRequest, !scanning,
               key == sortKey, ascending == sortAscending else { return }
-        list.replace(entries: sorted, issueCount: list.issueCount)
+        list.replace(entries: sorted, issueCount: list.issueCount, sortedBy: key, ascending: ascending)
         keepSelectionVisible()
     }
 
     private func keepSelectionVisible() {
+        dropHiddenFolderSelection()
         guard !list.visible.contains(where: { $0.id == selection }) else { return }
         selection = list.visible.first?.id
     }
