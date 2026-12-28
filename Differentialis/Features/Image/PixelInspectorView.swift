@@ -171,15 +171,17 @@ private struct PixelInspectorPanel: View {
     }
 
     private var sides: [Side] {
-        var colors = sampler?.colors(at: pixel) ?? (nil, nil)
-        var around = sampler?.neighborhoods(of: pixel, radius: Self.loupeRadius) ?? (nil, nil)
-        if swapped {
-            colors = (colors.b, colors.a)
-            around = (around.b, around.a)
-        }
+        let colors = sampler?.colors(at: pixel)
+        let around = sampler?.neighborhoods(of: pixel, radius: Self.loupeRadius)
         var sides: [Side] = []
-        if showsA { sides.append(Side(id: "A", tint: Theme.removed, color: colors.a, neighborhood: around.a)) }
-        if showsB { sides.append(Side(id: "B", tint: Theme.modified, color: colors.b, neighborhood: around.b)) }
+        if showsA {
+            sides.append(Side(id: "A", tint: Theme.removed, color: swapped ? colors?.b : colors?.a,
+                              neighborhood: swapped ? around?.b : around?.a))
+        }
+        if showsB {
+            sides.append(Side(id: "B", tint: Theme.modified, color: swapped ? colors?.a : colors?.b,
+                              neighborhood: swapped ? around?.a : around?.b))
+        }
         return sides
     }
 

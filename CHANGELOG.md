@@ -10,6 +10,12 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Added
+- **Pixel inspector for images.** The eyedropper button above an image comparison opens a panel for the pixel
+  under the pointer: its position, its color on both sides as hex and RGBA, how much each channel changed, and
+  the pixels around it enlarged. In Two-Up a ring marks the same pixel in the other image. The panel moves
+  aside when the pointer comes near.
+
 ### Fixed
 - **A slow start no longer makes a normal download look endless.** In a partial clone, when git's helper
   programs were slow to start, Differentialis could stop an ordinary download and keep that repository's
