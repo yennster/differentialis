@@ -1144,7 +1144,7 @@ struct GitRepository: Sendable {
         var watchdog: DispatchWorkItem?
         if let timeout {
             let item = DispatchWorkItem { running.terminateIfRunning() }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: item)
+            running.queue.asyncAfter(deadline: .now() + timeout, execute: item)
             watchdog = item
         }
         defer { watchdog?.cancel() }
@@ -1202,10 +1202,13 @@ private final class ProcessBox: @unchecked Sendable {
     let identifier: pid_t
     /// Whether git leads a group of its own, which everything it starts joins.
     let leadsGroup: Bool
+    /// Its own, since the shared ones wait while every thread they may use is busy.
+    let queue = DispatchQueue(label: "app.differentialis.git.watch", qos: .userInitiated)
     private let lock = NSLock()
     private var didTimeOut = false
     private var didRunAway = false
     private var isOver = false
+    private var nesting: Set<pid_t> = []
     private var timer: DispatchSourceTimer?
 
     init(_ process: Process) {
@@ -1228,7 +1231,7 @@ private final class ProcessBox: @unchecked Sendable {
     /// Looks at git's programs ten times a second.
     func watch() {
         guard leadsGroup else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(20))
         timer.setEventHandler { [weak self] in self?.stopIfRunningAway() }
         self.timer = timer
@@ -1242,7 +1245,7 @@ private final class ProcessBox: @unchecked Sendable {
 
     private func stopIfRunningAway() {
         lock.withLock {
-            guard isRunning(), !didRunAway, ProcessGroup.isRunningAway(identifier) else { return }
+            guard isRunning(), !didRunAway, ProcessGroup.isRunningAway(ProcessGroup.members(of: identifier), nesting: &nesting) else { return }
             didRunAway = true
             ProcessGroup.stop([identifier])
         }
@@ -1314,29 +1317,32 @@ enum ProcessGroup {
         }
     }
 
-    static func isRunningAway(_ group: pid_t) -> Bool { isRunningAway(members(of: group)) }
-
-    /// Whether a download runs inside another download, or the programs are nested too deep. A download asks
-    /// for everything it needs, so an honest server never causes the first. The number of programs alone tells
-    /// little: a server can have each download start several that end quickly, and never have many at once.
-    static func isRunningAway(_ members: [Member]) -> Bool {
+    /// Whether the programs don't come to an end: a download has had another inside it on two looks in a row,
+    /// or there are too many, or they are nested too deep. A download asks for everything it needs, so an
+    /// honest server never causes the first. One look isn't enough, because a program that git just started
+    /// has git's own arguments for a moment. The number alone tells little: a server can have each download
+    /// start several that end quickly, and never have many at once.
+    /// `nesting` holds the downloads that had another inside them on the look before.
+    static func isRunningAway(_ members: [Member], nesting: inout Set<pid_t>) -> Bool {
         if members.count > countLimit { return true }
         let byIdentifier = Dictionary(members.map { ($0.identifier, $0) }) { first, _ in first }
-        return members.contains { member in
-            var depth = 0, downloads = 0
-            var next: Member? = member
-            while let current = next {
+        var nestingNow: Set<pid_t> = []
+        for member in members {
+            var depth = 1
+            var ancestor = byIdentifier[member.parent]
+            while let current = ancestor {
                 depth += 1
-                if current.isDownload { downloads += 1 }
-                if downloads > 1 || depth > depthLimit { return true }
-                next = byIdentifier[current.parent]
+                if depth > depthLimit { return true }
+                if member.isDownload, current.isDownload { nestingNow.insert(current.identifier) }
+                ancestor = byIdentifier[current.parent]
             }
-            return false
         }
+        defer { nesting = nestingNow }
+        return !nesting.isDisjoint(with: nestingNow)
     }
 
     /// Those still running; ones that ended and wait for their parent to notice are left out.
-    private static func members(of group: pid_t) -> [Member] {
+    static func members(of group: pid_t) -> [Member] {
         #if canImport(Darwin)
         var identifiers = [pid_t](repeating: 0, count: 1_024)
         let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(group), &identifiers, Int32(identifiers.count * MemoryLayout<pid_t>.size))

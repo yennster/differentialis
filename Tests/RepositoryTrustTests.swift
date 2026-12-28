@@ -654,7 +654,7 @@ struct RepositoryTrustTests {
                 def do_GET(self):
                     number = record()
                     if kind == "slow": time.sleep(0.2)
-                    elif number > 24 and "info/refs" in self.path: return self.send_error(500)
+                    elif number > 36 and "info/refs" in self.path: return self.send_error(500)
                     super().do_GET()
                 def log_message(self, *arguments): pass
 
@@ -741,18 +741,29 @@ struct RepositoryTrustTests {
 
     @Test("what counts as programs that don't stop")
     func runawayShapes() {
-        func chain(_ downloads: [Bool]) -> [ProcessGroup.Member] {
-            downloads.enumerated().map { .init(identifier: pid_t($0.offset + 10), parent: pid_t($0.offset + 9), isDownload: $0.element) }
+        func chain(_ downloads: [Bool], from first: pid_t = 10) -> [ProcessGroup.Member] {
+            downloads.enumerated().map { .init(identifier: first + pid_t($0.offset), parent: first + pid_t($0.offset) - 1, isDownload: $0.element) }
         }
-        let download = [false, true, false, false]
-        #expect(!ProcessGroup.isRunningAway([]))
-        #expect(!ProcessGroup.isRunningAway(chain(download)))
-        #expect(ProcessGroup.isRunningAway(chain(download + download)))
-        #expect(!ProcessGroup.isRunningAway(chain(Array(repeating: false, count: 20))))
-        #expect(ProcessGroup.isRunningAway(chain(Array(repeating: false, count: 21))))
+        func isStopped(_ looks: [ProcessGroup.Member]...) -> Bool {
+            var nesting: Set<pid_t> = []
+            return looks.map { ProcessGroup.isRunningAway($0, nesting: &nesting) }.last ?? false
+        }
+        let download = [false, true, false, false], nested = chain(download + download)
+        #expect(!isStopped([]))
+        #expect(!isStopped(chain(download), chain(download)))
+        #expect(isStopped(nested, nested))
+        // The outer one goes on while those inside it change.
+        #expect(isStopped(nested, chain(download) + [.init(identifier: 90, parent: 13, isDownload: true)]))
+        // A helper that has only just been started still looks like the download that started it.
+        let justStarted = chain([false, true, true])
+        #expect(!isStopped(justStarted))
+        #expect(!isStopped(justStarted, chain(download), justStarted))
+        #expect(!isStopped(justStarted, chain([false, true, true], from: 50)))
+        #expect(!isStopped(chain(Array(repeating: false, count: 20))))
+        #expect(isStopped(chain(Array(repeating: false, count: 21))))
         let siblings = (0..<401).map { ProcessGroup.Member(identifier: pid_t($0 + 10), parent: 9, isDownload: true) }
-        #expect(!ProcessGroup.isRunningAway(Array(siblings.dropLast())))
-        #expect(ProcessGroup.isRunningAway(siblings))
+        #expect(!isStopped(Array(siblings.dropLast()), Array(siblings.dropLast())))
+        #expect(isStopped(siblings))
     }
 
     @Test("quitting stops git with everything it started, and git that starts later")
