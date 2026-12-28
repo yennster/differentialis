@@ -163,7 +163,6 @@ struct FolderComparisonView: View {
                                 if let review { ReviewToggle(review: review) }
                             }
                             .padding(.leading, layout == .tree ? FolderTreeRow.disclosureWidth : 0)
-                            .help(layout == .tree ? entry.relativePath : "")
                             .contextMenu { fileMenu(for: entry) }
                         }
                     }
@@ -270,6 +269,7 @@ struct FolderComparisonView: View {
                             .help(entry.opensLinkPath ? "Symbolic link" : "")
                     }
                     Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        .help(layout == .tree ? entry.relativePath : "")
                         .accessibilityLabel(layout == .tree ? entry.relativePath : entry.name)
                 }
                 if layout == .flat, !entry.directory.isEmpty {
