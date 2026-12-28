@@ -197,7 +197,8 @@ struct FolderComparisonView: View {
             .environment(\.showsSegmentTitles, false)
             Spacer()
             if layout == .tree {
-                treeButton("Expand All", systemImage: "arrow.up.and.line.horizontal.and.arrow.down", isEnabled: list.canExpand) {
+                treeButton("Expand All", systemImage: "arrow.up.and.line.horizontal.and.arrow.down",
+                           isEnabled: list.canExpand) {
                     list.expandAll()
                 }
                 treeButton("Collapse All", systemImage: "arrow.down.and.line.horizontal.and.arrow.up",
