@@ -57,6 +57,22 @@ struct PixelSamplerTests {
         #expect(mixed.colorSpaceName?.contains("P3") == true)
     }
 
+    @Test("The magnified part keeps its place at the image's edges")
+    func neighborhood() throws {
+        let sampler = try #require(PixelSampler(a: image(width: 9, height: 5, color: pattern),
+                                                b: image(width: 3, height: 3, color: pattern)))
+        let inside = try #require(sampler.neighborhoods(of: PixelPoint(x: 4, y: 2), radius: 2).a)
+        #expect(inside.frame == CGRect(x: 0, y: 0, width: 5, height: 5))
+        let corner = try #require(sampler.neighborhoods(of: PixelPoint(x: 0, y: 4), radius: 2).a)
+        #expect(corner.frame == CGRect(x: 2, y: 0, width: 3, height: 3))
+        let cropped = try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(corner.image), b: nil))
+        #expect(cropped.colors(at: PixelPoint(x: 0, y: 2)).a == sampler.colors(at: PixelPoint(x: 0, y: 4)).a)
+        // B ends before this pixel, but some of it is still in view.
+        let past = sampler.neighborhoods(of: PixelPoint(x: 4, y: 1), radius: 2).b
+        #expect(past?.frame == CGRect(x: 0, y: 1, width: 1, height: 3))
+        #expect(sampler.neighborhoods(of: PixelPoint(x: 8, y: 1), radius: 2).b == nil)
+    }
+
     @Test("Grayscale images read as sRGB")
     func grayscale() throws {
         let gray = CGImage(width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 2,

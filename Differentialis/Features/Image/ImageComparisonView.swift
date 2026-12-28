@@ -68,6 +68,8 @@ struct ImageComparisonView: View {
     @State private var twoUpFraction: CGFloat = 0.5
     @State private var twoUpDragBase: CGFloat?
     @State private var zoom = ZoomPanState()
+    @AppStorage("imagePixelInspector") private var inspectsPixels = false
+    @State private var inspector = PixelInspector()
     @State private var loadError: String?
     @State private var loadToken: UUID?
     @State private var imageRevision: UUID?
@@ -84,6 +86,13 @@ struct ImageComparisonView: View {
             PathBar(a: displayedA, b: displayedB) { toolbar }
             Divider().opacity(0.4)
             canvas
+                .environment(\.pixelInspector, inspectsPixels ? inspector : nil)
+                .overlay {
+                    if inspectsPixels, aImage != nil || bImage != nil {
+                        PixelInspectorOverlay(inspector: inspector, showsA: aImage != nil, showsB: bImage != nil,
+                                              swapped: swapped)
+                    }
+                }
             infoBar
         }
         .focusedSceneValue(\.diffCommands, DiffCommandActions(
@@ -134,6 +143,7 @@ struct ImageComparisonView: View {
         }
         .onChange(of: swapped, initial: true) { _, swapped in fileModeStatus?.swapped = swapped }
         .onDisappear { fileModeStatus?.swapped = false }
+        .task(id: InspectionKey(isOn: inspectsPixels, revision: imageRevision)) { await readPixelsIfNeeded() }
         .task(id: differenceTaskKey) { await renderDifferenceIfNeeded() }
         .onChange(of: mode) { _, newMode in
             if newMode != .oneUp { blinking = false }
@@ -145,6 +155,11 @@ struct ImageComparisonView: View {
         let a: ComparisonSource
         let b: ComparisonSource
         let revision: Int
+    }
+
+    private struct InspectionKey: Hashable {
+        let isOn: Bool
+        let revision: UUID?
     }
 
     private var taskKey: LoadKey { LoadKey(a: a, b: b, revision: changesetRevision) }
@@ -319,6 +334,15 @@ struct ImageComparisonView: View {
             toleranceControl
         }
 
+        Button { inspectsPixels.toggle() } label: {
+            Image(systemName: "eyedropper")
+                .foregroundStyle(inspectsPixels ? Theme.brand : .primary)
+        }
+        .buttonStyle(.borderless)
+        .help(inspectsPixels ? "Hide the pixel inspector" : "Inspect pixels")
+        .accessibilityLabel("Pixel inspector")
+        .accessibilityAddTraits(inspectsPixels ? .isSelected : [])
+
         FilePropertiesButton(a: displayedA, b: displayedB)
     }
 
@@ -479,6 +503,7 @@ struct ImageComparisonView: View {
             diffState = .idle
             loadError = nil
             zoom.reset()
+            inspector.pixel = nil
         }
         let a = a, b = b
         let key = taskKey
@@ -499,6 +524,17 @@ struct ImageComparisonView: View {
         }
         // Publishing a new revision starts difference rendering only when Difference mode is active.
         imageRevision = UUID()
+    }
+
+    /// Decodes the pair for the inspector while it is open, and lets go of it otherwise.
+    private func readPixelsIfNeeded() async {
+        inspector.reading = .loading
+        guard inspectsPixels, imageRevision != nil else { return }
+        inspector.start(on: AlignedCanvasLayout([loadedAImage, loadedBImage].compactMap { $0?.pixelSize }))
+        let pair = Unchecked((loadedAImage, loadedBImage))
+        let sampler = await offMain { PixelSampler(a: pair.value.0, b: pair.value.1) }
+        guard !Task.isCancelled else { return }
+        inspector.reading = sampler.map(PixelInspector.Reading.ready) ?? .unavailable
     }
 
     private func renderDifferenceIfNeeded() async {
@@ -566,6 +602,7 @@ struct SplitImageView: View {
     var body: some View {
         GeometryReader { geo in
             let splitX = geo.size.width * fraction
+            let layout = AlignedCanvasLayout([a.pixelSize, b.pixelSize])
             ZStack(alignment: .topLeading) {
                 // A shows left of the divider and B right of it, each cut off there, so transparent
                 // areas show the canvas background rather than the other image.
@@ -584,6 +621,9 @@ struct SplitImageView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .zoomPanGestures(zoom)
+                    .inspectsPixels(in: geo, extent: layout.canvas) {
+                        ImagePlacement(layout: layout, viewSize: geo.size, zoom: zoom, displayScale: $0)
+                    }
 
                 ZStack {
                     Rectangle().fill(Theme.brand).frame(width: 2).frame(maxHeight: .infinity)

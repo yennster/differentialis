@@ -115,6 +115,20 @@ struct ImageGeometryTests {
             }
         }
     }
+
+    @Test("The inspector's panel moves up only while the pointer is where it sits")
+    func panelPosition() {
+        let canvas = CGRect(x: 250, y: 100, width: 800, height: 600)
+        let panel = CGSize(width: 480, height: 130)
+        func isAtTop(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            PixelInspectorPosition.isAtTop(pointer: CGPoint(x: x, y: y), canvas: canvas, panel: panel)
+        }
+        #expect(isAtTop(300, 650) && isAtTop(740, 560))
+        // Including where it has moved to, so it goes back.
+        #expect(!isAtTop(300, 150) && !isAtTop(900, 650) && !isAtTop(650, 400))
+        #expect(!isAtTop(100, 650))
+        #expect(!PixelInspectorPosition.isAtTop(pointer: nil, canvas: canvas, panel: panel))
+    }
 }
 
 @Suite("Pixel colors and their difference")

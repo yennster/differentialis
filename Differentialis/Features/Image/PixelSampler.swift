@@ -9,6 +9,7 @@ final class PixelSampler: Sendable {
 
     /// The name of the color space the values are in, unless it is the usual sRGB.
     let colorSpaceName: String?
+    let colorSpace: CGColorSpace
     private let a: PixelBuffer?
     private let b: PixelBuffer?
 
@@ -26,6 +27,7 @@ final class PixelSampler: Sendable {
             guard zip(images, buffers).allSatisfy({ ($0 == nil) == ($1 == nil) }) else { continue }
             a = buffers[0]
             b = buffers[1]
+            colorSpace = space
             colorSpaceName = space.name == CGColorSpace.sRGB || space == CGColorSpaceCreateDeviceRGB()
                 ? nil : NSColorSpace(cgColorSpace: space)?.localizedName
             return
@@ -36,6 +38,11 @@ final class PixelSampler: Sendable {
     /// Both sides' colors at `pixel`; `nil` for a side that doesn't reach that far.
     func colors(at pixel: PixelPoint) -> (a: PixelColor?, b: PixelColor?) {
         (a?.color(at: pixel), b?.color(at: pixel))
+    }
+
+    /// The pixels from `radius` before `pixel` to `radius` after it, on each side.
+    func neighborhoods(of pixel: PixelPoint, radius: Int) -> (a: PixelNeighborhood?, b: PixelNeighborhood?) {
+        (a?.neighborhood(of: pixel, radius: radius), b?.neighborhood(of: pixel, radius: radius))
     }
 
     /// The images' own space when they share one, so the values are those in the files, else
@@ -54,10 +61,28 @@ final class PixelSampler: Sendable {
     }
 }
 
+extension PixelColor {
+    func cgColor(in space: CGColorSpace?) -> CGColor? {
+        let c = bytes
+        return space.flatMap {
+            CGColor(colorSpace: $0, components: [c.r, c.g, c.b, c.a].map { CGFloat($0) / 255 })
+        }
+    }
+}
+
+/// Part of an image around one pixel. At an edge it is smaller than the square asked for.
+struct PixelNeighborhood {
+    let image: CGImage
+    /// Where `image` goes in that square, in pixels from its top-left corner.
+    let frame: CGRect
+}
+
 /// One decoded image. Never written after `init`, which makes sharing it safe.
 private final class PixelBuffer: @unchecked Sendable {
     private let context: CGContext
     private let isDeep: Bool
+    /// The same pixels as an image, which shares the context's memory.
+    private let image: CGImage
 
     init?(_ image: CGImage, colorSpace: CGColorSpace) {
         let opaque = [.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
@@ -71,8 +96,18 @@ private final class PixelBuffer: @unchecked Sendable {
         context.interpolationQuality = .none
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let copy = context.makeImage() else { return nil }
         self.context = context
+        self.image = copy
         isDeep = deep
+    }
+
+    func neighborhood(of pixel: PixelPoint, radius: Int) -> PixelNeighborhood? {
+        let side = CGFloat(radius * 2 + 1)
+        let square = CGRect(x: CGFloat(pixel.x - radius), y: CGFloat(pixel.y - radius), width: side, height: side)
+        let part = square.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !part.isEmpty, let cropped = image.cropping(to: part) else { return nil }
+        return PixelNeighborhood(image: cropped, frame: part.offsetBy(dx: -square.minX, dy: -square.minY))
     }
 
     func color(at pixel: PixelPoint) -> PixelColor? {

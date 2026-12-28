@@ -14,6 +14,10 @@ struct ZoomableImageView: View {
             ZoomableImageLayer(image: image, alignedWith: alignedWith, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
+                .inspectsPixels(in: geo, extent: image.pixelSize) {
+                    ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
+                                   alignedWith: alignedWith?.pixelSize, viewSize: geo.size, zoom: zoom, displayScale: $0)
+                }
         }
         .background(CanvasBackgroundView())
         .clipped()
@@ -231,6 +235,9 @@ struct AlignedImageView: View {
             AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
+                .inspectsPixels(in: geo, extent: layout.canvas) {
+                    ImagePlacement(layout: layout, viewSize: geo.size, zoom: zoom, displayScale: $0)
+                }
         }
         .background(CanvasBackgroundView())
         .clipped()

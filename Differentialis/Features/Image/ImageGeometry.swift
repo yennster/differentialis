@@ -121,3 +121,16 @@ struct ImagePlacement: Equatable {
                width: pointsPerPixel.width, height: pointsPerPixel.height)
     }
 }
+
+/// Which end of the canvas the inspector's panel sits at, so it never covers the pixel pointed at.
+enum PixelInspectorPosition {
+    static let margin: CGFloat = 12
+
+    /// Whether the panel leaves its place at the bottom left for the top left: when the pointer is
+    /// there, or close to it. Both `pointer` and `canvas` are in the same coordinates.
+    static func isAtTop(pointer: CGPoint?, canvas: CGRect, panel: CGSize) -> Bool {
+        guard let pointer, canvas.contains(pointer) else { return false }
+        return CGRect(x: canvas.minX, y: canvas.maxY - margin * 2 - panel.height,
+                      width: margin * 2 + panel.width, height: margin * 2 + panel.height).contains(pointer)
+    }
+}
