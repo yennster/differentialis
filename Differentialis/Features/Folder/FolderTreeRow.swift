@@ -9,7 +9,7 @@ struct FolderTreeRow: View {
     static let disclosureWidth: CGFloat = 16
 
     /// Smaller steps in very deep folders, which would otherwise leave no room for names.
-    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 8) * 14 + min(max(depth - 8, 0), 16) * 4) }
+    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 8) * 14 + min(max(depth - 8, 0), 8) * 4) }
 
     private var title: AttributedString {
         var slash = AttributedString(" / ")

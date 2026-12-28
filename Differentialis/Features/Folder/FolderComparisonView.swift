@@ -152,7 +152,7 @@ struct FolderComparisonView: View {
                         switch row.content {
                         case .folder(let folder, let isCollapsed):
                             FolderTreeRow(folder: folder, isCollapsed: isCollapsed) {
-                                selection.pick(folder.id, in: list)
+                                selection.pick(folder.id)
                                 isListFocused = true   // For the arrow keys: a button takes no focus.
                                 list.setCollapsed(!isCollapsed, folder)
                             }
@@ -228,12 +228,12 @@ struct FolderComparisonView: View {
     }
 
     private var rowSelection: Binding<FolderTree.Row.ID?> {
-        Binding { selection.row } set: { selection.pick($0, in: list) }
+        Binding { selection.row } set: { selection.pick($0) }
     }
 
     /// Selects a row from outside the list, with the folders above it open.
     private func show(_ id: FolderTree.Row.ID) {
-        selection.pick(id, in: list)
+        selection.pick(id)
         list.reveal(id)
         scroll(to: id)
     }
@@ -246,7 +246,7 @@ struct FolderComparisonView: View {
     private func step(_ move: (inout FolderList, FolderTree.Row.ID) -> FolderTree.Row.ID?) -> KeyPress.Result {
         guard layout == .tree, let current = selection.row,
               let next = move(&list, current) else { return .ignored }
-        selection.pick(next, in: list)
+        selection.pick(next)
         scroll(to: next)
         return .handled
     }

@@ -176,26 +176,17 @@ struct FolderSelection: Equatable {
 
     var row: FolderTree.Row.ID? { folder ?? file }
 
-    /// A pick in the list; nil when the list deselects.
-    mutating func pick(_ id: FolderTree.Row.ID?, in list: FolderList) {
-        if let id {
-            if FolderTree.isFolder(id) { folder = id } else { self = FolderSelection(file: id) }
-        } else if !isRowListed(in: list) {
-            // The highlighted row went away with its collapsed folder.
-        } else if folder != nil {
-            folder = nil
-        } else {
-            file = nil
-        }
+    /// A pick in the list. Nil, from a click below the rows or a collapsed folder taking the highlighted
+    /// row away, leaves the file open.
+    mutating func pick(_ id: FolderTree.Row.ID?) {
+        if let id, FolderTree.isFolder(id) { folder = id } else { self = FolderSelection(file: id ?? file) }
     }
 
     /// Drops a highlighted folder that's no longer listed, and moves off a file the filter hides.
     mutating func update(for list: FolderList) {
-        if folder != nil, !isRowListed(in: list) { folder = nil }
+        if let folder, !list.rows.contains(where: { $0.id == folder }) { self.folder = nil }
         if !list.visible.contains(where: { $0.id == file }) { file = list.visible.first?.id }
     }
-
-    private func isRowListed(in list: FolderList) -> Bool { list.rows.contains { $0.id == row } }
 }
 
 /// Why the folder file list is empty. Resolved only when no entry passes the current mode and filters.

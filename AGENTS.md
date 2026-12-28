@@ -688,8 +688,8 @@ Important feature invariants:
   don't depend on what's collapsed. A folder's row ID ends in `/`, which tells it from a file at the
   same path on the other side. `FolderSelection` keeps a highlighted folder apart from the open
   file, which stays open. A query or status filter has its own collapsed folders and starts with none.
-  Folder counts follow the rows' badges, so a file that couldn't be compared counts as `!`, while the
-  header counts it as modified. The tree is built, and its folders sorted, on the main actor.
+  Folder counts follow the rows' badges, so a file that couldn't be compared, or is Unknown, counts
+  as `!`; the header counts the first as modified and leaves the second out. The tree is built, and its folders sorted, on the main actor.
 
 ## Git snapshot semantics
 
