@@ -162,7 +162,7 @@ enum MarkdownParser {
             case .heading(let level, _): block.content = .heading(level: level, words)
             case .paragraph: block.content = .paragraph(words)
             case .table: if let table { block.content = .table(table) }
-            case .code, .html, .rule: break
+            case .code, .html, .rule, .component, .output: break
             }
             if let quote = newQuote, case .paragraph(var text) = block.content,
                let alert = MarkdownAlert.take(from: &text) {

@@ -131,6 +131,9 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
 | `Tests/DisplayLineTests.swift` | Display tab expansion to column-aligned stops, Show Invisibles marks (trailing whitespace separately), source-to-display range mapping, per-line endings aligned with `LineDiff.split` |
 | `Tests/MarkdownDiffTests.swift` | Rendered Markdown diff: pairing edited blocks, highlights (words, style, links, checkboxes, table cells/rows/columns, code lines), list renumbering, front matter, byte equality, tracked-changes weaving that reduces to either version, excerpts of enormous blocks, column widths, bounded time |
+| `Tests/MarkdownMDXTests.swift` | MDX: components, properties, nesting, code and expressions, what stays Markdown, fences and comments, markers, `{r}` fences, depth and time limits, random text |
+| `Tests/MarkdownFootnoteTests.swift` | Footnote numbering and order, code left alone, adding a note, alert markers and kinds, time limits |
+| `Tests/NotebookTests.swift` | Jupyter notebooks: cells, output (streams, errors, pictures and HTML named), reruns, damaged and hostile files |
 | `Tests/MarkdownParserTests.swift` | (Mac only) What Foundation's Markdown parser gives for the constructs the preview shows, links that may open, HTML kept as text, deep nesting, the size limit |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side, room for the copy arrows |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), code inside Markdown fences and HTML scripts and styles, diffs (hunk counts, merge hunks, mail patches), Character offsets, size limits |
@@ -254,7 +257,7 @@ using a private sentinel ref inside `.gitBlob`; use the constructor and
   comparisons, image presentation, and `FilePropertiesView`.
 - `Comparison.mode(for:_:)` checks folder, then image, then binary, otherwise text. That is the
   **detected** mode; the header's View As menu can override it. `Comparison.viewAsModes(detected:)`
-  lists what each mode offers (text offers binary, and a preview when either name is a Markdown file's; binary and image offer text/image/binary;
+  lists what each mode offers (text offers binary, and a preview when either name is a Markdown file's or a notebook's; binary and image offer text/image/binary;
   folder, merge, and pasted offer nothing) and `resolvedMode(detected:override:)` applies a choice.
   Choices live in `AppModel.modeOverrides` (`Models/ComparisonModeOverrides.swift`) for the whole
   session, keyed by the two sources rather than the `Comparison`, because repository, changeset,
@@ -558,7 +561,14 @@ parser, so that file is Mac only and everything after it builds on both. `Markdo
 gives `MarkdownMarks` in **Character** offsets into a block's text. `MarkdownWoven` writes a changed
 pair as one block for tracked changes in Unified. Line-matching options don't apply here.
 
-A document is untrusted: the preview never uses a web view, runs HTML, or loads an image, and only
+Passes over the source run before Foundation's parser, since it knows only plain GitHub Markdown:
+`MarkdownMDX` (by file name) takes out components and code, and `MarkdownFootnotes` takes out footnotes.
+Each leaves random marker words behind, and its `restore` turns them back into blocks, so lists and link
+definitions still work around them. `MarkdownAlert` is read off a quote's first paragraph. `Notebook` reads
+`.ipynb` cells, and its Markdown cells go through the same parser. All but the parser itself build and are
+tested on Linux. New passes need a time test on text built to be slow (see `MarkdownMDXTests`).
+
+A document is untrusted: the preview never uses a web view, evaluates MDX or a notebook's code, runs HTML, or loads an image, and only
 `MarkdownLink.openable` links (web and mail) can be clicked. Keep it so. Foundation's parser is slow on
 large files and can't be cancelled, hence `MarkdownParser.maximumBytes`, and may recurse, hence
 `isTooDeep` and a thread with a large stack; a link whose text shows another site's address can't be
@@ -570,7 +580,7 @@ clicked (`isMisleading`). Blocks are laid out whole, hence
 | Feature | Owning code and responsibilities |
 | --- | --- |
 | Text diff | `Features/Text/TextComparisonView.swift`: async load (diff and syntax tokens off-main), line-matching options (whitespace, case, blank lines, text filters; `LineMatchingMenu`, with the list in `Features/Settings/TextFiltersSettings.swift`), split/unified layout, gaps, navigation, format diagnostics, Find and Go to Line (`FindBar.swift`, matching in `Diff/TextSearch.swift`); `DiffRowView.swift` renders highlighted rows (syntax foregrounds under change backgrounds; each line is an equatable `DiffLineText`, so pass it whatever changes its look, except theme settings, which it reads itself); `OverviewRulerView.swift` draws the change overview ruler (also in merge Review) |
-| Markdown preview | `Features/Markdown/MarkdownPreviewView.swift`: load, split/unified rows, the three `MarkdownPreviewStyle`s; `MarkdownBlockView.swift`: one block as styled text; `MarkdownTableLayout.swift`; see Markdown preview below |
+| Markdown preview | `Features/Markdown/MarkdownPreviewView.swift`: load, split/unified rows, the three `MarkdownPreviewStyle`s (how changes are marked) and `MarkdownPreviewLayout`s (how code, alerts, and components are drawn); `MarkdownBlockView.swift`: one block as styled text; `MarkdownTableLayout.swift`; see Markdown preview below |
 | Pasted text | `PastedTextComparisonView.swift`: live analysis with typing debounce, editor/diff/preview presentations, hunk actions; `PastedTextAnalysis.swift` shapes rows into UTF-16 decorations and scroll mappings |
 | Native editors | `DiffTextEditor.swift`: TextKit 1 `NSTextView`, line-number ruler, SwiftUI representable, `PastedTextEditorController` for edits/scroll synchronization/shared undo; `FileTextEditPane.swift`: a file diff's Edit presentation |
 | Three-way merge | `MergeView.swift`: Review and editable Result (`PlainCodeEditor.swift`), hunk choices, format resolution, conflict navigation (`Diff/MergeNavigation.swift`), syntax-aware proposals (`SyntaxMergeProposalView.swift`), save warnings and atomic save in the sources' shared encoding |
