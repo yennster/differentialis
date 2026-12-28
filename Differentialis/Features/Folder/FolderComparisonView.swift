@@ -9,6 +9,7 @@ struct FolderComparisonView: View {
     @State private var selection: FolderEntry.ID?
     /// The folder highlighted in the tree instead of the open file, which stays open.
     @State private var folderSelection: FolderTree.Folder.ID?
+    @FocusState private var isListFocused: Bool
     @AppStorage(FolderList.Layout.key) private var layout = FolderList.Layout.flat
     @State private var scanning = true
     /// A Refresh (⌘R) is rescanning with the current list still on screen.
@@ -151,6 +152,7 @@ struct FolderComparisonView: View {
                         case .folder(let folder, let isCollapsed):
                             FolderTreeRow(folder: folder, isCollapsed: isCollapsed) {
                                 folderSelection = folder.id
+                                isListFocused = true   // For the arrow keys: a button takes no focus.
                                 list.setCollapsed(!isCollapsed, folder)
                             }
                         case .file(let entry):
@@ -169,6 +171,7 @@ struct FolderComparisonView: View {
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .focused($isListFocused)
                 .onKeyPress(.leftArrow) { step { $0.stepOut(from: $1) } }
                 .onKeyPress(.rightArrow) { step { $0.stepIn(from: $1) } }
                 .scrolls(to: reveal)
