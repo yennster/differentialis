@@ -11,7 +11,7 @@ reaches `main` and CI publishes it.
 ## [Unreleased]
 
 ### Fixed
-- **A slow Mac no longer makes a normal download look endless.** In a partial clone, when git's helper
+- **A slow start no longer makes a normal download look endless.** In a partial clone, when git's helper
   programs were slow to start, Differentialis could stop an ordinary download and keep that repository's
   downloads and filters off until you reopened the app.
 

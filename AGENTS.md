@@ -805,8 +805,9 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   `RepositoryConfiguration`, and a new file it reads settings from in `inspect`'s evidence, each with a
   test. Run git only through it. While git runs, `ProcessBox` watches its process group. A download inside a download,
   very deep nesting, or hundreds of programs (`ProcessGroup.isRunningAway`; a server can stay under a
-  count alone, and a copy of git that hasn't started its own program yet is no download) stops them all, and `runData` tries again with that repository's downloads and filters off until
-  the app is next started. A timeout or quitting (`GitRuns`) stops the whole group too, never only git,
+  count alone) stops them all, and `runData` tries again with that repository's downloads and filters off until
+  the app is next started. A program that is slow to start is still a copy of git, with git's arguments, so
+  `members` never counts one as a download before it has started. A timeout or quitting (`GitRuns`) stops the whole group too, never only git,
   because what git started goes on without it. That is safe only while the app just reads with git. Drain stdout/stderr concurrently before
   waiting to avoid pipe deadlocks. Use `runData` for bytes; `run` is lossy UTF-8 for
   metadata, so invalid bytes do not blank an entire result.

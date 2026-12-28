@@ -754,7 +754,7 @@ struct RepositoryTrustTests {
         #expect(isStopped(nested, nested))
         // The outer one goes on while those inside it change.
         #expect(isStopped(nested, chain(download) + [.init(identifier: 90, parent: 13, isDownload: true)]))
-        // On one look alone, a program that is changing can seem to be a download.
+        // One look alone never stops anything.
         let justStarted = chain([false, true, true])
         #expect(!isStopped(justStarted))
         #expect(!isStopped(justStarted, chain(download), justStarted))

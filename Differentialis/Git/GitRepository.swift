@@ -1322,9 +1322,9 @@ enum ProcessGroup {
 
     /// Whether the programs don't come to an end: a download has had another inside it on two looks in a row,
     /// or there are too many, or they are nested too deep. A download asks for everything it needs, so an
-    /// honest server never causes the first. One look isn't enough, because the programs change while they are
-    /// being looked at. The number alone tells little: a server can have each download start several that end
-    /// quickly, and never have many at once.
+    /// honest server never causes the first. The second look is a safety margin, since the programs aren't all
+    /// looked at in the same instant. The number alone tells little: a server can have each download start
+    /// several that end quickly, and never have many at once.
     /// `nesting` holds the downloads that had another inside them on the look before.
     static func isRunningAway(_ members: [Member], nesting: inout Set<pid_t>) -> Bool {
         if members.count > countLimit { return true }
@@ -1346,7 +1346,8 @@ enum ProcessGroup {
 
     /// Those still running; ones that ended and wait for their parent to notice are left out. A program starts
     /// as a copy of its parent, with the parent's arguments, for as long as the start takes. Such a copy isn't
-    /// a download yet. That is read before the arguments, which are then never older than it.
+    /// a download yet. Whether it has started its own program is read before its arguments, so that the
+    /// parent's arguments never count as its own.
     static func members(of group: pid_t) -> [Member] {
         #if canImport(Darwin)
         var identifiers = [pid_t](repeating: 0, count: 1_024)
