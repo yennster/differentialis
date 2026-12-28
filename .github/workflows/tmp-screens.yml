@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tmp-screens-jnhg0v-3
+  group: tmp-screens-jnhg0v-4
   cancel-in-progress: true
 jobs:
   shots:
@@ -16,7 +16,6 @@ jobs:
       matrix:
         include:
           - {name: strips, a: wide.png, b: tall.png, opt: '-O'}
-          - {name: strips-debug, a: wide.png, b: tall.png, opt: '-Onone'}
           - {name: halved, a: small-a.png, b: small-b.png, opt: '-O'}
           - {name: whole, a: photo-a.png, b: photo-b.png, opt: '-O'}
     env: {A: '${{ matrix.a }}', B: '${{ matrix.b }}'}
