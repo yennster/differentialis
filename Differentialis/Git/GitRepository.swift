@@ -1322,9 +1322,9 @@ enum ProcessGroup {
 
     /// Whether the programs don't come to an end: a download has had another inside it on two looks in a row,
     /// or there are too many, or they are nested too deep. A download asks for everything it needs, so an
-    /// honest server never causes the first. One look isn't enough, because a program that git just started
-    /// has git's own arguments for a moment. The number alone tells little: a server can have each download
-    /// start several that end quickly, and never have many at once.
+    /// honest server never causes the first. One look isn't enough, because the programs change while they are
+    /// being looked at. The number alone tells little: a server can have each download start several that end
+    /// quickly, and never have many at once.
     /// `nesting` holds the downloads that had another inside them on the look before.
     static func isRunningAway(_ members: [Member], nesting: inout Set<pid_t>) -> Bool {
         if members.count > countLimit { return true }
@@ -1344,7 +1344,9 @@ enum ProcessGroup {
         return !nesting.isDisjoint(with: nestingNow)
     }
 
-    /// Those still running; ones that ended and wait for their parent to notice are left out.
+    /// Those still running; ones that ended and wait for their parent to notice are left out. A program starts
+    /// as a copy of its parent, with the parent's arguments, for as long as the start takes. Such a copy isn't
+    /// a download yet. That is read before the arguments, which are then never older than it.
     static func members(of group: pid_t) -> [Member] {
         #if canImport(Darwin)
         var identifiers = [pid_t](repeating: 0, count: 1_024)
@@ -1353,19 +1355,21 @@ enum ProcessGroup {
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(identifier, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != UInt32(SZOMB) else { return nil }
-            return Member(identifier: identifier, parent: pid_t(info.pbi_ppid), isDownload: isDownload(arguments(of: identifier)))
+            let hasStarted = info.pbi_flags & UInt32(PROC_FLAG_EXEC) != 0
+            return Member(identifier: identifier, parent: pid_t(info.pbi_ppid), isDownload: hasStarted && isDownload(arguments(of: identifier)))
         }
         #else
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
         return entries.compactMap { entry in
             guard let identifier = pid_t(entry), getpgid(identifier) == group,
                   let file = FileManager.default.contents(atPath: "/proc/\(entry)/stat") else { return nil }
-            // `number (name) state parent …`
+            // `number (name) state parent group session terminal terminal-group flags …`
             let text = String(decoding: file, as: UTF8.self)
             guard let close = text.lastIndex(of: ")") else { return nil }
             let rest = text[text.index(after: close)...].split(separator: " ")
-            guard rest.count > 1, rest[0] != "Z", let parent = pid_t(rest[1]) else { return nil }
-            return Member(identifier: identifier, parent: parent, isDownload: isDownload(arguments(of: identifier)))
+            guard rest.count > 6, rest[0] != "Z", let parent = pid_t(rest[1]), let flags = UInt32(rest[6]) else { return nil }
+            let hasStarted = flags & 0x40 == 0 // PF_FORKNOEXEC
+            return Member(identifier: identifier, parent: parent, isDownload: hasStarted && isDownload(arguments(of: identifier)))
         }
         #endif
     }
