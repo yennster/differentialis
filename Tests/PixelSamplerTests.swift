@@ -123,9 +123,10 @@ struct PixelSamplerTests {
         let untagged = image(width: 2, height: 1, space: CGColorSpaceCreateDeviceRGB()) { x, _ in colors[x] + [255] }
         let palette = try #require(CGColorSpace(indexedBaseSpace: space(CGColorSpace.sRGB), last: 1,
                                                 colorTable: colors.flatMap { $0 }))
+        let indexes = try #require(CGDataProvider(data: Data([0, 1] as [UInt8]) as CFData))
         let indexed = ImageDiffRenderer.bitmapImage(try #require(CGImage(
             width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 2, space: palette, bitmapInfo: [],
-            provider: try #require(CGDataProvider(data: Data([0, 1] as [UInt8]) as CFData)), decode: nil,
+            provider: indexes, decode: nil,
             shouldInterpolate: false, intent: .defaultIntent)))
         for other in [untagged, indexed] {
             let sampler = try #require(PixelSampler(a: tagged, b: other))
