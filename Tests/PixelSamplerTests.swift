@@ -116,6 +116,26 @@ struct PixelSamplerTests {
         #expect(changed == stats.changedPixels && changed > 100)
     }
 
+    @Test("Untagged and palette images match the same sRGB colors, here and in Difference")
+    func sourceSpaces() throws {
+        let colors: [[UInt8]] = [[200, 100, 50], [10, 220, 130]]
+        let tagged = image(width: 2, height: 1) { x, _ in colors[x] + [255] }
+        let untagged = image(width: 2, height: 1, space: CGColorSpaceCreateDeviceRGB()) { x, _ in colors[x] + [255] }
+        let palette = try #require(CGColorSpace(indexedBaseSpace: space(CGColorSpace.sRGB), last: 1,
+                                                colorTable: colors.flatMap { $0 }))
+        let indexed = ImageDiffRenderer.bitmapImage(try #require(CGImage(
+            width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 2, space: palette, bitmapInfo: [],
+            provider: try #require(CGDataProvider(data: Data([0, 1] as [UInt8]) as CFData)), decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent)))
+        for other in [untagged, indexed] {
+            let sampler = try #require(PixelSampler(a: tagged, b: other))
+            #expect(sampler.colorSpaceName == nil)
+            #expect(sampler.colors(at: PixelPoint(x: 0, y: 0)).b?.hex == "#C86432FF")
+            #expect(sampler.colors(at: PixelPoint(x: 1, y: 0)).b?.hex == "#0ADC82FF")
+            #expect(try #require(ImageDiffRenderer.differenceWithStats(tagged, other)).stats.changedPixels == 0)
+        }
+    }
+
     @Test("An enormous image is refused before it is drawn, and a stopped read gives nothing")
     func limits() {
         let huge = NSImage(size: NSSize(width: 60_000, height: 60_000))
@@ -131,12 +151,13 @@ struct PixelSamplerTests {
     @Test("Zoomed in, each pixel is where it is drawn", arguments: [false, true])
     @MainActor
     func matchesDrawingPixelByPixel(actualPixels: Bool) throws {
-        let image = self.image(width: 20, height: 14) { x, y in
+        // In Fit, a large image zoomed all the way in.
+        let image = self.image(width: actualPixels ? 20 : 200, height: actualPixels ? 14 : 140) { x, y in
             [(x + y).isMultiple(of: 2) ? 230 : 20, x.isMultiple(of: 3) ? 220 : 40, y.isMultiple(of: 3) ? 210 : 30, 255]
         }
         let zoom = ZoomPanState()
         if actualPixels { zoom.showActualPixels() }
-        zoom.zoom(by: actualPixels ? 24 : 3)
+        zoom.zoom(by: 24)
         zoom.offset = CGSize(width: 31, height: -17)
         let viewSize = CGSize(width: 180, height: 120)
         let placement = ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size, alignedWith: nil,

@@ -162,6 +162,7 @@ struct PixelColorTests {
     func delta() {
         let d = PixelColorDelta(from: color(216, 115, 161), to: color(200, 200, 161))
         #expect(text(d) == ["\u{2212}16", "+85", "0", "0"] && d.isChanged)
+        #expect(d.text == "\u{2212}16 +85 0 0")
         #expect(!PixelColorDelta(from: color(1, 2, 3, 4), to: color(1, 2, 3, 4)).isChanged)
     }
 

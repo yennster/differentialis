@@ -59,8 +59,8 @@ private struct PixelInspectionModifier: ViewModifier {
                     inspector.pointer = nil
                 }
             }
-            // Zooming moves the image under a pointer that stays still.
-            .onChange(of: placement(displayScale).pointsPerPixel) {
+            // Zooming, and ⌘0 after a pan, move the image under a pointer that stays still.
+            .onChange(of: placement(displayScale)) {
                 guard let inspector, let pointer = inspector.pointer else { return }
                 let point = local(pointer)
                 guard CGRect(origin: .zero, size: pane.size).contains(point),
@@ -125,7 +125,8 @@ struct PixelInspectorOverlay: View {
             let corner = PixelInspectorCorner.clear(of: inspector.pointer, canvas: geo.frame(in: .global),
                                                     panel: panelSize)
             if let pixel = inspector.pixel {
-                PixelInspectorPanel(pixel: pixel, reading: inspector.reading, showsA: showsA, showsB: showsB, swapped: swapped)
+                PixelInspectorPanel(pixel: pixel, reading: inspector.reading, showsA: showsA, showsB: showsB, swapped: swapped,
+                                    isTall: geo.size.height >= 500)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
                     .padding(PixelInspectorCorner.margin)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: alignment(corner))
@@ -152,6 +153,8 @@ private struct PixelInspectorPanel: View {
     let showsA: Bool
     let showsB: Bool
     let swapped: Bool
+    /// Whether the pane is twice as tall as the stacked layout, so that one of its corners is always clear.
+    let isTall: Bool
 
     /// One side at the inspected pixel.
     private struct Side: Identifiable {
@@ -171,11 +174,13 @@ private struct PixelInspectorPanel: View {
                 values(sides)
             }
             .padding(12)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) { loupes(sides) }
-                values(sides)
+            if isTall {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) { loupes(sides) }
+                    values(sides)
+                }
+                .padding(12)
             }
-            .padding(12)
             values(sides)
                 .padding(12)
             compactValues(sides)
@@ -247,6 +252,14 @@ private struct PixelInspectorPanel: View {
                 unavailable
             } else {
                 ForEach(sides) { color($0) }
+                if sides.count == 2 {
+                    let change = delta(sides)
+                    Text(verbatim: "Δ " + (change?.text ?? "–"))
+                        .foregroundStyle(change?.isChanged == true ? Theme.conflict : .secondary)
+                }
+            }
+            if let space = sampler?.colorSpaceName {
+                Text(space).font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }
         .font(.system(size: 11, design: .monospaced))

@@ -65,4 +65,7 @@ struct PixelColorDelta: Equatable, Sendable {
     }
 
     var isChanged: Bool { [r, g, b, a].contains(where: \.isChanged) }
+
+    /// "−4 +80 +60 0"
+    var text: String { [r, g, b, a].map(\.text).joined(separator: " ") }
 }

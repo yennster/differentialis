@@ -90,6 +90,7 @@ struct ScaledImage: View {
 private struct ZoomPanGestureModifier: ViewModifier {
     let zoom: ZoomPanState
 
+    @Environment(\.pixelInspector) private var inspector
     @State private var baseScale: CGFloat = 1
     @State private var baseOffset: CGSize = .zero
     @State private var isZooming = false
@@ -114,8 +115,10 @@ private struct ZoomPanGestureModifier: ViewModifier {
                     }
             )
             .simultaneousGesture(
-                DragGesture()
+                DragGesture(coordinateSpace: .global)
                     .onChanged { value in
+                        // Hover events can stop while the button is down.
+                        inspector?.pointer = value.location
                         if !isPanning {
                             isPanning = true
                             baseOffset = zoom.offset
