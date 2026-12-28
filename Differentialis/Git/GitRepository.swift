@@ -1088,8 +1088,8 @@ struct GitRepository: Sendable {
             let trust = try RepositoryTrust.shared.environment(for: self, running: args)
             do {
                 return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
-            } catch GitError.commandFailed(let message) 
-                where (message.contains("lazy fetching disabled") || message.contains("not allowed")) && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
+            } catch GitError.commandFailed(let message)
+                where Self.missingObjectMessages.contains(where: message.contains) && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
                 throw GitError.commandFailed("This needs a file the repository doesn’t have. Downloading it made git start itself again and again, so downloads are off until you reopen Differentialis.")
             }
         }
@@ -1100,6 +1100,9 @@ struct GitRepository: Sendable {
             do { return try run() } catch is RunawayPrograms { throw GitError.commandFailed("git kept starting more programs") }
         }
     }
+
+    /// What git says, depending on its version and the command, when it lacks an object and can't download it.
+    private static let missingObjectMessages = ["lazy fetching disabled", "not allowed", "could not get object info", "could not fetch", "unable to read"]
 
     /// `runData` without asking `RepositoryTrust`, for its own look at the configuration. Anything else
     /// goes through `runData`.
