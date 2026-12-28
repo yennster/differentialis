@@ -28,6 +28,13 @@ struct MarkdownDrawingTests {
         #expect(await draw(.math, "\\frac{1") == nil)
     }
 
+    @Test("Short formulas with any digit are drawn", arguments: [16, 17.25])
+    func digits(_ size: Double) async {
+        for source in (0...9).map({ "w_a = 0.\($0)" }) + ["w_p = 0.4"] {
+            #expect(await draw(.math, source, isInline: true, size: size) != nil, "\(source)")
+        }
+    }
+
     @Test("Diagrams are drawn", arguments: [
         "graph LR\n  A[Order] --> B[Pack] --> C[Ship]", "sequenceDiagram\n  A->>B: Hello\n  B-->>A: Hi",
         "pie title Fruit\n  \"Apples\" : 3\n  \"Pears\" : 2",

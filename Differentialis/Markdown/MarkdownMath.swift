@@ -52,7 +52,7 @@ struct MarkdownMath: Sendable {
                     let isFirst = done.count == prefix.column
                     let isAlone = isFirst && after.allSatisfy(Self.isSpace)
                     let isEnd = isAlone && isUnopened && index > 0 && !lines[index - 1].allSatisfy(Self.isSpace)
-                    if isAlone { isUnopened = false }
+                    if isFirst { isUnopened = false }
                     if formulas.count < Self.maximumFormulas, !isEnd, !isIndentedCode, isFirst || after.allSatisfy(Self.isSpace),
                        isFirst || !line.contains(UInt8(ascii: "|")),
                        let (formula, last, end) = Self.display(lines, from: index, after: after, prefix,

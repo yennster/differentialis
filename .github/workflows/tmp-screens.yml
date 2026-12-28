@@ -35,7 +35,7 @@ jobs:
         run: |
           [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
           [ -d Differentialis.xcodeproj ] || exit 0
-          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -only-testing:DifferentialisTests/MarkdownParserTests -only-testing:DifferentialisTests/MarkdownMathTests -only-testing:DifferentialisTests/MarkdownDrawingTests 2>&1 | grep -E '✘|error:|passed|failed|Markdown:' | cut -c1-600 | tee shots/tests.txt | tail -60
+          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -only-testing:DifferentialisTests/MarkdownDrawingTests 2>&1 | grep -E '✘|error:|passed|failed|Markdown:' | cut -c1-600 | tee shots/tests.txt | tail -60
       - uses: actions/upload-artifact@v7
         if: always()
         with:

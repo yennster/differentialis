@@ -80,7 +80,8 @@ struct MarkdownBlockView: View, Equatable {
             drawn[formula] = result
             // Each update lays the text out again.
             if ContinuousClock.now - shown > .milliseconds(200) {
-                formulas = drawn
+                // Those still to come keep their room.
+                formulas.merge(drawn) { $1 }
                 shown = .now
             }
         }

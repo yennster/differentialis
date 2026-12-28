@@ -97,7 +97,10 @@ actor MarkdownDrawings {
         breaks.removeAll { ContinuousClock.now - $0 > Self.rest }
         if breaks.count >= Self.maximumBreaks { return .resting(Self.rest - (ContinuousClock.now - breaks[0])) }
         let drawn: MarkdownDrawn?
-        switch await askTwice(request) {
+        NSLog("DRAWTRACE ask %@", request.drawing.source.debugDescription)
+        let traced = await askTwice(request)
+        NSLog("DRAWTRACE got %@ %@ hasAnswered %d", request.drawing.source.debugDescription, String(describing: traced).prefix(60).description, hasAnswered ? 1 : 0)
+        switch traced {
         case .picture(let picture):
             drawn = picture
             hasAnswered = true
