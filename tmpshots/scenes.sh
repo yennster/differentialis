@@ -12,3 +12,4 @@ start $P; preview; size 1307 960; shot drawings-cards; stop
 codesign -dvv --entitlements - "$BUNDLE/Contents/XPCServices/DifferentialisDrawing.xpc"
 ls -R "$BUNDLE/Contents/XPCServices" | head -60; du -sh "$BUNDLE/Contents/XPCServices"
 ls ~/Library/Logs/DiagnosticReports | head
+ls "$ROOT/build/SourcePackages/checkouts"; find "$ROOT" -name Package.resolved -path "*xcodeproj*" -exec cat {} +

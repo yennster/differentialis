@@ -1,4 +1,4 @@
-# Basket prices
+# Basket prices $\bar{p}$
 
 The average price $\bar{p}$ of $n$ baskets, where $x_i$ is the price of one:
 
@@ -23,3 +23,8 @@ kanban
   todo[Todo]
     card[Label } boxes]@{ ticket: 1
 ```
+
+- In a list: $$
+  a^2 + b^2
+  $$
+- And after the broken one: $\sqrt{y}$
