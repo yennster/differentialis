@@ -546,8 +546,8 @@ enum ImageDiffRenderer {
     /// buffer with 16 bits per channel (little-endian, the byte order of every Mac) in `colorSpace`.
     ///
     /// In bands, because Core Graphics draws nothing, without an error, into a bitmap of over 2 GB. Two
-    /// undrawn buffers would count as identical, so each band's first and last pixel hold a value no
-    /// image can (red without alpha), and the result is `nil` when `draw` leaves one behind.
+    /// undrawn buffers would count as identical, so each band's first and last pixel start as `undrawn`,
+    /// and the result is `nil` when `draw` leaves one behind.
     static func topLeftRGBA16(of image: CGImage, width: Int, height: Int, colorSpace: CGColorSpace,
                               maximumBandBytes: Int = 1 << 30, shouldStop: () -> Bool = { false },
                               draw: (CGContext, CGImage, CGRect) -> Void = { $0.draw($1, in: $2) }) -> [UInt16]? {
@@ -562,8 +562,9 @@ enum ImageDiffRenderer {
                 let last = first + (rows * width - 1) * 4
                 guard !shouldStop(), let ctx = rgba16Context(pixels.baseAddress! + first, width: width, height: rows,
                                                              colorSpace: colorSpace) else { return false }
-                pixels[first] = .max
-                pixels[last] = .max
+                for marked in [first, last] {
+                    for channel in 0..<4 { pixels[marked + channel] = undrawn[channel] }
+                }
                 ctx.interpolationQuality = .none
                 ctx.setBlendMode(.copy)
                 // Core Graphics counts up from the bottom: the image's top edge goes `top` rows above
@@ -571,12 +572,15 @@ enum ImageDiffRenderer {
                 draw(ctx, image, CGRect(x: 0, y: CGFloat(rows + top - image.height),
                                         width: CGFloat(image.width), height: CGFloat(image.height)))
                 ctx.flush()
-                for marked in [first, last] where pixels[marked] == .max && pixels[marked + 3] == 0 { return false }
+                for marked in [first, last] where pixels[marked..<marked + 4].elementsEqual(undrawn) { return false }
             }
             return true
         }
         return drawn ? buffer : nil
     }
+
+    /// Colors without alpha, which only a glow has, and hardly these.
+    static let undrawn: [UInt16] = [65535, 4660, 22136, 0]
 
     /// `nil` in a space that a 16-bit integer context can't use (extended/HDR float images).
     private static func rgba16Context(_ data: UnsafeMutableRawPointer?, width: Int, height: Int,

@@ -347,8 +347,8 @@ struct ImageDiffTests {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let source = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
         var bytes = try #require(source.dataProvider?.data as Data?)
-        // Transparent where every band starts, or an image without alpha.
-        if firstAlpha == 0 { for y in 0..<30 { bytes.replaceSubrange(y * 160..<y * 160 + 4, with: [0, 0, 0, 0]) } }
+        // Transparent where every band starts, once as a red glow, or an image without alpha.
+        if firstAlpha == 0 { for y in 0..<30 { bytes.replaceSubrange(y * 160..<y * 160 + 4, with: [y == 0 ? 255 : 0, 0, 0, 0]) } }
         let provider = try #require(CGDataProvider(data: bytes as CFData))
         let alpha: CGImageAlphaInfo = firstAlpha == 0 ? .premultipliedLast : .noneSkipLast
         let image = try #require(CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 160,
