@@ -30,6 +30,8 @@ struct MarkdownMathTests {
         ("$$x$$ and $y$", ["D:x", "y"]), ("- $$\n  x\n  $$\n- $$\n  y\n  $$", ["D:x", "D:y"]),
         ("- a: $$\n  x\n  $$\n- b: $$\n  y\n  $$", ["D:x", "D:y"]), ("> $$\n> x\n> $$ and $y$", ["D:x", "y"]),
         ("1. $$\n   x\n   - y\n   $$", ["D:x\n- y"]), ("$$x\ny$$", ["B:x\ny"]), ("$$\n|x|\n=\n- y\n$$", ["B:|x|\n=\n- y"]), ("[^1]: where $x$ is", ["x"]),
+        ("$$\nx\n<y\n$$\nSo the *limit* is:\n$$\nz\n$$", ["D:z"]), ("$$\na\n\nb\n$$\n- one\n- two\n$$\nz\n$$", ["D:z"]),
+        ("$$\na\n\n$$\nz\n$$", ["B:z"]),
         ("a $<b$ c", ["<b"]), ("[a](b) $x$", ["x"]), ("[$x$] $y$", ["x", "y"]),
     ])
     func found(_ text: String, _ expected: [String]) {
@@ -39,7 +41,7 @@ struct MarkdownMathTests {
     @Test("Prices, code, and unfinished formulas stay as they are written", arguments: [
         "It costs $5 and $10.", "$5-$10", "US$5 or CA$6", "`$x$` and ``a ` $y$``", "\\$x\\$", "$ x $", "$x", "$$", "$$\n\n$$", "$$x",
         "```\n$x$\n$$\ny\n$$\n```", "a $$$x$$$ b", "echo $HOME/$USER", "| $|x|$ | y |", "$x$$y$", "$x\ny$", "$``$",
-        "- $$\n  x\n- y\n  $$", "> $$\n> x\n\n$$", "> $$\nx\n$$", "$(pwd)/$(date)",
+        "- $$\n  x\n- y\n  $$", "> $$\n> x\n\n$$", "> $$\nx\n$$", "$(pwd)/$(date)", "$$ | $$\n--|--\n$$ | Nobu\n$$ | Joe",
         "| Nobu | $$ |\n| Joe | $$ |\n| Max | $ |", "Use $$ for the pid:\n```sh\nkill $$\n```\nAfter\n# Title",
         "The pid is $$ here\n# Title\nand $$ there", "Price: $$\n- Food\n- Drinks $$", "- Pid is $$\n  - also $$",
         "    echo $$\nText with $$ end", "$$\n- ](  $$", "$$x\n+ y$$", "a $$\n# T\n$$", "$$\n<div>\n$$", "a $$\nb\n---\n$$", "a $$\nb $$ c",

@@ -32,6 +32,8 @@ struct MarkdownMath: Sendable {
         var fence = MarkdownFence()
         var result: [String] = []
         var index = 0
+        /// A `$$` alone on its line opened nothing, so the next one like it is its end.
+        var isUnopened = false
         while index < lines.count {
             fence.begin(lines[index][...])
             let wasOpen = fence.isOpen
@@ -48,10 +50,13 @@ struct MarkdownMath: Sendable {
                     guard let open else { break }
                     let after = line[(open + 2)...]
                     let isFirst = done.count == prefix.column
-                    if formulas.count < Self.maximumFormulas, !isIndentedCode, isFirst || after.allSatisfy(Self.isSpace),
+                    let isAlone = isFirst && after.allSatisfy(Self.isSpace)
+                    let isEnd = isAlone && isUnopened && index > 0 && !lines[index - 1].allSatisfy(Self.isSpace)
+                    if isAlone { isUnopened = false }
+                    if formulas.count < Self.maximumFormulas, !isEnd, !isIndentedCode, isFirst || after.allSatisfy(Self.isSpace),
                        isFirst || !line.contains(UInt8(ascii: "|")),
                        let (formula, last, end) = Self.display(lines, from: index, after: after, prefix,
-                                                               isAlone: isFirst && after.allSatisfy(Self.isSpace)) {
+                                                               isAlone: isAlone) {
                         var source = Array(line[open...])
                         for next in (index + 1)...last { source += [0x0A] + (next == last ? lines[next][..<end] : lines[next][...]) }
                         formulas.append(MarkdownFormula(source: formula, isDisplay: true))
@@ -59,6 +64,7 @@ struct MarkdownMath: Sendable {
                         line = Array(lines[last][end...])
                         index = last
                     } else {
+                        if isAlone { isUnopened = !isEnd }
                         done += line[open..<(open + 2)]
                         line = Array(line[(open + 2)...])
                     }
@@ -162,7 +168,9 @@ struct MarkdownMath: Sendable {
             }
             let after = rest[(end + 2)...]
             let endsLine = after.allSatisfy(isSpace), startsLine = end == rest.startIndex
-            guard startsLine || endsLine, !isDoubtful || startsLine && endsLine else { return nil }
+            let isAloneToo = isAlone && startsLine && endsLine
+            // A bar after it is a table's.
+            guard startsLine || endsLine, isAloneToo || !isDoubtful && !after.contains(UInt8(ascii: "|")) else { return nil }
             content += rest[..<end]
             let formula = String(decoding: content, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             return formula.isEmpty || !canEnd(before: after) ? nil : (formula, index, end + 2)
@@ -287,7 +295,7 @@ struct MarkdownMath: Sendable {
             }
             // In a table, a bar ends the cell, also inside a formula.
             let bars = formula.count { $0 == UInt8(ascii: "|") }
-            if bars > 0, bars < columns { isFormula = false }
+            if bars > 0, bars < columns || formula.allSatisfy({ $0 == UInt8(ascii: "|") || Self.isSpace($0) }) { isFormula = false }
             let source = String(decoding: formula, as: UTF8.self).trimmingCharacters(in: .whitespaces)
             guard isFormula, !source.isEmpty else {
                 result += line[index..<start]

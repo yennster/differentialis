@@ -69,6 +69,7 @@ struct MarkdownBlockView: View, Equatable {
         guard !wanted.isEmpty else { return }
         var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
         var bytes = 0
+        var shown = ContinuousClock.now
         for formula in wanted {
             let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: true, isDisplay: formula.isDisplay)
             let result = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark,
@@ -77,6 +78,11 @@ struct MarkdownBlockView: View, Equatable {
             bytes += result?.bytes ?? 0
             guard bytes <= Self.maximumFormulaBytes else { break }
             drawn[formula] = result
+            // Each update lays the text out again.
+            if ContinuousClock.now - shown > .milliseconds(200) {
+                formulas = drawn
+                shown = .now
+            }
         }
         formulas = drawn
     }
