@@ -683,6 +683,11 @@ Important feature invariants:
   footer. Scans check `Task.isCancelled`; the view cancels a superseded scan.
   `FolderEntry.sorted(_:by:ascending:)` owns list order (path order is code-point order; ties fall
   back to path) and runs off the main actor.
+- `FolderList.rows` is what the list draws, in Flat (one row per file) and Tree alike; `visible` is the
+  same files top to bottom, including those in collapsed folders, so Next Unreviewed and the selection
+  don't depend on what's collapsed. A folder's row ID ends in `/`, which tells it from a file at the
+  same path on the other side. The highlighted folder (`folderSelection`) is kept apart from the open
+  file, which stays open. A query or status filter has its own collapsed folders and starts with none.
 
 ## Git snapshot semantics
 
