@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tmp-screens-jnhg0v-4
+  group: tmp-screens-jnhg0v-5
   cancel-in-progress: true
 jobs:
   shots:
@@ -15,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: strips, a: wide.png, b: tall.png, opt: '-O'}
-          - {name: halved, a: small-a.png, b: small-b.png, opt: '-O'}
-          - {name: whole, a: photo-a.png, b: photo-b.png, opt: '-O'}
-    env: {A: '${{ matrix.a }}', B: '${{ matrix.b }}'}
+          - {name: rgba, a: a.png, b: b.png, opt: '-O'}
+          - {name: pdf, a: a.png, b: b.png, opt: '-O'}
+          - {name: hatch, a: a.png, b: b.png, opt: '-O'}
+    env: {WHICH: '${{ matrix.name }}', A: '${{ matrix.a }}', B: '${{ matrix.b }}'}
     steps:
       - uses: actions/checkout@v7
       - name: Real glass
@@ -50,7 +50,7 @@ jobs:
         with: {name: '${{ matrix.name }}-open', path: shots, retention-days: 5}
       - name: compare
         run: bash tmpshots/compare.sh
-        timeout-minutes: 6
+        timeout-minutes: 10
         continue-on-error: true
       - uses: actions/upload-artifact@v7
         if: always()
