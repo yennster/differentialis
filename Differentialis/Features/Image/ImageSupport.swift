@@ -551,22 +551,33 @@ enum ImageDiffRenderer {
     }
 
     /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA
-    /// buffer with 16 bits per channel (little-endian, the byte order of every Mac) in `colorSpace`. Drawing at
-    /// `y = height - image.height` aligns top edges in Core Graphics's bottom-left coordinate
-    /// system so excess rows are cropped from the bottom, not the top.
-    private static func topLeftRGBA16(of image: CGImage, width: Int, height: Int,
-                                      colorSpace: CGColorSpace) -> [UInt16]? {
+    /// buffer with 16 bits per channel (little-endian, the byte order of every Mac) in `colorSpace`.
+    /// In bands, because Core Graphics draws nothing, without an error, into a bitmap of over 2 GB.
+    /// `nil` when a band of an opaque image stays empty: two empty buffers would count as identical.
+    static func topLeftRGBA16(of image: CGImage, width: Int, height: Int, colorSpace: CGColorSpace,
+                              maximumBandBytes: Int = 1 << 30) -> [UInt16]? {
+        guard width > 0, height > 0 else { return nil }
         var buffer = [UInt16](repeating: 0, count: width * height * 4)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGImageByteOrderInfo.order16Little.rawValue
+        let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) && !image.isMask
+            && image.maskingColorComponents == nil
+        let rowBytes = width * 8
+        let bandHeight = max(1, maximumBandBytes / rowBytes)
         let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
-            guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
-                                      bitsPerComponent: 16, bytesPerRow: width * 8,
-                                      space: colorSpace, bitmapInfo: bitmapInfo) else {
-                return false
+            for top in stride(from: 0, to: height, by: bandHeight) {
+                let rows = min(bandHeight, height - top)
+                guard let ctx = CGContext(data: raw.baseAddress! + top * rowBytes, width: width, height: rows,
+                                          bitsPerComponent: 16, bytesPerRow: rowBytes,
+                                          space: colorSpace, bitmapInfo: bitmapInfo) else {
+                    return false
+                }
+                ctx.interpolationQuality = .none
+                // Core Graphics counts up from the bottom: the image's top edge goes `top` rows above
+                // the band's, and what is outside the band is cropped.
+                ctx.draw(image, in: CGRect(x: 0, y: CGFloat(rows + top - image.height),
+                                           width: CGFloat(image.width), height: CGFloat(image.height)))
+                if isOpaque, raw.load(fromByteOffset: top * rowBytes + 6, as: UInt16.self) == 0 { return false }
             }
-            ctx.interpolationQuality = .none
-            ctx.draw(image, in: CGRect(x: 0, y: CGFloat(height - image.height),
-                                       width: CGFloat(image.width), height: CGFloat(image.height)))
             return true
         }
         return drawn ? buffer : nil

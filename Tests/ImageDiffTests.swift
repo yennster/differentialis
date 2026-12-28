@@ -342,6 +342,18 @@ struct ImageDiffTests {
         #expect(isBlack(row[9]) && !isBlack(row[10]) && !isBlack(row[19]))
     }
 
+    @Test("Pixels read in bands are the same as pixels read at once")
+    func bandedPixels() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let image = makeImage(width: 40, height: 30, patternWidth: 40, patternHeight: 30)
+        let whole = try #require(ImageDiffRenderer.topLeftRGBA16(of: image, width: 37, height: 26, colorSpace: space))
+        #expect(Set(whole).count > 2)
+        for rows in [1, 4, 25, 26] {
+            #expect(ImageDiffRenderer.topLeftRGBA16(of: image, width: 37, height: 26, colorSpace: space,
+                                                    maximumBandBytes: rows * 37 * 8) == whole, "\(rows) rows a band")
+        }
+    }
+
     @Test("Results are halved only past what macOS draws")
     func outputHalvings() {
         func halvings(_ width: Double, _ height: Double) -> Int {
