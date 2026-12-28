@@ -120,7 +120,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/FolderTreeTests.swift` | Folder tree: counts per folder, joined folders, folder order per sort key, collapsing (kept across refreshes, set aside while searching), the selection, a file facing a folder, randomized invariants |
 | `Tests/ComparisonModeTests.swift` | View As: modes each detected mode offers, override resolution, session overrides keyed by sources (SVG to binary and back, binary to text or image, image alternatives), the large-file check and its confirmation |
 | `Tests/BinarySummaryTests.swift` | Binary comparison: first differing byte across pieces and prefixes, size change and offset wording, formats by leading bytes, binary property lists as sorted XML (damaged lists, keyed archives, lists that expand enormously or nest deeply) |
-| `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI, changed-pixel count and tolerance darkening |
+| `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI, changed-pixel count and tolerance darkening, the memory limit |
 | `Tests/PixelDifferenceTests.swift` | Changed-pixel counting over RGBA16 buffers: identical, one pixel per channel, tolerance suppression and threshold mapping, info-bar summary text |
 | `Tests/ImageOrientationTests.swift` | EXIF orientation decoding (upright pixels, swapped size, File Properties dimensions, Difference against an upright copy), SVG routed to text |
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); 1:1 rendered pixel for pixel, sharp or smooth drawing per scale and for vector images, Two-Up lined up at 1:1, Split with transparent images, the largest of several sizes in a file |
@@ -674,7 +674,11 @@ Important feature invariants:
   File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and
-  ends in `DiffRenderState.ready` or `.failed` (an error view, never an endless spinner).
+  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner).
+  Images can come from anyone and a small file can hold an enormous one: work out the
+  memory (`DecodedSize`) and check a limit before anything decodes, rasterizes, or allocates a canvas
+  (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `PixelSampler.maximumBytes`), and run
+  work that can take gigabytes through `LargeWork`, since a limit per call doesn't bound overlapping calls.
   A ready render carries its `PixelDifferenceStats` and the tolerance it used; moving the
   Tolerance slider re-renders after a short debounce while the previous render stays visible,
   and the count covers only the overlap (the hatched strip isn't compared).

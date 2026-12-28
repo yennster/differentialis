@@ -11,13 +11,6 @@ reaches `main` and CI publishes it.
 ## [Unreleased]
 
 ### Added
-- **Pixel inspector for images.** The eyedropper button above an image comparison opens a panel for the pixel
-  under the pointer: its position, its color on both sides as hex and RGBA, how much each channel changed, and
-  the pixels around it enlarged. In Two-Up a ring marks the same pixel in the other image. The panel moves
-  aside when the pointer comes near.
-- **Tree view for folder comparisons.** A switch above the file list groups the files under their folders,
-  with each folder's added, removed, and modified counts. Collapse the folders you're done with one at a
-  time, all at once, or with `←` and `→`. A folder that holds only another folder shares its row.
 - **Preview for MDX, Quarto, R Markdown, and Jupyter notebooks.** View As ▸ Preview now reads `.mdx`,
   `.qmd`, `.Rmd`, and `.ipynb` files. MDX components show by name with their properties, and notebooks
   compare cell by cell with their saved output, so running one again isn't a change. No code in a file
@@ -26,6 +19,32 @@ reaches `main` and CI publishes it.
   footnotes are numbered and listed at the end.
 - **Three layouts for the Markdown preview:** Finished Page, Title Cards, and Margin Icons, in
   **Settings ▸ Text** and the preview's highlighter menu.
+
+### Fixed
+- **The message for images that can't be opened fills the pane.** It left empty bands above the file names and
+  below the zoom controls.
+
+### Security
+- **A huge image can't use up your Mac's memory in Difference.** A small file from someone else can hold an
+  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows a message
+  instead. A rotated photo that would take more than 2 GB to turn upright isn't opened.
+
+## [0.10.0] — 2026-12-28
+
+This release adds a pixel inspector to image comparisons and a tree view to folder comparisons.
+
+### Added
+- **Pixel inspector for images.** The eyedropper button above an image comparison opens a panel for the pixel
+  under the pointer: its position, its color on both sides as hex and RGBA, how much each channel changed, and
+  the pixels around it enlarged. In Two-Up a ring marks the same pixel in the other image. The panel moves
+  aside when the pointer comes near.
+- **Tree view for folder comparisons.** A switch above the file list groups the files under their folders,
+  with each folder's added, removed, and modified counts. Collapse the folders you're done with one at a
+  time, all at once, or with `←` and `→`. A folder that holds only another folder shares its row.
+
+### Changed
+- **Difference reads the colors of grayscale and palette images more exactly.** It now uses the color space
+  stored in the image, so the changed-pixel count of such a pair can differ a little from before.
 
 ### Fixed
 - **Zoomed-in images line up.** Zooming far into an image from Fit could draw it a few screen pixels off,
@@ -1100,7 +1119,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/yennster/differentialis/releases/tag/v0.10.0
 [0.9.2]: https://github.com/yennster/differentialis/releases/tag/v0.9.2
 [0.9.1]: https://github.com/yennster/differentialis/releases/tag/v0.9.1
 [0.9.0]: https://github.com/yennster/differentialis/releases/tag/v0.9.0

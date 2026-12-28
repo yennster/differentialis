@@ -61,6 +61,31 @@ struct ImageOrientationTests {
          [Self.blue, Self.blue, Self.blue, Self.blue]]
     }
 
+    @Test("A rotated image too large to turn upright is refused, and an upright one isn't affected")
+    func uprightMemoryLimit() throws {
+        let rotated = try tiffData(makeImage(storedLandscape), orientation: .right)
+        // 4 × 2 pixels at 4 bytes in the file and 8 in the upright copy, since it has alpha.
+        #expect(ImageDecoder.image(from: rotated, maximumUprightBytes: 95) == nil)
+        #expect(ImageDecoder.image(from: rotated, maximumUprightBytes: 96) != nil)
+        let upright = try tiffData(makeImage(storedLandscape), orientation: nil)
+        #expect(ImageDecoder.image(from: upright, maximumUprightBytes: 1) != nil)
+
+        let opaqueContext = try #require(CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let opaque = try tiffData(try #require(opaqueContext.makeImage()), orientation: .right)
+        #expect(ImageDecoder.image(from: opaque, maximumUprightBytes: 63) == nil)
+        #expect(ImageDecoder.image(from: opaque, maximumUprightBytes: 64) != nil)
+    }
+
+    @Test("A 200-megapixel portrait photo still opens; a small file holding far more doesn't")
+    func uprightLimitFitsPhotos() {
+        let limit = Double(ImageDecoder.maximumUprightBytes)
+        let photo = DecodedSize(width: 16320, height: 12240, bitsPerPixel: 24)
+        #expect(ImageDecoder.uprightBytes(photo, isDeep: false) <= limit)
+        #expect(ImageDecoder.uprightBytes(DecodedSize(width: 30000, height: 30000, bitsPerPixel: 1), isDeep: false) > limit)
+    }
+
     @Test("Orientation 6 (portrait phone photo) decodes upright with swapped size")
     func rotatedRightDecodesUpright() throws {
         let data = try tiffData(makeImage(storedLandscape), orientation: .right)

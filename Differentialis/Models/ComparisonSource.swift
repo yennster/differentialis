@@ -449,11 +449,4 @@ enum ComparisonSource: Hashable {
     static func decodeText(_ data: Data) -> String {
         TextFileEncoding.decode(data).text
     }
-
-    #if canImport(AppKit)
-    func loadImage() -> NSImage? {
-        guard let data = try? loadData() else { return nil }
-        return ImageDecoder.image(from: data)
-    }
-    #endif
 }
