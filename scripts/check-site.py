@@ -6,10 +6,13 @@
 - The site's JSON-LD structured data parses, and its FAQ questions and answers match the visible
   FAQ section.
 - The version the site and llms.txt state matches MARKETING_VERSION in project.yml.
-- sitemap.xml is well-formed, and its lastmod matches the page's dateModified.
+- Inline scripts match the hashes the Content-Security-Policy in vercel.json allows.
+- sitemap.xml is well-formed, and lists each page with a lastmod that matches its dateModified.
 
 External URLs and the site's in-page anchors are skipped. Run from anywhere: `python3 scripts/check-site.py`.
 """
+import base64
+import hashlib
 import html as htmllib
 import json
 import re
@@ -27,11 +30,13 @@ DOCUMENTS = {
     **{path: ROOT / "docs" for path in sorted((ROOT / "docs").glob("*.md"))},
     SITE / "index.html": SITE,
     SITE / "404.html": SITE,
+    SITE / "install" / "index.html": SITE,
 }
 
 LINK_PATTERNS = [
     re.compile(r"\]\(([^)\s]+)"),                  # Markdown links and images: [text](path)
     re.compile(r"""(?:src|href)=["']([^"']+)"""),  # HTML src/href attributes
+    re.compile(r"""([^\s",]+) \d+w\b"""),            # HTML srcset candidates
 ]
 
 # Fenced blocks (``` or ~~~, possibly indented) and inline code: samples, not links or headings.
@@ -61,8 +66,9 @@ for document, base in DOCUMENTS.items():
             if not is_local(ref) or not path:
                 continue
             checked += 1
-            # The 404 page is served at any depth (/a/b), so a relative reference would break there.
-            if document.name == "404.html" and not ref.startswith("/"):
+            # The 404 page is served at any depth (/a/b) and the install page at /install, so a relative
+            # reference would break there.
+            if (document.name == "404.html" or document.parent.name == "install") and not ref.startswith("/"):
                 problems.append(f"{document.relative_to(ROOT)}: {ref} must be root-relative (start with /)")
             # Root-relative paths ("/styles.css") resolve against the document's site root.
             if not (base / path.lstrip("/")).exists():
@@ -148,16 +154,36 @@ llms = (SITE / "llms.txt").read_text(encoding="utf-8")
 if not re.search(rf"^- Current version: {re.escape(str(version))}\b", llms, re.M):
     problems.append(f"site/llms.txt: no \"Current version: {version}\" line")
 
+# Content-Security-Policy: a browser refuses an inline script whose hash isn't listed.
+policy = (SITE / "vercel.json").read_text(encoding="utf-8")
+for document in DOCUMENTS:
+    if document.suffix != ".html":
+        continue
+    for script in re.findall(r"<script>(.*?)</script>", document.read_text(encoding="utf-8"), re.S):
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        if f"'sha256-{digest}'" not in policy:
+            problems.append(f"{document.relative_to(ROOT)}: site/vercel.json's Content-Security-Policy needs 'sha256-{digest}'")
+
 # Sitemap.
 try:
     sitemap = xml.dom.minidom.parse(str(SITE / "sitemap.xml"))
 except Exception as error:  # noqa: BLE001 — any parse failure is the finding
     problems.append(f"site/sitemap.xml: not well-formed ({error})")
 else:
-    lastmod = [node.firstChild.data.strip() if node.firstChild else "" for node in sitemap.getElementsByTagName("lastmod")]
-    modified = (node_of("WebPage") or {}).get("dateModified")
-    if lastmod != [modified]:
-        problems.append(f"site/sitemap.xml: lastmod {lastmod} doesn't match the page's dateModified {modified!r}")
+    # Each page's address, and the date its structured data says it changed.
+    pages = {}
+    for page in (SITE / "index.html", SITE / "install" / "index.html"):
+        for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', page.read_text(encoding="utf-8"), re.S):
+            try:
+                for node in json.loads(block).get("@graph", []):
+                    if node.get("@type") == "WebPage":
+                        pages[node.get("url")] = node.get("dateModified")
+            except json.JSONDecodeError as error:
+                problems.append(f"{page.relative_to(ROOT)}: JSON-LD doesn't parse ({error})")
+    text_of = lambda url, tag: "".join(node.firstChild.data.strip() for node in url.getElementsByTagName(tag) if node.firstChild)
+    listed = {text_of(url, "loc"): text_of(url, "lastmod") for url in sitemap.getElementsByTagName("url")}
+    if listed != pages:
+        problems.append(f"site/sitemap.xml: pages and lastmod {listed} don't match the pages' dateModified {pages}")
 
 if problems:
     print("Site and README checks failed:")

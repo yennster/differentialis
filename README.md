@@ -5,8 +5,8 @@
 ![Swift](https://img.shields.io/badge/Swift-6-orange?logo=swift)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-A free, open-source macOS app for comparing and merging text, images, and folders, with three-way
-merge and git built in. Native SwiftUI, designed with Apple's Liquid Glass.
+A free, open-source diff and merge app for Mac. Compare text files, images, and folders, resolve
+three-way merges, and browse git history. Native SwiftUI, for macOS 26 or later.
 
 **[differentialis.app](https://www.differentialis.app)** ·
 [Download](https://github.com/yennster/differentialis/releases/latest) ·
@@ -19,7 +19,7 @@ merge and git built in. Native SwiftUI, designed with Apple's Liquid Glass.
 ## Download
 
 Download the latest **`.dmg`** from [Releases](https://github.com/yennster/differentialis/releases/latest),
-open it, and drag **Differentialis** onto **Applications**. It needs **macOS 26 (Tahoe)** or later, on
+open it, and drag **Differentialis** onto **Applications** ([steps with pictures](https://www.differentialis.app/install)). It needs **macOS 26 (Tahoe)** or later, on
 Apple silicon or Intel. The app is notarized by Apple and updates itself after that.
 
 ## Features

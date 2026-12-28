@@ -11,4 +11,8 @@
     <image:image><image:loc>https://www.differentialis.app/assets/screens/merge.webp</image:loc></image:image>
     <image:image><image:loc>https://www.differentialis.app/assets/screens/repo.webp</image:loc></image:image>
   </url>
+  <url>
+    <loc>https://www.differentialis.app/install</loc>
+    <lastmod>2026-12-28</lastmod>
+  </url>
 </urlset>

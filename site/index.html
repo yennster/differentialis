@@ -29,9 +29,7 @@
   <meta name="twitter:image" content="https://www.differentialis.app/assets/og.jpg" />
   <meta name="twitter:image:alt" content="Differentialis, the free diff and merge app for Mac, showing a diff of a Swift file with changed lines highlighted" />
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="styles.css" />
   <!-- Structured data: what the app is, where its source lives, and the FAQ shown on the page.
        Keep the FAQ in sync with the visible #faq section, softwareVersion and the visible version
@@ -81,8 +79,10 @@
         "processorRequirements": "Apple silicon or Intel",
         "isAccessibleForFree": true,
         "license": "https://github.com/yennster/differentialis/blob/main/LICENSE",
+        "installUrl": "https://www.differentialis.app/install",
         "downloadUrl": "https://github.com/yennster/differentialis/releases/latest",
         "releaseNotes": "https://github.com/yennster/differentialis/blob/main/CHANGELOG.md",
+        "softwareHelp": { "@type": "CreativeWork", "url": "https://github.com/yennster/differentialis/blob/main/docs/features.md" },
         "image": "https://www.differentialis.app/assets/og.jpg",
         "screenshot": [
           "https://www.differentialis.app/assets/screens/text.webp",
@@ -164,7 +164,7 @@
           {
             "@type": "Question",
             "name": "How do I install and update Differentialis?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Download the .dmg from the latest release and drag the app to Applications. It is notarized by Apple and updates itself." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Download the .dmg from the latest release and drag the app to Applications (see the install steps). It is notarized by Apple and updates itself." }
           },
           {
             "@type": "Question",
@@ -176,7 +176,7 @@
     ]
   }
   </script>
-  <script>document.documentElement.classList.add("js")</script>
+  <script>document.documentElement.classList.add("js");addEventListener("error",(e)=>{if(e.target.tagName==="SCRIPT")document.documentElement.classList.remove("js")},true)</script>
 </head>
 <body>
   <header class="nav">
@@ -216,37 +216,43 @@
       <div class="view on" role="tabpanel" tabindex="0" id="view-text" aria-labelledby="tab-text">
         <h2>Compare text files</h2>
         <p>Side by side or unified, with syntax and changes highlighted.</p>
-        <img src="assets/screens/text.webp" width="1800" height="1203" fetchpriority="high"
+        <img src="assets/screens/text.webp" width="1800" height="1203"
+             srcset="assets/screens/text-1200.webp 1200w, assets/screens/text.webp 1800w" sizes="(max-width: 1200px) 100vw, 1120px" fetchpriority="high"
              alt="Two versions of a Swift file side by side, with the changed words highlighted" />
       </div>
       <div class="view" role="tabpanel" tabindex="0" id="view-paste" aria-labelledby="tab-paste">
         <h2>Compare pasted text</h2>
         <p>Paste two snippets and compare them. No files needed.</p>
-        <img src="assets/screens/paste.webp" width="1800" height="1203" loading="lazy" decoding="async"
+        <img src="assets/screens/paste.webp" width="1800" height="1203"
+             srcset="assets/screens/paste-1200.webp 1200w, assets/screens/paste.webp 1800w" sizes="(max-width: 1200px) 100vw, 1120px" loading="lazy" decoding="async"
              alt="Two pasted Swift snippets in editable panes, with the changed lines highlighted" />
       </div>
       <div class="view" role="tabpanel" tabindex="0" id="view-images" aria-labelledby="tab-images">
         <h2>Compare images</h2>
         <p>Side by side, overlaid, or only the pixels that changed.</p>
-        <img src="assets/screens/image-twoup.webp" width="1800" height="1203" loading="lazy" decoding="async"
+        <img src="assets/screens/image-twoup.webp" width="1800" height="1203"
+             srcset="assets/screens/image-twoup-1200.webp 1200w, assets/screens/image-twoup.webp 1800w" sizes="(max-width: 1200px) 100vw, 1120px" loading="lazy" decoding="async"
              alt="Two versions of an illustration side by side" />
       </div>
       <div class="view" role="tabpanel" tabindex="0" id="view-folders" aria-labelledby="tab-folders">
         <h2>Compare folders</h2>
         <p>See which files were added, removed, or changed.</p>
-        <img src="assets/screens/folder.webp" width="1800" height="1203" loading="lazy" decoding="async"
+        <img src="assets/screens/folder.webp" width="1800" height="1203"
+             srcset="assets/screens/folder-1200.webp 1200w, assets/screens/folder.webp 1800w" sizes="(max-width: 1200px) 100vw, 1120px" loading="lazy" decoding="async"
              alt="A folder comparison listing added, removed, and changed files beside the selected file's diff" />
       </div>
       <div class="view" role="tabpanel" tabindex="0" id="view-merge" aria-labelledby="tab-merge">
         <h2>Three-way merge</h2>
         <p>One-sided changes merge themselves. You resolve conflicts.</p>
-        <img src="assets/screens/merge.webp" width="1800" height="1203" loading="lazy" decoding="async"
+        <img src="assets/screens/merge.webp" width="1800" height="1203"
+             srcset="assets/screens/merge-1200.webp 1200w, assets/screens/merge.webp 1800w" sizes="(max-width: 1200px) 100vw, 1120px" loading="lazy" decoding="async"
              alt="A three-way merge with one conflict left to resolve" />
       </div>
       <div class="view" role="tabpanel" tabindex="0" id="view-git" aria-labelledby="tab-git">
         <h2>Git history and branches</h2>
         <p>Browse history, or compare any two branches, tags, or commits.</p>
-        <img src="assets/screens/repo.webp" width="1800" height="1203" loading="lazy" decoding="async"
+        <img src="assets/screens/repo.webp" width="1800" height="1203"
+             srcset="assets/screens/repo-1200.webp 1200w, assets/screens/repo.webp 1800w" sizes="(max-width: 1200px) 100vw, 1120px" loading="lazy" decoding="async"
              alt="A repository's commit history, the files in the newest commit, and the diff of one of them" />
       </div>
     </section>
@@ -287,7 +293,7 @@
       </details>
       <details>
         <summary><h2>How do I install and update Differentialis?</h2></summary>
-        <p>Download the <code>.dmg</code> from the <a href="https://github.com/yennster/differentialis/releases/latest">latest release</a> and drag the app to Applications. It is notarized by Apple and updates itself.</p>
+        <p>Download the <code>.dmg</code> from the <a href="https://github.com/yennster/differentialis/releases/latest">latest release</a> and drag the app to Applications (see the <a href="/install">install steps</a>). It is notarized by Apple and updates itself.</p>
       </details>
       <details>
         <summary><h2>Is Differentialis available for Windows or Linux?</h2></summary>
@@ -299,6 +305,7 @@
   <footer class="foot">
     <p>Built by Jenny Speelman</p>
     <nav>
+      <a href="/install">Install</a>
       <a href="https://github.com/yennster/differentialis">GitHub</a>
       <a href="https://github.com/yennster/differentialis/blob/main/CHANGELOG.md">Changelog</a>
       <a href="https://github.com/yennster/differentialis/blob/main/LICENSE">License</a>
@@ -306,6 +313,6 @@
     </nav>
   </footer>
 
-  <script src="app.js" onerror="document.documentElement.classList.remove('js')"></script>
+  <script src="app.js"></script>
 </body>
 </html>

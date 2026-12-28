@@ -1006,19 +1006,24 @@ summaries in step:
   `docs/features.md` and `llms.txt`.
 - `site/llms.txt` is a plain-text product summary for AI assistants; update it with
   feature or requirement changes.
-- Bump `<lastmod>` in `site/sitemap.xml` and the `WebPage` node's `dateModified` together when
-  the page content changes; the check fails if they differ.
+- Bump a page's `<lastmod>` in `site/sitemap.xml` and its `WebPage` node's `dateModified` together when
+  its content changes; the check fails if they differ.
 - When `MARKETING_VERSION` changes, update the site's version too: the `data-version` span,
   `softwareVersion` in the JSON-LD, and the "Current version" line in `llms.txt`. The check
   compares all three with `project.yml`, so a release bump fails CI until the site follows.
 - The FAQ check compares answer text as well as questions. Each visible answer is a single `<p>`
   right after its `<summary>`; in the JSON-LD write `⌘N` as `Command-N` and drop HTML tags.
+- `site/install/index.html` (`/install`) has the install steps. Download links there from the home page as
+  `/install#download`, which starts the newest DMG once (`app.js`); without JavaScript or GitHub's answer, links open the release page.
 - `site/404.html` is served for unknown paths, so its references are root-relative.
   `site/vercel.json` redirects `/index.html` to `/`. `favicon.ico` and
   `assets/icon-192.png` are `assets/icon.png` cropped to its squircle; `apple-touch-icon.png`
   is the same crop over the icon's own vertical gradient, filled to the corners, because iOS
   applies its own mask.
 - Screenshots live in `site/assets/screens/` (WebP); the README and `docs/features.md` reuse them.
+  The six on the home page also have a `-1200.webp` copy for phones: make it again when you replace one.
+- `site/vercel.json` sets a Content-Security-Policy: no third-party scripts, styles, or fonts, and an inline script
+  needs its hash there (the check prints it). Assets are cached for a day, so give a changed one a new name if it can't wait.
 - The social card (`site/assets/og.jpg`) is generated from `tools/og-card/`: edit
   `card.html` and run `node tools/og-card/render.mjs` (needs Google Chrome).
 
