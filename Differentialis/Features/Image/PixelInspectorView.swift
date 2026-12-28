@@ -146,7 +146,7 @@ private struct PixelInspectorPanel: View {
 
     var body: some View {
         let sides = sides
-        ViewThatFits(in: .horizontal) {
+        ViewThatFits {
             HStack(spacing: 12) {
                 loupes(sides)
                 values(sides)
