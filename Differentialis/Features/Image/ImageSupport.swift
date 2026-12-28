@@ -14,6 +14,10 @@ struct ZoomableImageView: View {
             ZoomableImageLayer(image: image, alignedWith: alignedWith, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
+                .inspectsPixels(in: geo, extent: image.pixelSize) {
+                    ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
+                                   alignedWith: alignedWith?.pixelSize, viewSize: geo.size, zoom: zoom, displayScale: $0)
+                }
         }
         .background(CanvasBackgroundView())
         .clipped()
@@ -32,44 +36,50 @@ struct ZoomableImageLayer: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let pixels = image.pixelSize
-        let base = baseSize(pixels: pixels)
-        let points = zoom.basis == .actualPixels ? zoom.baseScale(fitScale: 1, displayScale: displayScale) : 0
-        let shared = zoom.basis == .actualPixels ? AlignedCanvasLayout([pixels, alignedWith?.pixelSize ?? pixels]) : nil
-        let shift = shared?.overlapShift ?? .zero
-        ScaledImage(image: image, size: base,
-                    pointsPerPixel: pixels.width > 0 ? base.width / pixels.width * zoom.scale : 0)
-            .frame(width: shared.map { $0.canvas.width * points } ?? base.width,
-                   height: shared.map { $0.canvas.height * points } ?? base.height, alignment: .topLeading)
-            .offset(x: shift.width * points, y: shift.height * points)
-            .scaleEffect(zoom.scale)
-            .offset(zoom.offset)
-            .frame(width: viewSize.width, height: viewSize.height)
-    }
-
-    /// The image's size in points before zooming. Fitting uses the image's own proportions, which
-    /// differ from its pixel dimensions when its horizontal and vertical DPI differ.
-    private func baseSize(pixels: CGSize) -> CGSize {
-        let shape = zoom.basis == .fit && image.size.width > 0 && image.size.height > 0 ? image.size : pixels
-        let scale = zoom.baseScale(fitScale: AlignedCanvasLayout([shape]).fitScale(in: viewSize),
-                                   displayScale: displayScale)
-        return CGSize(width: shape.width * scale, height: shape.height * scale)
+        PlacedImage(image: image,
+                    placement: ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
+                                              alignedWith: alignedWith?.pixelSize, viewSize: viewSize, zoom: zoom,
+                                              displayScale: displayScale),
+                    zoomScale: zoom.scale)
+            .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
     }
 }
 
-/// `image` drawn at `size`: smoothed, or as crisp squares once its pixels are enlarged enough.
-struct ScaledImage: View {
+/// `image` drawn at `placement`, from the top-left corner of its container: smoothed, or as crisp
+/// squares once its pixels are enlarged enough.
+struct PlacedImage: View {
     let image: NSImage
-    let size: CGSize
-    /// The final on-screen size of one image pixel, with any zoom the caller applies on top.
-    let pointsPerPixel: CGFloat
+    let placement: ImagePlacement
+    /// How much of the enlargement in `placement` is the user's zoom.
+    let zoomScale: CGFloat
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let pixels = image.pixelSize
+        let points = placement.pointsPerPixel
+        let enlarged = CGSize(
+            width: Self.enlargement(of: image, pixels: pixels.width,
+                                    screenPixelsPerPixel: points.width * displayScale, zoomScale: zoomScale),
+            height: Self.enlargement(of: image, pixels: pixels.height,
+                                     screenPixelsPerPixel: points.height * displayScale, zoomScale: zoomScale))
         Image(nsImage: image)
             .resizable()
-            .interpolation(Self.interpolation(for: image, pointsPerPixel: pointsPerPixel, displayScale: displayScale))
-            .frame(width: size.width, height: size.height)
+            .interpolation(Self.interpolation(for: image, pointsPerPixel: points.width, displayScale: displayScale))
+            .frame(width: pixels.width * points.width / enlarged.width,
+                   height: pixels.height * points.height / enlarged.height)
+            .scaleEffect(x: enlarged.width, y: enlarged.height, anchor: .topLeading)
+            .offset(x: placement.origin.x, y: placement.origin.y)
+    }
+
+    /// How far to enlarge the image after layout. SwiftUI rounds a frame to whole screen pixels, and
+    /// enlarging it enlarges the error too, so only frames that are already whole are enlarged: one
+    /// screen pixel per image pixel, or a vector image, which has no pixels, as large as before zooming.
+    nonisolated static func enlargement(of image: NSImage, pixels: CGFloat, screenPixelsPerPixel: CGFloat,
+                                        zoomScale: CGFloat) -> CGFloat {
+        if image.hasPixels { return max(1, screenPixelsPerPixel) }
+        let size = pixels * screenPixelsPerPixel
+        guard zoomScale > 1, size > 0 else { return 1 }
+        return size / max(1, (size / zoomScale).rounded())
     }
 
     nonisolated static func interpolation(for image: NSImage, pointsPerPixel: CGFloat,
@@ -86,6 +96,7 @@ struct ScaledImage: View {
 private struct ZoomPanGestureModifier: ViewModifier {
     let zoom: ZoomPanState
 
+    @Environment(\.pixelInspector) private var inspector
     @State private var baseScale: CGFloat = 1
     @State private var baseOffset: CGSize = .zero
     @State private var isZooming = false
@@ -110,8 +121,10 @@ private struct ZoomPanGestureModifier: ViewModifier {
                     }
             )
             .simultaneousGesture(
-                DragGesture()
+                DragGesture(coordinateSpace: .global)
                     .onChanged { value in
+                        // Hover events can stop while the button is down.
+                        inspector?.pointer = value.location
                         if !isPanning {
                             isPanning = true
                             baseOffset = zoom.offset
@@ -176,59 +189,7 @@ struct CheckerboardBackground: View {
     }
 }
 
-/// Geometry for showing images of possibly different sizes on one shared canvas, the way
-/// `ImageDiffRenderer.difference` lays them out: a `max(widths) × max(heights)` canvas in **pixel
-/// space**, every image pinned to its **top-left** corner, and one fit factor for the whole canvas.
-/// Identical pixels in A and B therefore land on the same spot on screen, so Split, One-Up, and
-/// Difference line up with each other and a size change only shows at the right or bottom edge.
-/// Coordinates here are top-down (SwiftUI), unlike Core Image's bottom-up ones.
-struct AlignedCanvasLayout: Equatable {
-    /// The shared canvas in pixels.
-    let canvas: CGSize
-    /// The part from the top-left corner that every image covers, in pixels.
-    let overlap: CGSize
-
-    init(_ pixelSizes: [CGSize]) {
-        canvas = CGSize(width: pixelSizes.map(\.width).max() ?? 0,
-                        height: pixelSizes.map(\.height).max() ?? 0)
-        overlap = CGSize(width: pixelSizes.map(\.width).min() ?? 0,
-                         height: pixelSizes.map(\.height).min() ?? 0)
-    }
-
-    /// How far to move a centered canvas, in whole canvas pixels, so the part every image covers is
-    /// centered instead. 1:1 starts there: centering the canvas could leave a much smaller image
-    /// outside the pane. Whole pixels keep 1:1 exact.
-    var overlapShift: CGSize {
-        CGSize(width: ((canvas.width - overlap.width) / 2).rounded(.down),
-               height: ((canvas.height - overlap.height) / 2).rounded(.down))
-    }
-
-    /// One scale for the whole canvas (points per pixel) so it fits `viewSize`, like
-    /// `.scaledToFit()` does for a single image.
-    func fitScale(in viewSize: CGSize) -> CGFloat {
-        guard canvas.width > 0, canvas.height > 0, viewSize.width > 0, viewSize.height > 0 else { return 0 }
-        return min(viewSize.width / canvas.width, viewSize.height / canvas.height)
-    }
-
-    /// The canvas regions, in canvas pixels, that an image of `pixelSize` doesn't cover: a strip on
-    /// the right (full height) and a strip along the bottom (under the image), the same split as
-    /// `ImageDiffRenderer.uncoveredRects` but top-down.
-    func uncoveredRects(for pixelSize: CGSize) -> [CGRect] {
-        let w = min(max(pixelSize.width, 0), canvas.width)
-        let h = min(max(pixelSize.height, 0), canvas.height)
-        guard w > 0, h > 0 else {
-            return canvas.width > 0 && canvas.height > 0 ? [CGRect(origin: .zero, size: canvas)] : []
-        }
-        var rects: [CGRect] = []
-        if w < canvas.width {
-            rects.append(CGRect(x: w, y: 0, width: canvas.width - w, height: canvas.height))
-        }
-        if h < canvas.height {
-            rects.append(CGRect(x: 0, y: h, width: w, height: canvas.height - h))
-        }
-        return rects
-    }
-
+extension AlignedCanvasLayout {
     /// Stripe width, in canvas pixels, of the size-mismatch hatch, matching Difference mode.
     var hatchStripeWidth: CGFloat { ImageDiffRenderer.hatchStripeWidth(forCanvas: canvas) }
 }
@@ -246,28 +207,21 @@ struct AlignedImageLayer: View {
 
     var body: some View {
         let fitScale = layout.fitScale(in: viewSize)
-        let scale = zoom.baseScale(fitScale: fitScale, displayScale: displayScale)
-        let pixels = image.pixelSize
-        let shift = zoom.basis == .actualPixels ? layout.overlapShift : .zero
+        let placement = ImagePlacement(layout: layout, viewSize: viewSize, zoom: zoom, displayScale: displayScale)
         ZStack(alignment: .topLeading) {
-            let uncovered = layout.uncoveredRects(for: pixels)
+            let uncovered = layout.uncoveredRects(for: image.pixelSize)
             if !uncovered.isEmpty, fitScale > 0 {
                 // Under the image, so the hatch's edge, soft once enlarged, never covers its pixels.
                 // Drawn at the fit size and enlarged from there: at actual pixels a large canvas
                 // would otherwise need a drawing surface as big as the image itself.
                 SizeMismatchHatch(rects: uncovered, stripeWidth: layout.hatchStripeWidth, scale: fitScale)
                     .frame(width: layout.canvas.width * fitScale, height: layout.canvas.height * fitScale)
-                    .scaleEffect(scale / fitScale, anchor: .topLeading)
+                    .scaleEffect(placement.pointsPerPixel.width / fitScale, anchor: .topLeading)
+                    .offset(x: placement.origin.x, y: placement.origin.y)
             }
-            ScaledImage(image: image, size: CGSize(width: pixels.width * scale, height: pixels.height * scale),
-                        pointsPerPixel: scale * zoom.scale)
+            PlacedImage(image: image, placement: placement, zoomScale: zoom.scale)
         }
-        .frame(width: layout.canvas.width * scale, height: layout.canvas.height * scale,
-               alignment: .topLeading)
-        .offset(x: shift.width * scale, y: shift.height * scale)
-        .scaleEffect(zoom.scale)
-        .offset(zoom.offset)
-        .frame(width: viewSize.width, height: viewSize.height)
+        .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
         .accessibilityHidden(true)
     }
 }
@@ -283,6 +237,9 @@ struct AlignedImageView: View {
             AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
+                .inspectsPixels(in: geo, extent: layout.canvas) {
+                    ImagePlacement(layout: layout, viewSize: geo.size, zoom: zoom, displayScale: $0)
+                }
         }
         .background(CanvasBackgroundView())
         .clipped()
@@ -505,16 +462,31 @@ enum ImageDiffRenderer {
         return (pa, pb)
     }
 
-    /// The space both bitmaps are compared in: their own RGB space when they share one (no
-    /// conversion at all), otherwise Display P3, which holds sRGB and P3 sources without clipping.
+    /// The space both bitmaps are compared in, in Difference and in the pixel inspector.
     static func workingColorSpace(_ a: CGImage, _ b: CGImage) -> CGColorSpace {
-        if let sa = a.colorSpace, let sb = b.colorSpace, sa == sb,
-           sa.model == .rgb, sa.supportsOutput {
-            return sa
+        workingColorSpace(for: [a, b])
+    }
+
+    /// The images' own RGB space when they share one (no conversion at all), otherwise Display P3,
+    /// which holds sRGB and P3 sources without clipping. Grays fit in sRGB.
+    static func workingColorSpace(for images: [CGImage]) -> CGColorSpace {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? srgb
+        let spaces = images.map { image -> CGColorSpace in
+            let space = sourceColorSpace(of: image)
+            if space.model == .monochrome { return srgb }
+            return space.model == .rgb && space.supportsOutput ? space : p3
         }
-        return CGColorSpace(name: CGColorSpace.displayP3)
-            ?? CGColorSpace(name: CGColorSpace.sRGB)
-            ?? CGColorSpaceCreateDeviceRGB()
+        guard let first = spaces.first else { return srgb }
+        return spaces.allSatisfy { $0 == first } ? first : p3
+    }
+
+    /// The space an image's colors are given in: a palette's own, and sRGB for an untagged image.
+    static func sourceColorSpace(of image: CGImage) -> CGColorSpace {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard var space = image.colorSpace else { return srgb }
+        if space.model == .indexed, let base = space.baseColorSpace { space = base }
+        return space == CGColorSpaceCreateDeviceRGB() ? srgb : space
     }
 
     /// Renders the top-left `width × height` pixel region of `image` into a premultiplied RGBA

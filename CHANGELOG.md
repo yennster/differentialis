@@ -11,11 +11,17 @@ reaches `main` and CI publishes it.
 ## [Unreleased]
 
 ### Added
+- **Pixel inspector for images.** The eyedropper button above an image comparison opens a panel for the pixel
+  under the pointer: its position, its color on both sides as hex and RGBA, how much each channel changed, and
+  the pixels around it enlarged. In Two-Up a ring marks the same pixel in the other image. The panel moves
+  aside when the pointer comes near.
 - **Tree view for folder comparisons.** A switch above the file list groups the files under their folders,
   with each folder's added, removed, and modified counts. Collapse the folders you're done with one at a
   time, all at once, or with `←` and `→`. A folder that holds only another folder shares its row.
 
 ### Fixed
+- **Zoomed-in images line up.** Zooming far into an image from Fit could draw it a few screen pixels off,
+  so the two sides didn't match exactly.
 - **A slow start no longer makes a normal download look endless.** In a partial clone, when git's helper
   programs were slow to start, Differentialis could stop an ordinary download and keep that repository's
   downloads and filters off until you reopened the app.

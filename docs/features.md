@@ -84,6 +84,10 @@ changelog aren't in the download yet.
   squares instead of being smoothed.
 - The canvas menu in the bottom bar puts a checkerboard, black, white, or gray behind the images, for
   judging transparent, light, or dark artwork.
+- The eyedropper button opens the **pixel inspector**: the position under the pointer, both sides' colors as
+  hex and RGBA, the change in each channel, and the surrounding pixels enlarged. Values are the ones in the
+  files when both use the same RGB color space; otherwise they are converted to one, and the panel names it.
+  A pair that needs more than 512 MB once decoded shows no colors.
 - **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
   Its tolerance slider hides compression noise.
 
