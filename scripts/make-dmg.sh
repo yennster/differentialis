@@ -27,7 +27,7 @@ rm -f "$OUT"
 # alone. Otherwise ad-hoc sign so the bundle at least carries a valid signature.
 sig="$(codesign -dvv "$APP" 2>&1 || true)"
 if echo "$sig" | grep -q "Signature=adhoc" || echo "$sig" | grep -qi "not signed"; then
-  codesign --force --deep --sign - "$APP" 2>/dev/null || true
+  codesign --force --deep --preserve-metadata=entitlements --sign - "$APP" 2>/dev/null || true
 fi
 
 app_name="$(basename "$APP")"

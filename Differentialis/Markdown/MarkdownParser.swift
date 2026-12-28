@@ -104,6 +104,9 @@ enum MarkdownParser {
             guard !mdx.isTooDeep else { throw TooComplex() }
             body = mdx.markdown
         }
+        // In MDX a `$` is often JavaScript's, as in `${name}`.
+        let math = isMDX ? nil : MarkdownMath(body)
+        if let math { body = math.markdown }
         let notes = MarkdownFootnotes(body)
         body = notes.markdown
         guard !isTooDeep(body) else { throw TooComplex() }
@@ -119,7 +122,8 @@ enum MarkdownParser {
             builder.finish()
             return builder.blocks
         }
-        let noted = notes.restore(read)
+        let restored = notes.restore(read)
+        let noted = math?.restore(restored) ?? restored
         return blocks + (mdx?.restore(noted) ?? noted)
     }
 

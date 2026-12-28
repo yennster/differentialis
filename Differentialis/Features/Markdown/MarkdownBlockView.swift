@@ -19,6 +19,8 @@ struct MarkdownBlockView: View, Equatable {
     let pictures: [String: MarkdownPictureFile]
 
     @Environment(\.colorScheme) private var colorScheme
+    /// The formulas in its text that are drawn so far.
+    @State private var formulas: [MarkdownFormula: MarkdownDrawn] = [:]
 
     enum Change { case removed, added }
 
@@ -39,6 +41,61 @@ struct MarkdownBlockView: View, Equatable {
         margined
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkTooltip(links: links))
+            .task(id: FormulaStyle(isDark: colorScheme == .dark, size: formulaSize)) { await drawFormulas() }
+    }
+
+    // MARK: - Formulas and diagrams
+
+    private struct FormulaStyle: Hashable {
+        var isDark: Bool
+        var size: Double
+    }
+
+    /// Their letters are small for their size.
+    private var formulaSize: Double { size * 1.15 }
+    /// Formulas drawn in one block's text, and the widest one, which can't wrap.
+    private static let maximumFormulas = 200
+    private static let maximumFormulaWidth = 560.0
+
+    private func drawFormulas() async {
+        let wanted = block.formulas.prefix(Self.maximumFormulas)
+        guard !wanted.isEmpty else { return }
+        var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
+        for formula in wanted {
+            let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: !formula.isDisplay)
+            drawn[formula] = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark, fontSize: formulaSize))
+            guard !Task.isCancelled else { return }
+        }
+        formulas = drawn
+    }
+
+    /// A formula as part of a line of text, tinted if it changed.
+    private func formulaText(_ drawn: MarkdownDrawn, _ change: Change?) -> Text {
+        let scale = min(1, Self.maximumFormulaWidth / drawn.size.width)
+        let size = CGSize(width: drawn.size.width * scale, height: drawn.size.height * scale)
+        let fill = change.map { NSColor(highlight($0)) }
+        let image = NSImage(size: size, flipped: false) { rect in
+            if let fill {
+                fill.setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+            }
+            NSGraphicsContext.current?.cgContext.draw(drawn.image, in: rect)
+            return true
+        }
+        return Text(Image(nsImage: image)).baselineOffset(-(size.height - drawn.baseline * scale))
+    }
+
+    /// Set for a drawing that changed. It is marked whole.
+    private var drawingChange: Change? {
+        if let whole { return whole }
+        if version == .old { return removed.focus != nil || removed.language ? .removed : nil }
+        return added.focus != nil || added.language ? .added : nil
+    }
+
+    @ViewBuilder
+    private func drawingView(_ drawing: MarkdownDrawing, @ViewBuilder source: () -> some View) -> some View {
+        MarkdownDrawingView(drawing: drawing, fontSize: formulaSize * 1.1,
+                            border: drawingChange.map { $0 == .removed ? Theme.removed : Theme.added }, source: source)
     }
 
     // MARK: - Titles and icons
@@ -70,6 +127,10 @@ struct MarkdownBlockView: View, Equatable {
     private var kind: Kind? {
         switch block.content {
         case .code(let language, _):
+            if let drawing = block.content.drawing {
+                return drawing.kind == .math ? Kind(title: "Formula", symbol: "function")
+                    : Kind(title: "Diagram", symbol: "point.3.connected.trianglepath.dotted")
+            }
             var detail: String?
             for case .cell(let count?) in block.containers { detail = String(count) }
             return Kind(title: language ?? "Code", symbol: "chevron.left.forwardslash.chevron.right", detail: detail)
@@ -82,7 +143,7 @@ struct MarkdownBlockView: View, Equatable {
 
     /// Code sits lower than text, inside its background.
     private var isInset: Bool {
-        if case .code = block.content { return true }
+        if case .code = block.content { return block.content.drawing == nil }
         return false
     }
 
@@ -284,7 +345,17 @@ struct MarkdownBlockView: View, Equatable {
                 paragraph(text, size: size)
             }
         case .code(let language, let text):
-            if layout == .cards, let kind { card(kind) { codeText(text) } } else { code(text, language: language) }
+            if let drawing = block.content.drawing {
+                if layout == .cards, let kind {
+                    card(kind) { drawingView(drawing) { codeText(text) }.padding(.horizontal, 12).padding(.vertical, 4) }
+                } else {
+                    drawingView(drawing) { code(text, language: language) }
+                }
+            } else if layout == .cards, let kind {
+                card(kind) { codeText(text) }
+            } else {
+                code(text, language: language)
+            }
         case .component(let component):
             componentView(component)
         case .output(let output):
@@ -558,8 +629,14 @@ struct MarkdownBlockView: View, Equatable {
             defer { offset += characters.count }
             let shown = range.clamped(to: offset..<(offset + characters.count))
             guard !shown.isEmpty else { continue }
+            if let formula = span.formula, shown.count == characters.count, let drawn = formulas[formula] {
+                parts.append(Text(result))
+                result = AttributedString()
+                parts.append(formulaText(drawn, changes.first { $0.range.overlaps(shown) }?.change))
+                continue
+            }
             var attributes = AttributeContainer()
-            let isCode = span.style.contains(.code), isHTML = span.style.contains(.html)
+            let isCode = span.style.contains(.code) || span.formula != nil, isHTML = span.style.contains(.html)
             var font = isCode || isHTML ? Theme.codeFont(size: size * 0.9)
                 : .system(size: size, weight: span.style.contains(.bold) ? .bold : weight)
             if span.style.contains(.italic) { font = font.italic() }

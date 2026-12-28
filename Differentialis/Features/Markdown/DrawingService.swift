@@ -1,0 +1,33 @@
+import Foundation
+
+/// What the app and its drawing process (`Drawing/`) say to each other. Both compile this file.
+///
+/// Formulas and diagrams come from documents anyone could have written, and the packages that draw them
+/// can crash on a broken one. So they are drawn in a process of their own, which can't open files or the
+/// network, and which stops itself when a drawing takes too long or too much memory.
+@objc(DrawingService)
+protocol DrawingService {
+    /// Draws `source`, and replies with nil if it can't be drawn. The picture comes back as plain pixels, which
+    /// the app checks and shows without decoding anything: 4 bytes each, sRGB, premultiplied, alpha last.
+    /// `baseline` is how far down the line of text goes, in points.
+    func draw(_ kind: String, source: String, isInline: Bool, isDark: Bool, fontSize: Double,
+              reply: @escaping @Sendable (_ pixels: Data?, _ width: Int, _ height: Int, _ baseline: Double) -> Void)
+}
+
+enum DrawingLimits {
+    static let serviceName = "app.differentialis.Differentialis.Drawing"
+    /// Pixels to a point.
+    static let scale = 2.0
+    static let maximumSide = 8_000
+    static let maximumPixels = 16_000_000
+    /// How long the process gives one drawing before it stops itself, and how long the app waits, which
+    /// leaves time for the process to start again after a crash.
+    static let seconds = 5.0
+    static let patience = 20.0
+    static let maximumMemory: UInt64 = 1 << 30
+
+    /// Whether a picture of this size may be made or shown.
+    static func allows(width: Int, height: Int) -> Bool {
+        (1...maximumSide).contains(width) && (1...maximumSide).contains(height) && width * height <= maximumPixels
+    }
+}
