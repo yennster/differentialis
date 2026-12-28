@@ -22,7 +22,7 @@ struct MarkdownSpan: Hashable, Sendable {
     var note: String?
 
     func looksLike(_ other: MarkdownSpan) -> Bool {
-        style == other.style && link == other.link && image == other.image && note == other.note
+        style == other.style && link == other.link && image == other.image && note == nil && other.note == nil
     }
 }
 
@@ -160,13 +160,11 @@ struct MarkdownBlock: Hashable, Sendable {
         }
     }
 
-    /// The language a fence names: `js {1,3}` is js, and so is `{js, echo=FALSE}`, as R Markdown and
-    /// Quarto write code that they would run.
+    /// The language a fence names: `js {1,3}` is js. In braces, as R Markdown and Quarto write code that
+    /// they run, it keeps its options, which say whether the code runs and shows: `{r, eval=FALSE}`.
     static func codeLanguage(_ info: String) -> String? {
-        guard let word = info.split(separator: " ").first else { return nil }
-        guard word.hasPrefix("{") else { return String(word) }
-        let name = info.drop { $0 == "{" || $0 == "." || $0 == " " }.prefix { !" ,}".contains($0) }
-        return name.isEmpty || name.contains("=") ? nil : String(name)
+        let info = info.trimmingCharacters(in: .whitespaces)
+        return info.hasPrefix("{") ? info : info.split(separator: " ").first.map(String.init)
     }
 
     /// The block's distinct links, in order.
@@ -213,7 +211,7 @@ struct MarkdownBlock: Hashable, Sendable {
             for span in text.spans {
                 // Adding a footnote renumbers the ones after it, which isn't a change to them.
                 add(span.note.map { "[^\($0)]" } ?? span.text)
-                add("\(span.style.rawValue)")
+                add((span.note == nil ? "" : "note ") + "\(span.style.rawValue)")
                 add(span.link.map { "l" + $0 } ?? "")
                 add(span.image.map { "i" + $0 } ?? "")
             }

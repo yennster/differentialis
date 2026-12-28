@@ -78,6 +78,12 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
+    /// Code sits lower than text, inside its background.
+    private var isInset: Bool {
+        if case .code = block.content { return true }
+        return false
+    }
+
     @ViewBuilder
     private var margined: some View {
         if layout == .icons {
@@ -93,7 +99,7 @@ struct MarkdownBlockView: View, Equatable {
                 }
                 .font(.system(size: size * 0.85))
                 .frame(width: size * 1.35)
-                .padding(.top, topPadding + size * 0.15)
+                .padding(.top, topPadding + size * 0.15 + (isInset ? 9 : 0))
                 .accessibilityHidden(true)
                 contained
             }
@@ -157,6 +163,7 @@ struct MarkdownBlockView: View, Equatable {
                 }
                 view.padding(.horizontal, 12)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(color(alert).opacity(0.07))
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: isStart ? 9 : 0, topTrailingRadius: isStart ? 9 : 0))
         case .icons: view
@@ -326,9 +333,6 @@ struct MarkdownBlockView: View, Equatable {
 
     // MARK: - Components
 
-    private static let maximumPieces = 200
-    private static let maximumPieceCharacters = 2_000
-
     @ViewBuilder
     private func componentView(_ component: MarkdownComponent) -> some View {
         switch layout {
@@ -342,23 +346,22 @@ struct MarkdownBlockView: View, Equatable {
                 }
         case .cards:
             if let kind {
-                card(kind) { componentText(component).padding(.horizontal, 12).padding(.vertical, 9) }
+                card(kind) {
+                    if !component.properties.isEmpty { componentText(component).padding(.horizontal, 12).padding(.vertical, 9) }
+                }
             }
         case .icons: componentText(component)
         }
     }
 
-    /// The component on one line of text, as its source has it in the icons layout.
+    /// The component as a line of text, with its tag's brackets in the icons layout.
     private func componentText(_ component: MarkdownComponent) -> some View {
         let isSource = layout == .icons
         let pieces = component.pieces
-        let removedStarts = Set(removed.text.map(\.lowerBound)), addedStarts = Set(added.text.map(\.lowerBound))
+        let changes = changes(removed.text, added.text, count: component.plain.count)
+        let excerpt = component.excerpt(changes.map(\.range))
+        let isCut = excerpt.count < pieces.count || excerpt.contains { $0.range.count < pieces[$0.piece].text.count }
         var result = AttributedString()
-        func add(_ text: String, _ attributes: AttributeContainer, _ change: Change? = nil) {
-            var piece = AttributedString(text, attributes: attributes)
-            if let change { mark(&piece, change, inCode: false) }
-            result.append(piece)
-        }
         var plain = AttributeContainer()
         plain.font = Theme.codeFont(size: size * 0.9)
         plain.foregroundColor = .secondary
@@ -366,25 +369,29 @@ struct MarkdownBlockView: View, Equatable {
         name.foregroundColor = Theme.brand
         if !isSource { name.font = .system(size: size, weight: .bold) }
         value.foregroundColor = .primary
-        for (index, piece) in pieces.prefix(Self.maximumPieces).enumerated() {
-            let change: Change? = removedStarts.contains(piece.start) ? .removed
-                : addedStarts.contains(piece.start) ? .added : style == .tracked ? whole : nil
-            if index > 0 {
-                let hasEquals = isSource && piece.part == .value && pieces[index - 1].part == .property
-                add(hasEquals ? "=" : piece.part == .value ? " " : "  ", plain)
-            } else if isSource {
-                add("<", plain)
+        if isSource { result.append(AttributedString("<", attributes: plain)) }
+        for (index, range) in excerpt {
+            let piece = pieces[index]
+            if piece.part == .name {
+                // A card has the name as its title.
+                if layout == .cards || isSource && component.name.isEmpty { continue }
             }
-            let isLong = piece.text.count > Self.maximumPieceCharacters
-            let text = isLong ? piece.text.prefix(Self.maximumPieceCharacters) + "…" : piece.text
-            add(isSource && piece.part == .name && component.name.isEmpty ? "" : String(text),
-                piece.part == .name ? name : piece.part == .property ? plain : value, change)
+            if !result.characters.isEmpty, piece.part != .name {
+                let hasEquals = isSource && piece.part == .value && pieces[index - 1].part == .property
+                result.append(AttributedString(hasEquals ? "=" : piece.part == .value ? " " : "  ", attributes: plain))
+            }
+            if range.lowerBound > 0 { result.append(AttributedString("…", attributes: plain)) }
+            append(Array(piece.text), from: piece.start, (range.lowerBound + piece.start)..<(range.upperBound + piece.start), changes,
+                   piece.part == .name ? name : piece.part == .property ? plain : value, inCode: false, to: &result)
+            if range.upperBound < piece.text.count { result.append(AttributedString("…", attributes: plain)) }
         }
-        if pieces.count > Self.maximumPieces { add(" …", plain) }
-        if isSource { add(">", plain) }
-        return Text(result)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        if isSource { result.append(AttributedString(">", attributes: plain)) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(result)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if isCut { excerptNote("Part of a large component. The text diff has the rest.") }
+        }
     }
 
     /// Text for the part of a block that is drawn, saying so when that isn't all of it.

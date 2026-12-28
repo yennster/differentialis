@@ -120,15 +120,39 @@ struct MarkdownParserTests {
 
     @Test("Alerts, plain quotes, and alerts that aren't")
     func alerts() throws {
-        let blocks = try MarkdownParser.blocks("> [!WARNING]\n> Mind the *gap*\n>\n> - and this\n\n> [!NOTE]\n>\n> later\n\n> plain\n\n> > [!TIP]\n> > in\n\n[!NOTE] no\n")
-        #expect(blocks.map(\.plain) == ["Mind the gap", "and this", "", "later", "plain", "in", "[!NOTE] no"])
+        let blocks = try MarkdownParser.blocks("> [!WARNING]\n> Mind the *gap*\n>\n> - and this\n\n> [!NOTE]\n>\n> later\n\n> plain\n\n> > [!TIP]\n> > in\n\n[!NOTE] no\n\n> [!NOTE] same line\n")
+        #expect(blocks.map(\.plain) == ["Mind the gap", "and this", "", "later", "plain", "[!TIP] in", "[!NOTE] no", "[!NOTE] same line"])
         #expect(blocks[0].containers == [.alert(.warning, isStart: true)])
         #expect(blocks[1].containers.first == .alert(.warning, isStart: false))
         #expect(blocks[2].containers == [.alert(.note, isStart: true)])
         #expect(blocks[3].containers == [.alert(.note, isStart: false)])
         #expect(blocks[4].containers == [.quote])
-        #expect(blocks[5].containers == [.quote, .alert(.tip, isStart: true)])
+        #expect(blocks[5].containers == [.quote, .quote])
         #expect(blocks[6].containers.isEmpty)
+    }
+
+    @Test("Emphasis beside a footnote or an expression still works")
+    func besideMarkers() throws {
+        for text in ["**a.**[^1]", "_a_[^1]", "*\"q\"*[^1]"] {
+            let first = try #require(try MarkdownParser.blocks(text + "\n\n[^1]: n\n").first)
+            #expect(spans(first).count == 2, "\(text)")
+            #expect(spans(first).first?.style.isEmpty == false && spans(first).last?.note == "1", "\(text)")
+        }
+        let block = try #require(try MarkdownParser.blocks("**a** {x*y*z} [l](/{a}) <B c={1} />", isMDX: true).first)
+        #expect(block.plain == "a {x*y*z} l <B c={1} />")
+        #expect(block.links.map(\.address) == ["/{a}"])
+    }
+
+    @Test("Nothing of a marker shows, wherever it lands", arguments: [
+        "    code\n\n    <Chart a={1} />", "<pre>text\n\n{secret}\n</pre>", "<script>a\n\n<Chart />\n</script>",
+        "a[^1]\n\n[^1]: Note\n\n```\ncode", "a[^1]\n\n[^1]: Note\n\n<!-- open", "a[^1]\n\n[^1]: ```\n    x\n\n[^2]: y",
+        "```[^1]\n\n[^1]: a", "[a[^1]]: /b\n\n[^1]: a", "![{a}]({b}) [^1]\n\n[^1]: {c}\n", "| {a} | [^1] |\n|-|-|\n\n[^1]: <A />",
+    ])
+    func noMarkers(_ text: String) throws {
+        let blocks = try MarkdownParser.blocks(text, isMDX: true), again = try MarkdownParser.blocks(text, isMDX: true)
+        #expect(!blocks.isEmpty)
+        #expect(!String(describing: blocks).contains("‹"))
+        #expect(MarkdownDiff(blocks, again).stats.isIdentical)
     }
 
     @Test("Footnotes")

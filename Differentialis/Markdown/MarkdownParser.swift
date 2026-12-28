@@ -155,6 +155,8 @@ enum MarkdownParser {
         private var alerts: [Int: MarkdownAlert] = [:]
         /// The quote whose first block is the current one, and directly in it.
         private var newQuote: Int?
+        /// How long the current paragraph's first line is, when it has more.
+        private var lineEnd: Int?
 
         mutating func finish() {
             guard var block = current else { return }
@@ -165,7 +167,7 @@ enum MarkdownParser {
             case .code, .html, .rule, .component, .output: break
             }
             if let quote = newQuote, case .paragraph(var text) = block.content,
-               let alert = MarkdownAlert.take(from: &text) {
+               let alert = MarkdownAlert.take(from: &text, lineEnd: lineEnd) {
                 alerts[quote] = alert
                 block.containers[block.containers.count - 1] = .alert(alert, isStart: true)
                 block.content = .paragraph(text)
@@ -173,6 +175,7 @@ enum MarkdownParser {
             block.readTaskMarker()
             blocks.append(block)
             newQuote = nil
+            lineEnd = nil
             current = nil
             words = MarkdownText()
             table = nil
@@ -198,6 +201,7 @@ enum MarkdownParser {
                 current = MarkdownBlock(containers: containers(components), content: content)
                 if case .table(let empty) = content { table = empty }
             }
+            if table == nil, lineEnd == nil, !inline.isDisjoint(with: [.softBreak, .lineBreak]) { lineEnd = words.count }
             let span = Self.span(text, inline: inline, link: link, image: image)
             if table == nil { words.append(span) } else { try add(span, components) }
         }
@@ -229,7 +233,8 @@ enum MarkdownParser {
                     let isNew = startedQuotes.insert(component.identity).inserted
                     // Not `alerts` until the quote's first block is finished.
                     containers.append(alerts[component.identity].map { .alert($0, isStart: false) } ?? .quote)
-                    if isNew, components.count > 1, components[1].identity == component.identity {
+                    // GitHub makes no alert of a quote inside something else.
+                    if isNew, components.count == 2 {
                         newQuote = component.identity
                     }
                 case .orderedList, .unorderedList: list = component

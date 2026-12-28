@@ -59,7 +59,8 @@ struct MarkdownDiff: Sendable {
             switch (i, j) {
             case let (i?, j?):
                 var row = MarkdownDiffRow(kind: isEqual && !isRenumbered ? .equal : .modified, left: a[i], right: b[j])
-                if !isEqual {
+                // Whoever asked for a cancelled diff doesn't read it.
+                if !isEqual, !Task.isCancelled {
                     (row.leftMarks, row.rightMarks) = Self.marks(a[i], b[j])
                     if !isRenumbered { row.woven = MarkdownWoven(a[i], b[j], (row.leftMarks, row.rightMarks)) }
                 }
@@ -177,8 +178,8 @@ struct MarkdownDiff: Sendable {
             (left.text, right.text) = codeMarks(old.plain, new.plain)
             // A redrawn picture has the same name, so the name is what to mark.
             if left.text.isEmpty, right.text.isEmpty {
-                left.text = [old.plain.count - old.kinds.joined(separator: ", ").count..<old.plain.count]
-                right.text = [new.plain.count - new.kinds.joined(separator: ", ").count..<new.plain.count]
+                left.text = [old.hiddenRange]
+                right.text = [new.hiddenRange]
             }
         case (.component(let old), .component(let new)):
             (left.text, right.text) = MarkdownComponent.marks(old, new)

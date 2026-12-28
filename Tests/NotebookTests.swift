@@ -24,8 +24,7 @@ struct NotebookTests {
         let result = try blocks(#"{"cell_type": "markdown", "source": ["Hi ", "there"]},"#
             + code("print(1)", count: 3, outputs: #"{"output_type": "stream", "text": ["1\n"]}, {"output_type": "stream", "text": "2\n"}"#)
             + #",{"cell_type": "raw", "source": "raw"}"#)
-        var output = NotebookOutput(text: "1\n2")
-        output.isStream = true
+        let output = NotebookOutput(text: "1\n2")
         #expect(result.map(\.content) == [.paragraph(MarkdownText([MarkdownSpan(text: "Hi there")])),
                                           .code(language: "python", "print(1)"), .output(output), .code(language: nil, "raw")])
         #expect(result.map(\.containers) == [[], [.cell(count: 3)], [.cell(count: nil)], []])
@@ -57,6 +56,66 @@ struct NotebookTests {
         #expect(result[1].plain == "ZeroDivisionError: division by zero")
     }
 
+    @Test("A change in what isn't shown is still a change")
+    func hiddenChanges() throws {
+        let plain = #"{"output_type": "execute_result", "execution_count": 1, "data": {"text/plain": "a"}}"#
+        func stream(_ text: String) -> String { #"{"output_type": "stream", "text": "\#(text)"}"# }
+        let long = String(repeating: "ab ", count: 50_000)
+        func many(_ last: String) -> String { (Array(repeating: plain, count: 250) + [last]).joined(separator: ",") }
+        func types(_ last: Int) -> String {
+            let data = (0..<30).map { #""x/\#($0 + 10)": "\#($0 == 29 ? last : 0)""# }.joined(separator: ",")
+            return #"{"output_type": "display_data", "data": {\#(data)}}"#
+        }
+        let pairs = [
+            (many(plain), many(plain.replacingOccurrences(of: "\"a\"", with: "\"b\""))),
+            (stream(long + "x"), stream(long + "y")),
+            (stream(long) + "," + stream("x"), stream(long) + "," + stream("y")),
+            (types(1), types(2)),
+            (#"{"output_type": "error", "traceback": ["x"]}"#, #"{"output_type": "error", "traceback": ["y"]}"#),
+            (#"{"output_type": "error", "ename": "E", "evalue": "", "traceback": ["x"]}"#, #"{"output_type": "error", "ename": "E", "evalue": "", "traceback": ["y"]}"#),
+            (#"{"output_type": "new", "a": 1}"#, #"{"output_type": "new", "a": 2}"#),
+            (#"{"output_type": "stream", "text": ["v", 1]}"#, #"{"output_type": "stream", "text": ["v", 2]}"#),
+            ("1", "2"),
+        ]
+        for (index, pair) in pairs.enumerated() {
+            let old = try blocks(code("x", outputs: pair.0)), new = try blocks(code("x", outputs: pair.1))
+            #expect(MarkdownDiff(old, old).stats.isIdentical, "pair \(index)")
+            let diff = MarkdownDiff(old, new)
+            #expect(!diff.stats.isIdentical, "pair \(index)")
+            for row in diff.rows where row.kind == .modified {
+                #expect(!row.leftMarks.text.isEmpty && !row.rightMarks.text.isEmpty, "pair \(index)")
+            }
+        }
+        let recounted = plain.replacingOccurrences(of: "1", with: "7")
+        #expect(MarkdownDiff(try blocks(code("x", outputs: many(plain))), try blocks(code("x", outputs: many(recounted)))).stats.isIdentical)
+        func attached(_ data: String) -> String {
+            #"{"cell_type": "markdown", "source": "![x](attachment:a.png)", "attachments": {"a.png": {"image/png": "\#(data)"}}}"#
+        }
+        #expect(!MarkdownDiff(try blocks(attached("AA")), try blocks(attached("BB"))).stats.isIdentical)
+    }
+
+    @Test("Control characters are dropped without taking text with them")
+    func control() {
+        #expect(NotebookOutput.clean("a\u{1B}[1;31mb\u{1B}[0mc", limit: 100).text == "abc")
+        #expect(NotebookOutput.clean("ok\u{1B}[秘密 1", limit: 100).text == "ok秘密 1")
+        #expect(NotebookOutput.clean("10%\r20%\r\nend\u{202E}", limit: 100).text == "10%\n20%\nend\u{202E}")
+        #expect(NotebookOutput.clean("ééé", limit: 4) == ("éé", true))
+    }
+
+    @Test("A notebook full of output is compared in reasonable time")
+    func largeOutput() throws {
+        func notebook(_ word: String) throws -> [MarkdownBlock] {
+            let text = (0..<2_000).map { "line \($0) of what a long-running cell printed: \(word)" }.joined(separator: "\\n")
+            return try blocks((0..<200).map { code("x\($0)", outputs: #"{"output_type": "stream", "text": "\#(text)"}"#) }.joined(separator: ","))
+        }
+        let old = try notebook("a"), new = try notebook("b")
+        let start = ContinuousClock.now
+        #expect(!MarkdownDiff(old, new).stats.isIdentical)
+        let time = ContinuousClock.now - start
+        print("Notebook: diffed in \(time)")
+        #expect(time < .seconds(40))
+    }
+
     @Test("Anything else is refused", arguments: [
         "", "[]", "{}", #"{"cells": 1}"#, #"{"cells": [1]}"#, #"{"cells": [{"cell_type": "code"}]}"#,
         #"{"worksheets": [{"cells": []}]}"#, #"{"cells": [{"cell_type": "code", "source": [1]}]}"#,
@@ -77,6 +136,6 @@ struct NotebookTests {
         let outputs = Array(repeating: #"{"output_type": "execute_result", "data": {"text/plain": "a"}}"#, count: 300).joined(separator: ",")
         #expect(try blocks(code("x", outputs: outputs)).last?.plain == "100 more outputs")
         let long = String(repeating: "ab", count: 200_000)
-        #expect(try blocks(code("x", outputs: #"{"output_type": "stream", "text": "\#(long)"}"#))[1].plain.count == 100_002)
+        #expect(try blocks(code("x", outputs: #"{"output_type": "stream", "text": "\#(long)"}"#))[1].plain.count == 20_002)
     }
 }

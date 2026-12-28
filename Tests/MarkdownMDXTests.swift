@@ -89,10 +89,10 @@ struct MarkdownMDXTests {
 
     @Test("Fenced code is left alone, in lists and quotes too")
     func fences() {
-        for (open, close) in [("```jsx", "```"), ("~~~~", "~~~~~"), ("- ```", "  ```"), ("> ```", "> ```"), ("1. ```", "   ```")] {
-            let text = "\(open)\n\n<Chart />\n\n{a}\n\(close)\n<Map />"
-            let mdx = MarkdownMDX(text)
-            #expect(mdx.pieces == [.component(MarkdownComponent(name: "Map"))], "\(open)")
+        for (open, inside, close) in [("```jsx", "", "```"), ("~~~~", "", "~~~~~"), ("- ```", "  ", "  ```"),
+                                      ("> ```", "> ", "> ```"), ("1. ```", "   ", "   ```")] {
+            let text = "\(open)\n\(inside)\n\(inside)<Chart />\n\(inside)\n\(inside){a}\n\(close)\n<Map />"
+            #expect(MarkdownMDX(text).pieces == [.component(MarkdownComponent(name: "Map"))], "\(open)")
         }
         #expect(MarkdownMDX("```a`\n<Map />").pieces.isEmpty)
     }
@@ -104,23 +104,53 @@ struct MarkdownMDXTests {
         #expect(mdx.markdown.hasPrefix("<!-- one\n\n<Chart />\n-->"))
     }
 
-    @Test("A document can't pretend to be a marker, and markers read as code still work")
+    @Test("Markers read as code still work, and one among other text turns back into what was written")
     func markers() {
-        let mdx = MarkdownMDX("<A />\n\n<B />")
+        let mdx = MarkdownMDX("<A />\n\n<B b={1} />")
         let lines = mdx.markdown.split(separator: "\n")
         #expect(lines.count == 2)
         let code = MarkdownBlock(content: .code(language: nil, lines.joined(separator: "\n\n")))
-        #expect(mdx.restore([code]).map(\.content) == [component("A"), component("B")])
+        #expect(mdx.restore([code]).map(\.content) == [component("A"), component("B", ("b", "{1}"))])
         #expect(!MarkdownMDX("<A />").markdown.contains(lines[0]))
+        for content in [MarkdownBlock.Content.code(language: nil, "real\n\n\(lines[1])"), .html("<pre>\n\(lines[1])")] {
+            #expect(mdx.restore([MarkdownBlock(content: content)])[0].plain.hasSuffix("\n<B b={1} />"))
+        }
     }
 
-    @Test("Expressions within text show as code")
+    @Test("Expressions within text show as code, untouched by emphasis")
     func inlineExpressions() {
-        let block = MarkdownBlock(content: .paragraph(MarkdownText([
-            MarkdownSpan(text: "Sum {a + {b: 1}.b} é {x} {"), MarkdownSpan(text: "{y}", style: .code)])))
-        guard case .paragraph(let text) = MarkdownMDX("").restore([block])[0].content else { Issue.record("not text"); return }
-        #expect(text.plain == "Sum {a + {b: 1}.b} é {x} {{y}")
-        #expect(text.spans.map(\.style) == [[], .code, [], .code, [], .code])
+        let result = blocks("Sum {a*b*{c: 1}.d} é {x} `{y}` \\{z} {")
+        guard case .paragraph(let text)? = result.first?.content else { Issue.record("not text"); return }
+        #expect(text.plain == "Sum {a*b*{c: 1}.d} é {x} `{y}` \\{z} {")
+        #expect(text.spans.map(\.style) == [[], .code, [], .code, []])
+        #expect(!MarkdownMDX("{x*y*z} a").markdown.contains("*"))
+    }
+
+    @Test("HTML closes at the end of a line, and void or unclosed tags don't skew what follows")
+    func html() {
+        #expect(MarkdownMDX("<p>\n    text</p>\n\n- a\n    - b").markdown.hasSuffix("- a\n    - b"))
+        #expect(MarkdownMDX("<p>\n    text\n\n- a\n    - b").markdown.hasSuffix("- a\n    - b"))
+        #expect(!MarkdownMDX(String(repeating: "<br>\n", count: 300)).isTooDeep)
+        #expect(!MarkdownMDX(String(repeating: "<p>\n", count: 300)).isTooDeep)
+        #expect(blocks("<div>\n  <A />\n</div>").map(\.content) == [.html("<div>"), component("A"), .html("</div>")])
+    }
+
+    @Test("A change late in a long component is marked and drawn")
+    func longComponents() {
+        func long(_ word: String) -> MarkdownComponent {
+            MarkdownComponent(name: "A", properties: (0..<500).map { .init(name: "p\($0)", value: "{1}") }
+                + [.init(name: "data", value: "{" + String(repeating: "word ", count: 1_000) + word + "}")])
+        }
+        let old = long("old"), new = long("new")
+        let marks = MarkdownComponent.marks(old, new)
+        let characters = Array(new.plain)
+        #expect(marks.right.map { String(characters[$0]) } == ["new"])
+        let excerpt = new.excerpt(marks.right)
+        #expect(excerpt.count == 200)
+        let last = excerpt.last!
+        #expect(last.piece == new.pieces.count - 1)
+        #expect(String(Array(new.pieces[last.piece].text)[last.range]).hasSuffix("new}"))
+        #expect(last.range.count == 2_000)
     }
 
     @Test("Changed properties are highlighted by name, wherever they moved")
@@ -145,11 +175,11 @@ struct MarkdownMDXTests {
     }
 
     @Test("Code fences name their language the way R Markdown and Quarto write it", arguments: [
-        ("js {1,3}", "js"), ("{r}", "r"), ("{r, echo=FALSE}", "r"), ("{python label, a=1}", "python"),
-        ("{.python .numbered}", "python"), ("{{r}}", "r"), ("{}", nil), ("{echo=FALSE}", nil), ("", nil),
+        ("js {1,3}", "js"), ("{r}", "{r}"), ("{r, echo=FALSE}", "{r, echo=FALSE}"), ("", nil), (" swift ", "swift"),
     ])
     func codeLanguage(_ info: String, _ language: String?) {
         #expect(MarkdownBlock.codeLanguage(info) == language)
+        #expect(SyntaxLanguage(fenceInfo: Array("{python, eval=FALSE}")[...]) == .python)
     }
 
     @Test("Files are Markdown by name")
@@ -172,7 +202,7 @@ struct MarkdownMDXTests {
 
     @Test("Text built to be slow is read in bounded time", arguments: [
         "{", "{\n\n", "<A ", "<A>\n", "<A b={\n\n", "import {\n\n", "`${", "<A b=\"\n\n", "<!--\n\n", "</A>\n", "<A/>\n",
-        "{'\n\n", "{/*\n\n", "<A>x</A>", "<A>\n</A>\n", "<A><A ",
+        "{'\n\n", "{/*\n\n", "<A>x</A>", "<A>\n</A>\n", "<A><A ", "{\\'\\'", "{\n{\\'\\'\\'\\'\\'\\'", "`", "`` ` ", "<p>\n    x\n", "{a} ",
     ])
     func hostile(_ piece: String) {
         let text = String(repeating: piece, count: 500_000 / piece.utf8.count)
@@ -192,7 +222,7 @@ struct MarkdownMDXTests {
         for _ in 0..<3_000 {
             let text = (0..<Int.random(in: 1...30, using: &generator)).map { _ in parts.randomElement(using: &generator)! }.joined()
             let mdx = MarkdownMDX(text)
-            let found = mdx.markdown.split(separator: "\n").count { $0.contains("mdx") }
+            let found = mdx.markdown.count { $0 == "‹" }
             #expect(found == mdx.pieces.count, "\(text.debugDescription)")
             _ = blocks(text)
         }

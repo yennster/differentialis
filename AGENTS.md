@@ -563,8 +563,11 @@ pair as one block for tracked changes in Unified. Line-matching options don't ap
 
 Passes over the source run before Foundation's parser, since it knows only plain GitHub Markdown:
 `MarkdownMDX` (by file name) takes out components and code, and `MarkdownFootnotes` takes out footnotes.
-Each leaves random marker words behind, and its `restore` turns them back into blocks, so lists and link
-definitions still work around them. `MarkdownAlert` is read off a quote's first paragraph. `Notebook` reads
+Each leaves random markers behind (`MarkdownMarkers`), and its `restore` turns them back into blocks, so
+lists and link definitions still work around them; a marker that lands in code or HTML turns back into its
+source. `MarkdownFence` tells a pass which lines are code. A preview that says nothing changed when
+something did is the worst failure here: whatever isn't shown (`NotebookOutput.fingerprint`, a cut
+component) must still count as a change. `MarkdownAlert` is read off a quote's first paragraph. `Notebook` reads
 `.ipynb` cells, and its Markdown cells go through the same parser. All but the parser itself build and are
 tested on Linux. New passes need a time test on text built to be slow (see `MarkdownMDXTests`).
 

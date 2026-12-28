@@ -4,79 +4,97 @@ import Foundation
 /// `[^name]: Text`, which move to the end as they do on GitHub. `restore` turns the markers left in
 /// their place back into numbered references and notes.
 struct MarkdownFootnotes: Sendable {
+    private enum Marker { case reference(note: Int), start(note: Int) }
+
     private(set) var markdown = ""
     /// In the order they are numbered: first the order they are referred to in, then any others.
     private(set) var names: [String] = []
-    /// Each reference as it was written, for one inside code.
-    private var references: [(note: Int, source: String)] = []
-    private var marker = ""
+    private var markers: MarkdownMarkers
+    private var kinds: [Marker] = []
 
     private static let maximumName = 200
 
     init(_ text: String) {
-        guard text.contains("[^") else { markdown = text; return }
-        repeat { marker = "note" + String(UInt64.random(in: .min ... .max), radix: 36) + "x" } while text.contains(marker)
+        markers = MarkdownMarkers(for: text)
+        markdown = text
+        guard text.contains("[^") else { return }
         var notes: [String: [String]] = [:]
         let body = Self.takeNotes(text, &notes)
-        guard !notes.isEmpty else { markdown = text; return }
+        guard !notes.isEmpty else { return }
         var numbers: [String: Int] = [:]
-        markdown = marked(body, notes, &numbers)
+        var result = [marked(body, notes, &numbers)]
         // A note can refer to other notes, which are numbered after those before it.
         var next = 0
-        func addNote() {
-            let content = marked(notes[names[next]]!.joined(separator: "\n"), notes, &numbers)
-            markdown += "\n\n\(marker)n\(next)\n\n\(content)"
-            next += 1
+        func addNotes() {
+            while next < names.count {
+                kinds.append(.start(note: next))
+                let start = markers.add("[^\(names[next])]:")
+                result += [start, marked((notes[names[next]] ?? []).joined(separator: "\n"), notes, &numbers)]
+                next += 1
+            }
         }
-        while next < names.count { addNote() }
+        addNotes()
         for name in notes.keys.sorted() where numbers[name] == nil {
             numbers[name] = names.count
             names.append(name)
-            while next < names.count { addNote() }
+            addNotes()
         }
+        markdown = result.joined(separator: "\n\n")
     }
 
-    /// Takes the notes out of the text. The first of several with one name counts.
+    /// Takes the notes out of the text. Another note with the same name stays in the text as it is
+    /// written: which one counts isn't for the reader to guess.
     private static func takeNotes(_ text: String, _ notes: inout [String: [String]]) -> String {
         var body: [String] = []
         var fence = MarkdownFence()
-        /// The note being read, and the blank lines since its last text.
+        /// The note being read, the code in it, and the blank lines since its last text.
         var current: String?
-        var isRepeated = false
+        var inner = MarkdownFence()
         var blanks = 0
-        func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
-        func add(_ line: String, to name: String) { if !isRepeated { notes[name]?.append(line) } }
         for line in LineDiff.split(text) {
-            if !fence.isOpen, let (name, content) = definition(line) {
-                current = name
-                isRepeated = notes[name] != nil
-                blanks = 0
-                if !isRepeated { notes[name] = [content] }
-                body.append("")
-                fence.read(ArraySlice(Array(content.utf8)))
-                continue
-            }
+            let bytes = ArraySlice(Array(line.utf8))
             if let name = current {
-                if isBlank(line), !fence.isOpen { blanks += 1; continue }
-                let isIndented = line.hasPrefix("    ") || line.hasPrefix("\t")
-                if isIndented || blanks == 0 {
-                    for _ in 0..<blanks { add("", to: name) }
-                    blanks = 0
-                    let content = line.hasPrefix("\t") ? String(line.dropFirst())
-                        : isIndented ? String(line.dropFirst(4)) : line
-                    add(content, to: name)
-                    fence.read(ArraySlice(Array(content.utf8)))
+                if line.allSatisfy(\.isWhitespace) {
+                    blanks += 1
                     continue
                 }
+                let isIndented = line.hasPrefix("    ") || line.hasPrefix("\t")
+                if isIndented || blanks == 0 && !inner.isOpen && definition(line) == nil && isPlainText(bytes) {
+                    let content = line.hasPrefix("\t") ? String(line.dropFirst())
+                        : isIndented ? String(line.dropFirst(4)) : line
+                    notes[name]? += Array(repeating: "", count: blanks) + [content]
+                    blanks = 0
+                    let bytes = ArraySlice(Array(content.utf8))
+                    inner.begin(bytes)
+                    inner.read(bytes)
+                    continue
+                }
+                body += Array(repeating: "", count: max(1, blanks))
                 current = nil
                 blanks = 0
-                fence = MarkdownFence()
-                body.append("")
             }
-            fence.read(ArraySlice(Array(line.utf8)))
+            fence.begin(bytes)
+            if !fence.isOpen, let (name, content) = definition(line), notes[name] == nil {
+                current = name
+                notes[name] = [content]
+                body.append("")
+                inner = MarkdownFence()
+                inner.read(ArraySlice(Array(content.utf8)))
+                continue
+            }
+            fence.read(bytes)
             body.append(line)
         }
         return body.joined(separator: "\n")
+    }
+
+    /// Whether a line goes on with the paragraph before it, rather than starting something else.
+    private static func isPlainText(_ line: ArraySlice<UInt8>) -> Bool {
+        let text = line.drop { $0 == 0x20 }
+        guard let first = text.first else { return false }
+        if MarkdownFence.listMarker(text) != nil { return false }
+        if "#><|=:".utf8.contains(first) { return false }
+        return !"`~-*_".utf8.contains(first) || text.prefix(3).count(where: { $0 == first }) < 3
     }
 
     /// `[^name]: Text` at the start of a line.
@@ -95,13 +113,16 @@ struct MarkdownFootnotes: Sendable {
         return (start[..<end].lowercased(), start[start.index(after: end)...])
     }
 
-    /// The text with a marker for each reference to a note there is, outside fenced code.
+    /// The text with a marker for each reference to a note there is, outside fenced code. A fence left
+    /// open is closed, so that it doesn't take in the notes after it.
     private mutating func marked(_ text: String, _ notes: [String: [String]], _ numbers: inout [String: Int]) -> String {
         var fence = MarkdownFence()
         var lines = text.components(separatedBy: "\n")
         for index in lines.indices {
+            let bytes = ArraySlice(Array(lines[index].utf8))
+            fence.begin(bytes)
             let wasOpen = fence.isOpen
-            fence.read(ArraySlice(Array(lines[index].utf8)))
+            fence.read(bytes)
             guard !wasOpen, !fence.isOpen, lines[index].contains("[^") else { continue }
             let parts = lines[index].components(separatedBy: "[^")
             var line = parts[0]
@@ -116,11 +137,12 @@ struct MarkdownFootnotes: Sendable {
                     numbers[name] = number
                     names.append(name)
                 }
-                line += "\(marker)r\(references.count)z\(after)"
-                references.append((number, String(reference[..<after.startIndex])))
+                kinds.append(.reference(note: number))
+                line += markers.add(String(reference[..<after.startIndex])) + after
             }
             lines[index] = line
         }
+        if let closing = fence.closing { lines.append(closing) }
         return lines.joined(separator: "\n")
     }
 
@@ -131,70 +153,22 @@ struct MarkdownFootnotes: Sendable {
         var result: [MarkdownBlock] = []
         var note: (number: Int, isStart: Bool)?
         for block in blocks {
-            if case .paragraph(let text) = block.content, text.spans.count == 1, let word = text.spans.first?.text,
-               word.hasPrefix(marker + "n"), let number = Int(word.dropFirst(marker.count + 1)) {
+            if let only = markers.only(block), only.count == 1, case .start(let number) = kinds[only[0]] {
                 note = (number, true)
                 continue
             }
-            var block = block
-            switch block.content {
-            case .heading(let level, let text): block.content = .heading(level: level, restore(text))
-            case .paragraph(let text): block.content = .paragraph(restore(text))
-            case .code(let language, let text): block.content = .code(language: language.map(written), written(text))
-            case .html(let text): block.content = .html(written(text))
-            case .table(var table):
-                table.rows = table.rows.map { $0.map(restore) }
-                block.content = .table(table)
-            case .rule, .component, .output: break
+            var block = markers.replacing(in: block) { marker, span in
+                guard case .reference(let note) = kinds[marker] else { return span }
+                var span = span
+                span.text = String(note + 1)
+                span.note = names[note]
+                return span
             }
             if let open = note {
                 block.containers.insert(.note(number: open.number + 1, isStart: open.isStart), at: 0)
                 note = (open.number, false)
             }
             result.append(block)
-        }
-        return result
-    }
-
-    /// The text cut at each marker: what is before it, and the reference it stands for.
-    private func pieces(_ text: String) -> [(text: String, reference: Int?)] {
-        let parts = text.components(separatedBy: marker + "r")
-        var pieces: [(text: String, reference: Int?)] = [(parts[0], nil)]
-        for part in parts.dropFirst() {
-            let digits = part.prefix { $0 != "z" }
-            if let index = Int(digits), references.indices.contains(index) {
-                pieces.append((references[index].source, index))
-            }
-            pieces.append((String(part[digits.endIndex...].dropFirst()), nil))
-        }
-        return pieces
-    }
-
-    private func written(_ text: String) -> String {
-        text.contains(marker) ? pieces(text).map(\.text).joined() : text
-    }
-
-    private func restore(_ text: MarkdownText) -> MarkdownText {
-        var result = MarkdownText()
-        for span in text.spans {
-            var span = span
-            span.link = span.link.map(written)
-            span.image = span.image.map(written)
-            guard span.text.contains(marker), span.image == nil, span.style.isDisjoint(with: [.code, .html]) else {
-                span.text = written(span.text)
-                result.append(span)
-                continue
-            }
-            for piece in pieces(span.text) {
-                var part = span
-                part.text = piece.text
-                if let index = piece.reference {
-                    let note = references[index].note
-                    part.text = String(note + 1)
-                    part.note = names[note]
-                }
-                result.append(part)
-            }
         }
         return result
     }

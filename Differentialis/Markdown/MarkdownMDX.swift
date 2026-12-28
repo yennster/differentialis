@@ -9,6 +9,8 @@ struct MarkdownMDX: Sendable {
     enum Piece: Hashable, Sendable {
         /// An `import`, an `export`, or an `{expression}` on lines of its own.
         case code(String)
+        /// An `{expression}` within text.
+        case expression
         /// A lowercase tag, which stands for HTML.
         case html(String)
         case component(MarkdownComponent)
@@ -20,25 +22,18 @@ struct MarkdownMDX: Sendable {
     /// Components inside components, past which the document is refused.
     static let maximumDepth = 100
 
-    private(set) var markdown = ""
-    private(set) var pieces: [Piece] = []
-    private(set) var isTooDeep = false
-    private var marker = ""
+    let markdown: String
+    let pieces: [Piece]
+    let isTooDeep: Bool
+    private let markers: MarkdownMarkers
 
     init(_ text: String) {
-        // Random, so that a document can't hold it.
-        repeat { marker = "mdx" + String(UInt64.random(in: .min ... .max), radix: 36) + "x" } while text.contains(marker)
         var reader = Reader(text)
         reader.read()
         isTooDeep = reader.isTooDeep
         pieces = reader.pieces
-        markdown = reader.output.map { line in
-            switch line {
-            case .text(let text): text
-            // Blank lines on both sides make it a paragraph of its own.
-            case .piece(let index, let indent): "\n\(indent)\(marker)\(index)\n"
-            }
-        }.joined(separator: "\n")
+        markers = reader.markers
+        markdown = reader.output.joined(separator: "\n")
     }
 
     /// Quotes, list items, and components around one block, past which they are left out.
@@ -46,7 +41,6 @@ struct MarkdownMDX: Sendable {
 
     /// Puts the pieces back where their markers are.
     func restore(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
-        guard !pieces.isEmpty else { return blocks.map(Self.markingExpressions) }
         var result: [MarkdownBlock] = []
         // How many quotes and list items are around each component that is still open.
         var open: [Int] = []
@@ -58,90 +52,28 @@ struct MarkdownMDX: Sendable {
             result.append(block)
         }
         for block in blocks {
-            guard let pieces = pieces(block) else {
-                add(Self.markingExpressions(block))
+            guard let only = markers.only(block), !only.contains(where: { pieces[$0] == .expression }) else {
+                add(markers.replacing(in: block) { _, span in
+                    var span = span
+                    span.style.insert(.code)
+                    return span
+                })
                 continue
             }
-            for piece in pieces {
+            for index in only {
                 var block = block
-                switch piece {
+                switch pieces[index] {
                 case .code(let code): block.content = .code(language: "jsx", code)
                 case .html(let html): block.content = .html(html)
                 case .component(let component), .start(let component): block.content = .component(component)
                 case .end:
                     if !open.isEmpty { open.removeLast() }
                     continue
+                case .expression: continue
                 }
                 add(block)
-                if case .start = piece { open.append(block.containers.count) }
+                if case .start = pieces[index] { open.append(block.containers.count) }
             }
-        }
-        return result
-    }
-
-    /// The pieces whose markers are all a block holds. Markers indented like code come as one block.
-    private func pieces(_ block: MarkdownBlock) -> [Piece]? {
-        let text: String
-        switch block.content {
-        case .paragraph(let paragraph): text = paragraph.plain
-        case .code(nil, let code): text = code
-        default: return nil
-        }
-        guard text.utf8.starts(with: marker.utf8) || text.first?.isWhitespace == true else { return nil }
-        var found: [Piece] = []
-        for word in text.split(whereSeparator: \.isWhitespace) {
-            guard word.hasPrefix(marker), let index = Int(word.dropFirst(marker.count)),
-                  pieces.indices.contains(index) else { return nil }
-            found.append(pieces[index])
-        }
-        return found.isEmpty ? nil : found
-    }
-
-    // MARK: - Expressions in text
-
-    /// Shows `{expressions}` within a paragraph as code.
-    static func markingExpressions(_ block: MarkdownBlock) -> MarkdownBlock {
-        var block = block
-        switch block.content {
-        case .heading(let level, let text): block.content = .heading(level: level, markingExpressions(text))
-        case .paragraph(let text): block.content = .paragraph(markingExpressions(text))
-        case .table(var table):
-            table.rows = table.rows.map { $0.map(markingExpressions) }
-            block.content = .table(table)
-        default: break
-        }
-        return block
-    }
-
-    private static func markingExpressions(_ text: MarkdownText) -> MarkdownText {
-        guard text.spans.contains(where: { $0.text.contains("{") }) else { return text }
-        var result = MarkdownText()
-        for span in text.spans {
-            guard span.text.contains("{"), span.image == nil, span.style.isDisjoint(with: [.code, .html]) else {
-                result.append(span)
-                continue
-            }
-            let bytes = Array(span.text.utf8)
-            var scanner = MDXScanner(bytes)
-            var index = 0, plain = 0
-            func add(_ range: Range<Int>, isCode: Bool) {
-                guard !range.isEmpty else { return }
-                var piece = span
-                piece.text = String(decoding: bytes[range], as: UTF8.self)
-                if isCode { piece.style.insert(.code) }
-                result.append(piece)
-            }
-            while index < bytes.count {
-                if bytes[index] == UInt8(ascii: "{"), let end = scanner.endOfBraces(index) {
-                    add(plain..<index, isCode: false)
-                    add(index..<end, isCode: true)
-                    index = end
-                    plain = end
-                } else {
-                    index += 1
-                }
-            }
-            add(plain..<bytes.count, isCode: false)
         }
         return result
     }
@@ -245,8 +177,9 @@ struct MDXScanner {
     }
 
     /// Nil for an apostrophe, as in the text of a tag: a string ends on its own line.
-    private func endOfString(_ start: Int) -> Int? {
+    private mutating func endOfString(_ start: Int) -> Int? {
         var index = start + 1
+        defer { budget -= index - start }
         while index < bytes.count, bytes[index] != 0x0A {
             if bytes[index] == UInt8(ascii: "\\") { index += 2; continue }
             if bytes[index] == bytes[start] { return index + 1 }
@@ -355,21 +288,19 @@ struct MDXScanner {
 
 /// Goes through a document line by line, sorting Markdown from code.
 private struct Reader {
-    enum Line {
-        case text(String)
-        case piece(Int, indent: String)
-    }
-
     private struct Open {
-        var name: String
+        /// Its closing tag, and the start of another one like it.
+        var closing: [UInt8]
+        var opening: [UInt8]
         var isComponent: Bool
-        /// How far the component itself is indented, and how far the first line of its content is.
+        /// How far the tag itself is indented, and how far the first line of its content is.
         var indent: Int
         var content: Int?
     }
 
-    var output: [Line] = []
+    var output: [String] = []
     var pieces: [MarkdownMDX.Piece] = []
+    var markers: MarkdownMarkers
     var isTooDeep = false
     private var scanner: MDXScanner
     private var open: [Open] = []
@@ -378,6 +309,7 @@ private struct Reader {
     private var isFresh = true
 
     init(_ text: String) {
+        markers = MarkdownMarkers(for: text)
         // Line endings as one byte keep the scanning simple; Markdown reads them the same.
         scanner = MDXScanner(Array(text.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n").utf8))
@@ -404,138 +336,187 @@ private struct Reader {
     mutating func read() {
         var index = 0
         while index < bytes.count, !isTooDeep {
-            let end = endOfLine(index)
-            let first = skipBlanks(index)
+            let end = endOfLine(index), first = skipBlanks(index)
             if first == end {
-                output.append(.text(""))
+                output.append("")
                 if !fence.isOpen { isFresh = true }
                 index = end + 1
                 continue
             }
+            // An HTML element's content goes at least as far in as the element; past that it was never closed.
+            while !fence.isOpen, let last = open.last, !last.isComponent, let content = last.content, content > last.indent,
+                  first - index <= last.indent, !bytes[first...].starts(with: last.closing) { open.removeLast() }
+            let start = dedented(index, first)
+            fence.begin(bytes[start..<end])
             if !fence.isOpen, has("<!--", at: first) {
                 // A comment is kept as it is, whatever it holds.
                 var stop = first + 4
                 while stop < bytes.count, !has("-->", at: stop) { stop += 1 }
                 stop = endOfLine(min(stop, bytes.count))
-                output.append(.text(string(index..<stop)))
+                output.append(string(start..<stop))
                 isFresh = true
                 index = stop + 1
                 continue
             }
-            if !fence.isOpen, let next = readCode(line: index, first: first) {
+            if !fence.isOpen, let next = readCode(start: start, line: index, first: first) {
                 isFresh = true
                 index = next
                 continue
             }
-            var stop = end
-            if !fence.isOpen, let close = closingTag(first..<end) { stop = close }
             let wasFenced = fence.isOpen
-            fence.read(bytes[first..<end])
-            output.append(.text(dedented(index..<stop)))
+            let stop = wasFenced ? nil : closingTag(first..<end)
+            fence.read(bytes[start..<end])
+            output.append(wasFenced || fence.isOpen ? string(start..<end) : text(start..<(stop ?? end)))
             isFresh = !fence.isOpen && (wasFenced || bytes[first] == UInt8(ascii: "#"))
-            if stop < end {
-                add(.end, indent: index..<first)
-                close()
+            if let stop, !fence.isOpen {
+                close(string(stop..<end), indent: start..<first)
                 isFresh = true
             }
             index = end + 1
         }
     }
 
-    /// Content of a component is usually indented, which isn't an indented code block in MDX.
-    private mutating func dedented(_ line: Range<Int>) -> String {
-        let first = min(skipBlanks(line.lowerBound), line.upperBound)
-        guard let last = open.indices.last else { return string(line) }
-        let width = first - line.lowerBound
-        if open[last].content == nil { open[last].content = width }
+    /// Where a line starts once the indentation of the components around it is taken off, which in MDX
+    /// doesn't make it code.
+    private mutating func dedented(_ line: Int, _ first: Int) -> Int {
+        guard let last = open.indices.last else { return line }
+        if open[last].content == nil { open[last].content = first - line }
         let extra = open.reduce(0) { $0 + max(0, ($1.content ?? $1.indent) - $1.indent) }
-        return string((line.lowerBound + min(width, extra))..<line.upperBound)
+        return line + min(first - line, extra)
     }
 
-    private mutating func add(_ piece: MarkdownMDX.Piece, indent: Range<Int>) {
-        // The indentation keeps a component inside the list item it was in.
-        output.append(.piece(pieces.count, indent: dedented(indent)))
+    /// Text with its expressions taken out: `{a*b*c}` isn't emphasis.
+    private mutating func text(_ range: Range<Int>) -> String {
+        guard bytes[range].contains(UInt8(ascii: "{")) else { return string(range) }
+        var result = ""
+        var plain = range.lowerBound, index = range.lowerBound
+        while index < range.upperBound {
+            switch bytes[index] {
+            case UInt8(ascii: "\\"): index += 2
+            case UInt8(ascii: "`"):
+                // Code, if as many backticks close it on this line.
+                func run(_ start: Int) -> Int { bytes[start..<range.upperBound].prefix { $0 == UInt8(ascii: "`") }.count }
+                let count = run(index)
+                index += count
+                var close = index
+                while close < range.upperBound {
+                    let length = run(close)
+                    if length == count { index = close + count; break }
+                    close += max(1, length)
+                }
+                if close >= range.upperBound {
+                    // None did, so the rest of the line is left as it is rather than searched again.
+                    return result + string(plain..<range.upperBound)
+                }
+            case UInt8(ascii: "{"):
+                guard let end = scanner.endOfBraces(index), end <= range.upperBound else { index += 1; continue }
+                pieces.append(.expression)
+                result += string(plain..<index) + markers.add(string(index..<end))
+                index = end
+                plain = end
+            default: index += 1
+            }
+        }
+        return result + string(min(plain, range.upperBound)..<range.upperBound)
+    }
+
+    /// A marker as a paragraph of its own. The indentation keeps it inside the list item it was in.
+    private mutating func add(_ piece: MarkdownMDX.Piece, _ source: String, indent: Range<Int>) {
         pieces.append(piece)
+        output += ["", string(indent) + markers.add(source), ""]
     }
 
-    private mutating func close() { if !open.isEmpty { open.removeLast() } }
+    private mutating func close(_ source: String, indent: Range<Int>) {
+        guard let last = open.popLast() else { return }
+        let source = source.trimmingCharacters(in: .whitespaces)
+        add(last.isComponent ? .end : .html(source), source, indent: indent)
+    }
 
-    /// Where the line's last tag starts, if it closes the open component after some text.
-    private mutating func closingTag(_ line: Range<Int>) -> Int? {
-        guard let last = open.last, last.isComponent else { return nil }
-        let tag = Array("</\(last.name)>".utf8)
+    /// Where the line's last tag starts, if it closes the innermost element after some text.
+    private func closingTag(_ line: Range<Int>) -> Int? {
+        guard let last = open.last else { return nil }
         var end = line.upperBound
         while end > line.lowerBound, [0x20, 0x09].contains(bytes[end - 1]) { end -= 1 }
-        guard end - tag.count > line.lowerBound, bytes[(end - tag.count)..<end].elementsEqual(tag) else { return nil }
+        let start = end - last.closing.count
+        guard start > line.lowerBound, bytes[start..<end].elementsEqual(last.closing) else { return nil }
         // `<Note>a</Note>` later in the line closes itself.
-        let opening = Array("<\(last.name)".utf8)
         var index = line.lowerBound
-        while index + opening.count < end - tag.count {
-            if bytes[index...].starts(with: opening), !isName(bytes[index + opening.count]) { return nil }
+        while index + last.opening.count < start {
+            if bytes[index] == UInt8(ascii: "<"), bytes[index...].starts(with: last.opening),
+               !isName(bytes[index + last.opening.count]) { return nil }
             index += 1
         }
-        return end - tag.count
+        return start
     }
 
     private func isName(_ byte: UInt8) -> Bool {
         byte >= 0x80 || Character(UnicodeScalar(byte)).isLetter || Character(UnicodeScalar(byte)).isNumber
-            || byte == UInt8(ascii: ".") || byte == UInt8(ascii: "_")
+            || byte == UInt8(ascii: ".") || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "-")
     }
 
     /// Reads code that starts on this line and gives the start of the line after it, or nil for a line of
     /// Markdown.
-    private mutating func readCode(line: Int, first: Int) -> Int? {
-        let indent = line..<first
+    private mutating func readCode(start: Int, line: Int, first: Int) -> Int? {
+        let indent = start..<first
         if isFresh, first == line, open.isEmpty,
            ["import ", "import{", "import\"", "import'", "export ", "export{"].contains(where: { has($0, at: first) }) {
             guard let end = scanner.endOfModule(first) else { return nil }
-            add(.code(string(first..<end).trimmingCharacters(in: .newlines)), indent: indent)
+            let code = string(first..<end).trimmingCharacters(in: .newlines)
+            add(.code(code), code, indent: indent)
             return end
         }
         if bytes[first] == UInt8(ascii: "{") {
             guard isFresh, let end = scanner.endOfBraces(first) else { return nil }
             let after = skipBlanks(end)
             guard after == bytes.count || bytes[after] == 0x0A else { return nil }
-            add(.code(string(first..<end)), indent: indent)
+            add(.code(string(first..<end)), string(first..<end), indent: indent)
             return after + 1
         }
         guard bytes[first] == UInt8(ascii: "<"), let tag = scanner.tag(first) else { return nil }
         let after = skipBlanks(tag.end), end = endOfLine(tag.end)
         let isAlone = after >= end
-        let isComponent = tag.component.name.isEmpty || Self.isComponent(tag.component.name)
-        switch tag.kind {
-        case .closing:
-            guard isAlone, let match = open.lastIndex(where: { $0.name == tag.component.name }) else { return nil }
+        let name = tag.component.name
+        let isComponent = name.isEmpty || Self.isComponent(name)
+        let source = string(first..<tag.end)
+        if tag.kind == .closing {
+            let closing = Array("</\(name)>".utf8)
+            guard isAlone, let match = open.lastIndex(where: { $0.closing == closing }) else { return nil }
             // Anything inside that was left open ends here too.
-            while open.count > match {
-                if open[open.count - 1].isComponent { add(.end, indent: indent) }
-                close()
+            while open.count > match + 1 {
+                if open[open.count - 1].isComponent { add(.end, "", indent: indent) }
+                open.removeLast()
             }
-            if !isComponent { add(.html(string(first..<tag.end)), indent: indent) }
-            return end + 1
-        case .whole:
-            guard isFresh, isAlone else { return nil }
-            add(isComponent ? .component(tag.component) : .html(string(first..<tag.end)), indent: indent)
-            return end + 1
-        case .opening:
-            guard isFresh, isComponent || isAlone else { return nil }
-            add(isComponent ? .start(tag.component) : .html(string(first..<tag.end)), indent: indent)
-            open.append(Open(name: tag.component.name, isComponent: isComponent, indent: first - line))
-            if open.count > MarkdownMDX.maximumDepth { isTooDeep = true }
-            guard !isAlone else { return end + 1 }
-            // `<Note>Text</Note>`: the text goes on a line of its own.
-            open[open.count - 1].content = first - line
-            let stop = closingTag((after - 1)..<end)
-            output.append(.text(dedented(line..<first) + string(after..<max(after, stop ?? end))))
-            guard stop != nil else {
-                isFresh = false
-                return end + 1
-            }
-            add(.end, indent: indent)
-            close()
+            close(source, indent: indent)
             return end + 1
         }
+        guard isFresh, isComponent || isAlone else { return nil }
+        if tag.kind == .whole || Self.voidElements.contains(name) {
+            guard isAlone else { return nil }
+            add(isComponent ? .component(tag.component) : .html(source), source, indent: indent)
+            return end + 1
+        }
+        add(isComponent ? .start(tag.component) : .html(source), source, indent: indent)
+        if open.count >= MarkdownMDX.maximumDepth {
+            // HTML that is never closed only stops counting.
+            guard isComponent else { return end + 1 }
+            guard let html = open.lastIndex(where: { !$0.isComponent }) else { isTooDeep = true; return end + 1 }
+            open.remove(at: html)
+        }
+        open.append(Open(closing: Array("</\(name)>".utf8), opening: Array("<\(name)".utf8), isComponent: isComponent,
+                         indent: first - line))
+        guard !isAlone else { return end + 1 }
+        // `<Note>Text</Note>`: the text goes on a line of its own.
+        open[open.count - 1].content = first - line
+        let stop = closingTag((after - 1)..<end)
+        output.append(string(indent) + text(after..<max(after, stop ?? end)))
+        isFresh = false
+        if let stop { close(string(stop..<end), indent: indent) }
+        return end + 1
     }
+
+    /// Elements that have no closing tag.
+    private static let voidElements: Set = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                                            "meta", "param", "source", "track", "wbr"]
 
     /// As in JSX: a capital letter or a dot makes it a component rather than an HTML element.
     static func isComponent(_ name: String) -> Bool {
