@@ -20,7 +20,11 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
-          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet \
+          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet -resultBundlePath build/r.xcresult \
             -only-testing:DifferentialisTests/PixelSamplerTests -only-testing:DifferentialisTests/PixelColorTests \
             -only-testing:DifferentialisTests/ImageGeometryTests -only-testing:DifferentialisTests/ImageAlignmentTests \
             -only-testing:DifferentialisTests/ImageDiffTests
+      - if: always()
+        run: |
+          xcrun xcresulttool get test-results summary --path build/r.xcresult
+          xcrun xcresulttool get test-results tests --path build/r.xcresult | grep -E '"(name|result)"' | paste - - | grep -iE "pixel|geometry|drawn|mapping|colou?r" | head -60
