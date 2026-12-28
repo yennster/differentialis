@@ -516,8 +516,17 @@ struct ImageComparisonView: View {
         let key = taskKey
         // Read the bytes (possibly a git blob) and decode them off the main actor. An oriented
         // photo is decoded upright here; anything else stays a lazily decoded NSImage.
-        let images = await offMain {
-            Unchecked((a.loadImage(), b.loadImage()))
+        let data = await offMain { (try? a.loadData(), try? b.loadData()) }
+        guard !Task.isCancelled, token == loadToken else { return }
+        let stop = RenderCancellation()
+        let images = await withTaskCancellationHandler {
+            await LargeWork.decoding.run {
+                let first = stop.isCancelled ? nil : data.0.flatMap { ImageDecoder.image(from: $0) }
+                let second = stop.isCancelled ? nil : data.1.flatMap { ImageDecoder.image(from: $0) }
+                return Unchecked((first, second))
+            }
+        } onCancel: {
+            stop.cancel()
         }.value
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
         loadedAImage = images.0
@@ -575,6 +584,7 @@ struct ImageComparisonView: View {
             diffState = .tooLarge
             return
         }
+        if ImageDiffRenderer.isTooLarge(ai, bi, besides: diffState.rendered?.image) { diffState = .idle }
         let key = taskKey
         let pair = Unchecked((ai, bi))
         // `offMain` work is detached, so cancelling this task alone wouldn't stop it: pass the
@@ -582,7 +592,7 @@ struct ImageComparisonView: View {
         // same images.
         let stop = RenderCancellation()
         let result = await withTaskCancellationHandler {
-            await offMainOneAtATime {
+            await LargeWork.rendering.run {
                 Unchecked(ImageDiffRenderer.differenceWithStats(pair.value.0, pair.value.1, tolerance: tolerance,
                                                                 shouldStop: { stop.isCancelled }))
             }.value

@@ -280,9 +280,9 @@ struct ImageDiffTests {
 
     @Test("Memory counts both images, the comparison, and a canvas larger than the overlap")
     func renderMemory() {
-        #expect(ImageDiffRenderer.renderBytes(size(10, 10), size(10, 10)) == 100 * (4 + 4 + 20 + 4))
-        #expect(ImageDiffRenderer.renderBytes(size(10, 10, bits: 64), size(10, 10, bits: 1)) == 100 * (8 + 4 + 20 + 4))
-        #expect(ImageDiffRenderer.renderBytes(size(10, 1), size(1, 10)) == 40 + 40 + 20 + 400 + 400)
+        #expect(ImageDiffRenderer.renderBytes(size(10, 10), size(10, 10)) == 100 * (4 + 4 + 20))
+        #expect(ImageDiffRenderer.renderBytes(size(10, 10, bits: 64), size(10, 10, bits: 1)) == 100 * (8 + 4 + 20))
+        #expect(ImageDiffRenderer.renderBytes(size(10, 1), size(1, 10)) == 40 + 40 + 20 + 400)
     }
 
     @Test("A pair of 100-megapixel photos is still compared; 40,000-pixel squares are not")
@@ -292,32 +292,14 @@ struct ImageDiffTests {
         #expect(ImageDiffRenderer.renderBytes(size(40000, 40000, bits: 1), size(40000, 40000, bits: 1)) > limit)
     }
 
-    @Test("A PDF opened as an image isn't compared, whatever its page size says")
-    func pdfIsRefused() throws {
-        let data = NSMutableData()
-        var box = CGRect(x: 0, y: 0, width: 4, height: 4)
-        let context = try #require(CGContext(consumer: try #require(CGDataConsumer(data: data)), mediaBox: &box, nil))
-        context.beginPDFPage(nil)
-        context.fill(box)
-        context.endPDFPage()
-        context.closePDF()
-        let pdf = try #require(ImageDecoder.image(from: data as Data))
-        let bitmap = ImageDiffRenderer.bitmapImage(makeImage(width: 4, height: 4, patternWidth: 4, patternHeight: 4))
-        #expect(!ImageDiffRenderer.isTooLarge(pdf, bitmap))
-        #expect(ImageDiffRenderer.differenceWithStats(pdf, bitmap) == nil)
-        #expect(ImageDiffRenderer.differenceWithStats(bitmap, pdf) == nil)
-        #expect(PixelSampler(a: pdf, b: bitmap) == nil)
-        #expect(ImageDiffRenderer.differenceWithStats(bitmap, bitmap) != nil)
-    }
-
     @Test("Large work runs one call at a time")
     func oneAtATime() async {
         final class Counter: Sendable { let running = Atomic<Int>(0), most = Atomic<Int>(0) }
-        let counter = Counter()
+        let counter = Counter(), work = LargeWork("test")
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<8 {
                 group.addTask {
-                    await offMainOneAtATime {
+                    await work.run {
                         let now = counter.running.add(1, ordering: .relaxed).newValue
                         counter.most.max(now, ordering: .relaxed)
                         Thread.sleep(forTimeInterval: 0.01)
@@ -356,6 +338,7 @@ struct ImageDiffTests {
         #expect(ImageDiffRenderer.isTooLarge(huge, small))
         #expect(ImageDiffRenderer.isTooLarge(small, huge))
         #expect(!ImageDiffRenderer.isTooLarge(small, small))
+        #expect(ImageDiffRenderer.isTooLarge(small, small, besides: huge))
         #expect(ImageDiffRenderer.differenceWithStats(huge, small) == nil)
         #expect(!drawn.value)
     }

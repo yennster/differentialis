@@ -300,13 +300,14 @@ enum ImageDiffRenderer {
     static func renderBytes(_ a: DecodedSize, _ b: DecodedSize) -> Double {
         let overlap = min(a.width, b.width) * min(a.height, b.height)
         let canvas = max(a.width, b.width) * max(a.height, b.height)
-        // Both sides at 16 bits per channel, the difference at 8, a canvas with the hatch, and the
-        // previous render, which stays on screen until this one is done.
-        return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0) + canvas * 4
+        // Both sides at 16 bits per channel, the difference at 8, and a canvas with the hatch.
+        return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0)
     }
 
-    static func isTooLarge(_ a: NSImage, _ b: NSImage) -> Bool {
-        !(renderBytes(DecodedSize(a), DecodedSize(b)) <= Double(maximumBytes))
+    /// `kept` is an earlier render that stays in memory meanwhile.
+    static func isTooLarge(_ a: NSImage, _ b: NSImage, besides kept: NSImage? = nil) -> Bool {
+        let keptBytes = kept.map { DecodedSize($0).bytes } ?? 0
+        return !(renderBytes(DecodedSize(a), DecodedSize(b)) + keptBytes <= Double(maximumBytes))
     }
 
     /// The full-resolution pixels of `image`. Prefers the largest bitmap representation so the
@@ -336,9 +337,8 @@ enum ImageDiffRenderer {
     static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
                                     tolerance: Double = 0,
                                     shouldStop: () -> Bool = { false }) -> (image: NSImage, stats: PixelDifferenceStats)? {
-        // Before anything is decoded. A PDF named like an image can hold images of any size, which its
-        // own size doesn't show, and has no pixels to compare.
-        guard a.hasPixels, b.hasPixels, !isTooLarge(a, b), !shouldStop(),
+        // Before anything is decoded, since a PDF is drawn at its full size here.
+        guard !isTooLarge(a, b), !shouldStop(),
               let ca = cgImage(from: a), !shouldStop(), let cb = cgImage(from: b), !shouldStop(),
               let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
                                                shouldStop: shouldStop) else { return nil }
@@ -601,8 +601,6 @@ enum ImageDiffRenderer {
 enum ImageDecoder {
     /// The most memory turning one image upright may take.
     static let maximumUprightBytes = 2 << 30
-    /// Images are turned one at a time, so stepping quickly through large ones can't add up.
-    private static let uprightTurn = NSLock()
 
     /// The memory turning `image` upright takes: the decoded image and its copy.
     static func uprightBytes(_ image: DecodedSize, isDeep: Bool) -> Double {
@@ -624,7 +622,7 @@ enum ImageDecoder {
             guard uprightBytes(DecodedSize(stored), isDeep: needsDeepCopy(stored)) <= Double(maximumUprightBytes) else {
                 return nil
             }
-            if let upright = uprightTurn.withLock({ upright(stored, orientation: orientation) }) {
+            if let upright = upright(stored, orientation: orientation) {
                 return ImageDiffRenderer.bitmapImage(upright)
             }
         }
