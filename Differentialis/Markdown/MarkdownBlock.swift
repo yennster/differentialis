@@ -16,13 +16,15 @@ struct MarkdownSpan: Hashable, Sendable {
     var style: Style = []
     /// Where a link goes.
     var link: String?
-    /// Where an image is. It is never loaded.
+    /// Where an image is.
     var image: String?
+    /// The `MarkdownPicture` found there.
+    var picture: String?
     /// The footnote it refers to; the text is that note's number.
     var note: String?
 
     func looksLike(_ other: MarkdownSpan) -> Bool {
-        style == other.style && link == other.link && image == other.image && note == nil && other.note == nil
+        style == other.style && link == other.link && image == other.image && picture == other.picture && note == nil && other.note == nil
     }
 }
 
@@ -214,6 +216,7 @@ struct MarkdownBlock: Hashable, Sendable {
                 add((span.note == nil ? "" : "note ") + "\(span.style.rawValue)")
                 add(span.link.map { "l" + $0 } ?? "")
                 add(span.image.map { "i" + $0 } ?? "")
+                if let picture = span.picture { add(picture) }
             }
         }
         for container in containers {
@@ -250,6 +253,42 @@ struct MarkdownBlock: Hashable, Sendable {
             }
         }
         return ExactText(key)
+    }
+}
+
+extension MarkdownBlock {
+    /// Its text, by paragraph or table cell.
+    private var texts: [MarkdownText] {
+        switch content {
+        case .heading(_, let text), .paragraph(let text): [text]
+        case .table(let table): table.rows.flatMap { $0 }
+        case .code, .html, .rule, .component, .output: []
+        }
+    }
+
+    /// Where its images are.
+    var images: [String] { texts.flatMap { $0.spans.compactMap(\.image) } }
+
+    /// Notes which picture each image shows, so that a replaced one is a change.
+    func showing(_ pictures: [ExactText: MarkdownPicture]) -> MarkdownBlock {
+        func showing(_ text: MarkdownText) -> MarkdownText {
+            guard text.spans.contains(where: { $0.image != nil }) else { return text }
+            var text = text
+            for index in text.spans.indices {
+                text.spans[index].picture = text.spans[index].image.flatMap { pictures[ExactText($0)]?.id }
+            }
+            return text
+        }
+        var block = self
+        switch content {
+        case .heading(let level, let text): block.content = .heading(level: level, showing(text))
+        case .paragraph(let text): block.content = .paragraph(showing(text))
+        case .table(var table):
+            table.rows = table.rows.map { $0.map(showing) }
+            block.content = .table(table)
+        case .code, .html, .rule, .component, .output: break
+        }
+        return block
     }
 }
 

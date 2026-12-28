@@ -15,6 +15,8 @@ struct MarkdownBlockView: View, Equatable {
     let style: MarkdownPreviewStyle
     let layout: MarkdownPreviewLayout
     let tokens: [[SyntaxToken]]
+    /// By `MarkdownPicture.id`.
+    let pictures: [String: MarkdownPictureFile]
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -301,13 +303,59 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
+    @ViewBuilder
     private func paragraph(_ text: MarkdownText, size: CGFloat, weight: Font.Weight = .regular) -> some View {
         let count = text.count
-        return excerpted(count: count) { range in
-            styled(text, changes: changes(removed.text, added.text, count: count),
-                   size: size, weight: weight, range: range)
-                .lineSpacing(size * 0.18)
+        let changes = changes(removed.text, added.text, count: count)
+        let shown = shownPictures(text, changes)
+        // A picture on its own needs no description. A link does, to be followed.
+        let isPicture = !shown.isEmpty && shown.count < Self.maximumPictures && text.spans.allSatisfy {
+            $0.link == nil && ($0.picture.map { pictures[$0] != nil } ?? $0.text.allSatisfy(\.isWhitespace))
         }
+        VStack(alignment: .leading, spacing: 8) {
+            if !isPicture {
+                excerpted(count: count) { range in
+                    styled(text, changes: changes, size: size, weight: weight, range: range)
+                        .lineSpacing(size * 0.18)
+                }
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, picture in
+                MarkdownPictureView(id: picture.id, file: picture.file, label: picture.label,
+                                    border: picture.change.map { $0 == .removed ? Theme.removed : Theme.added })
+            }
+        }
+    }
+
+    private struct ShownPicture {
+        var id: String
+        var file: MarkdownPictureFile
+        var label: String
+        var change: Change?
+    }
+
+    /// The most pictures under one block. The others keep their descriptions.
+    private static let maximumPictures = 20
+
+    private func shownPictures(_ text: MarkdownText, _ changes: [ChangedRange]) -> [ShownPicture] {
+        guard !pictures.isEmpty else { return [] }
+        var shown: [ShownPicture] = []
+        var offset = 0
+        var previous: MarkdownSpan?
+        for span in text.spans {
+            let range = offset..<(offset + span.text.count)
+            offset = range.upperBound
+            defer { previous = span }
+            guard let id = span.picture, let file = pictures[id] else { continue }
+            // A description with words in bold is several spans of one picture.
+            if let previous, previous.image == span.image, previous.picture == id {
+                shown[shown.count - 1].label += span.text
+                continue
+            }
+            guard shown.count < Self.maximumPictures else { break }
+            shown.append(ShownPicture(id: id, file: file, label: span.text,
+                                      change: whole ?? changes.first { $0.range.overlaps(range) }?.change))
+        }
+        return shown
     }
 
     private func code(_ text: String, language: String?) -> some View {

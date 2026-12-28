@@ -17,6 +17,9 @@ reaches `main` and CI publishes it.
   ever runs.
 - **GitHub alerts and footnotes in the Markdown preview.** `> [!NOTE]` and its siblings show as alerts, and
   footnotes are numbered and listed at the end.
+- **Pictures in the Markdown preview.** Each side shows the picture its own version has, and a replaced picture
+  is a change even when the text is the same. Pictures come only from the repository, or for other files from
+  beside the document; nothing is downloaded.
 - **Three layouts for the Markdown preview:** Finished Page, Title Cards, and Margin Icons, in
   **Settings ▸ Text** and the preview's highlighter menu.
 

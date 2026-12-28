@@ -28,7 +28,10 @@ struct MarkdownPreviewView: View {
         /// Code colors for each row's code blocks, by line.
         var tokens: [UUID: CodeTokens]
         var sameBytes: Bool
-        /// Both sides' bytes, so reloading the same ones leaves the view alone.
+        /// By `MarkdownPicture.id`.
+        var pictures: [String: MarkdownPictureFile]
+        var pictureFiles: [ComparisonSource]
+        /// Both sides' bytes and which pictures they show, so reloading the same ones leaves the view alone.
         var content: [Data]
         /// The files ⌘S would write.
         var files: [URL]
@@ -67,7 +70,7 @@ struct MarkdownPreviewView: View {
             content.codeFontZoomGesture()
         }
         .task(id: loadKey) { await load() }
-        .onSourceFilesChange([a, b]) {
+        .onSourceFilesChange([a, b] + (loaded?.pictureFiles ?? [])) {
             if let changesetRefresh, changesetRefresh.coversDiskChanges {
                 changesetRefresh()
             } else {
@@ -194,7 +197,7 @@ struct MarkdownPreviewView: View {
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(loaded.diff.rows) { row in
-                            rowView(row, tokens: loaded.tokens[row.id] ?? CodeTokens(), width: geo.size.width)
+                            rowView(row, in: loaded, width: geo.size.width)
                                 .id(row.id)
                         }
                     }
@@ -213,14 +216,17 @@ struct MarkdownPreviewView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: MarkdownDiffRow, tokens: CodeTokens, width: CGFloat) -> some View {
+    private func rowView(_ row: MarkdownDiffRow, in loaded: Loaded, width: CGFloat) -> some View {
+        let tokens = loaded.tokens[row.id] ?? CodeTokens()
         let old = row.left.map {
             MarkdownBlockView(id: row.id, version: .old, block: $0, removed: row.leftMarks,
-                              whole: row.kind == .deleted ? .removed : nil, style: style, layout: layout, tokens: tokens.left)
+                              whole: row.kind == .deleted ? .removed : nil, style: style, layout: layout, tokens: tokens.left,
+                              pictures: loaded.pictures)
         }
         let new = row.right.map {
             MarkdownBlockView(id: row.id, version: .new, block: $0, added: row.rightMarks,
-                              whole: row.kind == .inserted ? .added : nil, style: style, layout: layout, tokens: tokens.right)
+                              whole: row.kind == .inserted ? .added : nil, style: style, layout: layout, tokens: tokens.right,
+                              pictures: loaded.pictures)
         }
         Group {
             if !unified {
@@ -231,7 +237,7 @@ struct MarkdownPreviewView: View {
                     cell(new, kind: row.kind)
                 }
             } else {
-                unifiedRow(row, old: old, new: new, tokens: tokens)
+                unifiedRow(row, old: old, new: new, tokens: tokens, pictures: loaded.pictures)
             }
         }
         .background(row.id == currentChangeID ? Theme.brand.opacity(0.12) : .clear)
@@ -239,12 +245,13 @@ struct MarkdownPreviewView: View {
 
     @ViewBuilder
     private func unifiedRow(_ row: MarkdownDiffRow, old: MarkdownBlockView?, new: MarkdownBlockView?,
-                            tokens: CodeTokens) -> some View {
+                            tokens: CodeTokens, pictures: [String: MarkdownPictureFile]) -> some View {
         if row.kind != .modified {
             cell(new ?? old, kind: row.kind)
         } else if style == .tracked, let woven = row.woven {
             cell(MarkdownBlockView(id: row.id, version: .woven, block: woven.block, removed: woven.removed,
-                                   added: woven.added, style: style, layout: layout, tokens: tokens.woven), kind: .modified)
+                                   added: woven.added, style: style, layout: layout, tokens: tokens.woven,
+                                   pictures: pictures), kind: .modified)
         } else if style == .cards {
             framed(VStack(alignment: .leading, spacing: 4) {
                 old?.equatable().opacity(0.6)
@@ -370,16 +377,38 @@ struct MarkdownPreviewView: View {
             do {
                 let left = try FileEditStore.load(a, unsaved: aUnsaved)
                 let right = try FileEditStore.load(b, unsaved: bUnsaved)
-                let content = [left.data, right.data]
+                var content = [left.data, right.data]
+                // With more than the two files' own, there are pictures, which may be other ones now.
                 if content == shown { return .success(nil) }
                 guard !Task.isCancelled else { return .success(nil) }
-                let old = try Self.blocks(left.text, of: a)
+                var old = try Self.blocks(left.text, of: a)
                 guard !Task.isCancelled else { return .success(nil) }
-                let new = try Self.blocks(right.text, of: b)
+                var new = try Self.blocks(right.text, of: b)
+                guard !Task.isCancelled else { return .success(nil) }
+                let oldImages = old.flatMap(\.images), newImages = new.flatMap(\.images)
+                var pictures: [String: MarkdownPictureFile] = [:]
+                var files: [ComparisonSource] = []
+                // Only when both sides have a place to look: one side's alone would all seem new.
+                if let left = MarkdownPicture.read(oldImages, in: a, side: "a"),
+                   let right = MarkdownPicture.read(newImages, in: b, side: "b") {
+                    old = old.map { $0.showing(left.pictures) }
+                    new = new.map { $0.showing(right.pictures) }
+                    files = left.files + right.files
+                    for (images, side) in [(oldImages, left), (newImages, right)] {
+                        let found = images.compactMap { side.pictures[ExactText($0)] }
+                        content += found.map { Data($0.id.utf8) }
+                        for picture in found where pictures[picture.id] == nil {
+                            pictures[picture.id] = picture.data.flatMap(MarkdownPictureFile.init)
+                        }
+                    }
+                    if content == shown { return .success(nil) }
+                }
                 guard !Task.isCancelled else { return .success(nil) }
                 let diff = MarkdownDiff(old, new)
                 return .success(Loaded(diff: diff, tokens: Self.tokens(diff),
                                        sameBytes: a.isAbsent == b.isAbsent && left.data == right.data,
+                                       pictures: pictures,
+                                       pictureFiles: files,
                                        content: content,
                                        files: [left, right].compactMap { $0.editing?.file?.url }))
             } catch is MarkdownParser.TooComplex {
