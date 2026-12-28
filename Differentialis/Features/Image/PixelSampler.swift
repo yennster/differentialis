@@ -17,9 +17,10 @@ final class PixelSampler: Sendable {
     /// `nil` when an image can't be read or the pair is too large, or once `shouldStop` returns true.
     init?(a imageA: NSImage?, b imageB: NSImage?, shouldStop: () -> Bool = { false }) {
         let sources = [imageA, imageB].map { $0.flatMap { $0.pixelSize.width > 0 && $0.pixelSize.height > 0 ? $0 : nil } }
-        // Before anything is decoded, since a PDF is drawn at its full size here.
+        // Before anything is decoded. A PDF has no pixels, and can hold images of any size.
         let area = sources.compactMap { $0?.pixelSize }.reduce(0) { $0 + $1.width * $1.height }
-        guard area > 0, area * 4 <= CGFloat(Self.maximumBytes) else { return nil }
+        guard area > 0, area * 4 <= CGFloat(Self.maximumBytes),
+              sources.allSatisfy({ $0?.hasPixels ?? true }) else { return nil }
 
         var images: [CGImage?] = []
         for source in sources {

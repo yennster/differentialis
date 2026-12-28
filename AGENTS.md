@@ -662,9 +662,11 @@ Important feature invariants:
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and
   ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner).
-  Images can come from anyone and a small file can hold an enormous one: check `DecodedSize` against a limit
-  before anything decodes, rasterizes, or allocates a canvas (`ImageDiffRenderer.maximumBytes`,
-  `ImageDecoder.maximumUprightBytes`, `PixelSampler.maximumBytes`).
+  Images can come from anyone and a small file can hold an enormous one: work out the
+  memory (`DecodedSize`) and check a limit before anything decodes, rasterizes, or allocates a canvas
+  (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `PixelSampler.maximumBytes`), refuse
+  images without pixels (a PDF's size says nothing about what it holds), and run such work through
+  `offMainOneAtATime`, since a limit per call doesn't bound overlapping calls.
   A ready render carries its `PixelDifferenceStats` and the tolerance it used; moving the
   Tolerance slider re-renders after a short debounce while the previous render stays visible,
   and the count covers only the overlap (the hatched strip isn't compared).

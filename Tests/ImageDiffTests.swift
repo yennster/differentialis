@@ -1,6 +1,7 @@
 import Testing
 import AppKit
 import CoreGraphics
+import Synchronization
 @testable import Differentialis
 
 /// `ImageDiffRenderer` works in pixel space on a top-left-aligned canvas (issue #18).
@@ -279,9 +280,9 @@ struct ImageDiffTests {
 
     @Test("Memory counts both images, the comparison, and a canvas larger than the overlap")
     func renderMemory() {
-        #expect(ImageDiffRenderer.renderBytes(size(10, 10), size(10, 10)) == 100 * (4 + 4 + 20))
-        #expect(ImageDiffRenderer.renderBytes(size(10, 10, bits: 64), size(10, 10, bits: 1)) == 100 * (8 + 4 + 20))
-        #expect(ImageDiffRenderer.renderBytes(size(10, 1), size(1, 10)) == 40 + 40 + 20 + 400)
+        #expect(ImageDiffRenderer.renderBytes(size(10, 10), size(10, 10)) == 100 * (4 + 4 + 20 + 4))
+        #expect(ImageDiffRenderer.renderBytes(size(10, 10, bits: 64), size(10, 10, bits: 1)) == 100 * (8 + 4 + 20 + 4))
+        #expect(ImageDiffRenderer.renderBytes(size(10, 1), size(1, 10)) == 40 + 40 + 20 + 400 + 400)
     }
 
     @Test("A pair of 100-megapixel photos is still compared; 40,000-pixel squares are not")
@@ -289,6 +290,57 @@ struct ImageDiffTests {
         let limit = Double(ImageDiffRenderer.maximumBytes)
         #expect(ImageDiffRenderer.renderBytes(size(11648, 8736), size(11648, 8736)) <= limit)
         #expect(ImageDiffRenderer.renderBytes(size(40000, 40000, bits: 1), size(40000, 40000, bits: 1)) > limit)
+    }
+
+    @Test("A PDF opened as an image isn't compared, whatever its page size says")
+    func pdfIsRefused() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 4, height: 4)
+        let context = try #require(CGContext(consumer: try #require(CGDataConsumer(data: data)), mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.fill(box)
+        context.endPDFPage()
+        context.closePDF()
+        let pdf = try #require(ImageDecoder.image(from: data as Data))
+        let bitmap = ImageDiffRenderer.bitmapImage(makeImage(width: 4, height: 4, patternWidth: 4, patternHeight: 4))
+        #expect(!ImageDiffRenderer.isTooLarge(pdf, bitmap))
+        #expect(ImageDiffRenderer.differenceWithStats(pdf, bitmap) == nil)
+        #expect(ImageDiffRenderer.differenceWithStats(bitmap, pdf) == nil)
+        #expect(PixelSampler(a: pdf, b: bitmap) == nil)
+        #expect(ImageDiffRenderer.differenceWithStats(bitmap, bitmap) != nil)
+    }
+
+    @Test("Large work runs one call at a time")
+    func oneAtATime() async {
+        let running = Atomic<Int>(0), most = Atomic<Int>(0)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    await offMainOneAtATime {
+                        let now = running.add(1, ordering: .relaxed).newValue
+                        most.max(now, ordering: .relaxed)
+                        Thread.sleep(forTimeInterval: 0.01)
+                        running.subtract(1, ordering: .relaxed)
+                    }
+                }
+            }
+        }
+        #expect(most.load(ordering: .relaxed) == 1)
+    }
+
+    @Test("A render stops at every step, never building the canvas for nobody")
+    func stopsAtEveryStep() {
+        let wide = makeImage(width: 8, height: 1, patternWidth: 8, patternHeight: 1)
+        let tall = makeImage(width: 1, height: 8, patternWidth: 1, patternHeight: 8)
+        var polls = 0
+        #expect(ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { polls += 1; return false }) != nil)
+        // Between the two images, after both, for the one shared row, and before the canvas.
+        #expect(polls == 4)
+        for step in 1...polls {
+            var count = 0
+            let result = ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { count += 1; return count >= step })
+            #expect(result == nil && count >= step)
+        }
     }
 
     @Test("Images over the limit are refused before they are drawn")

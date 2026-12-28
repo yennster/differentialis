@@ -210,7 +210,7 @@ struct ImageComparisonView: View {
         let label = absentIsEmpty
             ? (presentIsA ? "Removed — this file doesn’t exist on side B"
                           : "Added — this file doesn’t exist on side A")
-            : "Side \(presentIsA ? "B" : "A") couldn’t be decoded as an image"
+            : "Side \(presentIsA ? "B" : "A") couldn’t be decoded as an image, or is too large"
         let color = absentIsEmpty ? (presentIsA ? Theme.removed : Theme.added) : Theme.conflict
         return ZStack(alignment: .top) {
             ZoomableImageView(image: image, zoom: zoom)
@@ -525,7 +525,7 @@ struct ImageComparisonView: View {
         diffState = .idle
         loadError = nil
         if loadedAImage == nil && loadedBImage == nil {
-            loadError = "Neither side could be decoded as an image."
+            loadError = "Neither side could be decoded as an image, or both are too large."
             return
         }
         // Publishing a new revision starts difference rendering only when Difference mode is active.
@@ -581,7 +581,7 @@ struct ImageComparisonView: View {
         // same images.
         let stop = RenderCancellation()
         let result = await withTaskCancellationHandler {
-            await offMain {
+            await offMainOneAtATime {
                 Unchecked(ImageDiffRenderer.differenceWithStats(pair.value.0, pair.value.1, tolerance: tolerance,
                                                                 shouldStop: { stop.isCancelled }))
             }.value

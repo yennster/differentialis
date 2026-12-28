@@ -300,8 +300,9 @@ enum ImageDiffRenderer {
     static func renderBytes(_ a: DecodedSize, _ b: DecodedSize) -> Double {
         let overlap = min(a.width, b.width) * min(a.height, b.height)
         let canvas = max(a.width, b.width) * max(a.height, b.height)
-        // Both sides at 16 bits per channel, the difference at 8, and a canvas with the hatch.
-        return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0)
+        // Both sides at 16 bits per channel, the difference at 8, a canvas with the hatch, and the
+        // previous render, which stays on screen until this one is done.
+        return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0) + canvas * 4
     }
 
     static func isTooLarge(_ a: NSImage, _ b: NSImage) -> Bool {
@@ -335,8 +336,9 @@ enum ImageDiffRenderer {
     static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
                                     tolerance: Double = 0,
                                     shouldStop: () -> Bool = { false }) -> (image: NSImage, stats: PixelDifferenceStats)? {
-        // Before anything is decoded, since a PDF is drawn at its full size here.
-        guard !isTooLarge(a, b), !shouldStop(),
+        // Before anything is decoded. A PDF named like an image can hold images of any size, which its
+        // own size doesn't show, and has no pixels to compare.
+        guard a.hasPixels, b.hasPixels, !isTooLarge(a, b), !shouldStop(),
               let ca = cgImage(from: a), !shouldStop(), let cb = cgImage(from: b), !shouldStop(),
               let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
                                                shouldStop: shouldStop) else { return nil }
@@ -386,11 +388,13 @@ enum ImageDiffRenderer {
         // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or
         // quantized into false "no change" before the subtraction.
         var colorSpace = workingColorSpace(a, b)
-        var pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace)
-        if pair == nil, let p3 = CGColorSpace(name: CGColorSpace.displayP3), p3 != colorSpace {
+        var pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: colorSpace,
+                              shouldStop: shouldStop)
+        if pair == nil, !shouldStop(), let p3 = CGColorSpace(name: CGColorSpace.displayP3), p3 != colorSpace {
             // A shared space a 16-bit integer context can't use (extended/HDR float images).
             colorSpace = p3
-            pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: p3)
+            pair = rgba16Pair(a, b, width: overlapWidth, height: overlapHeight, colorSpace: p3,
+                              shouldStop: shouldStop)
         }
         guard let pixels = pair, !shouldStop() else { return nil }
         let (aPixels, bPixels) = pixels
@@ -469,13 +473,13 @@ enum ImageDiffRenderer {
             }
         }
 
-        guard let composed = context.createCGImage(output, from: bounds) else { return nil }
+        guard !shouldStop(), let composed = context.createCGImage(output, from: bounds) else { return nil }
         return (composed, stats)
     }
 
     private static func rgba16Pair(_ a: CGImage, _ b: CGImage, width: Int, height: Int,
-                                   colorSpace: CGColorSpace) -> ([UInt16], [UInt16])? {
-        guard let pa = topLeftRGBA16(of: a, width: width, height: height, colorSpace: colorSpace),
+                                   colorSpace: CGColorSpace, shouldStop: () -> Bool) -> ([UInt16], [UInt16])? {
+        guard let pa = topLeftRGBA16(of: a, width: width, height: height, colorSpace: colorSpace), !shouldStop(),
               let pb = topLeftRGBA16(of: b, width: width, height: height, colorSpace: colorSpace) else {
             return nil
         }
@@ -597,15 +601,30 @@ enum ImageDiffRenderer {
 enum ImageDecoder {
     /// The most memory turning one image upright may take.
     static let maximumUprightBytes = 2 << 30
+    /// Images are turned one at a time, so stepping quickly through large ones can't add up.
+    private static let uprightTurn = NSLock()
+
+    /// The memory turning `image` upright takes: the decoded image and its copy.
+    static func uprightBytes(_ image: DecodedSize, isDeep: Bool) -> Double {
+        image.bytes + image.width * image.height * (isDeep ? 8 : 4)
+    }
+
+    /// Whether the upright copy gets 16 bits per channel. Translucent 8-bit sources do too:
+    /// premultiplying into 8 bits would round their colors, and the difference renderer compares at
+    /// 16 bits, so alpha edges of an oriented image would faintly differ from an upright copy.
+    private static func needsDeepCopy(_ image: CGImage) -> Bool {
+        image.bitsPerComponent > 8 || ![.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
+    }
 
     static func image(from data: Data, maximumUprightBytes: Int = maximumUprightBytes) -> NSImage? {
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
            let orientation = orientation(of: source), orientation != .up,
            let stored = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) {
-            // Unreadable rather than shown sideways. The copy takes up to 8 bytes per pixel.
-            let size = DecodedSize(stored)
-            guard size.bytes + size.width * size.height * 8 <= Double(maximumUprightBytes) else { return nil }
-            if let upright = upright(stored, orientation: orientation) {
+            // Not opened rather than shown sideways.
+            guard uprightBytes(DecodedSize(stored), isDeep: needsDeepCopy(stored)) <= Double(maximumUprightBytes) else {
+                return nil
+            }
+            if let upright = uprightTurn.withLock({ upright(stored, orientation: orientation) }) {
                 return ImageDiffRenderer.bitmapImage(upright)
             }
         }
@@ -690,11 +709,7 @@ enum ImageDecoder {
         let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? srgb
         let premultipliedLast = CGImageAlphaInfo.premultipliedLast.rawValue
-        // Translucent 8-bit sources also get 16 bits: premultiplying into 8 bits would round
-        // their colors, and the difference renderer compares at 16 bits, so alpha edges of an
-        // oriented image would faintly differ from an upright copy.
-        let opaque = [.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
-        if image.bitsPerComponent > 8 || !opaque,
+        if needsDeepCopy(image),
            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16,
                                    bytesPerRow: 0, space: space,
                                    bitmapInfo: premultipliedLast) {
