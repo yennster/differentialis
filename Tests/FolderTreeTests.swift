@@ -71,6 +71,7 @@ struct FolderTreeTests {
     func combiningMark() {
         let path = "a/\u{301}b/c"
         #expect(outline([entry(path), entry("a/d")]) == ["v a ~2", "  v \u{301}b ~1", "    c", "  d"])
+        #expect(FolderTree([entry(path)], sortedBy: .path, ascending: true).folders.map(\.names) == [["a", "\u{301}b"]])
         #expect(FolderTree.folderIDs(above: path).map { Array($0.utf8) } == ["a/", "a/\u{301}b/"].map { Array($0.utf8) })
     }
 
@@ -146,7 +147,7 @@ struct FolderListTreeTests {
     private func folder(_ id: String, in list: FolderList) -> FolderTree.Folder {
         for case .folder(let folder, _) in list.rows.map(\.content) where folder.id == id { return folder }
         Issue.record("No folder \(id)")
-        return FolderTree.Folder(joinedIDs: [id], name: id, relativePath: id)
+        return FolderTree.Folder(joinedIDs: [id], names: [id], relativePath: id)
     }
 
     @Test("Flat is the default; switching changes only the order")
@@ -224,6 +225,40 @@ struct FolderListTreeTests {
         #expect(list.stepIn(from: "a/b/") == "a/b/x")
         #expect(list.stepIn(from: "a/b/x") == nil)
         #expect(list.stepOut(from: "c") == nil && list.stepOut(from: "gone") == nil)
+    }
+
+    @Test("the open file stays open while a folder is highlighted, collapsed, or deselected")
+    func selection() {
+        var list = list([entry("a/x"), entry("b/y")])
+        var selection = FolderSelection(file: "b/y")
+        selection.pick("b/", in: list)
+        #expect(selection == FolderSelection(file: "b/y", folder: "b/") && selection.row == "b/")
+        selection.pick(nil, in: list)
+        #expect(selection == FolderSelection(file: "b/y"))
+        list.collapseAll()
+        selection.pick(nil, in: list)
+        selection.update(for: list)
+        #expect(selection == FolderSelection(file: "b/y"))
+        list.expandAll()
+        selection.pick("a/", in: list)
+        selection.pick("a/x", in: list)
+        #expect(selection == FolderSelection(file: "a/x"))
+        selection.pick(nil, in: list)
+        #expect(selection == FolderSelection())
+    }
+
+    @Test("a filter or a rescan moves the selection off what it hides")
+    func selectionUpdate() {
+        var list = list([entry("a/b/x"), entry("a/y"), entry("c/z")])
+        var selection = FolderSelection(file: "a/y", folder: "a/b/")
+        selection.update(for: list)
+        #expect(selection == FolderSelection(file: "a/y", folder: "a/b/"))
+        list.filter.query = "z"
+        selection.update(for: list)
+        #expect(selection == FolderSelection(file: "c/z"))
+        list.replace(entries: [], issueCount: 0)
+        selection.update(for: list)
+        #expect(selection == FolderSelection())
     }
 
     @Test("revealing a file opens only the folders above it")

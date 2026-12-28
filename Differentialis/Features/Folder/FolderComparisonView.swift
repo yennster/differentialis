@@ -6,9 +6,7 @@ struct FolderComparisonView: View {
     let b: ComparisonSource
 
     @State private var list = FolderList()
-    @State private var selection: FolderEntry.ID?
-    /// The folder highlighted in the tree instead of the open file, which stays open.
-    @State private var folderSelection: FolderTree.Folder.ID?
+    @State private var selection = FolderSelection()
     @FocusState private var isListFocused: Bool
     @AppStorage(FolderList.Layout.key) private var layout = FolderList.Layout.flat
     @State private var scanning = true
@@ -82,20 +80,23 @@ struct FolderComparisonView: View {
             await scan()
         }
         .focusedSceneValue(\.reviewCommands, reviewCommands)
-        .onChange(of: selection) { _, _ in recheckShownEntry() }
+        .onChange(of: selection.file) { _, _ in recheckShownEntry() }
         .onChange(of: refreshRequests.count) { _, _ in refresh() }
         // Files added, removed, or saved under either folder rescan in place. The open file's own
         // diff watches that file itself.
         .task(id: "\(aRoot?.path ?? "")|\(bRoot?.path ?? "")|\(scanOptions.ignorePatterns)|\(honorGitignore)|\(autoRefresh)") {
             await watchFolders()
         }
-        .onChange(of: list.filter) { _, _ in keepSelectionVisible() }
+        .onChange(of: list.filter) { old, new in
+            selection.update(for: list)
+            // Clearing a search puts collapsed folders back, except around the open file.
+            if old.isActive, !new.isActive, selection.folder == nil, let id = selection.file { show(id) }
+        }
         .onChange(of: layout, initial: true) { _, layout in
             list.layout = layout
-            dropHiddenFolderSelection()
-            guard let id = shownEntry?.id else { return }
-            // After the list has its new rows.
-            Task { reveal = RevealRequest(id) }
+            guard !scanning else { return }
+            selection.update(for: list)
+            if let id = selection.file { show(id) }
         }
         .task(id: "\(sortKey.rawValue)|\(sortAscending)") { await resort() }
     }
@@ -151,7 +152,7 @@ struct FolderComparisonView: View {
                         switch row.content {
                         case .folder(let folder, let isCollapsed):
                             FolderTreeRow(folder: folder, isCollapsed: isCollapsed) {
-                                folderSelection = folder.id
+                                selection.pick(folder.id, in: list)
                                 isListFocused = true   // For the arrow keys: a button takes no focus.
                                 list.setCollapsed(!isCollapsed, folder)
                             }
@@ -162,6 +163,7 @@ struct FolderComparisonView: View {
                                 if let review { ReviewToggle(review: review) }
                             }
                             .padding(.leading, layout == .tree ? FolderTreeRow.disclosureWidth : 0)
+                            .help(layout == .tree ? entry.relativePath : "")
                             .contextMenu { fileMenu(for: entry) }
                         }
                     }
@@ -213,7 +215,7 @@ struct FolderComparisonView: View {
                             action: @escaping () -> Void) -> some View {
         Button {
             action()
-            dropHiddenFolderSelection()
+            selection.update(for: list)
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
@@ -226,45 +228,28 @@ struct FolderComparisonView: View {
         .accessibilityLabel(title)
     }
 
-    /// The highlighted row: a folder in the tree, or the open file.
     private var rowSelection: Binding<FolderTree.Row.ID?> {
-        Binding {
-            folderSelection ?? selection
-        } set: { id in
-            // Collapsing a folder can take the highlighted row away; its file stays open.
-            if id == nil, let current = folderSelection ?? selection,
-               !list.rows.contains(where: { $0.id == current }) { return }
-            select(id)
-        }
+        Binding { selection.row } set: { selection.pick($0, in: list) }
     }
 
-    private func select(_ id: FolderTree.Row.ID?) {
-        if let id, FolderTree.isFolder(id) {
-            folderSelection = id
-        } else {
-            folderSelection = nil
-            selection = id
-        }
-    }
-
-    /// Opens a file from outside the list, with the folders above it, and scrolls to it.
-    private func open(_ id: FolderEntry.ID) {
-        select(id)
+    /// Selects a row from outside the list, with the folders above it open.
+    private func show(_ id: FolderTree.Row.ID) {
+        selection.pick(id, in: list)
         list.reveal(id)
-        reveal = RevealRequest(id)
+        scroll(to: id)
+    }
+
+    /// Once the list has its new rows.
+    private func scroll(to id: FolderTree.Row.ID) {
+        Task { reveal = RevealRequest(id) }
     }
 
     private func step(_ move: (inout FolderList, FolderTree.Row.ID) -> FolderTree.Row.ID?) -> KeyPress.Result {
-        guard layout == .tree, let current = folderSelection ?? selection,
+        guard layout == .tree, let current = selection.row,
               let next = move(&list, current) else { return .ignored }
-        select(next)
-        reveal = RevealRequest(next)
+        selection.pick(next, in: list)
+        scroll(to: next)
         return .handled
-    }
-
-    private func dropHiddenFolderSelection() {
-        guard let folderSelection, !list.rows.contains(where: { $0.id == folderSelection }) else { return }
-        self.folderSelection = nil
     }
 
     private func rowContent(_ entry: FolderEntry) -> some View {
@@ -285,6 +270,7 @@ struct FolderComparisonView: View {
                             .help(entry.opensLinkPath ? "Symbolic link" : "")
                     }
                     Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        .accessibilityLabel(layout == .tree ? entry.relativePath : entry.name)
                 }
                 if layout == .flat, !entry.directory.isEmpty {
                     Text(entry.directory).font(.system(size: 10)).foregroundStyle(.secondary)
@@ -491,13 +477,13 @@ struct FolderComparisonView: View {
         }
         return ReviewCommandActions(current: shownEntry.flatMap { review(for: $0) },
                                     selectNextUnreviewed: next.map { id in
-                                        { open(id) }
+                                        { show(id) }
                                     })
     }
 
     /// The entry whose comparison is on screen.
     private var shownEntry: FolderEntry? {
-        list.visible.first { $0.id == selection } ?? list.visible.first
+        list.visible.first { $0.id == selection.file } ?? list.visible.first
     }
 
     @ViewBuilder
@@ -636,7 +622,7 @@ struct FolderComparisonView: View {
         }
         guard let aRoot, let bRoot else {
             guard request == scanRequest else { return }
-            selection = nil
+            selection = FolderSelection()
             scanning = false
             refreshing = false
             return
@@ -683,10 +669,10 @@ struct FolderComparisonView: View {
                      ascending: key == sortKey && ascending == sortAscending ? ascending : true)
         scanIssues = result.issues
         ignored = result.ignored
-        if selection == nil || !list.entries.contains(where: { $0.id == selection }) {
-            selection = (list.visible.first { $0.status.isChange } ?? list.entries.first { $0.status.isChange })?.id
+        if !list.entries.contains(where: { $0.id == selection.file }) {
+            selection.file = (list.visible.first { $0.status.isChange } ?? list.entries.first { $0.status.isChange })?.id
         }
-        keepSelectionVisible()
+        selection.update(for: list)
         scanning = false
         // Even if a disk-change rescan took over the refresh, this is the scan that finished it.
         refreshing = false
@@ -703,13 +689,7 @@ struct FolderComparisonView: View {
         guard !Task.isCancelled, request == scanRequest, !scanning,
               key == sortKey, ascending == sortAscending else { return }
         list.replace(entries: sorted, issueCount: list.issueCount, sortedBy: key, ascending: ascending)
-        keepSelectionVisible()
-    }
-
-    private func keepSelectionVisible() {
-        dropHiddenFolderSelection()
-        guard !list.visible.contains(where: { $0.id == selection }) else { return }
-        selection = list.visible.first?.id
+        selection.update(for: list)
     }
 }
 

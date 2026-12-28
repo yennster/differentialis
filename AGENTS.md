@@ -117,7 +117,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/SidebarOrderTests.swift` | Sidebar order of open changesets, file histories, and comparisons, and the neighbor selected when ⌘W closes the selected one |
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Folder rows' reviewed marks and Tests First, Package traversal, scan errors (including unreadable subfolders), stable identities, folder list contents, counts, and empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
-| `Tests/FolderTreeTests.swift` | Folder tree: counts per folder, joined folders, folder order per sort key, collapsing (kept across refreshes, set aside while searching), a file facing a folder, randomized invariants |
+| `Tests/FolderTreeTests.swift` | Folder tree: counts per folder, joined folders, folder order per sort key, collapsing (kept across refreshes, set aside while searching), the selection, a file facing a folder, randomized invariants |
 | `Tests/ComparisonModeTests.swift` | View As: modes each detected mode offers, override resolution, session overrides keyed by sources (SVG to binary and back, binary to text or image, image alternatives), the large-file check and its confirmation |
 | `Tests/BinarySummaryTests.swift` | Binary comparison: first differing byte across pieces and prefixes, size change and offset wording, formats by leading bytes, binary property lists as sorted XML (damaged lists, keyed archives, lists that expand enormously or nest deeply) |
 | `Tests/ImageDiffTests.swift` | Difference renderer: pixel-space, top-left-aligned canvas, hatched size mismatch, mixed DPI, changed-pixel count and tolerance darkening |
@@ -686,8 +686,10 @@ Important feature invariants:
 - `FolderList.rows` is what the list draws, in Flat (one row per file) and Tree alike; `visible` is the
   same files top to bottom, including those in collapsed folders, so Next Unreviewed and the selection
   don't depend on what's collapsed. A folder's row ID ends in `/`, which tells it from a file at the
-  same path on the other side. The highlighted folder (`folderSelection`) is kept apart from the open
+  same path on the other side. `FolderSelection` keeps a highlighted folder apart from the open
   file, which stays open. A query or status filter has its own collapsed folders and starts with none.
+  Folder counts follow the rows' badges, so a file that couldn't be compared counts as `!`, while the
+  header counts it as modified. The tree is built, and its folders sorted, on the main actor.
 
 ## Git snapshot semantics
 

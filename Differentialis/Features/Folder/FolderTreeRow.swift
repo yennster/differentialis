@@ -8,14 +8,14 @@ struct FolderTreeRow: View {
 
     static let disclosureWidth: CGFloat = 16
 
-    /// Stops growing in very deep folders, which would leave no room for names.
-    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 8)) * 14 }
+    /// Smaller steps in very deep folders, which would otherwise leave no room for names.
+    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 8) * 14 + min(max(depth - 8, 0), 16) * 4) }
 
     private var title: AttributedString {
         var slash = AttributedString(" / ")
         slash.foregroundColor = .secondary
         var result = AttributedString()
-        for (index, part) in folder.name.split(separator: "/").enumerated() {
+        for (index, part) in folder.names.enumerated() {
             if index > 0 { result += slash }
             result += AttributedString(part)
         }

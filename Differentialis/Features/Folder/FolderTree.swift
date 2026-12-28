@@ -36,13 +36,14 @@ struct FolderTree {
         /// The folders on this row, outermost first. The first names the row, so it stays the same row
         /// when a filter changes which folders are joined.
         var joinedIDs: [String]
-        /// `Sources/Rocket` when folders share the row.
-        var name: String
+        /// Each joined folder's own name.
+        var names: [String]
         var relativePath: String
         var counts = Counts()
 
         /// Ends in `/`: a file on one side can have the path of a folder on the other.
         var id: String { joinedIDs[0] }
+        var name: String { names.joined(separator: "/") }
 
         func isCollapsed(in collapsed: Set<String>) -> Bool {
             !collapsed.isEmpty && joinedIDs.contains(where: collapsed.contains)
@@ -161,11 +162,11 @@ struct FolderTree {
         var counts = Counts()
         for child in order.map({ node.folders.sorted(by: $0) }) ?? node.folders {
             var last = child
-            var folder = Folder(joinedIDs: [child.path + "/"], name: child.name, relativePath: child.path)
+            var folder = Folder(joinedIDs: [child.path + "/"], names: [child.name], relativePath: child.path)
             while last.files.isEmpty, last.folders.count == 1 {
                 last = last.folders[0]
                 folder.joinedIDs.append(last.path + "/")
-                folder.name += "/" + last.name
+                folder.names.append(last.name)
                 folder.relativePath = last.path
             }
             let index = items.count, folderIndex = folders.count
