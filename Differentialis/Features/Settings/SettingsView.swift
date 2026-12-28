@@ -42,6 +42,8 @@ struct SettingsView: View {
     @AppStorage(MovedLines.storageKey) private var detectMoves = true
     @AppStorage(MarkdownPreviewStyle.storageKey) private var markdownStyle = MarkdownPreviewStyle.tinted
 
+    @AppStorage(MarkdownPreviewLayout.storageKey) private var markdownLayout = MarkdownPreviewLayout.page
+
     var body: some View {
         TabView(selection: $tab) {
             Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
@@ -51,7 +53,7 @@ struct SettingsView: View {
                 pane(height: 690) { appearancePane }
             }
             Tab("Text", systemImage: "textformat", value: SettingsTab.text) {
-                pane(height: 570) { textPane }
+                pane(height: 610) { textPane }
             }
             Tab("Text Filters", systemImage: "line.3.horizontal.decrease", value: SettingsTab.filters) {
                 pane(height: 500) { TextFiltersSettings() }
@@ -238,6 +240,9 @@ struct SettingsView: View {
             Toggle(isOn: $detectMoves) {
                 Text("Highlight moved lines")
                 Text("Gives code that moved its own color, with a link to where it went. Also in a comparison's line-matching menu.")
+            }
+            Picker("Markdown preview layout", selection: $markdownLayout) {
+                ForEach(MarkdownPreviewLayout.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             Picker("Changes in Markdown preview", selection: $markdownStyle) {
                 ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }

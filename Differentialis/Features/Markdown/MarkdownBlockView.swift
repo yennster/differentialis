@@ -13,13 +13,17 @@ struct MarkdownBlockView: View, Equatable {
     /// Set where only one side has the block.
     var whole: Change?
     let style: MarkdownPreviewStyle
+    let layout: MarkdownPreviewLayout
     let tokens: [[SyntaxToken]]
+
+    @Environment(\.colorScheme) private var colorScheme
 
     enum Change { case removed, added }
 
     /// A row's blocks never change; an edit makes new rows. Theme settings are read in `body`.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.version == rhs.version && lhs.style == rhs.style
+            && lhs.layout == rhs.layout
     }
 
     private var size: CGFloat { Theme.codeFontSize + 2 }
@@ -30,9 +34,140 @@ struct MarkdownBlockView: View, Equatable {
 
     var body: some View {
         let links = block.links
-        contained
+        margined
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkTooltip(links: links))
+    }
+
+    // MARK: - Titles and icons
+
+    /// What a block that isn't plain text is, for its card's title or its icon.
+    private struct Kind {
+        var title: String
+        var symbol: String
+        var detail: String?
+        var color: Color?
+    }
+
+    private var alert: (kind: MarkdownAlert, isStart: Bool)? {
+        for case .alert(let kind, let isStart) in block.containers.reversed() { return (kind, isStart) }
+        return nil
+    }
+
+    private func color(_ alert: MarkdownAlert) -> Color {
+        let isDark = colorScheme == .dark
+        return switch alert {
+        case .note: isDark ? Color(red: 0.43, green: 0.66, blue: 1) : Color(red: 0.05, green: 0.37, blue: 0.80)
+        case .tip: isDark ? Color(red: 0.31, green: 0.83, blue: 0.53) : Color(red: 0.07, green: 0.44, blue: 0.21)
+        case .important: isDark ? Color(red: 0.75, green: 0.60, blue: 1) : Color(red: 0.45, green: 0.24, blue: 0.76)
+        case .warning: isDark ? Color(red: 0.94, green: 0.69, blue: 0.29) : Color(red: 0.54, green: 0.34, blue: 0)
+        case .caution: isDark ? Color(red: 1, green: 0.55, blue: 0.53) : Color(red: 0.75, green: 0.11, blue: 0.15)
+        }
+    }
+
+    private var kind: Kind? {
+        switch block.content {
+        case .code(let language, _):
+            var detail: String?
+            for case .cell(let count?) in block.containers { detail = String(count) }
+            return Kind(title: language ?? "Code", symbol: "chevron.left.forwardslash.chevron.right", detail: detail)
+        case .component(let component):
+            return Kind(title: component.name.isEmpty ? "Fragment" : component.name, symbol: "shippingbox")
+        case .output: return Kind(title: "Output", symbol: "arrow.turn.down.right")
+        case .heading, .paragraph, .html, .rule, .table: return nil
+        }
+    }
+
+    /// Code sits lower than text, inside its background.
+    private var isInset: Bool {
+        if case .code = block.content { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private var margined: some View {
+        if layout == .icons {
+            HStack(alignment: .top, spacing: 10) {
+                Group {
+                    if let kind {
+                        Image(systemName: kind.symbol).foregroundStyle(.secondary)
+                    } else if let alert, alert.isStart {
+                        Image(systemName: alert.kind.symbol).foregroundStyle(color(alert.kind))
+                    } else {
+                        Color.clear.frame(height: 1)
+                    }
+                }
+                .font(.system(size: size * 0.85))
+                .frame(width: size * 1.35)
+                .padding(.top, topPadding + size * 0.15 + (isInset ? 9 : 0))
+                .accessibilityHidden(true)
+                contained
+            }
+        } else {
+            contained
+        }
+    }
+
+    /// The content with a title above it.
+    private func card(_ kind: Kind, @ViewBuilder _ content: () -> some View) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: kind.symbol).accessibilityHidden(true)
+                Text(verbatim: kind.title).lineLimit(1)
+                    .background(titleFill, in: RoundedRectangle(cornerRadius: 3))
+                Spacer(minLength: 0)
+                if let detail = kind.detail { Text(verbatim: detail).monospacedDigit() }
+            }
+            .font(.system(size: size * 0.8, weight: .semibold))
+            .foregroundStyle(kind.color ?? Color.secondary)
+            .padding(.horizontal, 11).padding(.vertical, 5)
+            .background(Color.primary.opacity(0.06))
+            content().frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.well.opacity(0.5))
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color.primary.opacity(0.15), lineWidth: 1) }
+    }
+
+    private var titleFill: Color {
+        guard case .code = block.content else { return .clear }
+        return removed.language ? highlight(.removed) : added.language ? highlight(.added) : .clear
+    }
+
+    private func alertLabel(_ alert: MarkdownAlert) -> some View {
+        Label(alert.label, systemImage: alert.symbol)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(color(alert))
+            .background(markerFill, in: RoundedRectangle(cornerRadius: 3))
+    }
+
+    @ViewBuilder
+    private func alertBox(_ alert: MarkdownAlert, isStart: Bool, _ view: AnyView) -> some View {
+        switch layout {
+        case .page:
+            VStack(alignment: .leading, spacing: 0) {
+                if isStart { alertLabel(alert).padding(.top, 4) }
+                view
+            }
+            .padding(.leading, 15)
+            .overlay(alignment: .leading) { Rectangle().fill(color(alert)).frame(width: 4) }
+        case .cards:
+            // The alert's other blocks are rows of their own, so its card has no bottom edge.
+            VStack(alignment: .leading, spacing: 0) {
+                if isStart {
+                    alertLabel(alert)
+                        .padding(.horizontal, 11).padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(color(alert).opacity(0.14))
+                }
+                view.padding(.horizontal, 12)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(color(alert).opacity(0.07))
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: isStart ? 9 : 0, topTrailingRadius: isStart ? 9 : 0))
+        case .icons: view
+        }
     }
 
     // MARK: - Quotes and lists
@@ -48,6 +183,37 @@ struct MarkdownBlockView: View, Equatable {
                     .overlay(alignment: .leading) {
                         Rectangle().fill(.secondary.opacity(0.45)).frame(width: 3)
                     })
+            case .alert(let alert, let isStart):
+                view = AnyView(alertBox(alert, isStart: isStart, view))
+            case .component:
+                view = AnyView(view
+                    .padding(.leading, 15)
+                    .overlay(alignment: .leading) {
+                        DashedLine().stroke(Theme.brand.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            .frame(width: 1.5)
+                    })
+            case .note(let number, let isStart):
+                view = AnyView(HStack(alignment: .top, spacing: 7) {
+                    Text(verbatim: isStart ? "\(number)" : "")
+                        .font(.system(size: size * 0.8, weight: .semibold))
+                        .foregroundStyle(Theme.brand)
+                        .frame(minWidth: size, alignment: .trailing)
+                        .padding(.top, topPadding)
+                        .accessibilityLabel(isStart ? "Footnote \(number)" : "")
+                    view.foregroundStyle(.secondary)
+                })
+            case .cell(let count):
+                guard layout == .page else { break }
+                view = AnyView(HStack(alignment: .top, spacing: 8) {
+                    Text(verbatim: count.map(String.init) ?? "")
+                        .font(Theme.codeFont(size: size * 0.8))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(minWidth: size * 1.4, alignment: .trailing)
+                        .padding(.top, topPadding + 11)
+                        .accessibilityHidden(count == nil)
+                    view
+                })
             case .item(let item):
                 view = AnyView(HStack(alignment: .top, spacing: 0) {
                     marker(item, depth: index)
@@ -103,9 +269,25 @@ struct MarkdownBlockView: View, Equatable {
             paragraph(text, size: size * [1.9, 1.45, 1.2, 1.05, 1, 1][min(max(level, 1), 6) - 1], weight: .bold)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            paragraph(text, size: size)
+            if layout == .icons, case .alert(let alert, isStart: true)? = block.containers.last {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(alert.label + ".")
+                        .font(.system(size: size, weight: .bold))
+                        .foregroundStyle(color(alert))
+                        .background(markerFill, in: RoundedRectangle(cornerRadius: 3))
+                        .fixedSize()
+                    paragraph(text, size: size)
+                }
+            } else if text.count > 0 {
+                paragraph(text, size: size)
+            }
         case .code(let language, let text):
-            code(text, language: language)
+            if layout == .cards, let kind { card(kind) { codeText(text) } } else { code(text, language: language) }
+        case .component(let component):
+            componentView(component)
+        case .output(let output):
+            let plain = output.plain
+            if layout == .cards, let kind { card(kind) { codeText(plain) } } else { codeText(plain, vertical: 2) }
         case .html(let text):
             excerpted(count: text.count) { range in
                 styled(MarkdownText([MarkdownSpan(text: text, style: .html)]),
@@ -136,13 +318,79 @@ struct MarkdownBlockView: View, Equatable {
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(highlight(removed.language ? .removed : .added), in: RoundedRectangle(cornerRadius: 3))
             }
-            excerpted(count: text.count) { range in
-                Text(styledCode(text, range: range))
-                    .lineSpacing(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 13).padding(.vertical, 10)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            codeText(text).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private func codeText(_ text: String, vertical: CGFloat = 10) -> some View {
+        excerpted(count: text.count) { range in
+            Text(styledCode(text, range: range))
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 13).padding(.vertical, vertical)
+        }
+    }
+
+    // MARK: - Components
+
+    @ViewBuilder
+    private func componentView(_ component: MarkdownComponent) -> some View {
+        switch layout {
+        case .page:
+            componentText(component)
+                .padding(.horizontal, 13).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(Theme.brand.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
+        case .cards:
+            if let kind {
+                card(kind) {
+                    if !component.properties.isEmpty { componentText(component).padding(.horizontal, 12).padding(.vertical, 9) }
+                }
             }
+        case .icons: componentText(component)
+        }
+    }
+
+    /// The component as a line of text, with its tag's brackets in the icons layout.
+    private func componentText(_ component: MarkdownComponent) -> some View {
+        let isSource = layout == .icons
+        let pieces = component.pieces
+        let changes = changes(removed.text, added.text, count: component.plain.count)
+        let excerpt = component.excerpt(changes.map(\.range))
+        let isCut = excerpt.count < pieces.count || excerpt.contains { $0.range.count < pieces[$0.piece].text.count }
+        var result = AttributedString()
+        var plain = AttributeContainer()
+        plain.font = Theme.codeFont(size: size * 0.9)
+        plain.foregroundColor = .secondary
+        var name = plain, value = plain
+        name.foregroundColor = Theme.brand
+        if !isSource { name.font = .system(size: size, weight: .bold) }
+        value.foregroundColor = .primary
+        if isSource { result.append(AttributedString("<", attributes: plain)) }
+        for (index, range) in excerpt {
+            let piece = pieces[index]
+            if piece.part == .name {
+                // A card has the name as its title.
+                if layout == .cards || isSource && component.name.isEmpty { continue }
+            }
+            if !result.characters.isEmpty, piece.part != .name {
+                let hasEquals = isSource && piece.part == .value && pieces[index - 1].part == .property
+                result.append(AttributedString(hasEquals ? "=" : piece.part == .value ? " " : "  ", attributes: plain))
+            }
+            if range.lowerBound > 0 { result.append(AttributedString("…", attributes: plain)) }
+            append(Array(piece.text), from: piece.start, (range.lowerBound + piece.start)..<(range.upperBound + piece.start), changes,
+                   piece.part == .name ? name : piece.part == .property ? plain : value, inCode: false, to: &result)
+            if range.upperBound < piece.text.count { result.append(AttributedString("…", attributes: plain)) }
+        }
+        if isSource { result.append(AttributedString(">", attributes: plain)) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(result)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if isCut { excerptNote("Part of a large component. The text diff has the rest.") }
         }
     }
 
@@ -271,6 +519,11 @@ struct MarkdownBlockView: View, Equatable {
             if span.style.contains(.strikethrough) { attributes.strikethroughStyle = .single }
             if isCode { attributes.backgroundColor = Color.primary.opacity(0.08) }
             if isHTML { attributes.foregroundColor = .secondary }
+            if span.note != nil {
+                attributes.font = .system(size: size * 0.72, weight: .semibold)
+                attributes.baselineOffset = size * 0.35
+                attributes.foregroundColor = Theme.brand
+            }
             if let link = span.link {
                 attributes.foregroundColor = Theme.brand
                 attributes.underlineStyle = .single
@@ -357,6 +610,15 @@ struct MarkdownBlockView: View, Equatable {
         }
         add(to: range.upperBound, plain)
         return result
+    }
+}
+
+private struct DashedLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        }
     }
 }
 

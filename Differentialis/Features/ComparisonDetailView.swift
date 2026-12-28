@@ -112,7 +112,7 @@ struct ComparisonDetailView: View {
     }
 
     private func viewAs(showing mode: Comparison.Mode) -> ComparisonViewAs? {
-        let options = Comparison.viewAsModes(detected: comparison.mode, isMarkdown: comparison.isMarkdown)
+        let options = Comparison.viewAsModes(detected: comparison.mode, hasPreview: comparison.hasPreview)
         guard options.count > 1 else { return nil }
         let comparison = comparison
         let model = model

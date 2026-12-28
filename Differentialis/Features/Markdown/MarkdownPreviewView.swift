@@ -15,6 +15,7 @@ struct MarkdownPreviewView: View {
     @AppStorage("diffLayoutUnified") private var unified = false
     @AppStorage("diffSplitFraction") private var splitFraction = 0.5
     @AppStorage(MarkdownPreviewStyle.storageKey) private var style = MarkdownPreviewStyle.tinted
+    @AppStorage(MarkdownPreviewLayout.storageKey) private var layout = MarkdownPreviewLayout.page
     @State private var loaded: Loaded?
     @State private var failure: Failure?
     @State private var loadedSources: [ComparisonSource]?
@@ -43,6 +44,7 @@ struct MarkdownPreviewView: View {
     private enum Failure: Error {
         case tooLarge
         case tooComplex
+        case notANotebook
         case unreadable(String)
     }
 
@@ -132,6 +134,10 @@ struct MarkdownPreviewView: View {
                 ForEach(MarkdownPreviewStyle.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .pickerStyle(.inline)
+            Picker("Layout", selection: $layout) {
+                ForEach(MarkdownPreviewLayout.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
         } label: {
             Image(systemName: "highlighter")
         }
@@ -169,6 +175,7 @@ struct MarkdownPreviewView: View {
             switch failure {
             case .tooLarge: Label("Too large to preview", systemImage: "doc.text.magnifyingglass")
             case .tooComplex: Label("Too complex to preview", systemImage: "doc.text.magnifyingglass")
+            case .notANotebook: Label("Couldn’t read this notebook", systemImage: "exclamationmark.triangle")
             case .unreadable: Label("Couldn’t load files", systemImage: "exclamationmark.triangle")
             }
         } description: {
@@ -209,11 +216,11 @@ struct MarkdownPreviewView: View {
     private func rowView(_ row: MarkdownDiffRow, tokens: CodeTokens, width: CGFloat) -> some View {
         let old = row.left.map {
             MarkdownBlockView(id: row.id, version: .old, block: $0, removed: row.leftMarks,
-                              whole: row.kind == .deleted ? .removed : nil, style: style, tokens: tokens.left)
+                              whole: row.kind == .deleted ? .removed : nil, style: style, layout: layout, tokens: tokens.left)
         }
         let new = row.right.map {
             MarkdownBlockView(id: row.id, version: .new, block: $0, added: row.rightMarks,
-                              whole: row.kind == .inserted ? .added : nil, style: style, tokens: tokens.right)
+                              whole: row.kind == .inserted ? .added : nil, style: style, layout: layout, tokens: tokens.right)
         }
         Group {
             if !unified {
@@ -237,7 +244,7 @@ struct MarkdownPreviewView: View {
             cell(new ?? old, kind: row.kind)
         } else if style == .tracked, let woven = row.woven {
             cell(MarkdownBlockView(id: row.id, version: .woven, block: woven.block, removed: woven.removed,
-                                   added: woven.added, style: style, tokens: tokens.woven), kind: .modified)
+                                   added: woven.added, style: style, layout: layout, tokens: tokens.woven), kind: .modified)
         } else if style == .cards {
             framed(VStack(alignment: .leading, spacing: 4) {
                 old?.equatable().opacity(0.6)
@@ -365,19 +372,22 @@ struct MarkdownPreviewView: View {
                 let right = try FileEditStore.load(b, unsaved: bUnsaved)
                 let content = [left.data, right.data]
                 if content == shown { return .success(nil) }
-                guard max(left.data.count, right.data.count) <= MarkdownParser.maximumBytes else {
-                    return .failure(.tooLarge)
-                }
                 guard !Task.isCancelled else { return .success(nil) }
-                let old = try MarkdownParser.blocks(left.text)
+                let old = try Self.blocks(left.text, of: a)
                 guard !Task.isCancelled else { return .success(nil) }
-                let diff = MarkdownDiff(old, try MarkdownParser.blocks(right.text))
+                let new = try Self.blocks(right.text, of: b)
+                guard !Task.isCancelled else { return .success(nil) }
+                let diff = MarkdownDiff(old, new)
                 return .success(Loaded(diff: diff, tokens: Self.tokens(diff),
                                        sameBytes: a.isAbsent == b.isAbsent && left.data == right.data,
                                        content: content,
                                        files: [left, right].compactMap { $0.editing?.file?.url }))
             } catch is MarkdownParser.TooComplex {
                 return .failure(.tooComplex)
+            } catch Notebook.Failure.notANotebook {
+                return .failure(.notANotebook)
+            } catch Notebook.Failure.tooLarge {
+                return .failure(.tooLarge)
             } catch {
                 return .failure(.unreadable(error.localizedDescription))
             }
@@ -395,6 +405,22 @@ struct MarkdownPreviewView: View {
         case .failure(let reason):
             loaded = nil
             failure = reason
+        }
+    }
+
+    /// Reads one side by the kind of file it is: MDX and notebooks aren't plain Markdown.
+    nonisolated private static func blocks(_ text: String, of source: ComparisonSource) throws -> [MarkdownBlock] {
+        guard source.isNotebook else {
+            guard text.utf8.count <= MarkdownParser.maximumBytes else { throw Notebook.Failure.tooLarge }
+            return try MarkdownParser.blocks(text, isMDX: source.isMDX)
+        }
+        if text.allSatisfy(\.isWhitespace) { return [] }
+        let notebook = try Notebook(Data(text.utf8))
+        let size = notebook.cells.reduce(0) { $0 + $1.source.utf8.count }
+        guard size <= MarkdownParser.maximumBytes else { throw Notebook.Failure.tooLarge }
+        return try notebook.blocks {
+            try Task.checkCancellation()
+            return try MarkdownParser.blocks($0)
         }
     }
 

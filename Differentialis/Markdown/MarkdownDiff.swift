@@ -59,7 +59,8 @@ struct MarkdownDiff: Sendable {
             switch (i, j) {
             case let (i?, j?):
                 var row = MarkdownDiffRow(kind: isEqual && !isRenumbered ? .equal : .modified, left: a[i], right: b[j])
-                if !isEqual {
+                // Whoever asked for a cancelled diff doesn't read it.
+                if !isEqual, !Task.isCancelled {
                     (row.leftMarks, row.rightMarks) = Self.marks(a[i], b[j])
                     if !isRenumbered { row.woven = MarkdownWoven(a[i], b[j], (row.leftMarks, row.rightMarks)) }
                 }
@@ -173,6 +174,15 @@ struct MarkdownDiff: Sendable {
             (left.text, right.text) = codeMarks(old, new)
         case (.html(let old), .html(let new)):
             (left.text, right.text) = codeMarks(old, new)
+        case (.output(let old), .output(let new)):
+            (left.text, right.text) = codeMarks(old.plain, new.plain)
+            // A redrawn picture has the same name, so the name is what to mark.
+            if left.text.isEmpty, right.text.isEmpty {
+                left.text = [old.hiddenRange]
+                right.text = [new.hiddenRange]
+            }
+        case (.component(let old), .component(let new)):
+            (left.text, right.text) = MarkdownComponent.marks(old, new)
         case (.table(let old), .table(let new)):
             tableMarks(old, new, &left, &right)
         default: break
@@ -182,8 +192,9 @@ struct MarkdownDiff: Sendable {
         return (left, right)
     }
 
-    /// What kind of marker a list item starts with, whatever its number.
+    /// What kind of marker a list item starts with, whatever its number, or an alert's label.
     private static func marker(_ block: MarkdownBlock) -> String? {
+        if case .alert(let alert, isStart: true)? = block.containers.last { return alert.rawValue }
         guard case .item(let item)? = block.containers.last, item.isStart else { return nil }
         if let isChecked = item.isChecked { return isChecked ? "checked" : "unchecked" }
         return item.number == nil ? "bullet" : "number"
@@ -213,11 +224,12 @@ struct MarkdownDiff: Sendable {
         var style: MarkdownSpan.Style
         var link: String?
         var image: String?
+        var note: String?
     }
 
     private static func looks(_ text: MarkdownText) -> [Look] {
         text.spans.flatMap { span in
-            Array(repeating: Look(style: span.style, link: span.link, image: span.image), count: span.text.count)
+            Array(repeating: Look(style: span.style, link: span.link, image: span.image, note: span.note), count: span.text.count)
         }
     }
 
@@ -453,6 +465,11 @@ private struct MarkdownSimilarity {
     func score(_ i: Int, _ j: Int) -> Double? {
         guard comparable(a[i].content, b[j].content), let left = aWords[i], let right = bWords[j] else { return nil }
         if case .rule = a[i].content { return 1 }
+        if case .component(let old) = a[i].content, case .component(let new) = b[j].content {
+            guard old.name.hasSameBytes(as: new.name) else { return nil }
+            let same = Set(old.properties).intersection(new.properties).count
+            return 0.5 + 0.5 * Double(same) / Double(max(1, old.properties.count, new.properties.count))
+        }
         let total = left.total + right.total
         var shared = 0
         let (few, many) = left.counts.count <= right.counts.count ? (left, right) : (right, left)
@@ -471,7 +488,8 @@ private struct MarkdownSimilarity {
     private func comparable(_ a: MarkdownBlock.Content, _ b: MarkdownBlock.Content) -> Bool {
         switch (a, b) {
         case (.heading, .heading), (.paragraph, .paragraph), (.heading, .paragraph), (.paragraph, .heading),
-             (.code, .code), (.html, .html), (.rule, .rule), (.table, .table): return true
+             (.code, .code), (.html, .html), (.rule, .rule), (.table, .table), (.component, .component),
+             (.output, .output): return true
         default: return false
         }
     }

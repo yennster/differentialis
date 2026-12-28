@@ -10,6 +10,16 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Added
+- **Preview for MDX, Quarto, R Markdown, and Jupyter notebooks.** View As ▸ Preview now reads `.mdx`,
+  `.qmd`, `.Rmd`, and `.ipynb` files. MDX components show by name with their properties, and notebooks
+  compare cell by cell with their saved output, so running one again isn't a change. No code in a file
+  ever runs.
+- **GitHub alerts and footnotes in the Markdown preview.** `> [!NOTE]` and its siblings show as alerts, and
+  footnotes are numbered and listed at the end.
+- **Three layouts for the Markdown preview:** Finished Page, Title Cards, and Margin Icons, in
+  **Settings ▸ Text** and the preview's highlighter menu.
+
 ### Fixed
 - **The message for images that can't be opened fills the pane.** It left empty bands above the file names and
   below the zoom controls.

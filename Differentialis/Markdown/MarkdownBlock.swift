@@ -18,9 +18,11 @@ struct MarkdownSpan: Hashable, Sendable {
     var link: String?
     /// Where an image is. It is never loaded.
     var image: String?
+    /// The footnote it refers to; the text is that note's number.
+    var note: String?
 
     func looksLike(_ other: MarkdownSpan) -> Bool {
-        style == other.style && link == other.link && image == other.image
+        style == other.style && link == other.link && image == other.image && note == nil && other.note == nil
     }
 }
 
@@ -111,11 +113,23 @@ struct MarkdownBlock: Hashable, Sendable {
         case html(String)
         case rule
         case table(MarkdownTable)
+        /// From MDX. A component's content comes after it, in a `component` container.
+        case component(MarkdownComponent)
+        /// What a notebook's code cell gave.
+        case output(NotebookOutput)
     }
 
     enum Container: Hashable, Sendable {
         case quote
         case item(Item)
+        /// A quote that GitHub shows as an alert. Its first block carries the label.
+        case alert(MarkdownAlert, isStart: Bool)
+        /// A footnote, at the end of the document. Its first block carries the number.
+        case note(number: Int, isStart: Bool)
+        /// The inside of a component.
+        case component
+        /// A notebook's code cell, with its number if it was run.
+        case cell(count: Int?)
     }
 
     struct Item: Hashable, Sendable {
@@ -138,10 +152,19 @@ struct MarkdownBlock: Hashable, Sendable {
         switch content {
         case .heading(_, let text), .paragraph(let text): return text.plain
         case .code(_, let text), .html(let text): return text
+        case .component(let component): return component.plain
+        case .output(let output): return output.plain
         case .rule: return ""
         case .table(let table):
             return table.rows.map { $0.map(\.plain).joined(separator: " ") }.joined(separator: "\n")
         }
+    }
+
+    /// The language a fence names: `js {1,3}` is js. In braces, as R Markdown and Quarto write code that
+    /// they run, it keeps its options, which say whether the code runs and shows: `{r, eval=FALSE}`.
+    static func codeLanguage(_ info: String) -> String? {
+        let info = info.trimmingCharacters(in: .whitespaces)
+        return info.hasPrefix("{") ? info : info.split(separator: " ").first.map(String.init)
     }
 
     /// The block's distinct links, in order.
@@ -150,7 +173,7 @@ struct MarkdownBlock: Hashable, Sendable {
         switch content {
         case .heading(_, let text), .paragraph(let text): texts = [text]
         case .table(let table): texts = table.rows.flatMap { $0 }
-        case .code, .html, .rule: texts = []
+        case .code, .html, .rule, .component, .output: texts = []
         }
         var seen = Set<MarkdownLink>()
         return texts.flatMap(\.links).filter { seen.insert($0).inserted }
@@ -186,8 +209,9 @@ struct MarkdownBlock: Hashable, Sendable {
         func add(_ text: MarkdownText) {
             add("\(text.spans.count)")
             for span in text.spans {
-                add(span.text)
-                add("\(span.style.rawValue)")
+                // Adding a footnote renumbers the ones after it, which isn't a change to them.
+                add(span.note.map { "[^\($0)]" } ?? span.text)
+                add((span.note == nil ? "" : "note ") + "\(span.style.rawValue)")
                 add(span.link.map { "l" + $0 } ?? "")
                 add(span.image.map { "i" + $0 } ?? "")
             }
@@ -195,6 +219,11 @@ struct MarkdownBlock: Hashable, Sendable {
         for container in containers {
             switch container {
             case .quote: add("quote")
+            case .component: add("component")
+            case .cell: add("cell")
+            case .note(_, let isStart): add(isStart ? "note start" : "note")
+            // Another kind is one change, on the block with the label.
+            case .alert(let alert, let isStart): add(isStart ? "alert \(alert.rawValue)" : "alert")
             case .item(let item):
                 add((item.number == nil ? "bullet" : "number") + (item.isStart ? " start" : "")
                     + (item.isChecked.map { $0 ? " checked" : " unchecked" } ?? ""))
@@ -206,6 +235,13 @@ struct MarkdownBlock: Hashable, Sendable {
         case .code(let language, let text): add("code"); add(language ?? ""); add(text)
         case .html(let text): add("html"); add(text)
         case .rule: add("rule")
+        case .output(let output): add("output"); add("\(output.fingerprint)")
+        case .component(let component):
+            add("component"); add(component.name)
+            for property in component.properties {
+                add(property.name)
+                add(property.value.map { "=" + $0 } ?? "")
+            }
         case .table(let table):
             add("table \(table.alignments)")
             for row in table.rows {

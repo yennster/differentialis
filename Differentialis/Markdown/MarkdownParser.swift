@@ -91,7 +91,7 @@ enum MarkdownParser {
     }
 
     /// Throws `TooComplex` rather than read a document that would take minutes or crash.
-    static func blocks(_ text: String) throws -> [MarkdownBlock] {
+    static func blocks(_ text: String, isMDX: Bool = false) throws -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var body = text
         if body.hasPrefix("\u{FEFF}") { body.removeFirst() }
@@ -99,8 +99,15 @@ enum MarkdownParser {
             blocks.append(MarkdownBlock(content: .code(language: "yaml", matter.yaml)))
             body = matter.body
         }
+        let mdx = isMDX ? MarkdownMDX(body) : nil
+        if let mdx {
+            guard !mdx.isTooDeep else { throw TooComplex() }
+            body = mdx.markdown
+        }
+        let notes = MarkdownFootnotes(body)
+        body = notes.markdown
         guard !isTooDeep(body) else { throw TooComplex() }
-        return blocks + (try onLargeStack { [body] in
+        let read = try onLargeStack { [body] in
             let parsed = try AttributedString(markdown: body, options: .init(
                 allowsExtendedAttributes: false, interpretedSyntax: .full,
                 failurePolicy: .returnPartiallyParsedIfPossible))
@@ -111,7 +118,9 @@ enum MarkdownParser {
             }
             builder.finish()
             return builder.blocks
-        })
+        }
+        let noted = notes.restore(read)
+        return blocks + (mdx?.restore(noted) ?? noted)
     }
 
     private static func onLargeStack(_ work: @escaping @Sendable () throws -> [MarkdownBlock]) throws -> [MarkdownBlock] {
@@ -142,6 +151,12 @@ enum MarkdownParser {
         private var identity: Int?
         private var startedItems = Set<Int>()
         private var startedLists = Set<Int>()
+        private var startedQuotes = Set<Int>()
+        private var alerts: [Int: MarkdownAlert] = [:]
+        /// The quote whose first block is the current one, and directly in it.
+        private var newQuote: Int?
+        /// How long the current paragraph's first line is, when it has more.
+        private var lineEnd: Int?
 
         mutating func finish() {
             guard var block = current else { return }
@@ -149,10 +164,18 @@ enum MarkdownParser {
             case .heading(let level, _): block.content = .heading(level: level, words)
             case .paragraph: block.content = .paragraph(words)
             case .table: if let table { block.content = .table(table) }
-            case .code, .html, .rule: break
+            case .code, .html, .rule, .component, .output: break
+            }
+            if let quote = newQuote, case .paragraph(var text) = block.content,
+               let alert = MarkdownAlert.take(from: &text, lineEnd: lineEnd) {
+                alerts[quote] = alert
+                block.containers[block.containers.count - 1] = .alert(alert, isStart: true)
+                block.content = .paragraph(text)
             }
             block.readTaskMarker()
             blocks.append(block)
+            newQuote = nil
+            lineEnd = nil
             current = nil
             words = MarkdownText()
             table = nil
@@ -178,6 +201,7 @@ enum MarkdownParser {
                 current = MarkdownBlock(containers: containers(components), content: content)
                 if case .table(let empty) = content { table = empty }
             }
+            if table == nil, lineEnd == nil, !inline.isDisjoint(with: [.softBreak, .lineBreak]) { lineEnd = words.count }
             let span = Self.span(text, inline: inline, link: link, image: image)
             if table == nil { words.append(span) } else { try add(span, components) }
         }
@@ -186,8 +210,7 @@ enum MarkdownParser {
             switch kind {
             case .header(let level): return .heading(level: level, MarkdownText())
             case .codeBlock(let language):
-                let name = language.flatMap { $0.split(separator: " ").first.map(String.init) }
-                return .code(language: name, MarkdownParser.Builder.trimmed(text))
+                return .code(language: language.flatMap(MarkdownBlock.codeLanguage), MarkdownParser.Builder.trimmed(text))
             case .thematicBreak: return .rule
             case .table(let columns):
                 return .table(MarkdownTable(alignments: columns.map {
@@ -206,7 +229,14 @@ enum MarkdownParser {
             var list: PresentationIntent.IntentType?
             for component in components.reversed() {
                 switch component.kind {
-                case .blockQuote: containers.append(.quote)
+                case .blockQuote:
+                    let isNew = startedQuotes.insert(component.identity).inserted
+                    // Not `alerts` until the quote's first block is finished.
+                    containers.append(alerts[component.identity].map { .alert($0, isStart: false) } ?? .quote)
+                    // GitHub makes no alert of a quote inside something else.
+                    if isNew, components.count == 2 {
+                        newQuote = component.identity
+                    }
                 case .orderedList, .unorderedList: list = component
                 case .listItem(let ordinal):
                     guard let list else { continue }

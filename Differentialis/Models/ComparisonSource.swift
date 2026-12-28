@@ -173,6 +173,11 @@ enum ComparisonSource: Hashable {
         }
     }
 
+    var isNotebook: Bool { fileExtension == "ipynb" }
+
+    /// MDX by name, whose components and code the Markdown preview reads apart from its text.
+    var isMDX: Bool { fileExtension == "mdx" }
+
     /// The languages to highlight two loaded sides in (`SyntaxLanguage.forSides`), if any.
     static func syntaxLanguages(_ a: ComparisonSource, text aText: String,
                                 _ b: ComparisonSource, text bText: String)
@@ -252,11 +257,11 @@ enum ComparisonSource: Hashable {
     /// which macOS registers as MPEG-2 transport stream video).
     private static let knownTextExtensions: Set<String> = [
         "ts", "tsx", "mts", "cts", "mjs", "cjs", "jsx", "toml", "ini", "cfg", "conf",
-        "env", "lock", "mdx", "rst", "tf", "tfvars", "hcl", "graphql", "gql", "proto",
+        "env", "lock", "mdx", "qmd", "rmd", "rst", "tf", "tfvars", "hcl", "graphql", "gql", "proto",
         "prisma", "sql", "nix", "zig", "rs", "go", "kt", "kts", "rb", "php", "lua",
         "ex", "exs", "erl", "hs", "ml", "mli", "vue", "svelte", "astro", "scss", "sass",
         "less", "gradle", "groovy", "cmake", "mk", "yml", "yaml", "jsonc", "json5",
-        "jsonl", "ndjson", "csv", "tsv", "diff", "patch", "xcconfig", "entitlements",
+        "jsonl", "ndjson", "ipynb", "csv", "tsv", "diff", "patch", "xcconfig", "entitlements",
         "pbxproj", "strings", "xcstrings",
     ]
 
