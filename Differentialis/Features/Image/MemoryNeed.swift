@@ -65,7 +65,7 @@ private struct MemoryBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 8)
-            .background(Theme.wellStrong)
+            .background(.primary.opacity(0.18))
             .clipShape(Capsule())
             HStack {
                 // Each label stands at the end of the bar where its amount is.
