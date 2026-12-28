@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tmp-screens-jnhg0v-5
+  group: tmp-screens-jnhg0v-6
   cancel-in-progress: true
 jobs:
   shots:
@@ -15,7 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: rgba, a: a.png, b: b.png, opt: '-O'}
           - {name: pdf, a: a.png, b: b.png, opt: '-O'}
           - {name: hatch, a: a.png, b: b.png, opt: '-O'}
     env: {WHICH: '${{ matrix.name }}', A: '${{ matrix.a }}', B: '${{ matrix.b }}'}
