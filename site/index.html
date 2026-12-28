@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Differentialis — free diff &amp; merge app for Mac</title>
-  <meta name="description" content="Free, open-source diff and merge app for Mac. Compare text files, pasted snippets, images, and folders, resolve three-way merges, and browse git history." />
+  <meta name="description" content="Free, open-source diff and merge app for Mac. Compare text files, images, and folders, resolve three-way merges, and browse git history." />
   <meta name="author" content="Jenny Speelman" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#0b0a12" />
@@ -12,10 +12,11 @@
   <link rel="icon" href="assets/icon-192.png" type="image/png" sizes="192x192" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <link rel="canonical" href="https://www.differentialis.app/" />
+  <link rel="alternate" type="text/plain" title="Summary for AI assistants" href="llms.txt" />
 
   <meta property="og:site_name" content="Differentialis" />
   <meta property="og:title" content="Differentialis — free diff &amp; merge app for Mac" />
-  <meta property="og:description" content="Every difference, made obvious. Compare and merge text, images, folders, and git history on your Mac." />
+  <meta property="og:description" content="Compare and merge text, images, folders, and git history. Free and open source." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.differentialis.app/" />
   <meta property="og:image" content="https://www.differentialis.app/assets/og.jpg" />
@@ -24,7 +25,7 @@
   <meta property="og:image:alt" content="Differentialis, the free diff and merge app for Mac, showing a diff of a Swift file with changed lines highlighted" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Differentialis — free diff &amp; merge app for Mac" />
-  <meta name="twitter:description" content="Compare and merge text, images, folders, and git history on your Mac. Free and open source." />
+  <meta name="twitter:description" content="Compare and merge text, images, folders, and git history. Free and open source." />
   <meta name="twitter:image" content="https://www.differentialis.app/assets/og.jpg" />
   <meta name="twitter:image:alt" content="Differentialis, the free diff and merge app for Mac, showing a diff of a Swift file with changed lines highlighted" />
 
@@ -53,7 +54,7 @@
         "@id": "https://www.differentialis.app/#webpage",
         "url": "https://www.differentialis.app/",
         "name": "Differentialis — free diff & merge app for Mac",
-        "description": "Free, open-source diff and merge app for Mac. Compare text files, pasted snippets, images, and folders, resolve three-way merges, and browse git history.",
+        "description": "Free, open-source diff and merge app for Mac. Compare text files, images, and folders, resolve three-way merges, and browse git history.",
         "inLanguage": "en",
         "isPartOf": { "@id": "https://www.differentialis.app/#website" },
         "about": { "@id": "https://www.differentialis.app/#app" },
@@ -89,10 +90,7 @@
           "https://www.differentialis.app/assets/screens/image-twoup.webp",
           "https://www.differentialis.app/assets/screens/folder.webp",
           "https://www.differentialis.app/assets/screens/merge.webp",
-          "https://www.differentialis.app/assets/screens/repo.webp",
-          "https://www.differentialis.app/assets/screens/image-difference.webp",
-          "https://www.differentialis.app/assets/screens/text-light.webp",
-          "https://www.differentialis.app/assets/screens/settings.webp"
+          "https://www.differentialis.app/assets/screens/repo.webp"
         ],
         "featureList": [
           "Text diff with word-level highlights, split and unified layouts",
@@ -126,494 +124,188 @@
           {
             "@type": "Question",
             "name": "What is Differentialis?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Differentialis is a free, open-source Mac app for comparing and merging files. It shows the differences between two text files, pasted snippets, images, or folders, resolves three-way merges, and browses git history. It's built natively with SwiftUI and Liquid Glass for macOS 26." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Differentialis is a free, open-source Mac app for comparing and merging text files, images, and folders. It also does three-way merges and shows git history." }
           },
           {
             "@type": "Question",
             "name": "Is Differentialis free?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Differentialis is free and open source under the MIT license. Download the Apple-notarized .dmg from GitHub Releases; there's no account, subscription, or telemetry." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Differentialis is free and open source under the MIT license, with no account or telemetry." }
           },
           {
             "@type": "Question",
             "name": "Which Macs does Differentialis run on?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Differentialis requires macOS 26 Tahoe or later and runs natively on both Apple silicon and Intel Macs." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel." }
           },
           {
             "@type": "Question",
             "name": "How do I compare two text files on a Mac?",
-            "acceptedAnswer": { "@type": "Answer", "text": "In Differentialis, choose New Text Comparison (Command-N) and pick the two files, or drag both files onto the window. The diff shows the files side by side or unified, with changed characters highlighted. From Terminal, run differentialis file1 file2 after installing the command-line tool from the app menu." }
-          },
-          {
-            "@type": "Question",
-            "name": "Can I compare text without saving it to files?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Paste Text (Command-T) opens two side-by-side editors. Paste or type into each, and the diff updates as you edit. You can copy any change from one side to the other, with undo." }
-          },
-          {
-            "@type": "Question",
-            "name": "Can Differentialis compare images and folders?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Images can be compared in Two-Up, One-Up (blink), Split, and Difference modes, for PNG, JPEG, HEIC, and any other format macOS can open. Folder comparison scans both trees and marks every file as added, removed, modified, or identical, with a diff for each file." }
-          },
-          {
-            "@type": "Question",
-            "name": "Does Differentialis work with git?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Open a repository to browse its commit history and its staged and unstaged changes, and compare any branch, tag, or commit against another or against your working copy. Differentialis uses the git already on your Mac." }
-          },
-          {
-            "@type": "Question",
-            "name": "Can Differentialis do a three-way merge?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Choose a base, left, and right file. Changes made on only one side merge automatically, and conflicts are shown side by side so you can use left, right, both, or the base, or edit the result before saving. Unresolved conflicts are saved with standard conflict markers." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Open Differentialis and drag both files onto the window, or press Command-N and pick them. To compare text that isn't in a file, press Command-T and paste it." }
           },
           {
             "@type": "Question",
             "name": "Does Differentialis upload my files?",
-            "acceptedAnswer": { "@type": "Answer", "text": "No. Every comparison and merge runs locally on your Mac, and Differentialis never uploads your files. Its own network traffic is checking GitHub Releases for updates, and downloading one when you choose to update. There's no account and no telemetry." }
-          },
-          {
-            "@type": "Question",
-            "name": "How do I install and update Differentialis?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Download the Apple-notarized .dmg from the latest GitHub release, open it, and drag Differentialis to Applications. After that it updates itself: it checks for new versions automatically, and you can choose Check for Updates… from the app menu at any time." }
+            "acceptedAnswer": { "@type": "Answer", "text": "No. Comparing and merging happen on your Mac. The app itself only goes online for updates. Git may download files your repository is missing." }
           },
           {
             "@type": "Question",
             "name": "Can I use Differentialis as a git difftool or mergetool?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. The differentialis command-line tool takes --wait, which keeps git waiting until you finish in the app, and --output for merges, so Save writes the result straight to the conflicted file. Add the difftool and mergetool entries from the command-line guide to your ~/.gitconfig, and if the app menu offers Update Command Line Tool…, choose it." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Install the command-line tool from the app menu, then add the lines in the command-line guide to your ~/.gitconfig." }
           },
           {
             "@type": "Question",
-            "name": "Is Differentialis available for Windows or Linux?",
-            "acceptedAnswer": { "@type": "Answer", "text": "No. Differentialis is a native macOS app built with SwiftUI and Liquid Glass, so it runs only on Macs with macOS 26 Tahoe or later. Its source code is MIT licensed on GitHub." }
+            "name": "How do I resolve a merge conflict on a Mac?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Open the repository in Differentialis and open the conflicted file in a three-way merge, or pick a base, left, and right file yourself. Changes made on one side merge automatically. For each conflict, take left, right, both, or the base, then save." }
           },
           {
             "@type": "Question",
             "name": "How is Differentialis different from FileMerge?",
-            "acceptedAnswer": { "@type": "Answer", "text": "FileMerge (opendiff) comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and adds image and pasted-text comparison, git history and branch comparisons, and color themes with custom and .tmTheme import." }
+            "acceptedAnswer": { "@type": "Answer", "text": "FileMerge comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and also compares images, pasted text, and git history." }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I install and update Differentialis?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Download the .dmg from the latest release and drag the app to Applications. It is notarized by Apple and updates itself." }
+          },
+          {
+            "@type": "Question",
+            "name": "Is Differentialis available for Windows or Linux?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. Differentialis is a native Mac app and needs macOS 26 Tahoe or later." }
           }
         ]
       }
     ]
   }
   </script>
+  <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
-  <canvas id="sky" aria-hidden="true"></canvas>
-  <div id="glow" aria-hidden="true"></div>
-  <div class="grain" aria-hidden="true"></div>
-
-  <!-- NAV -->
-  <header class="nav" id="nav">
-    <a class="brand" href="#top" aria-label="Differentialis home">
+  <header class="nav">
+    <a class="brand" href="/">
       <span class="mark" aria-hidden="true"><i></i><i></i></span>
-      <span class="brand-name">Differentialis</span>
+      Differentialis
     </a>
-    <nav class="nav-links">
-      <a href="#features">Features</a>
-      <a href="#tour">Tour</a>
-      <a href="#faq">FAQ</a>
-      <a href="https://github.com/yennster/differentialis" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/sponsors/yennster" target="_blank" rel="noopener">Sponsor</a>
-      <a class="btn btn-ghost btn-sm magnetic" data-dl href="https://github.com/yennster/differentialis/releases/latest">Download</a>
+    <nav>
+      <a href="https://github.com/yennster/differentialis">GitHub</a>
+      <a href="https://github.com/sponsors/yennster">Sponsor</a>
     </nav>
   </header>
 
-  <main id="top">
-    <!-- HERO -->
+  <main>
     <section class="hero">
-      <div class="hero-copy parallax" data-depth="0.6">
-        <p class="eyebrow">Free, open-source diff &amp; merge for macOS</p>
-        <h1>Every difference,<br />made obvious.</h1>
-        <p class="lede">A native Mac app for comparing and merging text, images, and folders,
-          with git built in. Paste snippets straight in, merge against a base, or browse a
-          repository's history. Native SwiftUI on Liquid Glass, with diff and merge engines
-          written from scratch in Swift.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary magnetic" data-dl href="https://github.com/yennster/differentialis/releases/latest">
-            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a.75.75 0 0 1 .75.75v6.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V2.25A.75.75 0 0 1 8 1.5Z"/><path fill="currentColor" d="M3 12.25a.75.75 0 0 1 .75.75v.5c0 .14.11.25.25.25h8a.25.25 0 0 0 .25-.25v-.5a.75.75 0 0 1 1.5 0v.5A1.75 1.75 0 0 1 12 15H4a1.75 1.75 0 0 1-1.75-1.75v-.5A.75.75 0 0 1 3 12.25Z"/></svg>
-            Download for macOS
-          </a>
-          <a class="btn btn-ghost magnetic" href="https://github.com/yennster/differentialis" target="_blank" rel="noopener">View source</a>
-        </div>
-        <p class="cta-note"><span data-version>v0.10.0</span> · Apple-notarized · free &amp; open source · requires macOS 26</p>
-      </div>
-
-      <div class="hero-stage parallax" data-depth="1.4">
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/text.webp" width="1800" height="1203" fetchpriority="high"
-               alt="Differentialis comparing two versions of a Swift file side by side, with changed lines and characters highlighted" loading="eager" />
-        </figure>
-        <div class="diff-chip glass" aria-hidden="true">
-          <span class="chip-row del"><b>−</b> rocket.fuel &gt; 90</span>
-          <span class="chip-row add"><b>+</b> rocket.fuel &gt;= 100</span>
-          <span class="chip-row add"><b>+</b> if tick == hold { holds += 1 }</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- TRUST STRIP -->
-    <div class="trust" data-reveal>
-      <span>Signed &amp; notarized by Apple</span><i></i>
-      <span>Updates itself</span><i></i>
-      <span>Command-line launcher</span><i></i>
-      <span>Apple Silicon &amp; Intel</span><i></i>
-      <span>MIT licensed</span>
-    </div>
-
-    <!-- FEATURES (bento) -->
-    <section class="features" id="features">
-      <header class="sec-head" data-reveal>
-        <p class="eyebrow">What it does</p>
-        <h2>One app for every kind of change.</h2>
-      </header>
-
-      <div class="bento">
-        <article class="cell cell-lg tilt glass" data-tilt data-reveal>
-          <span class="idx">01</span>
-          <h3>Text diff that reads minds</h3>
-          <p>A from-scratch Myers engine with word-level highlights, syntax coloring,
-            split and unified layouts, matching that can ignore whitespace, case, blank lines, or regex text filters,
-            line-ending checks, collapsible regions, and jump-to-change navigation.</p>
-          <div class="mini-diff" aria-hidden="true">
-            <div class="row eq"><span class="ln">3</span>struct Rocket {</div>
-            <div class="row del"><span class="ln">5</span>  var fuel = <mark>100</mark></div>
-            <div class="row add"><span class="ln">5</span>  var fuel = <mark>120</mark></div>
-            <div class="row add"><span class="ln">6</span>  <mark>var stages = 2</mark></div>
-            <div class="row eq"><span class="ln">7</span>}</div>
-          </div>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-
-        <article class="cell tilt glass" data-tilt data-reveal>
-          <span class="idx">02 <em class="new">New</em></span>
-          <h3>Paste, compare, merge</h3>
-          <p>No files needed. Paste two snippets side by side, watch the diff update as you type,
-            and copy any change across in one keystroke.</p>
-          <div class="paste-demo" aria-hidden="true">
-            <span><i></i><i class="del"></i><i></i></span>
-            <b>→</b>
-            <span><i></i><i class="add"></i><i></i></span>
-          </div>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-
-        <article class="cell tilt glass" data-tilt data-reveal>
-          <span class="idx">03</span>
-          <h3>Pixel-perfect image diff</h3>
-          <p>Two-Up, One-Up blink, Split reveal, and a false-color Difference mode where only the
-            changed pixels glow, with synced zoom and pan.</p>
-          <div class="img-demo" aria-hidden="true">
-            <span class="orb"></span><span class="dot"></span>
-          </div>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-
-        <article class="cell tilt glass" data-tilt data-reveal>
-          <span class="idx">04</span>
-          <h3>Whole-folder compare</h3>
-          <p>A recursive scan tags every file Added, Removed, Modified, or Identical. Filter by
-            name or status, then drill straight into the right diff.</p>
-          <ul class="tree" aria-hidden="true">
-            <li class="a"><b>A</b> Telemetry.swift</li>
-            <li class="d"><b>D</b> LegacyBeacon.swift</li>
-            <li class="m"><b>M</b> MissionControl.swift</li>
-          </ul>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-
-        <article class="cell tilt glass" data-tilt data-reveal>
-          <span class="idx">05</span>
-          <h3>Three-way merge</h3>
-          <p>Base, left, and right with an editable result. Take a side, take both, or hand-edit,
-            with conflicts and line-ending clashes called out.</p>
-          <div class="merge-demo" aria-hidden="true"><span></span><span></span><span></span></div>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-
-        <article class="cell cell-wide tilt glass" data-tilt data-reveal>
-          <span class="idx">06</span>
-          <h3>Git, built in</h3>
-          <p>Open any repository to browse its history and its staged and unstaged changes. Then
-            compare any reference, commit, or the working copy from the Custom Comparison popover.
-            Save the ones you reach for and reopen them live. It runs on the system
-            <code>git</code>, so there's nothing extra to install.</p>
-          <ul class="git-demo" aria-hidden="true">
-            <li><code>9999dd7</code> Support multi-stage rockets</li>
-            <li><code>90ce026</code> Extract Countdown</li>
-            <li><code>8d14177</code> Add crew check</li>
-          </ul>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-
-        <article class="cell tilt glass accent" data-tilt data-reveal>
-          <span class="idx">07</span>
-          <h3>Make it yours</h3>
-          <p>Light, dark, or auto on native Liquid Glass. Pick a built-in theme, build your own,
-            or import a <code>.tmTheme</code>, then set the code font and size.</p>
-          <div class="theme-demo" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-          <div class="glare" aria-hidden="true"></div>
-        </article>
-      </div>
-    </section>
-
-    <!-- TOUR -->
-    <section class="tour" id="tour">
-      <header class="sec-head center" data-reveal>
-        <p class="eyebrow">Take the tour</p>
-        <h2>Built to be lived in.</h2>
-      </header>
-
-      <article class="tour-row" data-reveal>
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/welcome.webp" width="1800" height="1203" loading="lazy" decoding="async"
-               alt="The Differentialis welcome screen with cards for text, pasted text, image, folder, 3-way merge, and repository comparisons" />
-        </figure>
-        <div class="tour-copy">
-          <p class="eyebrow">Start anywhere</p>
-          <h3>Pick a comparison, or just drop files in.</h3>
-          <p>Choose a mode from the welcome screen, drag files or folders anywhere on the window,
-            or open a comparison straight from the terminal.</p>
-          <pre class="term" aria-label="Command-line examples"><code>differentialis a.swift b.swift
-differentialis release-1.0 release-1.1
-differentialis base.txt mine.txt theirs.txt</code></pre>
-        </div>
-      </article>
-
-      <article class="tour-row flip" data-reveal>
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/text.webp" width="1800" height="1203" loading="lazy" decoding="async"
-               alt="A split text diff of MissionControl.swift, with changed characters highlighted and an unchanged region collapsed" />
-        </figure>
-        <div class="tour-copy">
-          <p class="eyebrow">Text</p>
-          <h3>See exactly what changed, down to the word.</h3>
-          <p>Lines pair up across the split, changed words light up, and long unchanged runs
-            fold away. Switch between split and unified with <kbd>⌘U</kbd>, and step through
-            changes with <kbd>⌘]</kbd> and <kbd>⌘[</kbd>.</p>
-        </div>
-      </article>
-
-      <article class="tour-row" data-reveal>
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/paste.webp" width="1800" height="1203" loading="lazy" decoding="async"
-               alt="Two pasted Swift snippets side by side in editable panes, with changed lines highlighted and Copy to A and Copy to B buttons" />
-        </figure>
-        <div class="tour-copy">
-          <p class="eyebrow">Paste Text <em class="new">New</em></p>
-          <h3>Compare snippets without saving a single file.</h3>
-          <p>Press <kbd>⌘T</kbd>, paste into two side-by-side editors, and the diff updates as you
-            type. The panes scroll together and show line numbers. Click a change and copy it
-            across with <kbd>⌥⌘→</kbd> or <kbd>⌥⌘←</kbd>, with full undo.</p>
-        </div>
-      </article>
-
-      <article class="tour-row flip" data-reveal>
-        <div class="shot-stack">
-          <figure class="shot tilt" data-tilt>
-            <img src="assets/screens/image-twoup.webp" width="1800" height="1203" loading="lazy" decoding="async"
-                 alt="Two versions of an illustration shown side by side in the Two-Up image mode" />
-          </figure>
-          <figure class="shot inset">
-            <img src="assets/screens/image-difference.webp" width="1800" height="1203" loading="lazy" decoding="async"
-                 alt="The Difference image mode, where only the changed pixels show" />
-          </figure>
-        </div>
-        <div class="tour-copy">
-          <p class="eyebrow">Images</p>
-          <h3>Spot the pixel that moved.</h3>
-          <p>Two-Up side by side, One-Up blink, a draggable Split, and a false-color Difference
-            mode where only the changed pixels glow. Zoom and pan stay in sync, and
-            <kbd>⌘1</kbd>–<kbd>⌘4</kbd> switch modes.</p>
-        </div>
-      </article>
-
-      <article class="tour-row" data-reveal>
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/folder.webp" width="1800" height="1203" loading="lazy" decoding="async"
-               alt="A folder comparison listing added, deleted, and modified files, with the diff of the selected file beside it" />
-        </figure>
-        <div class="tour-copy">
-          <p class="eyebrow">Folders</p>
-          <h3>Diff entire directory trees.</h3>
-          <p>Every file is tagged Added, Removed, Modified, or Identical. Show just the changes
-            or everything, filter by name or status, and pick any file to see its diff right
-            alongside.</p>
-        </div>
-      </article>
-
-      <article class="tour-row flip" data-reveal>
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/merge.webp" width="1800" height="1203" loading="lazy" decoding="async"
-               alt="A three-way merge showing changes taken from the left and right automatically and one conflict to resolve" />
-        </figure>
-        <div class="tour-copy">
-          <p class="eyebrow">Merge</p>
-          <h3>Resolve conflicts against a common base.</h3>
-          <p>Changes made on only one side merge on their own. Real conflicts wait for you: use
-            left, right, both, or the base, or edit the result by hand before you save. Show Base
-            puts the common ancestor between Left and Right, with each side's own edit highlighted.</p>
-        </div>
-      </article>
-
-      <article class="tour-row" data-reveal>
-        <figure class="shot tilt" data-tilt>
-          <img src="assets/screens/repo.webp" width="1800" height="1203" loading="lazy" decoding="async"
-               alt="A repository's commit history, the files changed in the newest commit, and a unified diff of one of them" />
-        </figure>
-        <div class="tour-copy">
-          <p class="eyebrow">Git</p>
-          <h3>History, changes, and any comparison you can name.</h3>
-          <p>Browse commits and see what each one touched, or switch to your working changes,
-            staged and unstaged. <strong>Compare…</strong> lines up any reference, commit, or the
-            working copy against another, and saves it for later.</p>
-        </div>
-      </article>
-
-      <article class="tour-row flip" data-reveal>
-        <div class="shot-stack">
-          <figure class="shot tilt" data-tilt>
-            <img src="assets/screens/text-light.webp" width="1800" height="1203" loading="lazy" decoding="async"
-                 alt="A unified text diff in the light appearance" />
-          </figure>
-          <figure class="shot inset settings">
-            <img src="assets/screens/settings.webp" width="1000" height="1216" loading="lazy" decoding="async"
-                 alt="The Appearance tab in Settings, with light and dark color themes and background gradient sliders" />
-          </figure>
-        </div>
-        <div class="tour-copy">
-          <p class="eyebrow">Themes</p>
-          <h3>Light, dark, or both.</h3>
-          <p>Follow the system or pick an appearance, then choose a theme for each: Differentialis,
-            Mariana, Monokai, One Dark, Solarized, GitHub, or a Colorblind theme that doesn't rely on
-            red vs. green. You can also build your own, import a
-            <code>.tmTheme</code>, and set the code font, with <kbd>⌘+</kbd> / <kbd>⌘−</kbd> or a
-            pinch to resize.</p>
-        </div>
-      </article>
-    </section>
-
-    <!-- FAQ (mirrors the FAQPage structured data in <head>) -->
-    <section class="faq" id="faq">
-      <header class="sec-head center" data-reveal>
-        <p class="eyebrow">FAQ</p>
-        <h2>Questions, answered.</h2>
-      </header>
-      <div class="faq-list">
-        <details class="glass" data-reveal open>
-          <summary><h3>What is Differentialis?</h3></summary>
-          <p>Differentialis is a free, open-source Mac app for comparing and merging files. It shows
-            the differences between two text files, pasted snippets, images, or folders, resolves
-            three-way merges, and browses git history. It's built natively with SwiftUI and Liquid
-            Glass for macOS 26.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Is Differentialis free?</h3></summary>
-          <p>Yes. Differentialis is free and open source under the MIT license. Download the
-            Apple-notarized <code>.dmg</code> from GitHub Releases; there's no account, subscription,
-            or telemetry.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Which Macs does Differentialis run on?</h3></summary>
-          <p>Differentialis requires macOS 26 Tahoe or later and runs natively on both Apple silicon
-            and Intel Macs.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>How do I compare two text files on a Mac?</h3></summary>
-          <p>In Differentialis, choose <strong>New Text Comparison</strong> (<kbd>⌘N</kbd>) and pick
-            the two files, or drag both files onto the window. The diff shows the files side by side
-            or unified, with changed characters highlighted. From Terminal, run
-            <code>differentialis file1 file2</code> after installing the command-line tool from the
-            app menu.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Can I compare text without saving it to files?</h3></summary>
-          <p>Yes. <strong>Paste Text</strong> (<kbd>⌘T</kbd>) opens two side-by-side editors. Paste
-            or type into each, and the diff updates as you edit. You can copy any change from one
-            side to the other, with undo.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Can Differentialis compare images and folders?</h3></summary>
-          <p>Yes. Images can be compared in Two-Up, One-Up (blink), Split, and Difference modes, for
-            PNG, JPEG, HEIC, and any other format macOS can open. Folder comparison scans both trees
-            and marks every file as added, removed, modified, or identical, with a diff for each
-            file.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Does Differentialis work with git?</h3></summary>
-          <p>Yes. Open a repository to browse its commit history and its staged and unstaged changes,
-            and compare any branch, tag, or commit against another or against your working copy.
-            Differentialis uses the git already on your Mac.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Can Differentialis do a three-way merge?</h3></summary>
-          <p>Yes. Choose a base, left, and right file. Changes made on only one side merge
-            automatically, and conflicts are shown side by side so you can use left, right, both, or
-            the base, or edit the result before saving. Unresolved conflicts are saved with standard
-            conflict markers.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Does Differentialis upload my files?</h3></summary>
-          <p>No. Every comparison and merge runs locally on your Mac, and Differentialis never uploads
-            your files. Its own network traffic is checking GitHub Releases for updates, and
-            downloading one when you choose to update. There's no account and no telemetry.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>How do I install and update Differentialis?</h3></summary>
-          <p>Download the Apple-notarized <code>.dmg</code> from the
-            <a href="https://github.com/yennster/differentialis/releases/latest">latest GitHub release</a>,
-            open it, and drag Differentialis to Applications. After that it updates itself: it checks
-            for new versions automatically, and you can choose <strong>Check for Updates…</strong> from
-            the app menu at any time.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Can I use Differentialis as a git difftool or mergetool?</h3></summary>
-          <p>Yes. The <code>differentialis</code> command-line tool takes <code>--wait</code>, which keeps
-            git waiting until you finish in the app, and <code>--output</code> for merges, so Save writes
-            the result straight to the conflicted file. Add the difftool and mergetool entries from the
-            <a href="https://github.com/yennster/differentialis/blob/main/docs/command-line.md#git-difftool-and-git-mergetool">command-line guide</a> to your <code>~/.gitconfig</code>, and if the app menu offers
-            <strong>Update Command Line Tool…</strong>, choose it.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>Is Differentialis available for Windows or Linux?</h3></summary>
-          <p>No. Differentialis is a native macOS app built with SwiftUI and Liquid Glass, so it runs only
-            on Macs with macOS 26 Tahoe or later. Its source code is MIT licensed on GitHub.</p>
-        </details>
-        <details class="glass" data-reveal>
-          <summary><h3>How is Differentialis different from FileMerge?</h3></summary>
-          <p>FileMerge (<code>opendiff</code>) comes with Xcode and compares text files and folders.
-            Differentialis doesn't need Xcode, and adds image and pasted-text comparison, git history
-            and branch comparisons, and color themes with custom and <code>.tmTheme</code> import.</p>
-        </details>
-      </div>
-    </section>
-
-    <!-- DOWNLOAD -->
-    <section class="download" data-reveal>
-      <div class="dl-card glass">
-        <span class="mark big" aria-hidden="true"><i></i><i></i></span>
-        <h2>Get Differentialis.</h2>
-        <p>Download the notarized <code>.dmg</code>, drag it to Applications, and open. After
-          that it keeps itself up to date. No setup, no account, no telemetry.</p>
-        <a class="btn btn-primary btn-lg magnetic" data-dl href="https://github.com/yennster/differentialis/releases/latest">
-          Download for macOS
+      <h1>Compare and merge files on your Mac.</h1>
+      <p class="lede">A free, open-source diff app for text, images, folders, and git.</p>
+      <div class="actions">
+        <a class="btn btn-primary" data-dl href="https://github.com/yennster/differentialis/releases/latest">Download</a>
+        <a class="btn btn-ghost" href="https://github.com/yennster/differentialis">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 .75a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.847l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.874a.75.75 0 0 1 .416-1.28l4.21-.611L7.327 1.17A.75.75 0 0 1 8 .75Z"/></svg>
+          Star on GitHub
         </a>
-        <p class="cta-note"><span data-version>v0.10.0</span> · Apple Silicon &amp; Intel · macOS 26 Tahoe</p>
       </div>
+      <p class="note"><span data-version>v0.10.0</span> · macOS 26 or later</p>
+    </section>
+
+    <section class="views" aria-label="Features">
+      <div class="tabs" role="tablist" aria-label="Features">
+        <button type="button" role="tab" id="tab-text" aria-controls="view-text" aria-selected="true">Text</button>
+        <button type="button" role="tab" id="tab-paste" aria-controls="view-paste" aria-selected="false" tabindex="-1">Pasted text</button>
+        <button type="button" role="tab" id="tab-images" aria-controls="view-images" aria-selected="false" tabindex="-1">Images</button>
+        <button type="button" role="tab" id="tab-folders" aria-controls="view-folders" aria-selected="false" tabindex="-1">Folders</button>
+        <button type="button" role="tab" id="tab-merge" aria-controls="view-merge" aria-selected="false" tabindex="-1">Merge</button>
+        <button type="button" role="tab" id="tab-git" aria-controls="view-git" aria-selected="false" tabindex="-1">Git</button>
+      </div>
+      <div class="view on" role="tabpanel" tabindex="0" id="view-text" aria-labelledby="tab-text">
+        <h2>Compare text files</h2>
+        <p>Side by side or unified, with syntax and changes highlighted.</p>
+        <img src="assets/screens/text.webp" width="1800" height="1203" fetchpriority="high"
+             alt="Two versions of a Swift file side by side, with the changed words highlighted" />
+      </div>
+      <div class="view" role="tabpanel" tabindex="0" id="view-paste" aria-labelledby="tab-paste">
+        <h2>Compare pasted text</h2>
+        <p>Paste two snippets and compare them. No files needed.</p>
+        <img src="assets/screens/paste.webp" width="1800" height="1203" loading="lazy" decoding="async"
+             alt="Two pasted Swift snippets in editable panes, with the changed lines highlighted" />
+      </div>
+      <div class="view" role="tabpanel" tabindex="0" id="view-images" aria-labelledby="tab-images">
+        <h2>Compare images</h2>
+        <p>Side by side, overlaid, or only the pixels that changed.</p>
+        <img src="assets/screens/image-twoup.webp" width="1800" height="1203" loading="lazy" decoding="async"
+             alt="Two versions of an illustration side by side" />
+      </div>
+      <div class="view" role="tabpanel" tabindex="0" id="view-folders" aria-labelledby="tab-folders">
+        <h2>Compare folders</h2>
+        <p>See which files were added, removed, or changed.</p>
+        <img src="assets/screens/folder.webp" width="1800" height="1203" loading="lazy" decoding="async"
+             alt="A folder comparison listing added, removed, and changed files beside the selected file's diff" />
+      </div>
+      <div class="view" role="tabpanel" tabindex="0" id="view-merge" aria-labelledby="tab-merge">
+        <h2>Three-way merge</h2>
+        <p>One-sided changes merge themselves. You resolve conflicts.</p>
+        <img src="assets/screens/merge.webp" width="1800" height="1203" loading="lazy" decoding="async"
+             alt="A three-way merge with one conflict left to resolve" />
+      </div>
+      <div class="view" role="tabpanel" tabindex="0" id="view-git" aria-labelledby="tab-git">
+        <h2>Git history and branches</h2>
+        <p>Browse history, or compare any two branches, tags, or commits.</p>
+        <img src="assets/screens/repo.webp" width="1800" height="1203" loading="lazy" decoding="async"
+             alt="A repository's commit history, the files in the newest commit, and the diff of one of them" />
+      </div>
+    </section>
+
+    <!-- Mirrors the FAQPage structured data in <head>. -->
+    <section class="faq" id="faq" aria-label="Questions">
+      <details>
+        <summary><h2>What is Differentialis?</h2></summary>
+        <p>Differentialis is a free, open-source Mac app for comparing and merging text files, images, and folders. It also does three-way merges and shows git history.</p>
+      </details>
+      <details>
+        <summary><h2>Is Differentialis free?</h2></summary>
+        <p>Yes. Differentialis is free and open source under the MIT license, with no account or telemetry.</p>
+      </details>
+      <details>
+        <summary><h2>Which Macs does Differentialis run on?</h2></summary>
+        <p>Any Mac with macOS 26 Tahoe or later, Apple silicon or Intel.</p>
+      </details>
+      <details>
+        <summary><h2>How do I compare two text files on a Mac?</h2></summary>
+        <p>Open Differentialis and drag both files onto the window, or press <kbd>⌘N</kbd> and pick them. To compare text that isn't in a file, press <kbd>⌘T</kbd> and paste it.</p>
+      </details>
+      <details>
+        <summary><h2>Does Differentialis upload my files?</h2></summary>
+        <p>No. Comparing and merging happen on your Mac. The app itself only goes online for updates. Git may download files your repository is missing.</p>
+      </details>
+      <details>
+        <summary><h2>Can I use Differentialis as a git difftool or mergetool?</h2></summary>
+        <p>Yes. Install the command-line tool from the app menu, then add the lines in the <a href="https://github.com/yennster/differentialis/blob/main/docs/command-line.md#git-difftool-and-git-mergetool">command-line guide</a> to your <code>~/.gitconfig</code>.</p>
+      </details>
+      <details>
+        <summary><h2>How do I resolve a merge conflict on a Mac?</h2></summary>
+        <p>Open the repository in Differentialis and open the conflicted file in a three-way merge, or pick a base, left, and right file yourself. Changes made on one side merge automatically. For each conflict, take left, right, both, or the base, then save.</p>
+      </details>
+      <details>
+        <summary><h2>How is Differentialis different from FileMerge?</h2></summary>
+        <p>FileMerge comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and also compares images, pasted text, and git history.</p>
+      </details>
+      <details>
+        <summary><h2>How do I install and update Differentialis?</h2></summary>
+        <p>Download the <code>.dmg</code> from the <a href="https://github.com/yennster/differentialis/releases/latest">latest release</a> and drag the app to Applications. It is notarized by Apple and updates itself.</p>
+      </details>
+      <details>
+        <summary><h2>Is Differentialis available for Windows or Linux?</h2></summary>
+        <p>No. Differentialis is a native Mac app and needs macOS 26 Tahoe or later.</p>
+      </details>
     </section>
   </main>
 
   <footer class="foot">
-    <div class="foot-left">
-      <span class="mark" aria-hidden="true"><i></i><i></i></span>
-      <span>Differentialis</span>
-    </div>
-    <nav class="foot-links">
-      <a href="https://github.com/yennster/differentialis" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/yennster/differentialis/releases" target="_blank" rel="noopener">Releases</a>
-      <a href="https://github.com/yennster/differentialis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-      <a href="https://github.com/yennster/differentialis/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
-      <a href="https://github.com/sponsors/yennster" target="_blank" rel="noopener">Sponsor</a>
+    <p>Built by Jenny Speelman</p>
+    <nav>
+      <a href="https://github.com/yennster/differentialis">GitHub</a>
+      <a href="https://github.com/yennster/differentialis/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/yennster/differentialis/blob/main/LICENSE">License</a>
+      <a href="https://github.com/sponsors/yennster">Sponsor</a>
     </nav>
-    <p class="foot-by">Built by Jenny Speelman</p>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js" onerror="document.documentElement.classList.remove('js')"></script>
 </body>
 </html>
