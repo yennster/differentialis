@@ -13,7 +13,7 @@ struct MarkdownDrawingTests {
 
     /// How many pixels aren't empty.
     private func ink(_ drawn: MarkdownDrawn) throws -> Int {
-        let data = try #require(drawn.image.dataProvider?.data as Data?)
+        let data = try #require(drawn.image?.dataProvider?.data as Data?)
         return stride(from: 3, to: data.count, by: 4).count { data[$0] > 0 }
     }
 

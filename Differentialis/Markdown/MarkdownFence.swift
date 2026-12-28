@@ -18,6 +18,9 @@ struct MarkdownFence {
 
     var isOpen: Bool { fence != nil }
 
+    /// Where the text of the innermost open list item starts.
+    var itemColumn: Int { items.last ?? 0 }
+
     /// A line that ends an open fence, such as one the document never closes.
     var closing: String? {
         fence.map { String(repeating: "> ", count: $0.quotes) + String(repeating: " ", count: $0.column)

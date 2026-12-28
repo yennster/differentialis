@@ -42,7 +42,7 @@ struct MarkdownBlockView: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkTooltip(links: links))
             .task(id: FormulaStyle(isDark: colorScheme == .dark, size: textSize * Self.formulaScale)) { await drawFormulas() }
-            .onDisappear { formulas = [:] }
+            .onDisappear { formulas = formulas.mapValues(\.emptied) }
     }
 
     // MARK: - Formulas and diagrams
@@ -67,7 +67,6 @@ struct MarkdownBlockView: View, Equatable {
     private func drawFormulas() async {
         let wanted = block.formulas.prefix(Self.maximumFormulas)
         guard !wanted.isEmpty else { return }
-        formulas = [:]
         var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
         var bytes = 0
         for formula in wanted {
@@ -90,7 +89,7 @@ struct MarkdownBlockView: View, Equatable {
                 fill.setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
             }
-            NSGraphicsContext.current?.cgContext.draw(drawn.image, in: rect)
+            if let image = drawn.image { NSGraphicsContext.current?.cgContext.draw(image, in: rect) }
             return true
         }
         return Text(Image(nsImage: image)).baselineOffset(drawn.baseline - drawn.size.height)
@@ -551,11 +550,13 @@ struct MarkdownBlockView: View, Equatable {
         let limit = MarkdownExcerpt.cellCharacters(cells: rows.count * columns)
         let isCut = rows.count < table.rows.count || columns < table.alignments.count
             || rows.contains { row in table.rows[row].prefix(columns).contains { $0.count > limit } }
+        let withFormulas = rows.reduce(0) { $0 + table.rows[$1].prefix(columns).count { $0.spans.contains { $0.formula != nil } } }
+        let maximumFormulas = 2 * Self.maximumFormulas / max(1, withFormulas)
         return VStack(alignment: .leading, spacing: 6) {
             MarkdownTableLayout(columns: max(1, columns), minimum: minimumWidths(table, rows, columns)) {
                 ForEach(rows, id: \.self) { row in
                     ForEach(0..<columns, id: \.self) { column in
-                        cell(table, row, column, limit: limit, maximumFormulas: 2 * Self.maximumFormulas / max(1, rows.count * columns))
+                        cell(table, row, column, limit: limit, maximumFormulas: maximumFormulas)
                             .clipped()
                             .overlay { Rectangle().strokeBorder(line, lineWidth: 0.5) }
                     }
@@ -594,7 +595,8 @@ struct MarkdownBlockView: View, Equatable {
         return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
                       range: MarkdownExcerpt.characters(count: count, focus: removed.cellFocus[place] ?? added.cellFocus[place],
                                                         limit: limit),
-                      maximumFormulas: maximumFormulas)
+                      // All of a cell's or none.
+                      maximumFormulas: text.spans.count { $0.formula != nil } <= maximumFormulas ? maximumFormulas : 0)
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
             .padding(.horizontal, 8).padding(.vertical, 6)

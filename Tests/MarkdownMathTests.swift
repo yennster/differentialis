@@ -25,11 +25,11 @@ struct MarkdownMathTests {
 
     @Test("Formulas are found as GitHub finds them", arguments: [
         ("Let $x_1$ and $y$.", ["x_1", "y"]), ("($a+b$), $c$!", ["a+b", "c"]), ("so $`a_*b_*`$ too", ["a_*b_*"]),
-        ("$$\n\\frac{1}{n}\n$$", ["B:\\frac{1}{n}"]), ("$$x$$", ["B:x"]), ("$$x\n+ y$$", ["B:x\n+ y"]),
+        ("$$\n\\frac{1}{n}\n$$", ["B:\\frac{1}{n}"]), ("$$x$$", ["B:x"]), ("$$x\n= y$$", ["B:x\n= y"]),
         ("see $$x$$ here", ["D:x"]), ("$\\text{a \\$5}$", ["\\text{a \\$5}"]), ("$|x|$", ["|x|"]), ("| $a$ | $b$ |", ["a", "b"]),
         ("$$x$$ and $y$", ["D:x", "y"]), ("- $$\n  x\n  $$\n- $$\n  y\n  $$", ["D:x", "D:y"]),
         ("- a: $$\n  x\n  $$\n- b: $$\n  y\n  $$", ["D:x", "D:y"]), ("> $$\n> x\n> $$ and $y$", ["D:x", "y"]),
-        ("1. $$\n   x\n   - y\n   $$", ["D:x\n- y"]), ("$$x\ny$$ so $$z\nw$$", ["D:x\ny", "D:z\nw"]),
+        ("1. $$\n   x\n   - y\n   $$", ["D:x\n- y"]), ("$$x\ny$$", ["B:x\ny"]), ("$$\n|x|\n=\n- y\n$$", ["B:|x|\n=\n- y"]), ("[^1]: where $x$ is", ["x"]),
         ("a $<b$ c", ["<b"]), ("[a](b) $x$", ["x"]), ("[$x$] $y$", ["x", "y"]),
     ])
     func found(_ text: String, _ expected: [String]) {
@@ -39,7 +39,11 @@ struct MarkdownMathTests {
     @Test("Prices, code, and unfinished formulas stay as they are written", arguments: [
         "It costs $5 and $10.", "$5-$10", "US$5 or CA$6", "`$x$` and ``a ` $y$``", "\\$x\\$", "$ x $", "$x", "$$", "$$\n\n$$", "$$x",
         "```\n$x$\n$$\ny\n$$\n```", "a $$$x$$$ b", "echo $HOME/$USER", "| $|x|$ | y |", "$x$$y$", "$x\ny$", "$``$",
-        "- $$\n  x\n- y\n  $$", "> $$\n> x\n\n$$", "> $$\nx\n$$", "$(pwd)/$(date)", "$.50/$.60", "https://a.example/$x$/b",
+        "- $$\n  x\n- y\n  $$", "> $$\n> x\n\n$$", "> $$\nx\n$$", "$(pwd)/$(date)",
+        "| Nobu | $$ |\n| Joe | $$ |\n| Max | $ |", "Use $$ for the pid:\n```sh\nkill $$\n```\nAfter\n# Title",
+        "The pid is $$ here\n# Title\nand $$ there", "Price: $$\n- Food\n- Drinks $$", "- Pid is $$\n  - also $$",
+        "    echo $$\nText with $$ end", "$$\n- ](  $$", "$$x\n+ y$$", "a $$\n# T\n$$", "$$\n<div>\n$$", "a $$\nb\n---\n$$", "a $$\nb $$ c",
+        "[a\\]$x$]: u\nsee [a\\]$x$]", "$.50/$.60", "https://a.example/$x$/b",
         "[a](https://$host$/x)", "<a href=\"$x$\">", "[$x$]: https://a.example", "[$x$]: a\nsee [$x$] and [b][$x$]",
         "$$\na\n\nb\n$$", "$" + String(repeating: "a", count: 1_001) + "$",
     ])

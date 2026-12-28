@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A formula or diagram as the drawing process returned it.
 struct MarkdownDrawn: @unchecked Sendable {
-    let image: CGImage
+    /// Nil off screen, where only the room it takes is kept.
+    private(set) var image: CGImage?
     /// In points.
     let size: CGSize
     /// How far down the line of text goes, in points.
@@ -21,7 +22,13 @@ struct MarkdownDrawn: @unchecked Sendable {
         self.baseline = min(max(0, baseline), size.height)
     }
 
-    var bytes: Int { image.bytesPerRow * image.height }
+    var bytes: Int { image.map { $0.bytesPerRow * $0.height } ?? 0 }
+
+    var emptied: MarkdownDrawn {
+        var result = self
+        result.image = nil
+        return result
+    }
 }
 
 /// Asks the drawing process for formulas and diagrams, one at a time, so that one it can't survive takes no
@@ -58,6 +65,8 @@ actor MarkdownDrawings {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     /// When the process last broke off, to leave it alone for a while if it keeps doing so.
     private var breaks: [ContinuousClock.Instant] = []
+    /// The process has answered since it last broke off, so a drawing that breaks it now is to blame.
+    private var hasAnswered = false
     private static let maximumBreaks = 5
     private static let rest = Duration.seconds(30)
 
@@ -84,9 +93,13 @@ actor MarkdownDrawings {
         if breaks.count >= Self.maximumBreaks { return .resting(Self.rest - (ContinuousClock.now - breaks[0])) }
         let drawn: MarkdownDrawn?
         switch await askTwice(request) {
-        case .picture(let picture): drawn = picture
+        case .picture(let picture):
+            drawn = picture
+            hasAnswered = true
         case .broke, .resting:
             breaks.append(.now)
+            guard hasAnswered else { return .broke }
+            hasAnswered = false
             drawn = nil
         }
         // Also what broke it, so that scrolling back doesn't break it again.
@@ -168,8 +181,6 @@ struct MarkdownDrawingView<Source: View>: View {
     @ViewBuilder let source: Source
     @Environment(\.colorScheme) private var colorScheme
     @State private var drawn: MarkdownDrawn?
-    /// Kept while the drawing is off screen, so that scrolling back doesn't move the page.
-    @State private var size: CGSize?
     @State private var isPending = true
 
     private static var maximumHeight: Double { 700 }
@@ -180,17 +191,17 @@ struct MarkdownDrawingView<Source: View>: View {
 
     var body: some View {
         Group {
-            if let size {
+            if let drawn {
                 let shape = RoundedRectangle(cornerRadius: 6)
                 ZStack {
-                    if let drawn {
-                        Image(decorative: drawn.image, scale: DrawingLimits.scale).resizable().interpolation(.high)
+                    if let image = drawn.image {
+                        Image(decorative: image, scale: DrawingLimits.scale).resizable().interpolation(.high)
                     } else {
                         Color.clear
                     }
                 }
-                .aspectRatio(size, contentMode: .fit)
-                .frame(maxWidth: size.width, maxHeight: min(size.height, Self.maximumHeight))
+                .aspectRatio(drawn.size, contentMode: .fit)
+                .frame(maxWidth: drawn.size.width, maxHeight: min(drawn.size.height, Self.maximumHeight))
                 .padding(border == nil ? 0 : 8)
                 .overlay { if let border { shape.strokeBorder(border, lineWidth: 2) } }
                 .frame(maxWidth: .infinity, alignment: drawing.kind == .math ? .center : .leading)
@@ -212,11 +223,10 @@ struct MarkdownDrawingView<Source: View>: View {
                     continue
                 }
                 if case .picture(let picture) = answer { drawn = picture } else { drawn = nil }
-                size = drawn?.size
                 return
             }
         }
-        // A lazy stack keeps the state of rows that scrolled away.
-        .onDisappear { drawn = nil }
+        // A lazy stack keeps the state of rows that scrolled away. Their size stays, so the page doesn't move.
+        .onDisappear { drawn = drawn?.emptied }
     }
 }

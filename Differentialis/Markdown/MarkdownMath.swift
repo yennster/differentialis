@@ -40,13 +40,18 @@ struct MarkdownMath: Sendable {
             if !wasOpen, !fence.isOpen, line.contains(Self.dollar), Self.label(line) == nil {
                 var done: [UInt8] = []
                 let prefix = Prefix(line[...])
+                let isIndentedCode = prefix.isPlain && prefix.column >= fence.itemColumn + 4
                 // Goes on with what follows a formula that ends on a later line.
                 while true {
                     let (text, open) = marked(line)
                     done += text
                     guard let open else { break }
-                    if formulas.count < Self.maximumFormulas,
-                       let (formula, last, end) = Self.display(lines, from: index, after: line[(open + 2)...], prefix) {
+                    let after = line[(open + 2)...]
+                    let isFirst = done.count == prefix.column
+                    if formulas.count < Self.maximumFormulas, !isIndentedCode, isFirst || after.allSatisfy(Self.isSpace),
+                       isFirst || !line.contains(UInt8(ascii: "|")),
+                       let (formula, last, end) = Self.display(lines, from: index, after: after, prefix,
+                                                               isAlone: isFirst && after.allSatisfy(Self.isSpace)) {
                         var source = Array(line[open...])
                         for next in (index + 1)...last { source += [0x0A] + (next == last ? lines[next][..<end] : lines[next][...]) }
                         formulas.append(MarkdownFormula(source: formula, isDisplay: true))
@@ -82,10 +87,22 @@ struct MarkdownMath: Sendable {
         return next != UInt8(ascii: ".") || !(rest.dropFirst().first.map { (0x30...0x39).contains($0) } ?? false)
     }
 
+    /// Where the byte is, unless it is escaped.
+    private static func first(_ byte: UInt8, in text: ArraySlice<UInt8>) -> Int? {
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == byte { return index }
+            index += text[index] == backslash ? 2 : 1
+        }
+        return nil
+    }
+
     /// The label of a line like `[label]: address`.
     private static func label(_ line: [UInt8]) -> ArraySlice<UInt8>? {
         let rest = Prefix(line[...]).content
-        guard rest.first == UInt8(ascii: "["), let end = rest.firstIndex(of: UInt8(ascii: "]")),
+        // Not a footnote's.
+        guard rest.first == UInt8(ascii: "["), rest.dropFirst().first != UInt8(ascii: "^"),
+              let end = first(UInt8(ascii: "]"), in: rest.dropFirst()),
               rest[(end + 1)...].first == UInt8(ascii: ":") else { return nil }
         return rest[..<end]
     }
@@ -95,6 +112,8 @@ struct MarkdownMath: Sendable {
         var quotes = 0
         /// Where the text of the line's list item starts, or the line's own.
         var column = 0
+        /// There are none.
+        var isPlain = true
         var content: ArraySlice<UInt8>
 
         init(_ line: ArraySlice<UInt8>) {
@@ -106,6 +125,7 @@ struct MarkdownMath: Sendable {
                 } else if let width = MarkdownFence.listMarker(content), width < content.count {
                     content = content.dropFirst(width)
                 } else { break }
+                isPlain = false
                 content = content.drop(while: MarkdownMath.isSpace)
             }
             column = content.startIndex - line.startIndex
@@ -113,10 +133,13 @@ struct MarkdownMath: Sendable {
     }
 
     /// The end of a formula that starts in line `first`: the formula, its last line, and where it ends there.
-    /// A blank line, another list item, or the end of the quote ends the paragraph, so none goes past it.
-    private static func display(_ lines: [[UInt8]], from first: Int, after start: ArraySlice<UInt8>, _ prefix: Prefix)
-        -> (String, Int, Int)? {
+    /// It doesn't go past anything that ends a paragraph, such as a blank line or a heading, and ends where a
+    /// line starts or ends. Lines that could be a list or a table are only taken as part of it if both `$$`
+    /// are alone on their lines (`isAlone` is the first one's): `$$` in text is also money or a shell's number.
+    private static func display(_ lines: [[UInt8]], from first: Int, after start: ArraySlice<UInt8>, _ prefix: Prefix,
+                                isAlone: Bool) -> (String, Int, Int)? {
         var content = Array(start)
+        var isDoubtful = false
         for index in (first + 1)..<max(first + 1, min(lines.count, first + maximumLines)) {
             guard content.count <= maximumDisplay else { return nil }
             var rest = lines[index].drop(while: isSpace)
@@ -124,18 +147,41 @@ struct MarkdownMath: Sendable {
                 guard rest.first == UInt8(ascii: ">") else { return nil }
                 rest = rest.dropFirst().drop(while: isSpace)
             }
-            let isItem = MarkdownFence.listMarker(rest) != nil && rest.startIndex < prefix.column
-            guard !rest.isEmpty, !isItem else { return nil }
+            guard !rest.isEmpty, !startsBlock(rest) else { return nil }
+            if MarkdownFence.listMarker(rest) != nil {
+                guard isAlone, rest.startIndex >= prefix.column else { return nil }
+                isDoubtful = true
+            } else if rest.first == UInt8(ascii: "|") || isUnderline(rest) {
+                guard isAlone else { return nil }
+                isDoubtful = true
+            }
             content.append(0x0A)
             guard let end = dollars(rest) else {
                 content += rest
                 continue
             }
+            let after = rest[(end + 2)...]
+            let endsLine = after.allSatisfy(isSpace), startsLine = end == rest.startIndex
+            guard startsLine || endsLine, !isDoubtful || startsLine && endsLine else { return nil }
             content += rest[..<end]
             let formula = String(decoding: content, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            return formula.isEmpty || !canEnd(before: rest[(end + 2)...]) ? nil : (formula, index, end + 2)
+            return formula.isEmpty || !canEnd(before: after) ? nil : (formula, index, end + 2)
         }
         return nil
+    }
+
+    /// Whether a line starts a fence, a heading, or HTML, also right after text.
+    private static func startsBlock(_ line: ArraySlice<UInt8>) -> Bool {
+        if line.starts(with: "```".utf8) || line.starts(with: "~~~".utf8) || line.first == UInt8(ascii: ">") { return true }
+        let heading = line.prefix { $0 == UInt8(ascii: "#") }.count
+        if (1...6).contains(heading), line.dropFirst(heading).first.map(isSpace) ?? true { return true }
+        return line.first == UInt8(ascii: "<") && (line.dropFirst().first.map { isWord($0) || "/!?".utf8.contains($0) } ?? false)
+    }
+
+    /// Whether a line would make a heading of the text before it, or a rule.
+    private static func isUnderline(_ line: ArraySlice<UInt8>) -> Bool {
+        guard let first = line.first, "=-*_".utf8.contains(first) else { return false }
+        return line.allSatisfy { $0 == first || isSpace($0) }
     }
 
     /// The first `$$` that isn't escaped.
@@ -162,7 +208,7 @@ struct MarkdownMath: Sendable {
         /// Copies the line up to and with the next `end`, if there is one.
         func copy(to end: UInt8) -> Bool {
             guard !missing.contains(end) else { return false }
-            guard let last = line[(index + 1)...].firstIndex(of: end) else {
+            guard let last = Self.first(end, in: line[(index + 1)...]) else {
                 missing.insert(end)
                 return false
             }
