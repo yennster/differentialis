@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// A thin wrapper that drives the system `git` binary via `Process`.
 struct GitRepository: Sendable {
@@ -1076,10 +1081,20 @@ struct GitRepository: Sendable {
     /// is written before git starts, so it has to fit in a pipe's buffer (a link's destination does).
     /// `environment` is added last, so it can set one of `repositoryVariables` for this run.
     /// Programs the repository's own configuration names stay off unless it is trusted (`RepositoryTrust`).
+    /// If git starts more programs than any real repository needs, all of them are stopped and it runs again
+    /// with downloads and filters off.
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
-        let trust = try RepositoryTrust.shared.environment(for: self, running: args)
-        return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+        func run() throws -> Data {
+            let trust = try RepositoryTrust.shared.environment(for: self, running: args)
+            return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+        }
+        do {
+            return try run()
+        } catch is RunawayPrograms {
+            RepositoryTrust.shared.stopPrograms(in: self)
+            do { return try run() } catch is RunawayPrograms { throw GitError.commandFailed("git started too many programs") }
+        }
     }
 
     /// `runData` without asking `RepositoryTrust`, for its own look at the configuration. Anything else
@@ -1117,6 +1132,13 @@ struct GitRepository: Sendable {
         }
 
         let running = ProcessBox(process)
+        let runs = GitRuns.shared
+        runs.add(running)
+        running.watch()
+        defer {
+            running.stopWatching()
+            runs.remove(running)
+        }
         var watchdog: DispatchWorkItem?
         if let timeout {
             let item = DispatchWorkItem { running.terminateIfRunning() }
@@ -1140,6 +1162,7 @@ struct GitRepository: Sendable {
         let outData = stdout.fileHandleForReading.readDataToEndOfFile()
         try? stdout.fileHandleForReading.close()
         process.waitUntilExit()
+        if running.ranAway { throw RunawayPrograms() }
         if running.timedOut, process.terminationReason == .uncaughtSignal {
             // A filter git started (git-lfs, a smudge command) inherits stderr and can outlive the
             // terminated git, so don't wait on that pipe; its background read ends with the child.
@@ -1166,23 +1189,116 @@ extension GitRepository {
     }
 }
 
-/// Lets the timeout watchdog stop a git process from another queue. `Process` is thread-safe for
-/// `isRunning` and `terminate()`, but is not marked `Sendable`.
+/// Git, or something it ran, kept starting more programs.
+private struct RunawayPrograms: Error {}
+
+/// Stops a git process, with everything it started, from another queue: after a timeout, or when it starts
+/// too many programs. A partial clone whose server doesn't speak git's protocol has git download an object
+/// with a git that downloads the same object, without end, and each goes on when the one before it is
+/// stopped. `Process` is thread-safe for `isRunning` and `terminate()`, but is not marked `Sendable`.
 private final class ProcessBox: @unchecked Sendable {
     private let process: Process
+    let identifier: pid_t
+    /// Whether git leads a group of its own, which everything it starts joins.
+    let leadsGroup: Bool
     private let lock = NSLock()
     private var didTimeOut = false
+    private var didRunAway = false
+    private var timer: DispatchSourceTimer?
 
-    init(_ process: Process) { self.process = process }
+    /// Many more than git, Git LFS, and a filter's pipeline ever run at once.
+    private static let limit = 100
+
+    init(_ process: Process) {
+        self.process = process
+        identifier = process.processIdentifier
+        leadsGroup = identifier > 1 && getpgid(identifier) == identifier
+    }
 
     var timedOut: Bool { lock.withLock { didTimeOut } }
+    var ranAway: Bool { lock.withLock { didRunAway } }
 
     func terminateIfRunning() {
         lock.withLock {
             guard process.isRunning else { return }
             didTimeOut = true
-            process.terminate()
+            if leadsGroup { ProcessGroup.stop([identifier]) } else { process.terminate() }
         }
+    }
+
+    /// Counts git's programs ten times a second.
+    func watch() {
+        guard leadsGroup else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.stopIfRunningAway() }
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stopWatching() { timer?.cancel() }
+
+    private func stopIfRunningAway() {
+        lock.withLock {
+            guard !didRunAway, process.isRunning, ProcessGroup.count(identifier) > Self.limit else { return }
+            didRunAway = true
+            ProcessGroup.stop([identifier])
+        }
+    }
+}
+
+/// Every git process the app is waiting for. The app only reads with git, so quitting can stop them all;
+/// one that keeps starting others would go on without the app.
+final class GitRuns: @unchecked Sendable {
+    @TaskLocal static var shared = GitRuns()
+
+    private let lock = NSLock()
+    private var running: [ObjectIdentifier: ProcessBox] = [:]
+    private var hasEnded = false
+
+    fileprivate func add(_ box: ProcessBox) {
+        let isLate = lock.withLock {
+            running[ObjectIdentifier(box)] = box
+            return hasEnded
+        }
+        if isLate { box.terminateIfRunning() }
+    }
+
+    fileprivate func remove(_ box: ProcessBox) {
+        _ = lock.withLock { running.removeValue(forKey: ObjectIdentifier(box)) }
+    }
+
+    /// Stops them, and any started from now on.
+    func end() {
+        lock.withLock {
+            hasEnded = true
+            ProcessGroup.stop(running.values.filter(\.leadsGroup).map(\.identifier))
+        }
+    }
+}
+
+/// The programs of one process group.
+private enum ProcessGroup {
+    /// Asks them to stop, which lets git remove its temporary files, then stops what is left. It repeats
+    /// because one that is just being started can miss a signal.
+    static func stop(_ groups: [pid_t]) {
+        var groups = groups
+        for pass in 0..<50 {
+            groups.removeAll { kill(-$0, pass < 15 ? SIGTERM : SIGKILL) != 0 }
+            if groups.isEmpty { return }
+            usleep(2_000)
+        }
+    }
+
+    static func count(_ group: pid_t) -> Int {
+        #if canImport(Darwin)
+        var identifiers = [pid_t](repeating: 0, count: 1_024)
+        let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(group), &identifiers, Int32(identifiers.count * MemoryLayout<pid_t>.size))
+        return max(0, Int(bytes)) / MemoryLayout<pid_t>.size
+        #else
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
+        return entries.count { Int32($0).map { getpgid($0) == group } ?? false }
+        #endif
     }
 }
 

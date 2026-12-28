@@ -309,6 +309,7 @@ final class RepositoryTrust: @unchecked Sendable {
     private var trusted: [RepositoryProgramSet.Place: Set<RepositoryProgram>] = [:]
     private var declined: Set<RepositoryProgramSet.Place> = []
     private var inspections: [Data: Inspection] = [:]
+    private var stopped: Set<Data> = []
     private var observer: (@Sendable (URL, [RepositoryProgramSet]) -> Void)?
 
     /// With no file, trust is forgotten when the app quits. `keepsEveryAnswer` is for tests of noticing a
@@ -355,6 +356,12 @@ final class RepositoryTrust: @unchecked Sendable {
         lock.withLock { declined.formUnion(sets.map(\.place)) }
     }
 
+    /// Keeps every download and filter off in `repository` until the app is next started, whatever is trusted:
+    /// one of them kept starting more programs.
+    func stopPrograms(in repository: GitRepository) {
+        _ = lock.withLock { stopped.insert(Data(repository.url.path.utf8)) }
+    }
+
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
@@ -378,7 +385,8 @@ final class RepositoryTrust: @unchecked Sendable {
         if let reason = inspection.uncheckedChanges, !Self.staysOutOfSubmodules(arguments) {
             throw GitError.commandFailed(reason)
         }
-        let isBlocked = !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedChanges != nil
+        let isStopped = lock.withLock { stopped.contains(Data(repository.url.path.utf8)) }
+        let isBlocked = isStopped || !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedChanges != nil
         var environment = isBlocked ? Self.noDownloads : ["GIT_ALLOW_PROTOCOL": Self.allowedProtocols]
         var count = 0
         // Through the environment, since `-c` would split a name at an equals sign.

@@ -10,6 +10,13 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Security
+- **A repository can't keep git starting itself forever.** A partial clone from someone else could make git
+  start hundreds of copies of itself every second as soon as you opened the repository, and they went on
+  after you quit the app. Differentialis now stops them within about a second and shows the repository with
+  its downloads and filters off until you next open the app. Quitting, or a step that takes too long, now
+  stops everything git started.
+
 ## [0.9.1] — 2026-12-28
 
 A security release: opening a repository from someone else could replace files of yours outside it, so

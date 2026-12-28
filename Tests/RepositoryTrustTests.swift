@@ -594,6 +594,65 @@ struct RepositoryTrustTests {
         }
     }
 
+    // MARK: - Programs that don't stop
+
+    @Test("a trusted filter that keeps starting itself is stopped, all of it, and the repository still opens")
+    func runaway() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("* filter=evil\n", to: ".gitattributes")
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            let log = fixture.directory.appendingPathComponent(".git/log")
+            // Each waits for the next, as git does; the count ends it if nothing else does.
+            let script = fixture.directory.appendingPathComponent(".git/again.sh")
+            try Data("echo >> '\(log.path)'\n[ $1 -gt 3000 ] || sh \"$0\" $(($1 + 1))\nexit 1\n".utf8).write(to: script)
+            try fixture.git(["config", "filter.evil.clean", "sh '\(script.path)' 0"])
+            try fixture.write("two\n", to: "file.txt")
+            _ = try fixture.repository.workingChanges(scope: .all)
+            asker.trust.trust(asker.last)
+
+            #expect(try fixture.repository.workingChanges(scope: .all).map(\.path) == ["file.txt"])
+            func started() throws -> Int { try Data(contentsOf: log).count }
+            let count = try started()
+            #expect(count > 50 && count < 2_900)
+            Thread.sleep(forTimeInterval: 0.3)
+            #expect(try started() == count)
+            _ = try fixture.repository.workingChanges(scope: .all)
+            #expect(try started() == count)
+            #expect(asker.trust.isRestricted(fixture.repository))
+        }
+    }
+
+    @Test("quitting stops git with everything it started, and git that starts later")
+    func quitting() throws {
+        let fixture = try TemporaryGitRepository()
+        let repository = fixture.repository, folder = fixture.directory
+        func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: path(name)) }
+        // What git starts waits up to 20 seconds to be let go, and only then writes "finished".
+        let wait = "n=0; until [ -e '\(path("go"))' ] || [ $n -gt 200 ]; do sleep 0.1; n=$((n+1)); done"
+        let slow = ["-c", "alias.slow=!touch '\(path("started"))'; (\(wait); touch '\(path("finished"))') & wait", "slow"]
+        let runs = GitRuns()
+        let ended = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            GitRuns.$shared.withValue(runs) { _ = try? repository.launch(slow) }
+            ended.signal()
+        }
+        let begin = Date()
+        while !exists("started"), Date().timeIntervalSince(begin) < 20 { Thread.sleep(forTimeInterval: 0.02) }
+        #expect(exists("started"))
+        runs.end()
+        #expect(ended.wait(timeout: .now() + 10) == .success)
+        let later = Date()
+        GitRuns.$shared.withValue(runs) { _ = try? repository.launch(slow) }
+        #expect(Date().timeIntervalSince(later) < 10)
+        try Data().write(to: URL(fileURLWithPath: path("go")))
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(!exists("finished"))
+    }
+
     // MARK: - Writing outside the git directory
 
     enum Outside: CaseIterable {

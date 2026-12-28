@@ -1231,21 +1231,21 @@ struct GitComparisonTests {
         #expect(try fixture.repository.blobData(ref: "HEAD", path: "note.txt") == Data("stored\n".utf8))
     } }
 
-    #if canImport(AppKit)  // On Linux git runs on to the end of the filter.
-    @Test("a filter that outlives the timeout falls back to the stored blob promptly")
+    @Test("a filter that outlives the timeout is stopped, and falls back to the stored blob promptly")
     func slowFilterTimesOut() throws { try trustingEveryProgram {
         let fixture = try TemporaryGitRepository()
         try fixture.write("*.txt filter=slow\n", to: ".gitattributes")
         try fixture.write("stored\n", to: "note.txt")
         try fixture.commitAll("base")
-        try fixture.git(["config", "filter.slow.smudge", "sleep 20; tr a-z A-Z"])
+        try fixture.git(["config", "filter.slow.smudge", "sleep 9; touch .git/ran; tr a-z A-Z"])
 
         let start = Date()
         let data = try fixture.repository.checkoutData(object: "HEAD:note.txt", timeout: 1)
         #expect(data == Data("stored\n".utf8))
-        #expect(Date().timeIntervalSince(start) < 10)
+        #expect(Date().timeIntervalSince(start) < 8)
+        Thread.sleep(until: start + 9.5)
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".git/ran").path))
     } }
-    #endif
 
     @Test("an LFS pointer above the smudge limit is compared as its pointer")
     func largeLFSPointerIsNotSmudged() throws { try trustingEveryProgram {
