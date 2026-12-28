@@ -73,10 +73,11 @@ struct PixelSamplerTests {
         #expect(sampler.neighborhoods(of: PixelPoint(x: 8, y: 1), radius: 2).b == nil)
     }
 
+    /// Linear, so that sRGB gives each value another number.
     private func gray(_ values: [UInt8]) -> NSImage {
         ImageDiffRenderer.bitmapImage(CGImage(
             width: values.count, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: values.count,
-            space: space(CGColorSpace.genericGrayGamma2_2), bitmapInfo: [],
+            space: space(CGColorSpace.linearGray), bitmapInfo: [],
             provider: CGDataProvider(data: Data(values) as CFData)!, decode: nil,
             shouldInterpolate: false, intent: .defaultIntent)!)
     }
@@ -89,7 +90,7 @@ struct PixelSamplerTests {
         let dark = sampler.colors(at: PixelPoint(x: 1, y: 0))
         let a = try #require(dark.a), b = try #require(dark.b)
         #expect(a.bytes.r == a.bytes.g && a.bytes.g == a.bytes.b)
-        #expect(a.bytes.r < 20 && PixelColorDelta(from: a, to: b).isChanged)
+        #expect((74...84).contains(a.bytes.r) && PixelColorDelta(from: a, to: b).isChanged)
     }
 
     @Test("Whatever Difference counts, the inspector shows as changed")
@@ -163,7 +164,28 @@ struct PixelSamplerTests {
         let viewSize = CGSize(width: 180, height: 120)
         let placement = ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size, alignedWith: nil,
                                        viewSize: viewSize, zoom: zoom, displayScale: 1)
-        try check(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize), image, placement, viewSize, block: 1)
+        // The renderer blends neighboring pixels, but each stays on its own side of the middle value
+        // well past its center, so this catches a drift of a quarter of a pixel.
+        let drawn = try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize), viewSize)
+        let source = try #require(PixelSampler(a: image, b: nil))
+        func isLight(_ c: (r: Int, g: Int, b: Int, a: Int)) -> [Bool] { [c.r > 125, c.g > 125, c.b > 125] }
+        var checked = 0
+        for y in 0..<Int(image.pixelSize.height) {
+            for x in 0..<Int(image.pixelSize.width) {
+                let pixel = PixelPoint(x: x, y: y)
+                let r = placement.rect(of: pixel)
+                guard CGRect(origin: .zero, size: viewSize).contains(r) else { continue }
+                let expected = isLight(try #require(source.colors(at: pixel).a).bytes)
+                for (dx, dy) in [(0, 0), (-0.25, 0), (0.25, 0), (0, -0.25), (0, 0.25)] as [(CGFloat, CGFloat)] {
+                    let point = CGPoint(x: r.midX + dx * r.width, y: r.midY + dy * r.height)
+                    #expect(placement.pixel(at: point, within: image.pixelSize) == pixel)
+                    let seen = try #require(drawn.colors(at: PixelPoint(x: Int(point.x), y: Int(point.y))).a).bytes
+                    #expect(isLight(seen) == expected, "\(pixel) at \(point): drawn \(seen)")
+                }
+                checked += 1
+            }
+        }
+        #expect(checked >= 6)
     }
 
     /// Renders what a view draws and checks that the point in the middle of a pixel's square has
@@ -195,19 +217,25 @@ struct PixelSamplerTests {
     }
 
     @MainActor
-    private func check(_ view: some View, _ image: NSImage, _ placement: ImagePlacement, _ viewSize: CGSize,
-                       block: Int = 8, sourceLocation: SourceLocation = #_sourceLocation) throws {
+    private func render(_ view: some View, _ viewSize: CGSize) throws -> PixelSampler {
         let renderer = ImageRenderer(content: view.frame(width: viewSize.width, height: viewSize.height).clipped()
             .environment(\.displayScale, 1))
         renderer.scale = 1
         let rendered = try #require(renderer.cgImage)
-        let drawn = try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(rendered), b: nil))
+        return try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(rendered), b: nil))
+    }
+
+    @MainActor
+    private func check(_ view: some View, _ image: NSImage, _ placement: ImagePlacement, _ viewSize: CGSize,
+                       sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let drawn = try render(view, viewSize)
         let source = try #require(PixelSampler(a: image, b: nil))
+        let block = 8
         var checked = 0
         for blockY in 0..<(Int(image.pixelSize.height) / block) {
             for blockX in 0..<(Int(image.pixelSize.width) / block) {
                 let r = placement.rect(of: PixelPoint(x: blockX * block + block / 2, y: blockY * block + block / 2))
-                let point = block == 1 ? CGPoint(x: r.midX, y: r.midY) : r.origin
+                let point = r.origin
                 guard point.x >= 2, point.y >= 2, point.x < viewSize.width - 2, point.y < viewSize.height - 2,
                       let pixel = placement.pixel(at: CGPoint(x: r.midX, y: r.midY), within: image.pixelSize) else { continue }
                 let seen = try #require(drawn.colors(at: PixelPoint(x: Int(point.x), y: Int(point.y))).a).bytes

@@ -17,6 +17,8 @@ reaches `main` and CI publishes it.
   aside when the pointer comes near.
 
 ### Fixed
+- **Zoomed-in images line up.** Zooming far into an image from Fit could draw it a few screen pixels off,
+  so the two sides didn't match exactly.
 - **A slow start no longer makes a normal download look endless.** In a partial clone, when git's helper
   programs were slow to start, Differentialis could stop an ordinary download and keep that repository's
   downloads and filters off until you reopened the app.

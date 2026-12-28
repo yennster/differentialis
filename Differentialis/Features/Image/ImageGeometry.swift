@@ -78,7 +78,7 @@ struct ImagePlacement: Equatable {
         let scale = zoom.baseScale(fitScale: layout.fitScale(in: viewSize), displayScale: displayScale)
         let shift = zoom.basis == .actualPixels ? layout.overlapShift : .zero
         self.init(size: layout.canvas, shift: shift, scale: CGSize(width: scale, height: scale),
-                  viewSize: viewSize, zoom: zoom)
+                  viewSize: viewSize, zoom: zoom, displayScale: displayScale)
     }
 
     /// An image in a pane of its own: Two-Up, and a side without a counterpart. `naturalSize` is the
@@ -94,15 +94,21 @@ struct ImagePlacement: Equatable {
         let fit = AlignedCanvasLayout([shape]).fitScale(in: viewSize)
         let scale = CGSize(width: pixelSize.width > 0 ? shape.width * fit / pixelSize.width : 0,
                            height: pixelSize.height > 0 ? shape.height * fit / pixelSize.height : 0)
-        self.init(size: pixelSize, shift: .zero, scale: scale, viewSize: viewSize, zoom: zoom)
+        self.init(size: pixelSize, shift: .zero, scale: scale, viewSize: viewSize, zoom: zoom,
+                  displayScale: displayScale)
     }
 
     /// `size` and `shift` are in image pixels; `scale` is points per pixel before zooming.
-    private init(size: CGSize, shift: CGSize, scale: CGSize, viewSize: CGSize, zoom: ZoomPanState) {
+    private init(size: CGSize, shift: CGSize, scale: CGSize, viewSize: CGSize, zoom: ZoomPanState,
+                 displayScale: CGFloat) {
         pointsPerPixel = CGSize(width: scale.width * zoom.scale, height: scale.height * zoom.scale)
+        // On a whole screen pixel, so that actual pixels stay crisp.
+        func snapped(_ value: CGFloat) -> CGFloat {
+            displayScale > 0 ? (value * displayScale).rounded() / displayScale : value
+        }
         origin = CGPoint(
-            x: viewSize.width / 2 + zoom.offset.width + (shift.width - size.width / 2) * pointsPerPixel.width,
-            y: viewSize.height / 2 + zoom.offset.height + (shift.height - size.height / 2) * pointsPerPixel.height)
+            x: snapped(viewSize.width / 2 + zoom.offset.width + (shift.width - size.width / 2) * pointsPerPixel.width),
+            y: snapped(viewSize.height / 2 + zoom.offset.height + (shift.height - size.height / 2) * pointsPerPixel.height))
     }
 
     /// The pixel under `point`, or `nil` where `size` (in pixels) has none.

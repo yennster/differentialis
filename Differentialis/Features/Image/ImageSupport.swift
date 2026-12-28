@@ -36,44 +36,34 @@ struct ZoomableImageLayer: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let pixels = image.pixelSize
-        let base = baseSize(pixels: pixels)
-        let points = zoom.basis == .actualPixels ? zoom.baseScale(fitScale: 1, displayScale: displayScale) : 0
-        let shared = zoom.basis == .actualPixels ? AlignedCanvasLayout([pixels, alignedWith?.pixelSize ?? pixels]) : nil
-        let shift = shared?.overlapShift ?? .zero
-        ScaledImage(image: image, size: base,
-                    pointsPerPixel: pixels.width > 0 ? base.width / pixels.width * zoom.scale : 0)
-            .frame(width: shared.map { $0.canvas.width * points } ?? base.width,
-                   height: shared.map { $0.canvas.height * points } ?? base.height, alignment: .topLeading)
-            .offset(x: shift.width * points, y: shift.height * points)
-            .scaleEffect(zoom.scale)
-            .offset(zoom.offset)
-            .frame(width: viewSize.width, height: viewSize.height)
-    }
-
-    /// The image's size in points before zooming. Fitting uses the image's own proportions, which
-    /// differ from its pixel dimensions when its horizontal and vertical DPI differ.
-    private func baseSize(pixels: CGSize) -> CGSize {
-        let shape = zoom.basis == .fit && image.size.width > 0 && image.size.height > 0 ? image.size : pixels
-        let scale = zoom.baseScale(fitScale: AlignedCanvasLayout([shape]).fitScale(in: viewSize),
-                                   displayScale: displayScale)
-        return CGSize(width: shape.width * scale, height: shape.height * scale)
+        PlacedImage(image: image,
+                    placement: ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
+                                              alignedWith: alignedWith?.pixelSize, viewSize: viewSize, zoom: zoom,
+                                              displayScale: displayScale))
+            .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
     }
 }
 
-/// `image` drawn at `size`: smoothed, or as crisp squares once its pixels are enlarged enough.
-struct ScaledImage: View {
+/// `image` drawn at `placement`, from the top-left corner of its container: smoothed, or as crisp
+/// squares once its pixels are enlarged enough.
+struct PlacedImage: View {
     let image: NSImage
-    let size: CGSize
-    /// The final on-screen size of one image pixel, with any zoom the caller applies on top.
-    let pointsPerPixel: CGFloat
+    let placement: ImagePlacement
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let pixels = image.pixelSize
+        let points = placement.pointsPerPixel
+        // SwiftUI rounds a view's frame to whole screen pixels, and enlarging it afterwards enlarges
+        // the error too. So only a frame with one screen pixel per image pixel is ever enlarged.
+        let enlarged = CGSize(width: max(1, points.width * displayScale), height: max(1, points.height * displayScale))
         Image(nsImage: image)
             .resizable()
-            .interpolation(Self.interpolation(for: image, pointsPerPixel: pointsPerPixel, displayScale: displayScale))
-            .frame(width: size.width, height: size.height)
+            .interpolation(Self.interpolation(for: image, pointsPerPixel: points.width, displayScale: displayScale))
+            .frame(width: pixels.width * points.width / enlarged.width,
+                   height: pixels.height * points.height / enlarged.height)
+            .scaleEffect(x: enlarged.width, y: enlarged.height, anchor: .topLeading)
+            .offset(x: placement.origin.x, y: placement.origin.y)
     }
 
     nonisolated static func interpolation(for image: NSImage, pointsPerPixel: CGFloat,
@@ -201,28 +191,21 @@ struct AlignedImageLayer: View {
 
     var body: some View {
         let fitScale = layout.fitScale(in: viewSize)
-        let scale = zoom.baseScale(fitScale: fitScale, displayScale: displayScale)
-        let pixels = image.pixelSize
-        let shift = zoom.basis == .actualPixels ? layout.overlapShift : .zero
+        let placement = ImagePlacement(layout: layout, viewSize: viewSize, zoom: zoom, displayScale: displayScale)
         ZStack(alignment: .topLeading) {
-            let uncovered = layout.uncoveredRects(for: pixels)
+            let uncovered = layout.uncoveredRects(for: image.pixelSize)
             if !uncovered.isEmpty, fitScale > 0 {
                 // Under the image, so the hatch's edge, soft once enlarged, never covers its pixels.
                 // Drawn at the fit size and enlarged from there: at actual pixels a large canvas
                 // would otherwise need a drawing surface as big as the image itself.
                 SizeMismatchHatch(rects: uncovered, stripeWidth: layout.hatchStripeWidth, scale: fitScale)
                     .frame(width: layout.canvas.width * fitScale, height: layout.canvas.height * fitScale)
-                    .scaleEffect(scale / fitScale, anchor: .topLeading)
+                    .scaleEffect(placement.pointsPerPixel.width / fitScale, anchor: .topLeading)
+                    .offset(x: placement.origin.x, y: placement.origin.y)
             }
-            ScaledImage(image: image, size: CGSize(width: pixels.width * scale, height: pixels.height * scale),
-                        pointsPerPixel: scale * zoom.scale)
+            PlacedImage(image: image, placement: placement)
         }
-        .frame(width: layout.canvas.width * scale, height: layout.canvas.height * scale,
-               alignment: .topLeading)
-        .offset(x: shift.width * scale, y: shift.height * scale)
-        .scaleEffect(zoom.scale)
-        .offset(zoom.offset)
-        .frame(width: viewSize.width, height: viewSize.height)
+        .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
         .accessibilityHidden(true)
     }
 }

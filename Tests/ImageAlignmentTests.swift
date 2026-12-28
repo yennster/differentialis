@@ -149,9 +149,9 @@ struct ImageAlignmentTests {
     @Test("Enlarged pixels are drawn as squares; shrunk ones and vector images are smoothed")
     func enlargedPixelInterpolation() throws {
         let bitmap = makeImage(width: 4, height: 4)
-        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 2) == .none)
-        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 1) == .high)
-        #expect(ScaledImage.interpolation(for: bitmap, pointsPerPixel: 0.5, displayScale: 2) == .high)
+        #expect(PlacedImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 2) == .none)
+        #expect(PlacedImage.interpolation(for: bitmap, pointsPerPixel: 1, displayScale: 1) == .high)
+        #expect(PlacedImage.interpolation(for: bitmap, pointsPerPixel: 0.5, displayScale: 2) == .high)
 
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 20, height: 20)
@@ -162,7 +162,7 @@ struct ImageAlignmentTests {
         context.endPDFPage()
         context.closePDF()
         let pdf = try #require(NSImage(data: data as Data))
-        #expect(ScaledImage.interpolation(for: pdf, pointsPerPixel: 8, displayScale: 2) == .high)
+        #expect(PlacedImage.interpolation(for: pdf, pointsPerPixel: 8, displayScale: 2) == .high)
     }
 
     @Test("1:1 copies image pixels to screen pixels exactly", arguments: [1, 2] as [CGFloat])
