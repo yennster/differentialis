@@ -103,7 +103,8 @@ struct PixelSamplerTests {
         let renderer = ImageRenderer(content: view.frame(width: viewSize.width, height: viewSize.height).clipped()
             .environment(\.displayScale, 1))
         renderer.scale = 1
-        let drawn = try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(try #require(renderer.cgImage)), b: nil))
+        let rendered = try #require(renderer.cgImage)
+        let drawn = try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(rendered), b: nil))
         let source = try #require(PixelSampler(a: image, b: nil))
         var checked = 0
         for blockY in 0..<(Int(image.pixelSize.height) / 8) {
