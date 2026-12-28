@@ -62,7 +62,8 @@ actor MarkdownDrawings {
     }()
     private var connection: NSXPCConnection?
     private var isBusy = false
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Formulas go first: they are quick, and it is diagrams that break the process.
+    private var waiting: [(kind: MarkdownDrawing.Kind, turn: CheckedContinuation<Void, Never>)] = []
     /// When the process last broke off, to leave it alone for a while if it keeps doing so.
     private var breaks: [ContinuousClock.Instant] = []
     /// The process has answered since it last broke off, so a drawing that breaks it now is to blame.
@@ -85,8 +86,12 @@ actor MarkdownDrawings {
     func attempt(_ request: Request) async -> Answer {
         let key = Key(request)
         if let known = cache.object(forKey: key) { return .picture(known.drawn) }
-        if isBusy { await withCheckedContinuation { waiting.append($0) } } else { isBusy = true }
-        defer { if waiting.isEmpty { isBusy = false } else { waiting.removeFirst().resume() } }
+        if isBusy { await withCheckedContinuation { waiting.append((request.drawing.kind, $0)) } } else { isBusy = true }
+        defer {
+            if waiting.isEmpty { isBusy = false } else {
+                waiting.remove(at: waiting.firstIndex { $0.kind == .math } ?? 0).turn.resume()
+            }
+        }
         if let known = cache.object(forKey: key) { return .picture(known.drawn) }
         guard !Task.isCancelled else { return .picture(nil) }
         breaks.removeAll { ContinuousClock.now - $0 > Self.rest }
@@ -116,18 +121,19 @@ actor MarkdownDrawings {
         case resting(Duration)
     }
 
-    /// A request can reach a process that is still going down because of the one before it, and break off for
-    /// no fault of its own. So it gets another try, unless it took so long that it hung.
+    /// The first request after a break can reach the process while it is still going down, and break off for no
+    /// fault of its own. So that one gets another try, unless it took so long that it hung. Others don't: macOS
+    /// waits ten seconds before it starts a process again that keeps ending.
     private func askTwice(_ request: Request) async -> Answer {
-        for attempt in 1...2 {
+        for isLast in [hasAnswered, true] {
             let start = ContinuousClock.now
             let answer = await ask(request)
             guard case .broke = answer else { return answer }
             connection?.invalidate()
             connection = nil
-            if attempt == 2 || ContinuousClock.now - start > .seconds(DrawingLimits.seconds / 2) { return answer }
             // Not cut short by scrolling away, which would leave the next one the same dying process.
             await Task.detached { try? await Task.sleep(for: .milliseconds(300)) }.value
+            if isLast || ContinuousClock.now - start > .seconds(DrawingLimits.seconds / 2) { break }
         }
         return .broke
     }

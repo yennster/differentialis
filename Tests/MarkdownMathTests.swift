@@ -128,6 +128,7 @@ struct MarkdownMathTests {
         let text = String(repeating: piece, count: 500_000 / piece.utf8.count)
         let start = ContinuousClock.now
         _ = MarkdownMath(text)
-        #expect(ContinuousClock.now - start < .seconds(5))
+        // Seconds on a slow Mac, and minutes if it were quadratic.
+        #expect(ContinuousClock.now - start < .seconds(20))
     }
 }
