@@ -10,6 +10,10 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Fixed
+- **The message for images that can't be opened fills the pane.** It left empty bands above the file names and
+  below the zoom controls.
+
 ### Security
 - **A huge image can't use up your Mac's memory in Difference.** A small file from someone else can hold an
   enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows a message

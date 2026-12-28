@@ -196,6 +196,7 @@ struct ImageComparisonView: View {
         } else if let loadError {
             ContentUnavailableView("Couldn’t load images", systemImage: "photo.badge.exclamationmark",
                                    description: Text(loadError))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
