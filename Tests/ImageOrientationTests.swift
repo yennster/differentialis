@@ -61,6 +61,16 @@ struct ImageOrientationTests {
          [Self.blue, Self.blue, Self.blue, Self.blue]]
     }
 
+    @Test("A rotated image too large to turn upright is refused, and an upright one isn't affected")
+    func uprightMemoryLimit() throws {
+        let rotated = try tiffData(makeImage(storedLandscape), orientation: .right)
+        // 4 × 2 pixels at 4 bytes in the file and up to 8 in the upright copy.
+        #expect(ImageDecoder.image(from: rotated, maximumUprightBytes: 95) == nil)
+        #expect(ImageDecoder.image(from: rotated, maximumUprightBytes: 96) != nil)
+        let upright = try tiffData(makeImage(storedLandscape), orientation: nil)
+        #expect(ImageDecoder.image(from: upright, maximumUprightBytes: 1) != nil)
+    }
+
     @Test("Orientation 6 (portrait phone photo) decodes upright with swapped size")
     func rotatedRightDecodesUpright() throws {
         let data = try tiffData(makeImage(storedLandscape), orientation: .right)

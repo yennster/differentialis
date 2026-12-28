@@ -291,6 +291,23 @@ private struct SizeMismatchHatch: View {
 enum ImageDiffRenderer {
     private static let context = CIContext(options: nil)
 
+    /// The most memory one render may take. Images can come from anyone, and a small file can hold
+    /// an enormous one.
+    static let maximumBytes = 4 << 30
+
+    /// The most memory comparing `a` and `b` takes, known before either is decoded. The canvas counts
+    /// apart from the images: a very wide one and a very tall one are small, but their canvas isn't.
+    static func renderBytes(_ a: DecodedSize, _ b: DecodedSize) -> Double {
+        let overlap = min(a.width, b.width) * min(a.height, b.height)
+        let canvas = max(a.width, b.width) * max(a.height, b.height)
+        // Both sides at 16 bits per channel, the difference at 8, and a canvas with the hatch.
+        return a.bytes + b.bytes + overlap * (8 + 8 + 4) + (canvas > overlap ? canvas * 4 : 0)
+    }
+
+    static func isTooLarge(_ a: NSImage, _ b: NSImage) -> Bool {
+        !(renderBytes(DecodedSize(a), DecodedSize(b)) <= Double(maximumBytes))
+    }
+
     /// The full-resolution pixels of `image`. Prefers the largest bitmap representation so the
     /// result doesn't depend on the image's point size (DPI); falls back to rendering at the
     /// representation's pixel size for vector or otherwise non-bitmap images.
@@ -318,7 +335,9 @@ enum ImageDiffRenderer {
     static func differenceWithStats(_ a: NSImage, _ b: NSImage, amplify: Bool = true,
                                     tolerance: Double = 0,
                                     shouldStop: () -> Bool = { false }) -> (image: NSImage, stats: PixelDifferenceStats)? {
-        guard let ca = cgImage(from: a), let cb = cgImage(from: b), !shouldStop(),
+        // Before anything is decoded, since a PDF is drawn at its full size here.
+        guard !isTooLarge(a, b), !shouldStop(),
+              let ca = cgImage(from: a), !shouldStop(), let cb = cgImage(from: b), !shouldStop(),
               let result = differenceWithStats(ca, cb, amplify: amplify, tolerance: tolerance,
                                                shouldStop: shouldStop) else { return nil }
         return (bitmapImage(result.image), result.stats)
@@ -360,7 +379,8 @@ enum ImageDiffRenderer {
         let canvas = canvasSize(a, b)
         let overlapWidth = min(a.width, b.width)
         let overlapHeight = min(a.height, b.height)
-        guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0 else { return nil }
+        guard canvas.width > 0, canvas.height > 0, overlapWidth > 0, overlapHeight > 0,
+              renderBytes(DecodedSize(a), DecodedSize(b)) <= Double(maximumBytes) else { return nil }
 
         // Compare in a 16-bit-per-channel buffer in a wide working space, so neither out-of-sRGB
         // colors (Display P3 screenshots) nor sub-8-bit steps (16-bit images) are clamped or
@@ -575,12 +595,19 @@ enum ImageDiffRenderer {
 /// pixels. Bytes with no orientation, or the default one, still go through `NSImage(data:)`, which
 /// keeps lazy decoding and PDF/vector support; of several bitmaps in one file, the largest is kept.
 enum ImageDecoder {
-    static func image(from data: Data) -> NSImage? {
+    /// The most memory turning one image upright may take.
+    static let maximumUprightBytes = 2 << 30
+
+    static func image(from data: Data, maximumUprightBytes: Int = maximumUprightBytes) -> NSImage? {
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
            let orientation = orientation(of: source), orientation != .up,
-           let stored = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil),
-           let upright = upright(stored, orientation: orientation) {
-            return ImageDiffRenderer.bitmapImage(upright)
+           let stored = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) {
+            // Unreadable rather than shown sideways. The copy takes up to 8 bytes per pixel.
+            let size = DecodedSize(stored)
+            guard size.bytes + size.width * size.height * 8 <= Double(maximumUprightBytes) else { return nil }
+            if let upright = upright(stored, orientation: orientation) {
+                return ImageDiffRenderer.bitmapImage(upright)
+            }
         }
         guard let image = NSImage(data: data) else { return nil }
         keepLargestBitmap(of: image)
@@ -677,6 +704,32 @@ enum ImageDecoder {
                          space: space, bitmapInfo: premultipliedLast)
             ?? CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                          space: srgb, bitmapInfo: premultipliedLast)
+    }
+}
+
+/// An image's size in pixels and in memory, read without decoding it.
+struct DecodedSize {
+    let width: Double
+    let height: Double
+    let bytesPerPixel: Double
+
+    var bytes: Double { width * height * bytesPerPixel }
+
+    init(width: Double, height: Double, bitsPerPixel: Int) {
+        self.width = width
+        self.height = height
+        // Decoders widen anything smaller to 4 bytes per pixel.
+        bytesPerPixel = max(4, Double(bitsPerPixel) / 8)
+    }
+
+    init(_ image: CGImage) {
+        self.init(width: Double(image.width), height: Double(image.height), bitsPerPixel: image.bitsPerPixel)
+    }
+
+    init(_ image: NSImage) {
+        let size = image.pixelSize
+        let depth = image.representations.compactMap { ($0 as? NSBitmapImageRep)?.bitsPerPixel }.max() ?? 0
+        self.init(width: size.width, height: size.height, bitsPerPixel: depth)
     }
 }
 

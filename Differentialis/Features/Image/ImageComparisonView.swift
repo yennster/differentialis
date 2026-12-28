@@ -37,6 +37,8 @@ enum DiffRenderState {
     case ready(RenderedDifference)
     /// The renderer couldn't produce an image, so Difference shows an error instead of a spinner.
     case failed
+    /// Comparing the pair would take more memory than `ImageDiffRenderer.maximumBytes`.
+    case tooLarge
 
     /// The outcome of one render: `nil` from the renderer is a failure, never a pending state.
     init(rendered: RenderedDifference?) {
@@ -281,6 +283,10 @@ struct ImageComparisonView: View {
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
                                    description: Text("These images couldn’t be compared pixel by pixel. Two-Up, One-Up, and Split still show both sides."))
+        case .tooLarge:
+            ContentUnavailableView("Images too large to compare",
+                                   systemImage: "photo.badge.exclamationmark",
+                                   description: Text("Comparing every pixel would take more than 4 GB of memory."))
         case .idle:
             ProgressView("Computing difference…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -550,7 +556,7 @@ struct ImageComparisonView: View {
               let bi = loadedBImage else { return }
         let tolerance = tolerance
         switch diffState {
-        case .failed:
+        case .failed, .tooLarge:
             return
         case .ready(let rendered):
             guard rendered.tolerance != tolerance else { return }
@@ -563,6 +569,10 @@ struct ImageComparisonView: View {
             if tolerance > 0 {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
+        }
+        guard !ImageDiffRenderer.isTooLarge(ai, bi) else {
+            diffState = .tooLarge
+            return
         }
         let key = taskKey
         let pair = Unchecked((ai, bi))
