@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Install Differentialis on a Mac</title>
-  <meta name="description" content="Install Differentialis, the free diff and merge app for Mac: open the .dmg, drag the app to Applications, and launch it." />
+  <meta name="description" content="Install Differentialis, the free diff and merge app for Mac: open the .dmg, drag the app to Applications, and launch it. Needs macOS 26 or later." />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#0b0a12" />
   <link rel="icon" href="/favicon.ico" sizes="48x48" />
@@ -13,10 +13,13 @@
   <link rel="canonical" href="https://www.differentialis.app/install" />
   <meta property="og:site_name" content="Differentialis" />
   <meta property="og:title" content="Install Differentialis on a Mac" />
-  <meta property="og:description" content="Install Differentialis, the free diff and merge app for Mac: open the .dmg, drag the app to Applications, and launch it." />
+  <meta property="og:description" content="Install Differentialis, the free diff and merge app for Mac: open the .dmg, drag the app to Applications, and launch it. Needs macOS 26 or later." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.differentialis.app/install" />
   <meta property="og:image" content="https://www.differentialis.app/assets/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Differentialis, the free diff and merge app for Mac, showing a diff of a Swift file with changed lines highlighted" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/styles.css" />
@@ -29,13 +32,26 @@
         "@id": "https://www.differentialis.app/install#webpage",
         "url": "https://www.differentialis.app/install",
         "name": "Install Differentialis on a Mac",
-        "description": "Install Differentialis, the free diff and merge app for Mac: open the .dmg, drag the app to Applications, and launch it.",
+        "description": "Install Differentialis, the free diff and merge app for Mac: open the .dmg, drag the app to Applications, and launch it. Needs macOS 26 or later.",
         "inLanguage": "en",
         "isPartOf": {
-          "@id": "https://www.differentialis.app/#website"
+          "@type": "WebSite",
+          "@id": "https://www.differentialis.app/#website",
+          "name": "Differentialis",
+          "url": "https://www.differentialis.app/"
         },
         "about": {
-          "@id": "https://www.differentialis.app/#app"
+          "@type": "SoftwareApplication",
+          "@id": "https://www.differentialis.app/#app",
+          "name": "Differentialis",
+          "url": "https://www.differentialis.app/",
+          "applicationCategory": "DeveloperApplication",
+          "operatingSystem": "macOS 26 (Tahoe) or later",
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+          }
         },
         "dateModified": "2026-12-28"
       },
@@ -101,6 +117,7 @@
     <section class="hero">
       <h1 id="install-title">Install Differentialis</h1>
       <p class="lede"><span id="install-hint">Start with</span> <a data-dmg href="https://github.com/yennster/differentialis/releases/latest">the download</a>.</p>
+      <p class="note">macOS 26 or later</p>
     </section>
 
     <ol class="steps">

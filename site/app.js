@@ -58,6 +58,7 @@
 
   fetch("https://api.github.com/repos/yennster/differentialis/releases", {
     headers: { Accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(5000),
   })
     .then((response) => (response.ok ? response.json() : []))
     .then((list) => {

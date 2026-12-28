@@ -154,15 +154,44 @@ llms = (SITE / "llms.txt").read_text(encoding="utf-8")
 if not re.search(rf"^- Current version: {re.escape(str(version))}\b", llms, re.M):
     problems.append(f"site/llms.txt: no \"Current version: {version}\" line")
 
-# Content-Security-Policy: a browser refuses an inline script whose hash isn't listed.
-policy = (SITE / "vercel.json").read_text(encoding="utf-8")
+# Content-Security-Policy: a browser refuses inline styles, and any inline script whose hash isn't listed.
+script_sources = ""
+try:
+    vercel = json.loads((SITE / "vercel.json").read_text(encoding="utf-8"))
+    policy = next(header["value"] for rule in vercel["headers"] for header in rule["headers"]
+                  if header["key"] == "Content-Security-Policy")
+    script_sources = next(part for part in policy.split(";") if part.split()[:1] == ["script-src"])
+except (json.JSONDecodeError, KeyError, StopIteration) as error:
+    problems.append(f"site/vercel.json: no readable Content-Security-Policy with a script-src ({error!r})")
 for document in DOCUMENTS:
     if document.suffix != ".html":
         continue
-    for script in re.findall(r"<script>(.*?)</script>", document.read_text(encoding="utf-8"), re.S):
+    page = document.read_text(encoding="utf-8")
+    name = document.relative_to(ROOT)
+    for attributes, script in re.findall(r"<script([^>]*)>(.*?)</script>", page, re.S):
+        if "src=" in attributes or "application/ld+json" in attributes:
+            continue
         digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-        if f"'sha256-{digest}'" not in policy:
-            problems.append(f"{document.relative_to(ROOT)}: site/vercel.json's Content-Security-Policy needs 'sha256-{digest}'")
+        if f"'sha256-{digest}'" not in script_sources:
+            problems.append(f"{name}: the script-src in site/vercel.json needs 'sha256-{digest}'")
+    if re.search(r"<style|<[^>]+\s(?:style|on[a-z]+)=", page):
+        problems.append(f"{name}: inline styles and event handlers are blocked by the Content-Security-Policy")
+
+# Files the stylesheet loads.
+for ref in re.findall(r"url\(([^)]+)\)", (SITE / "styles.css").read_text(encoding="utf-8")):
+    if not (SITE / ref.strip("\"'")).exists():
+        problems.append(f"site/styles.css: missing file {ref}")
+
+# The install page's steps, in its structured data and on the page.
+install = (SITE / "install" / "index.html").read_text(encoding="utf-8")
+visible_steps = [(plain(name), plain(text)) for name, text in re.findall(r"<h2>(.*?)</h2>\s*<p>(.*?)</p>", install, re.S)]
+try:
+    graph = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', install, re.S).group(1))["@graph"]
+    how_to = next(node for node in graph if node.get("@type") == "HowTo")
+    if [(step["name"], step["text"]) for step in how_to["step"]] != visible_steps:
+        problems.append("site/install/index.html: HowTo steps differ from the visible steps")
+except (AttributeError, json.JSONDecodeError, KeyError, StopIteration) as error:
+    problems.append(f"site/install/index.html: no readable HowTo structured data ({error!r})")
 
 # Sitemap.
 try:
@@ -178,6 +207,8 @@ else:
                 for node in json.loads(block).get("@graph", []):
                     if node.get("@type") == "WebPage":
                         pages[node.get("url")] = node.get("dateModified")
+                        if f'<link rel="canonical" href="{node.get("url")}" />' not in page.read_text(encoding="utf-8"):
+                            problems.append(f"{page.relative_to(ROOT)}: canonical link isn't {node.get('url')}")
             except json.JSONDecodeError as error:
                 problems.append(f"{page.relative_to(ROOT)}: JSON-LD doesn't parse ({error})")
     text_of = lambda url, tag: "".join(node.firstChild.data.strip() for node in url.getElementsByTagName(tag) if node.firstChild)
