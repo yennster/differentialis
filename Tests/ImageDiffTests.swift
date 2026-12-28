@@ -1,6 +1,7 @@
 import Testing
 import AppKit
 import CoreGraphics
+import Synchronization
 @testable import Differentialis
 
 /// `ImageDiffRenderer` works in pixel space on a top-left-aligned canvas (issue #18).
@@ -271,6 +272,83 @@ struct ImageDiffTests {
         #expect(result.stats.comparedPixels == 40 * 30)
         #expect(result.stats.changedPixels == 0)
         #expect(result.stats.summary(sizesDiffer: true) == "Overlap is pixel-identical")
+    }
+
+    private func size(_ width: Double, _ height: Double, bits: Int = 32) -> DecodedSize {
+        DecodedSize(width: width, height: height, bitsPerPixel: bits)
+    }
+
+    @Test("Memory counts both images, the comparison, and a canvas larger than the overlap")
+    func renderMemory() {
+        #expect(ImageDiffRenderer.renderBytes(size(10, 10), size(10, 10)) == 100 * (4 + 4 + 20))
+        #expect(ImageDiffRenderer.renderBytes(size(10, 10, bits: 64), size(10, 10, bits: 1)) == 100 * (8 + 4 + 20))
+        #expect(ImageDiffRenderer.renderBytes(size(10, 1), size(1, 10)) == 40 + 40 + 20 + 400)
+    }
+
+    @Test("A pair of 100-megapixel photos is still compared; 40,000-pixel squares are not")
+    func memoryLimit() {
+        let limit = Double(ImageDiffRenderer.maximumBytes)
+        #expect(ImageDiffRenderer.renderBytes(size(11648, 8736), size(11648, 8736)) <= limit)
+        #expect(ImageDiffRenderer.renderBytes(size(40000, 40000, bits: 1), size(40000, 40000, bits: 1)) > limit)
+    }
+
+    @Test("Large work runs one call at a time")
+    func oneAtATime() async {
+        final class Counter: Sendable { let running = Atomic<Int>(0), most = Atomic<Int>(0) }
+        let counter = Counter(), work = LargeWork("test")
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    await work.run {
+                        let now = counter.running.add(1, ordering: .relaxed).newValue
+                        counter.most.max(now, ordering: .relaxed)
+                        Thread.sleep(forTimeInterval: 0.01)
+                        counter.running.subtract(1, ordering: .relaxed)
+                    }
+                }
+            }
+        }
+        #expect(counter.most.load(ordering: .relaxed) == 1)
+    }
+
+    @Test("A render stops at every step, never building the canvas for nobody")
+    func stopsAtEveryStep() {
+        let wide = makeImage(width: 8, height: 1, patternWidth: 8, patternHeight: 1)
+        let tall = makeImage(width: 1, height: 8, patternWidth: 1, patternHeight: 8)
+        var polls = 0
+        #expect(ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { polls += 1; return false }) != nil)
+        // Between the two images, after both, for the one shared row, and before the canvas.
+        #expect(polls == 4)
+        for step in 1...polls {
+            var count = 0
+            let result = ImageDiffRenderer.differenceWithStats(wide, tall, shouldStop: { count += 1; return count >= step })
+            #expect(result == nil && count >= step)
+        }
+    }
+
+    @Test("Images over the limit are refused before they are drawn")
+    func hugeImagesAreRefused() {
+        final class Drawn: @unchecked Sendable { var value = false }
+        let drawn = Drawn()
+        let huge = NSImage(size: CGSize(width: 100_000, height: 100_000), flipped: false) { _ in
+            drawn.value = true
+            return false
+        }
+        let small = ImageDiffRenderer.bitmapImage(makeImage(width: 4, height: 4, patternWidth: 4, patternHeight: 4))
+        #expect(ImageDiffRenderer.isTooLarge(huge, small))
+        #expect(ImageDiffRenderer.isTooLarge(small, huge))
+        #expect(!ImageDiffRenderer.isTooLarge(small, small))
+        #expect(ImageDiffRenderer.isTooLarge(small, small, besides: huge))
+        #expect(ImageDiffRenderer.differenceWithStats(huge, small) == nil)
+        #expect(!drawn.value)
+    }
+
+    @Test("A very wide image and a very tall one are refused: their shared canvas is enormous")
+    func hugeCanvasIsRefused() {
+        let wide = makeImage(width: 60_000, height: 1, patternWidth: 1, patternHeight: 1)
+        let tall = makeImage(width: 1, height: 60_000, patternWidth: 1, patternHeight: 1)
+        #expect(ImageDiffRenderer.differenceWithStats(wide, tall) == nil)
+        #expect(ImageDiffRenderer.isTooLarge(ImageDiffRenderer.bitmapImage(wide), ImageDiffRenderer.bitmapImage(tall)))
     }
 
     @Test("A render told to stop gives up instead of returning a partial image")

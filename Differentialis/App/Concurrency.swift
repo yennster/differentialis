@@ -21,6 +21,27 @@ func offMainCancellable<T: Sendable>(_ work: @Sendable @escaping () -> T) async 
     return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
 }
 
+/// `offMain` for work that can take gigabytes: runs one call at a time in the whole app, so calls that
+/// were superseded but haven't noticed yet, or other windows, can't add up. Waiting calls don't hold a
+/// thread. Work should check for cancellation first, since it may have waited, and shouldn't wait for
+/// git or a disk, which would hold up everyone else.
+final class LargeWork: Sendable {
+    static let decoding = LargeWork("differentialis.image-decoding")
+    static let rendering = LargeWork("differentialis.image-rendering")
+
+    private let queue: DispatchQueue
+
+    init(_ label: String) {
+        queue = DispatchQueue(label: label, qos: .userInitiated, autoreleaseFrequency: .workItem)
+    }
+
+    func run<T: Sendable>(_ work: @Sendable @escaping () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
+    }
+}
+
 /// Carries a value that isn't `Sendable` (e.g. AppKit `NSImage`) across an actor hop. Safe only
 /// when the value isn't mutated concurrently — here we just hand a freshly-decoded image back.
 struct Unchecked<Value>: @unchecked Sendable {
