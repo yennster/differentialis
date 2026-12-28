@@ -129,6 +129,14 @@ struct MarkdownMDXTests {
     func indentation() {
         let text = "<Note>\n    Hi\n\n```py\nif admin:\n    check()\n    delete()\n```\n\n- x\n    - y\n</Note>"
         #expect(MarkdownMDX(text).markdown.contains("```py\nif admin:\n    check()\n    delete()\n```\n\n- x\n    - y\n"))
+        let tabs = "<Note>\n    ```py\n\tif admin:\n\t\tcheck()\n\t  \n    ```\n</Note>"
+        #expect(MarkdownMDX(tabs).markdown.contains("```py\nif admin:\n\tcheck()\n  \n```\n"))
+        let mixed = "<Note>\n\t```py\n    if admin:\n      delete()\n\t```\n</Note>"
+        #expect(MarkdownMDX(mixed).markdown.contains("```py\nif admin:\n  delete()\n```\n"))
+        let partial = "<Note>\n  ```py\n\tif admin:\n  ```\n</Note>"
+        #expect(MarkdownMDX(partial).markdown.contains("```py\n  if admin:\n```\n"))
+        let list = "<Note>\n    - x\n\t\t- y\n</Note>"
+        #expect(MarkdownMDX(list).markdown.contains("- x\n    - y\n"))
         let indented = "<Note>\n  ```py\n  if admin:\n      delete()\n  ```\n</Note>"
         #expect(MarkdownMDX(indented).markdown.contains("```py\nif admin:\n    delete()\n```\n"))
     }

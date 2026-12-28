@@ -293,7 +293,7 @@ private struct Reader {
         var closing: [UInt8]
         var opening: [UInt8]
         var isComponent: Bool
-        /// How far the tag itself is indented, and how far the first line of its content is.
+        /// How many columns the tag itself is indented, and its least indented line of content.
         var indent: Int
         var content: Int?
     }
@@ -305,7 +305,7 @@ private struct Reader {
     private var scanner: MDXScanner
     private var open: [Open] = []
     private var fence = MarkdownFence()
-    /// How much indentation came off the line that opened the fence. Code keeps the rest of its own.
+    /// How many columns of indentation came off the line that opened the fence. Code keeps the rest of its own.
     private var fenceIndent = 0
     /// A line that can start code: the first, or one after a blank line or other code.
     private var isFresh = true
@@ -340,56 +340,86 @@ private struct Reader {
         while index < bytes.count, !isTooDeep {
             let end = endOfLine(index), first = skipBlanks(index)
             if first == end {
-                output.append("")
+                output.append(fence.isOpen ? indentation(index..<first, without: fenceIndent) : "")
                 if !fence.isOpen { isFresh = true }
                 index = end + 1
                 continue
             }
             // An HTML element's content goes at least as far in as the element; past that it was never closed.
             while !fence.isOpen, let last = open.last, !last.isComponent, let content = last.content, content > last.indent,
-                  first - index <= last.indent, !bytes[first...].starts(with: last.closing) { open.removeLast() }
+                  columns(index..<first) <= last.indent, !bytes[first...].starts(with: last.closing) { open.removeLast() }
             // Whether the fence goes on is told by the line as the fence's own indentation leaves it.
-            var start = index + min(first - index, fenceIndent)
-            if fence.isOpen { fence.begin(bytes[start..<end]) }
-            if !fence.isOpen { start = dedented(index, first) }
+            var indent = ""
+            if fence.isOpen {
+                indent = indentation(index..<first, without: fenceIndent)
+                fence.begin(line(indent, first..<end))
+            }
+            if !fence.isOpen {
+                fenceIndent = extraIndent(columns(index..<first))
+                indent = indentation(index..<first, without: fenceIndent)
+            }
             if !fence.isOpen, has("<!--", at: first) {
                 // A comment is kept as it is, whatever it holds.
                 var stop = first + 4
                 while stop < bytes.count, !has("-->", at: stop) { stop += 1 }
                 stop = endOfLine(min(stop, bytes.count))
-                output.append(string(start..<stop))
+                output.append(indent + string(first..<stop))
                 isFresh = true
                 index = stop + 1
                 continue
             }
-            if !fence.isOpen, let next = readCode(start: start, line: index, first: first) {
+            if !fence.isOpen, let next = readCode(indent: indent, line: index, first: first) {
                 isFresh = true
                 index = next
                 continue
             }
             let wasFenced = fence.isOpen
             let stop = wasFenced ? nil : closingTag(first..<end)
-            fence.read(bytes[start..<end])
-            if !wasFenced, fence.isOpen { fenceIndent = start - index }
-            output.append(wasFenced || fence.isOpen ? string(start..<end) : text(start..<(stop ?? end)))
+            fence.read(line(indent, first..<end))
+            output.append(indent + (wasFenced || fence.isOpen ? string(first..<end) : text(first..<(stop ?? end))))
             isFresh = !fence.isOpen && (wasFenced || bytes[first] == UInt8(ascii: "#"))
             if let stop, !fence.isOpen {
-                close(string(stop..<end), indent: start..<first)
+                close(string(stop..<end), indent: indent)
                 isFresh = true
             }
             index = end + 1
         }
     }
 
-    /// Where a line starts once the indentation of the components around it is taken off, which in MDX
-    /// doesn't make it code.
-    private mutating func dedented(_ line: Int, _ first: Int) -> Int {
-        guard let last = open.indices.last else { return line }
-        if open[last].content == nil { open[last].content = first - line }
+    private func line(_ indent: String, _ rest: Range<Int>) -> ArraySlice<UInt8> {
+        indent.isEmpty ? bytes[rest] : ArraySlice(Array(indent.utf8) + bytes[rest])
+    }
+
+    private static func width(_ byte: UInt8, at column: Int) -> Int { byte == 0x09 ? 4 - column % 4 : 1 }
+
+    /// How wide spaces and tabs are, as Markdown counts them.
+    private func columns(_ blanks: Range<Int>) -> Int {
+        bytes[blanks].reduce(0) { $0 + Self.width($1, at: $0) }
+    }
+
+    /// What is left of a line's indentation without its first `removed` columns. Code keeps its tabs;
+    /// elsewhere they become spaces, since a tab's width depends on where it is.
+    private func indentation(_ blanks: Range<Int>, without removed: Int) -> String {
+        guard removed > 0 else { return string(blanks) }
+        var result = "", column = 0
+        for byte in bytes[blanks] {
+            let next = column + Self.width(byte, at: column)
+            if fence.isOpen, column >= removed {
+                result.unicodeScalars.append(UnicodeScalar(byte))
+            } else if next > removed {
+                result += String(repeating: " ", count: next - max(column, removed))
+            }
+            column = next
+        }
+        return result
+    }
+
+    /// How much of a line's indentation is due to the components around it, which in MDX doesn't make it code.
+    private mutating func extraIndent(_ columns: Int) -> Int {
+        guard !open.isEmpty else { return 0 }
         // The content starts as far in as its least indented line so far, or nesting would be lost.
-        for index in open.indices { open[index].content = min(open[index].content ?? first - line, first - line) }
-        let extra = open.reduce(0) { $0 + max(0, ($1.content ?? $1.indent) - $1.indent) }
-        return line + min(first - line, extra)
+        for index in open.indices { open[index].content = min(open[index].content ?? columns, columns) }
+        return open.reduce(0) { $0 + max(0, ($1.content ?? $1.indent) - $1.indent) }
     }
 
     /// Text with its expressions taken out: `{a*b*c}` isn't emphasis.
@@ -428,12 +458,12 @@ private struct Reader {
     }
 
     /// A marker as a paragraph of its own. The indentation keeps it inside the list item it was in.
-    private mutating func add(_ piece: MarkdownMDX.Piece, _ source: String, indent: Range<Int>) {
+    private mutating func add(_ piece: MarkdownMDX.Piece, _ source: String, indent: String) {
         pieces.append(piece)
-        output += ["", string(indent) + markers.add(source), ""]
+        output += ["", indent + markers.add(source), ""]
     }
 
-    private mutating func close(_ source: String, indent: Range<Int>) {
+    private mutating func close(_ source: String, indent: String) {
         guard let last = open.popLast() else { return }
         let source = source.trimmingCharacters(in: .whitespaces)
         add(last.isComponent ? .end : .html(source), source, indent: indent)
@@ -463,8 +493,7 @@ private struct Reader {
 
     /// Reads code that starts on this line and gives the start of the line after it, or nil for a line of
     /// Markdown.
-    private mutating func readCode(start: Int, line: Int, first: Int) -> Int? {
-        let indent = start..<first
+    private mutating func readCode(indent: String, line: Int, first: Int) -> Int? {
         if isFresh, first == line, open.isEmpty,
            ["import ", "import{", "import\"", "import'", "export ", "export{"].contains(where: { has($0, at: first) }) {
             guard let end = scanner.endOfModule(first) else { return nil }
@@ -510,12 +539,12 @@ private struct Reader {
             open.remove(at: html)
         }
         open.append(Open(closing: Array("</\(name)>".utf8), opening: Array("<\(name)".utf8), isComponent: isComponent,
-                         indent: first - line))
+                         indent: columns(line..<first)))
         guard !isAlone else { return end + 1 }
         // `<Note>Text</Note>`: the text goes on a line of its own.
-        open[open.count - 1].content = first - line
+        open[open.count - 1].content = columns(line..<first)
         let stop = closingTag((after - 1)..<end)
-        output.append(string(indent) + text(after..<max(after, stop ?? end)))
+        output.append(indent + text(after..<max(after, stop ?? end)))
         isFresh = false
         if let stop { close(string(stop..<end), indent: indent) }
         return end + 1

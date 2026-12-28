@@ -39,9 +39,9 @@ struct Notebook: Sendable {
         let name = (metadata?["language_info"] as? [String: Any])?["name"]
             ?? (metadata?["kernelspec"] as? [String: Any])?["language"]
         language = (name as? String).flatMap { $0.isEmpty || $0.count > 32 ? nil : $0.lowercased() }
-        let perCell = min(Self.maximumOutputs, max(4, Self.maximumTotalOutputs / max(1, cells.count)))
+        let perCell = min(Self.maximumOutputs, max(4, Self.share(Self.maximumTotalOutputs, of: cells.count)))
         let total = cells.reduce(0) { $0 + min(perCell, (($1 as? [String: Any])?["outputs"] as? [Any])?.count ?? 0) }
-        let limit = min(Self.maximumOutputBytes, max(200, Self.maximumTotalBytes / max(1, total)))
+        let limit = min(Self.maximumOutputBytes, max(200, Self.share(Self.maximumTotalBytes, of: total)))
         self.cells = try cells.map { cell in
             guard let cell = cell as? [String: Any], let type = cell["cell_type"] as? String,
                   let source = Self.text(cell["source"]) else { throw Failure.notANotebook }
@@ -57,6 +57,13 @@ struct Notebook: Sendable {
             }
             return result
         }
+    }
+
+    /// An even share, the same for about as many: one more cell shouldn't cut the others elsewhere.
+    private static func share(_ total: Int, of count: Int) -> Int {
+        var parts = 1
+        while parts < count { parts *= 2 }
+        return total / parts
     }
 
     /// Text is saved as one string or as a list of lines.
