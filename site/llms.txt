@@ -45,7 +45,7 @@ This list follows the latest code; features under Unreleased in the changelog ar
 - Can I use Differentialis as a git difftool or mergetool? Yes, since 0.5.0: the command-line launcher takes --wait (git waits until you finish) and --output for merges; the command-line guide linked below has the ~/.gitconfig snippet. If the app menu offers Update Command Line Tool…, choose it.
 - How do I resolve a merge conflict on a Mac? Open the repository in Differentialis and open the conflicted file in a three-way merge, or pick a base, left, and right file yourself. Changes made on one side merge automatically. For each conflict, take left, right, both, or the base, then save.
 - How is Differentialis different from FileMerge? FileMerge (opendiff) comes with Xcode and compares text files and folders. Differentialis doesn't need Xcode, and adds image and pasted-text comparison, git history and branch comparisons, and color themes with custom and .tmTheme import.
-- How do I install and update Differentialis? Download the .dmg from the latest release and drag the app to Applications. It is notarized by Apple and updates itself.
+- How do I install and update Differentialis? Download the .dmg from the latest release and drag the app to Applications. If macOS asks at first launch, click Open. It is notarized by Apple and updates itself.
 - Is Differentialis available for Windows or Linux? No. Differentialis is a native Mac app and needs macOS 26 Tahoe or later.
 - Can I compare text without saving files? Yes. Paste Text (⌘T) diffs two editable panes live.
 
@@ -58,6 +58,7 @@ This list follows the latest code; features under Unreleased in the changelog ar
 - [Development](https://raw.githubusercontent.com/yennster/differentialis/main/docs/development.md): building from source, tests, and architecture
 - [Changelog](https://raw.githubusercontent.com/yennster/differentialis/main/CHANGELOG.md): release history
 - [Website](https://www.differentialis.app/): screenshots and FAQ
+- [Install](https://www.differentialis.app/install): download and the three install steps
 
 ## Download
 

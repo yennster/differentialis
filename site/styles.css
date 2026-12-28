@@ -1,3 +1,9 @@
+/* Geist (OFL.txt beside it): Latin characters, weights 400 to 800. */
+@font-face {
+  font-family: "Geist"; font-weight: 400 800; font-display: swap;
+  src: url(assets/fonts/geist.woff2) format("woff2");
+}
+
 :root {
   --bg:     oklch(0.115 0.018 285);
   --ink:    oklch(0.975 0.008 285);
@@ -26,7 +32,7 @@ body {
 
 a { color: inherit; text-decoration: none; }
 img { display: block; width: 100%; height: auto; }
-code { font-family: "Geist Mono", ui-monospace, monospace; font-size: 0.9em; }
+code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 
 /* Nav and footer */
@@ -87,6 +93,38 @@ h1 + .btn { margin-top: 1.7rem; }
 }
 .view p { margin: 1.4rem auto 1rem; font-size: 1.15rem; text-wrap: balance; }
 
+/* Install page */
+.lede a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.steps {
+  max-width: var(--maxw); margin: clamp(2.5rem, 6vw, 3.5rem) auto 0; list-style: none; counter-reset: step;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem;
+}
+.steps li {
+  counter-increment: step; padding: 1.6rem; border-radius: 20px;
+  border: 1px solid var(--line); background: oklch(1 0 0 / 0.035);
+}
+.steps h2 { font-size: 1.25rem; font-weight: 600; }
+.steps h2::before { content: counter(step); color: var(--purple); margin-right: 0.5rem; }
+.steps p { color: var(--muted); margin-top: 0.3rem; }
+.picture { height: 150px; margin-bottom: 1.2rem; display: flex; align-items: center; justify-content: center; gap: 1rem; }
+.picture img { width: 72px; }
+.picture .folder { width: 78px; }
+.picture .arrow { width: 44px; color: var(--muted); }
+.disk { position: relative; display: grid; place-items: center; }
+.disk svg { width: 88px; }
+.disk img { position: absolute; width: 52px; }
+.dock {
+  display: flex; align-items: flex-end; gap: 0.45rem; padding: 0.55rem 0.7rem; border-radius: 18px;
+  border: 1px solid var(--line); background: oklch(1 0 0 / 0.07);
+}
+.dock img { width: 62px; }
+.dock i { width: 34px; height: 34px; border-radius: 9px; opacity: 0.55; background: var(--blue); }
+.dock i:nth-of-type(2) { background: #4fd089; }
+.dock i:nth-of-type(3) { background: #f5b85c; }
+.dock i:nth-of-type(4) { background: #8d89a3; }
+.after { text-align: center; margin: clamp(2.5rem, 6vw, 3.5rem) auto; }
+.after p { color: var(--muted); margin-bottom: 1rem; text-wrap: balance; }
+
 /* FAQ */
 .faq {
   max-width: var(--maxw); margin: clamp(2.5rem, 6vw, 4rem) auto;
@@ -105,6 +143,17 @@ h1 + .btn { margin-top: 1.7rem; }
 .faq a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 kbd { font: inherit; color: var(--ink); }
 
+@media (max-width: 860px) {
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .steps li { display: grid; grid-template-columns: 170px 1fr; column-gap: 1.4rem; padding: 1.2rem; }
+  .picture { grid-row: span 2; height: 96px; margin: 0; zoom: 0.72; }
+  .steps h2 { align-self: end; }
+}
+@media (max-width: 480px) {
+  .steps li { display: block; }
+  .picture { height: 130px; margin-bottom: 1.2rem; zoom: 1; }
+  .dock i:first-child, .dock i:last-child { display: none; }
+}
 @media (max-width: 680px) {
   .js .tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 22px; }
   .tabs button { padding-inline: 0.4rem; }

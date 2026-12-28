@@ -32,23 +32,46 @@
   const loadAll = () => tabs.forEach((tab) => { viewOf(tab).querySelector("img").loading = "eager"; });
   const list = document.querySelector('[role="tablist"]');
   for (const type of ["pointerenter", "touchstart", "focusin"]) {
-    list.addEventListener(type, loadAll, { once: true, passive: true });
+    list?.addEventListener(type, loadAll, { once: true, passive: true });
   }
 
-  // Point Download at the newest release's DMG; without this it opens the release page.
+  // Download opens the install page, which starts the newest release's DMG when the address ends in
+  // #download. Until GitHub answers, or if it doesn't, every link opens the release page.
   const releases = "https://github.com/yennster/differentialis/releases/download/";
+  const title = document.getElementById("install-title");
+  const hint = document.getElementById("install-hint");
+  const starting = title && location.hash === "#download";
+  const link = document.querySelector("[data-dmg]");
+  const idle = title && [title.textContent, hint.textContent, link.textContent];
+
+  function show([heading, before, download]) {
+    title.textContent = heading;
+    hint.textContent = before;
+    link.textContent = download;
+  }
+
+  if (starting) {
+    // A reload, or coming back later, shouldn't download it again.
+    history.replaceState(null, "", location.pathname);
+    show(["Your download is starting", "If it doesn't,", "download it here"]);
+  }
+
   fetch("https://api.github.com/repos/yennster/differentialis/releases", {
     headers: { Accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(5000),
   })
     .then((response) => (response.ok ? response.json() : []))
     .then((list) => {
       for (const release of list) {
         const dmg = release.assets.find((asset) => asset.name.endsWith(".dmg"));
         if (!dmg || !dmg.browser_download_url.startsWith(releases)) continue;
-        document.querySelectorAll("[data-dl]").forEach((a) => { a.href = dmg.browser_download_url; });
         document.querySelectorAll("[data-version]").forEach((span) => { span.textContent = release.tag_name; });
+        document.querySelectorAll("[data-dl]").forEach((a) => { a.href = "/install#download"; });
+        document.querySelectorAll("[data-dmg]").forEach((a) => { a.href = dmg.browser_download_url; });
+        if (starting) location.assign(dmg.browser_download_url);
         return;
       }
+      throw new Error("No release with a DMG");
     })
-    .catch(() => {});
+    .catch(() => { if (starting) show(idle); });
 })();
