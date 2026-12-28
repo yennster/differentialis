@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// A thin wrapper that drives the system `git` binary via `Process`.
 struct GitRepository: Sendable {
@@ -793,8 +798,7 @@ struct GitRepository: Sendable {
     /// - a filter that cannot run (`git-lfs` not installed, no network to fetch the object) makes
     ///   git fail for a `required` filter, and a filter still running after
     ///   `filteredReadTimeout` is stopped, so an offline LFS fetch can't stall the comparison.
-    /// A timed-out filter is stopped by terminating git; a filter process git started may run on
-    /// until it notices the closed pipe.
+    /// A timed-out filter is stopped along with git.
     func checkoutData(object: String, timeout: TimeInterval = Self.filteredReadTimeout) throws -> Data {
         // Only a blob small enough to be an LFS pointer is read up front; anything larger is read
         // raw only if filtering fails, so a large blob never has two copies in memory at once.
@@ -1076,11 +1080,29 @@ struct GitRepository: Sendable {
     /// is written before git starts, so it has to fit in a pipe's buffer (a link's destination does).
     /// `environment` is added last, so it can set one of `repositoryVariables` for this run.
     /// Programs the repository's own configuration names stay off unless it is trusted (`RepositoryTrust`).
+    /// If git keeps starting programs without end, all of them are stopped and it runs again with downloads
+    /// and filters off.
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
-        let trust = try RepositoryTrust.shared.environment(for: self, running: args)
-        return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+        func run() throws -> Data {
+            let trust = try RepositoryTrust.shared.environment(for: self, running: args)
+            do {
+                return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+            } catch GitError.commandFailed(let message)
+                where Self.missingObjectMessages.contains(where: message.contains) && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
+                throw GitError.commandFailed("This needs a file the repository doesn’t have. Downloading it made git start itself again and again, so downloads are off until you reopen Differentialis.")
+            }
+        }
+        do {
+            return try run()
+        } catch is RunawayPrograms {
+            try RepositoryTrust.shared.stopPrograms(in: self)
+            do { return try run() } catch is RunawayPrograms { throw GitError.commandFailed("git kept starting more programs") }
+        }
     }
+
+    /// What git says, depending on its version and the command, when it lacks an object and can't download it.
+    private static let missingObjectMessages = ["lazy fetching disabled", "not allowed", "could not get object info", "could not fetch", "unable to read"]
 
     /// `runData` without asking `RepositoryTrust`, for its own look at the configuration. Anything else
     /// goes through `runData`.
@@ -1110,17 +1132,22 @@ struct GitRepository: Sendable {
         process.standardOutput = stdout
         process.standardError = stderr
 
+        let runs = GitRuns.shared
+        let running: ProcessBox
         do {
-            try process.run()
+            running = try runs.start(process)
         } catch {
             throw GitError.commandFailed("Failed to launch git: \(error.localizedDescription)")
         }
-
-        let running = ProcessBox(process)
+        running.watch()
+        defer {
+            running.stopWatching()
+            runs.remove(running)
+        }
         var watchdog: DispatchWorkItem?
         if let timeout {
             let item = DispatchWorkItem { running.terminateIfRunning() }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: item)
+            running.queue.asyncAfter(deadline: .now() + timeout, execute: item)
             watchdog = item
         }
         defer { watchdog?.cancel() }
@@ -1140,9 +1167,10 @@ struct GitRepository: Sendable {
         let outData = stdout.fileHandleForReading.readDataToEndOfFile()
         try? stdout.fileHandleForReading.close()
         process.waitUntilExit()
+        if running.ranAway { throw RunawayPrograms() }
         if running.timedOut, process.terminationReason == .uncaughtSignal {
-            // A filter git started (git-lfs, a smudge command) inherits stderr and can outlive the
-            // terminated git, so don't wait on that pipe; its background read ends with the child.
+            // A program that left git's process group isn't stopped and can hold stderr open, so don't
+            // wait on that pipe; its background read ends with that program.
             throw GitError.commandFailed("git timed out after \(Int(timeout ?? 0)) seconds")
         }
         queue.sync {}   // ensure the stderr read has finished before we touch errSink
@@ -1166,23 +1194,201 @@ extension GitRepository {
     }
 }
 
-/// Lets the timeout watchdog stop a git process from another queue. `Process` is thread-safe for
-/// `isRunning` and `terminate()`, but is not marked `Sendable`.
+/// Git, or something it ran, kept starting more programs.
+private struct RunawayPrograms: Error {}
+
+/// Stops a git process, with everything it started, from another queue: after a timeout, or when it starts
+/// programs without end. A partial clone's server can have git download an object with a git that needs
+/// another download for it, and so on, and each goes on when the one before it is stopped. `Process` is thread-safe for `isRunning` and `terminate()`, but is not marked `Sendable`.
 private final class ProcessBox: @unchecked Sendable {
     private let process: Process
+    let identifier: pid_t
+    /// Whether git leads a group of its own, which everything it starts joins.
+    let leadsGroup: Bool
+    /// Its own, since the shared ones wait while every thread they may use is busy.
+    let queue = DispatchQueue(label: "app.differentialis.git.watch", qos: .userInitiated)
     private let lock = NSLock()
     private var didTimeOut = false
+    private var didRunAway = false
+    private var isOver = false
+    private var nesting: Set<pid_t> = []
+    private var timer: DispatchSourceTimer?
 
-    init(_ process: Process) { self.process = process }
+    init(_ process: Process) {
+        self.process = process
+        identifier = process.processIdentifier
+        leadsGroup = identifier > 1 && getpgid(identifier) == identifier
+    }
 
     var timedOut: Bool { lock.withLock { didTimeOut } }
+    var ranAway: Bool { lock.withLock { didRunAway } }
 
     func terminateIfRunning() {
         lock.withLock {
-            guard process.isRunning else { return }
+            guard isRunning() else { return }
             didTimeOut = true
-            process.terminate()
+            if leadsGroup { ProcessGroup.stop([identifier]) } else { process.terminate() }
         }
+    }
+
+    /// Looks at git's programs ten times a second.
+    func watch() {
+        guard leadsGroup else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.stopIfRunningAway() }
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stopWatching() {
+        timer?.cancel()
+        lock.withLock { isOver = true }
+    }
+
+    private func stopIfRunningAway() {
+        lock.withLock {
+            guard isRunning(), !didRunAway, ProcessGroup.isRunningAway(ProcessGroup.members(of: identifier), nesting: &nesting) else { return }
+            didRunAway = true
+            ProcessGroup.stop([identifier])
+        }
+    }
+
+    /// Whether git, or something it started, still runs. Once nothing does, its number can go to another
+    /// program, so the answer stays no.
+    private func isRunning() -> Bool {
+        if !isOver, !process.isRunning { isOver = !leadsGroup || kill(-identifier, 0) != 0 }
+        return !isOver
+    }
+}
+
+/// Every git process the app is waiting for. The app only reads with git, so quitting can stop them all;
+/// one that keeps starting others would go on without the app.
+final class GitRuns: @unchecked Sendable {
+    @TaskLocal static var shared = GitRuns()
+
+    private let lock = NSLock()
+    private var running: [ObjectIdentifier: ProcessBox] = [:]
+    private var hasEnded = false
+
+    /// Starts and records it in one step, so none can start unseen while the app quits.
+    fileprivate func start(_ process: Process) throws -> ProcessBox {
+        try lock.withLock {
+            guard !hasEnded else { throw CancellationError() }
+            try process.run()
+            let box = ProcessBox(process)
+            running[ObjectIdentifier(box)] = box
+            return box
+        }
+    }
+
+    fileprivate func remove(_ box: ProcessBox) {
+        _ = lock.withLock { running.removeValue(forKey: ObjectIdentifier(box)) }
+    }
+
+    /// Stops them, and lets no other start.
+    func end() {
+        lock.withLock {
+            hasEnded = true
+            ProcessGroup.stop(running.values.filter(\.leadsGroup).map(\.identifier))
+        }
+    }
+}
+
+/// The programs of one process group.
+enum ProcessGroup {
+    struct Member {
+        var identifier: pid_t
+        var parent: pid_t
+        /// Whether it is git downloading an object that a partial clone lacks.
+        var isDownload = false
+    }
+
+    /// Far more than git, Git LFS, and a filter that works on many files at once ever run.
+    private static let countLimit = 400
+    /// A download is about six deep, and each level of submodules adds one.
+    private static let depthLimit = 20
+
+    /// Asks them to stop, which lets git remove its temporary files, then stops what is left. It repeats
+    /// because one that is just being started can miss a signal.
+    static func stop(_ groups: [pid_t]) {
+        var groups = groups
+        for pass in 0..<50 {
+            groups.removeAll { kill(-$0, pass < 15 ? SIGTERM : SIGKILL) != 0 }
+            if groups.isEmpty { return }
+            usleep(2_000)
+        }
+    }
+
+    /// Whether the programs don't come to an end: a download has had another inside it on two looks in a row,
+    /// or there are too many, or they are nested too deep. A download asks for everything it needs, so an
+    /// honest server never causes the first. One look isn't enough, because a program that git just started
+    /// has git's own arguments for a moment. The number alone tells little: a server can have each download
+    /// start several that end quickly, and never have many at once.
+    /// `nesting` holds the downloads that had another inside them on the look before.
+    static func isRunningAway(_ members: [Member], nesting: inout Set<pid_t>) -> Bool {
+        if members.count > countLimit { return true }
+        let byIdentifier = Dictionary(members.map { ($0.identifier, $0) }) { first, _ in first }
+        var nestingNow: Set<pid_t> = []
+        for member in members {
+            var depth = 1
+            var ancestor = byIdentifier[member.parent]
+            while let current = ancestor {
+                depth += 1
+                if depth > depthLimit { return true }
+                if member.isDownload, current.isDownload { nestingNow.insert(current.identifier) }
+                ancestor = byIdentifier[current.parent]
+            }
+        }
+        defer { nesting = nestingNow }
+        return !nesting.isDisjoint(with: nestingNow)
+    }
+
+    /// Those still running; ones that ended and wait for their parent to notice are left out.
+    static func members(of group: pid_t) -> [Member] {
+        #if canImport(Darwin)
+        var identifiers = [pid_t](repeating: 0, count: 1_024)
+        let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(group), &identifiers, Int32(identifiers.count * MemoryLayout<pid_t>.size))
+        return identifiers.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size).compactMap { identifier in
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(identifier, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != UInt32(SZOMB) else { return nil }
+            return Member(identifier: identifier, parent: pid_t(info.pbi_ppid), isDownload: isDownload(arguments(of: identifier)))
+        }
+        #else
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
+        return entries.compactMap { entry in
+            guard let identifier = pid_t(entry), getpgid(identifier) == group,
+                  let file = FileManager.default.contents(atPath: "/proc/\(entry)/stat") else { return nil }
+            // `number (name) state parent …`
+            let text = String(decoding: file, as: UTF8.self)
+            guard let close = text.lastIndex(of: ")") else { return nil }
+            let rest = text[text.index(after: close)...].split(separator: " ")
+            guard rest.count > 1, rest[0] != "Z", let parent = pid_t(rest[1]) else { return nil }
+            return Member(identifier: identifier, parent: parent, isDownload: isDownload(arguments(of: identifier)))
+        }
+        #endif
+    }
+
+    /// Git runs `git -c fetch.negotiationAlgorithm=noop fetch …` for each such download.
+    private static func isDownload(_ arguments: Data) -> Bool {
+        let words = arguments.split(separator: 0)
+        return words.contains(Data("fetch".utf8)) && words.contains(Data("fetch.negotiationAlgorithm=noop".utf8))
+    }
+
+    /// A program's arguments, each ended by a zero byte.
+    private static func arguments(of identifier: pid_t) -> Data {
+        #if canImport(Darwin)
+        // The number of arguments and the program's path come first, and its environment can follow.
+        var name = [CTL_KERN, KERN_PROCARGS2, identifier]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 0 else { return Data() }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0 else { return Data() }
+        return Data(bytes.prefix(size).dropFirst(MemoryLayout<Int32>.size))
+        #else
+        return FileManager.default.contents(atPath: "/proc/\(identifier)/cmdline") ?? Data()
+        #endif
     }
 }
 

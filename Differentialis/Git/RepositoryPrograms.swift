@@ -309,6 +309,7 @@ final class RepositoryTrust: @unchecked Sendable {
     private var trusted: [RepositoryProgramSet.Place: Set<RepositoryProgram>] = [:]
     private var declined: Set<RepositoryProgramSet.Place> = []
     private var inspections: [Data: Inspection] = [:]
+    private var stopped: Set<Data> = []
     private var observer: (@Sendable (URL, [RepositoryProgramSet]) -> Void)?
 
     /// With no file, trust is forgotten when the app quits. `keepsEveryAnswer` is for tests of noticing a
@@ -355,6 +356,23 @@ final class RepositoryTrust: @unchecked Sendable {
         lock.withLock { declined.formUnion(sets.map(\.place)) }
     }
 
+    /// Keeps every download and filter off in `repository` until the app is next started, whatever is trusted:
+    /// one of them kept starting more programs.
+    func stopPrograms(in repository: GitRepository) throws {
+        guard let place = try inspect(repository).sets.first?.set.place else { return }
+        _ = lock.withLock { stopped.insert(place.gitDirectory) }
+    }
+
+    func hasStoppedPrograms(in repository: GitRepository) -> Bool {
+        guard let sets = try? inspect(repository).sets else { return false }
+        return hasStoppedPrograms(sets.map(\.set))
+    }
+
+    /// Also when it was a submodule, opened on its own.
+    private func hasStoppedPrograms(_ sets: [RepositoryProgramSet]) -> Bool {
+        lock.withLock { sets.contains { stopped.contains($0.place.gitDirectory) } }
+    }
+
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
@@ -378,7 +396,7 @@ final class RepositoryTrust: @unchecked Sendable {
         if let reason = inspection.uncheckedChanges, !Self.staysOutOfSubmodules(arguments) {
             throw GitError.commandFailed(reason)
         }
-        let isBlocked = !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedChanges != nil
+        let isBlocked = hasStoppedPrograms(inspection.sets.map(\.set)) || !blocked.isEmpty || inspection.isIncomplete || inspection.uncheckedChanges != nil
         var environment = isBlocked ? Self.noDownloads : ["GIT_ALLOW_PROTOCOL": Self.allowedProtocols]
         var count = 0
         // Through the environment, since `-c` would split a name at an equals sign.
