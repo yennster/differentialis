@@ -23,6 +23,10 @@ sources=(
     App/CommandLineToolStatus.swift
     App/Concurrency.swift
     App/SidebarOrder.swift
+    Features/Folder/FolderEntry.swift
+    Features/Folder/FolderList.swift
+    Features/Folder/FolderScanOptions.swift
+    Features/Folder/FolderTree.swift
     Features/Image/ImageZoom.swift
     Features/Image/PixelDifference.swift
     Features/Text/PastedTextAnalysis.swift
