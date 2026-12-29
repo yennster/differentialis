@@ -1391,6 +1391,33 @@ struct RepositoryTrustTests {
         #expect(try mode(index) == 0o600)
     }
 
+    @Test("the permissions last as long as any comparison runs there, and stay in that folder")
+    func chainedRuns() throws {
+        let (folder, git, mine) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = git.appendingPathComponent("index")
+        func replace(_ url: URL) throws {
+            Thread.sleep(forTimeInterval: 0.02)
+            try write("DIRC and more", mode: 0o600, to: url)
+        }
+        var first = SharedIndex(gitDirectory: git.path)
+        let other = SharedIndex(gitDirectory: mine.deletingLastPathComponent().path)
+        try replace(mine)
+        other?.keepPermissions()
+        #expect(try mode(mine) == 0o600)
+
+        var second = SharedIndex(gitDirectory: git.path)
+        first?.keepPermissions()
+        first = nil
+        try replace(index)
+        let third = SharedIndex(gitDirectory: git.path)
+        second?.keepPermissions()
+        second = nil
+        try replace(index)
+        third?.keepPermissions()
+        #expect(try mode(index) == 0o664)
+    }
+
     @Test("another repository put in a shared one's place, before or while git runs, stays private", arguments: [false, true], [false, true])
     func swappedDirectory(isParent: Bool, isBefore: Bool) throws {
         let (folder, git, mine) = try sharedFolder()
