@@ -187,10 +187,8 @@ struct ImageComparisonView: View {
 
     @ViewBuilder
     private var canvas: some View {
-        if [aImage, bImage].contains(where: { $0?.isTooLarge == true }), mode != .difference || aImage == nil || bImage == nil {
-            ContentUnavailableView("Images too large to show", systemImage: "photo.badge.exclamationmark")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let aImage, let bImage {
+        let drawableA = aImage.flatMap { $0.isTooLarge ? nil : $0 }, drawableB = bImage.flatMap { $0.isTooLarge ? nil : $0 }
+        if let aImage, let bImage, mode == .difference || (drawableA != nil && drawableB != nil) {
             Group {
                 switch mode {
                 case .twoUp: twoUp(aImage, bImage)
@@ -200,10 +198,13 @@ struct ImageComparisonView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let single = aImage ?? bImage {
-            // Only one side has an image — an added file (no A) or a deleted file (no B).
+        } else if let single = drawableA ?? drawableB {
+            // Only one side has an image to draw — an added file (no A) or a deleted file (no B).
             // Show the side we have rather than spinning forever waiting for both.
-            singleSided(single, presentIsA: aImage != nil)
+            singleSided(single, presentIsA: drawableA != nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if aImage != nil || bImage != nil {
+            ContentUnavailableView("Images too large to show", systemImage: "photo.badge.exclamationmark")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let loadError {
             ContentUnavailableView("Couldn’t load images", systemImage: "photo.badge.exclamationmark",
@@ -295,7 +296,7 @@ struct ImageComparisonView: View {
         case .failed:
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
-                                   description: Text("These images couldn’t be compared pixel by pixel. Two-Up, One-Up, and Split still show both sides."))
+                                   description: Text("These images couldn’t be compared pixel by pixel. The other views don’t depend on this."))
         case .tooLarge(let need, let revision):
             TooLargeView(need: need) {
                 guard revision == imageRevision else { return }
@@ -546,20 +547,23 @@ struct ImageComparisonView: View {
             stop.cancel()
         }.value
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
-        // Copying a huge image can take a minute, which mustn't hold up the images of other windows.
-        let decoded = Unchecked(images)
-        let pair = await withTaskCancellationHandler {
-            await LargeWork.copying.run {
-                let limits = ImageReducer.maximumDrawnBytes(decoded.value.0, decoded.value.1)
-                let first = LoadedImage(decoded.value.0, data: data.0, maximumDrawnBytes: limits.a,
-                                        shouldStop: { stop.isCancelled })
-                let second = LoadedImage(decoded.value.1, data: data.1, maximumDrawnBytes: limits.b,
-                                         shouldStop: { stop.isCancelled })
-                return Unchecked((first, second))
-            }
-        } onCancel: {
-            stop.cancel()
-        }.value
+        let decoded = Unchecked(images), halvings = ImageReducer.halvings(images.0, images.1)
+        let show: @Sendable () -> Unchecked<(LoadedImage?, LoadedImage?)> = {
+            let first = LoadedImage(decoded.value.0, data: data.0, halvings: halvings.a, shouldStop: { stop.isCancelled })
+            let second = LoadedImage(decoded.value.1, data: data.1, halvings: halvings.b, shouldStop: { stop.isCancelled })
+            return Unchecked((first, second))
+        }
+        let pair: (LoadedImage?, LoadedImage?)
+        if halvings.a > 0 || halvings.b > 0 {
+            // Copying a huge image can take a minute, so images that need no copy don't wait for it.
+            pair = await withTaskCancellationHandler {
+                await LargeWork.copying.run(show)
+            } onCancel: {
+                stop.cancel()
+            }.value
+        } else {
+            pair = show().value
+        }
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
         loadedA = pair.0
         loadedB = pair.1

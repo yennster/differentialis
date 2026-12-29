@@ -58,7 +58,7 @@ struct ShownImageTests {
     func untouched() throws {
         let data = try file([quarters(width: 40, height: 20)], as: .png)
         let image = try #require(ImageDecoder.image(from: data))
-        let shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: 3200)
+        let shown = ImageReducer.shown(image, from: data, halvings: ImageReducer.halvings(for: image, maximumDrawnBytes: 3200))
         #expect(shown.drawn === image && shown.reduction == CGSize(width: 1, height: 1))
     }
 
@@ -66,7 +66,8 @@ struct ShownImageTests {
     func halved(deep: Bool) throws {
         let data = try file([quarters(width: 402, height: 200, deep: deep)], as: .png)
         let image = try #require(ImageDecoder.image(from: data))
-        let shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: 402 * 200 * (deep ? 8 : 4) - 1)
+        let halvings = ImageReducer.halvings(for: image, maximumDrawnBytes: 402 * 200 * (deep ? 8 : 4) - 1)
+        let shown = ImageReducer.shown(image, from: data, halvings: halvings)
         #expect(shown.drawn.pixelSize == CGSize(width: 201, height: 100))
         #expect(shown.pixelSize == CGSize(width: 402, height: 200) && shown.naturalSize == image.size)
         #expect(shown.reduction == CGSize(width: 2, height: 2))
@@ -79,7 +80,7 @@ struct ShownImageTests {
         let image = try #require(ImageDecoder.image(from: data))
         let decoded = 800 * 404 * 4
         func shown(_ maximumBytes: Int) -> ShownImage {
-            ImageReducer.shown(image, from: data, maximumDrawnBytes: decoded - 1, maximumBytes: maximumBytes)
+            ImageReducer.shown(image, from: data, halvings: 1, maximumBytes: maximumBytes)
         }
         for (limit, width) in [(decoded * 3 / 2, 400), (decoded * 3 / 2 - 1, 200), (decoded * 9 / 20 - 1, 100)] {
             let shown = shown(limit)
@@ -93,10 +94,11 @@ struct ShownImageTests {
 
     @Test("Two images share the memory macOS draws both sides with")
     func pairLimits() {
-        func image(_ width: Int, _ height: Int) -> NSImage {
+        func image(_ width: Int, _ height: Int, bitsPerSample: Int = 8) -> NSImage {
             let rep = NSCustomImageRep(size: CGSize(width: 10, height: 10), flipped: false) { _ in true }
             rep.pixelsWide = width
             rep.pixelsHigh = height
+            rep.bitsPerSample = bitsPerSample
             let image = NSImage(size: rep.size)
             image.addRepresentation(rep)
             return image
@@ -110,6 +112,15 @@ struct ShownImageTests {
         #expect(limits(large, small) == [800_000_000, 500_000_000])
         #expect(limits(small, image(10_000, 10_000)) == [600_000_000, 800_000_000])
         #expect(limits(middle, middle) == [500_000_000, 500_000_000])
+        func halvings(_ a: NSImage?, _ b: NSImage?) -> [Int] {
+            let halvings = ImageReducer.halvings(a, b)
+            return [halvings.a, halvings.b]
+        }
+        #expect(halvings(small, middle) == [0, 0] && halvings(middle, nil) == [0, 0] && halvings(nil, nil) == [0, 0])
+        #expect(halvings(middle, middle) == [1, 1])
+        #expect(halvings(image(14_000, 10_000), image(12_000, 10_000)) == [1, 0])
+        let deep = image(12_000, 10_000, bitsPerSample: 16)
+        #expect(halvings(deep, image(12_000, 10_000)) == [1, 1], "One size gets one detail")
     }
 
     @Test("A photo is copied as it is read", arguments: [UTType.jpeg, .heic])
@@ -118,8 +129,7 @@ struct ShownImageTests {
         let image = try #require(ImageDecoder.image(from: data))
         let decoded = 800 * 400 * 4
         for (limit, width) in [(decoded, 400), (decoded / 2, 200), (decoded / 5, 100)] {
-            let shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: decoded - 1, maximumBytes: limit,
-                                           maximumWholeBytes: 1)
+            let shown = ImageReducer.shown(image, from: data, halvings: 1, maximumBytes: limit, maximumWholeBytes: 1)
             #expect(shown.drawn.pixelSize == CGSize(width: width, height: width / 2) && !shown.isTooLarge)
             #expect(shown.pixelSize == CGSize(width: 800, height: 400))
             try expectQuarters(shown, tolerance: 6)
@@ -132,17 +142,16 @@ struct ShownImageTests {
         let image = try #require(ImageDecoder.image(from: data))
         let decoded = 400 * 200 * 4
         func shown(_ maximumWholeBytes: Int) -> ShownImage {
-            ImageReducer.shown(image, from: data, maximumDrawnBytes: decoded - 1, maximumBytes: 1,
-                               maximumWholeBytes: maximumWholeBytes)
+            ImageReducer.shown(image, from: data, halvings: 1, maximumBytes: 1, maximumWholeBytes: maximumWholeBytes)
         }
-        #expect(shown(decoded * 3 / 2).drawn.pixelSize == CGSize(width: 200, height: 100))
-        try expectQuarters(shown(decoded * 3 / 2))
-        #expect(shown(decoded * 3 / 2 - 1).isTooLarge)
-        #expect(shown(decoded * 3 / 2 - 1).pixelSize == CGSize(width: 400, height: 200))
+        #expect(shown(decoded * 23 / 10).drawn.pixelSize == CGSize(width: 200, height: 100))
+        try expectQuarters(shown(decoded * 23 / 10))
+        #expect(shown(decoded * 23 / 10 - 1).isTooLarge)
+        #expect(shown(decoded * 23 / 10 - 1).pixelSize == CGSize(width: 400, height: 200))
     }
 
-    @Test("The copy of a photo turned upright is upright too", arguments: [10_000_000, 400 * 200 * 4])
-    func turned(maximumBytes: Int) throws {
+    @Test("The copy of a photo turned upright is upright too, and is made within a limit")
+    func turned() throws {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, UTType.tiff.identifier as CFString, 1, nil))
         // Stored a half turn from how it is shown.
@@ -150,10 +159,10 @@ struct ShownImageTests {
                                    [kCGImagePropertyOrientation: CGImagePropertyOrientation.down.rawValue] as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
         let image = try #require(ImageDecoder.image(from: data as Data))
-        let shown = ImageReducer.shown(image, from: data as Data, maximumDrawnBytes: 400 * 200 * 4 - 1,
-                                                    maximumBytes: maximumBytes)
-        #expect(shown.drawn.pixelSize.width < 400)
+        let shown = ImageReducer.shown(image, from: data as Data, halvings: 1)
+        #expect(shown.drawn.pixelSize == CGSize(width: 200, height: 100))
         try expectQuarters(shown)
+        #expect(ImageReducer.shown(image, from: data as Data, halvings: 1, maximumBytes: 400 * 200 * 4 - 1).isTooLarge)
     }
 
     @Test("The copy is of the version that is compared when a file holds several")
@@ -161,7 +170,7 @@ struct ShownImageTests {
         let data = try file([quarters(width: 80, height: 40), quarters(width: 400, height: 160)], as: .tiff)
         let image = try #require(ImageDecoder.image(from: data))
         #expect(image.pixelSize == CGSize(width: 400, height: 160))
-        let shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: 400 * 160, maximumBytes: 400 * 160 * 4)
+        let shown = ImageReducer.shown(image, from: data, halvings: 2)
         #expect(shown.drawn.pixelSize == CGSize(width: 100, height: 40))
         try expectQuarters(shown)
     }
@@ -174,7 +183,7 @@ struct ShownImageTests {
                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         let data = try file([plain, quarters(width: 400, height: 160, deep: true)], as: .tiff)
         let image = try #require(ImageDecoder.image(from: data))
-        let shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: 400 * 160 * 8 - 1)
+        let shown = ImageReducer.shown(image, from: data, halvings: 1)
         #expect(shown.drawn.pixelSize == CGSize(width: 200, height: 80))
         try expectQuarters(shown)
     }

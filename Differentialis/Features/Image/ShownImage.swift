@@ -51,10 +51,10 @@ struct LoadedImage {
     let original: NSImage
     let shown: ShownImage
 
-    init?(_ image: NSImage?, data: Data?, maximumDrawnBytes: Int, shouldStop: () -> Bool = { false }) {
+    init?(_ image: NSImage?, data: Data?, halvings: Int, shouldStop: () -> Bool = { false }) {
         guard let image, let data, !shouldStop() else { return nil }
         original = image
-        shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: maximumDrawnBytes)
+        shown = ImageReducer.shown(image, from: data, halvings: halvings)
     }
 }
 
@@ -81,13 +81,32 @@ enum ImageReducer {
         return (limit(besides: b), limit(besides: a))
     }
 
+    /// How often each side is halved to be drawn. Two sides of one size get the same detail, or the softer one
+    /// would look like a difference.
+    static func halvings(_ a: NSImage?, _ b: NSImage?) -> (a: Int, b: Int) {
+        let limits = maximumDrawnBytes(a, b)
+        let first = a.map { halvings(for: $0, maximumDrawnBytes: limits.a) } ?? 0
+        let second = b.map { halvings(for: $0, maximumDrawnBytes: limits.b) } ?? 0
+        guard let a, let b, a.hasPixels, b.hasPixels, a.pixelSize == b.pixelSize else { return (first, second) }
+        return (max(first, second), max(first, second))
+    }
+
+    static func halvings(for image: NSImage, maximumDrawnBytes: Int = maximumDrawnBytes) -> Int {
+        guard image.hasPixels else { return 0 }
+        let size = DecodedSize(image)
+        return ImageDiffRenderer.outputHalvings(
+            canvas: CGSize(width: size.width, height: size.height),
+            maximumPixels: Int(Double(maximumDrawnBytes) / drawnBytesPerPixel(image, size)))
+    }
+
     private static func drawnBytes(_ image: NSImage) -> Double {
         let size = DecodedSize(image)
         return size.width * size.height * drawnBytesPerPixel(image, size)
     }
 
-    /// The memory for decoding an image whole and copying it, as a share of its decoded size.
-    private static let wholeShare = 1.5
+    /// The memory for decoding an image whole and copying it, as a share of its decoded size. GIF takes the most
+    /// of the formats measured.
+    private static let wholeShare = 2.3
 
     /// The size in bytes of `image` as it is drawn: 4 per pixel, or 8 for more than 8 bits per channel.
     private static func drawnBytesPerPixel(_ image: NSImage, _ size: DecodedSize) -> Double {
@@ -95,19 +114,16 @@ enum ImageReducer {
         return max(size.bytesPerPixel, isDeep ? 8 : 4)
     }
 
-    static func shown(_ image: NSImage, from data: Data, maximumDrawnBytes: Int = maximumDrawnBytes,
-                      maximumBytes: Int = maximumBytes,
+    static func shown(_ image: NSImage, from data: Data, halvings minimumHalvings: Int, maximumBytes: Int = maximumBytes,
                       maximumWholeBytes: Int = ImageDiffRenderer.maximumBytes) -> ShownImage {
-        let size = DecodedSize(image)
-        let bytesPerPixel = drawnBytesPerPixel(image, size)
+        guard minimumHalvings > 0, image.hasPixels else { return ShownImage(image) }
+        var halvings = minimumHalvings
         let decodedBytes = drawnBytes(image)
-        var halvings = ImageDiffRenderer.outputHalvings(canvas: CGSize(width: size.width, height: size.height),
-                                                        maximumPixels: Int(Double(maximumDrawnBytes) / bytesPerPixel))
-        guard halvings > 0, image.hasPixels else { return ShownImage(image) }
         let copy: CGImage?
         if ImageDecoder.isTurned(data) {
-            // In memory already, and its file isn't upright.
-            copy = ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) }
+            // Its file isn't upright. It is in memory already, unless it couldn't be turned.
+            copy = decodedBytes <= Double(maximumBytes)
+                ? ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) } : nil
         } else if let file = ImageFile(data, size: image.pixelSize) {
             if let shares = file.streamedShares {
                 while halvings < shares.count, decodedBytes * shares[halvings - 1] > Double(maximumBytes) { halvings += 1 }
@@ -157,12 +173,18 @@ private struct ImageFile {
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
             return (properties?[key] as? NSNumber)?.doubleValue
         }
+        func bitsPerPixel(_ index: Int) -> Double {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            let isGray = properties?[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String
+            let channels = (isGray ? 1 : 3) + (number(kCGImagePropertyHasAlpha, index) == 1 ? 1 : 0)
+            return (number(kCGImagePropertyDepth, index) ?? 0) * Double(channels)
+        }
         let matching = (0..<CGImageSourceGetCount(source)).filter {
             number(kCGImagePropertyPixelWidth, $0) == size.width && number(kCGImagePropertyPixelHeight, $0) == size.height
         }
         self.source = source
         self.size = size
-        index = matching.max { (number(kCGImagePropertyDepth, $0) ?? 0) < (number(kCGImagePropertyDepth, $1) ?? 0) }
+        index = matching.max { bitsPerPixel($0) < bitsPerPixel($1) }
             ?? CGImageSourceGetPrimaryImageIndex(source)
     }
 
