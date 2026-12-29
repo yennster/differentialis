@@ -1,0 +1,56 @@
+name: Temporary screenshots
+on:
+  push:
+    branches: [claude/project-thread-l44nqg]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-screens-l44nqg
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: one, which: 'small rgba rgb'}
+          - {name: two, which: 'gray deep wide'}
+          - {name: three, which: 'big huge'}
+    env: {WHICH: '${{ matrix.which }}'}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Real glass
+        run: |
+          defaults write com.apple.universalaccess reduceTransparency -bool false
+          killall cfprefsd universalaccessd Dock || true
+      - uses: actions/cache@v6
+        id: app
+        with:
+          path: build/Build/Products/Debug
+          key: tmp-app-O-${{ hashFiles('Differentialis/**', 'project.yml') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet SWIFT_OPTIMIZATION_LEVEL=-O
+      - name: setup
+        run: bash tmpshots/setup.sh
+        timeout-minutes: 8
+      - name: probe
+        run: bash tmpshots/probe.sh
+        timeout-minutes: 8
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: '${{ matrix.name }}-probe', path: shots, retention-days: 5}
+      - name: scenes
+        run: bash tmpshots/scenes.sh
+        timeout-minutes: 14
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: '${{ matrix.name }}-scenes', path: shots, retention-days: 5}
