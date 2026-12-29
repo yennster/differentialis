@@ -15,11 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: formats, which: small, os: macos-26-intel, raw: 0}
-          - {name: formats-arm, which: small, os: macos-26, raw: 0}
-          - {name: m983, which: m983, os: macos-26-intel, raw: 1}
-          - {name: m1016, which: m1016, os: macos-26, raw: 1}
-          - {name: d814, which: d814, os: macos-26-intel, raw: 1}
+          - {name: p784, which: p784, os: macos-26-intel, raw: 0}
+          - {name: d793, which: d793, os: macos-26-intel, raw: 0}
+          - {name: d610, which: d610, os: macos-26-intel, raw: 0}
+          - {name: d793-arm, which: d793, os: macos-26, raw: 0}
           - {name: rgba, which: rgba, os: macos-26-intel, raw: 0}
     env: {WHICH: '${{ matrix.which }}'}
     steps:

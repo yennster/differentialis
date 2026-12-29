@@ -30,13 +30,15 @@ struct ShownImageTests {
         return data as Data
     }
 
-    private func expectQuarters(_ shown: ShownImage, sourceLocation: SourceLocation = #_sourceLocation) throws {
+    private func expectQuarters(_ shown: ShownImage, tolerance: Int = 2,
+                                sourceLocation: SourceLocation = #_sourceLocation) throws {
         let sampler = try PixelSampler(a: shown.drawn, b: nil)
         let size = shown.drawn.pixelSize
         for (i, color) in Self.colors.enumerated() {
             let x = Int(size.width * (i % 2 == 0 ? 0.25 : 0.75)), y = Int(size.height * (i / 2 == 0 ? 0.25 : 0.75))
             let seen = try #require(sampler.colors(at: PixelPoint(x: x, y: y)).a).bytes
-            #expect(abs(seen.r - Int(color[0])) <= 2 && abs(seen.g - Int(color[1])) <= 2 && abs(seen.b - Int(color[2])) <= 2,
+            let difference = max(abs(seen.r - Int(color[0])), abs(seen.g - Int(color[1])), abs(seen.b - Int(color[2])))
+            #expect(difference <= tolerance,
                     "quarter \(i): \(seen)", sourceLocation: sourceLocation)
         }
     }
@@ -79,14 +81,28 @@ struct ShownImageTests {
         func shown(_ maximumBytes: Int) -> ShownImage {
             ImageReducer.shown(image, from: data, maximumDrawnBytes: decoded - 1, maximumBytes: maximumBytes)
         }
-        for (limit, width) in [(decoded * 3 / 2, 400), (decoded * 3 / 2 - 1, 200), (decoded * 2 / 5 - 1, 100)] {
+        for (limit, width) in [(decoded * 3 / 2, 400), (decoded * 3 / 2 - 1, 200), (decoded * 9 / 20 - 1, 100)] {
             let shown = shown(limit)
             #expect(shown.drawn.pixelSize.width == CGFloat(width), "\(limit)")
             #expect(shown.pixelSize == CGSize(width: 800, height: 404))
             #expect(abs(shown.reduction.height * shown.drawn.pixelSize.height - 404) < 0.001)
             try expectQuarters(shown)
         }
-        #expect(shown(decoded / 10 - 1).isTooLarge && !shown(decoded / 10).isTooLarge)
+        #expect(shown(decoded * 3 / 20 - 1).isTooLarge && !shown(decoded * 3 / 20 + 1).isTooLarge)
+    }
+
+    @Test("A photo is copied as it is read", arguments: [UTType.jpeg, .heic])
+    func photos(type: UTType) throws {
+        let data = try file([quarters(width: 800, height: 400)], as: type)
+        let image = try #require(ImageDecoder.image(from: data))
+        let decoded = 800 * 400 * 4
+        for (limit, width) in [(decoded, 400), (decoded / 2, 200), (decoded / 5, 100)] {
+            let shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: decoded - 1, maximumBytes: limit,
+                                           maximumWholeBytes: 1)
+            #expect(shown.drawn.pixelSize == CGSize(width: width, height: width / 2) && !shown.isTooLarge)
+            #expect(shown.pixelSize == CGSize(width: 800, height: 400))
+            try expectQuarters(shown, tolerance: 6)
+        }
     }
 
     @Test("A format that is always decoded whole is copied at the first size that can be drawn, or not at all")
@@ -131,8 +147,9 @@ struct ShownImageTests {
 
     @Test("Of versions with one size, the copy is of the deepest, which is the one compared")
     func deepestVersion() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let plain = try #require(CGContext(data: nil, width: 400, height: 160, bitsPerComponent: 8, bytesPerRow: 0,
-                                           space: #require(CGColorSpace(name: CGColorSpace.sRGB)),
+                                           space: space,
                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         let data = try file([plain, quarters(width: 400, height: 160, deep: true)], as: .tiff)
         let image = try #require(ImageDecoder.image(from: data))

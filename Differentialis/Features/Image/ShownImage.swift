@@ -67,11 +67,8 @@ enum ImageReducer {
     /// with half the pixels.
     static let maximumDrawnBytes = ImageDiffRenderer.maximumOutputPixels * 4
 
-    /// Decoding an image whole to make a copy, as a share of its decoded size.
+    /// The memory for decoding an image whole and copying it, as a share of its decoded size.
     private static let wholeShare = 1.5
-
-    /// The same from two halvings on, for a file that ImageIO makes the copy of as it reads it.
-    private static func streamedShare(halvings: Int) -> Double { halvings == 2 ? 0.4 : 0.1 }
 
     /// The size in bytes of `image` as it is drawn: 4 per pixel, or 8 for more than 8 bits per channel.
     private static func drawnBytesPerPixel(_ image: NSImage, _ size: DecodedSize) -> Double {
@@ -93,13 +90,10 @@ enum ImageReducer {
             // In memory already, and its file isn't upright.
             copy = ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) }
         } else if let file = ImageFile(data, size: image.pixelSize) {
-            func fits(_ halvings: Int) -> Bool {
-                decodedBytes * (halvings > 1 ? streamedShare(halvings: halvings) : wholeShare) <= Double(maximumBytes)
-            }
-            if file.isStreamed {
-                while halvings < 3, !fits(halvings) { halvings += 1 }
-                copy = !fits(halvings) ? nil : halvings > 1 ? file.thumbnail(halvings: halvings)
-                    : file.whole().flatMap { redrawn($0, halvings: halvings) }
+            if let shares = file.streamedShares {
+                while halvings < shares.count, decodedBytes * shares[halvings - 1] > Double(maximumBytes) { halvings += 1 }
+                copy = halvings <= shares.count && decodedBytes * shares[halvings - 1] <= Double(maximumBytes)
+                    ? file.thumbnail(halvings: halvings) : nil
             } else {
                 copy = decodedBytes * wholeShare <= Double(maximumWholeBytes)
                     ? file.whole().flatMap { redrawn($0, halvings: halvings) } : nil
@@ -153,12 +147,21 @@ private struct ImageFile {
             ?? CGImageSourceGetPrimaryImageIndex(source)
     }
 
-    /// Whether ImageIO makes a small copy without decoding the whole image first.
-    var isStreamed: Bool {
-        guard CGImageSourceGetType(source) as String? == "public.png" else { return false }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-        let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
-        return (png?[kCGImagePropertyPNGInterlaceType] as? NSNumber)?.intValue ?? 0 == 0
+    /// For a format that ImageIO makes a copy of as it reads it: the memory that takes, as a share of the decoded
+    /// size, after one, two, and three halvings. Measured on macOS 26, and rounded up. Other formats, and
+    /// interlaced PNGs, are decoded whole first.
+    var streamedShares: [Double]? {
+        switch CGImageSourceGetType(source) as String? {
+        case "public.png":
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+            let interlace = (png?[kCGImagePropertyPNGInterlaceType] as? NSNumber)?.intValue ?? 0
+            return interlace == 0 ? [1.5, 0.45, 0.15] : nil
+        case "public.jpeg", "public.heic", "public.avif", "public.jpeg-2000":
+            return [0.9, 0.3, 0.12]
+        default:
+            return nil
+        }
     }
 
     func whole() -> CGImage? { CGImageSourceCreateImageAtIndex(source, index, Self.uncached) }
