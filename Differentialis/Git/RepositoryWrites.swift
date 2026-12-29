@@ -30,7 +30,7 @@ struct RepositoryWrites {
     /// pick Git LFS's folder, also the folder to tell it to use: the one looked at here, as it reads settings
     /// a little differently. (Elsewhere that would keep it from finding files in a remote on this Mac.)
     /// Throws when a place can't be told or nobody could answer for it.
-    func outsidePlaces() throws -> (places: [RepositoryProgram], lfsStorage: String?) {
+    func outsidePlaces(listings: FolderListings) throws -> (places: [RepositoryProgram], lfsStorage: String?) {
         guard downloadsObjects || usesLFS else { return ([], nil) }
         guard let base = Self.realPath(commonDirectory), let own = Self.realPath(gitDirectory) else { throw Unreadable() }
         let inside = [base, own]
@@ -40,7 +40,7 @@ struct RepositoryWrites {
         func check(_ path: String, _ name: String, within allowed: [String]) throws {
             guard Self.kind(of: path) == .link else { return }
             let destination = Self.destination(of: path)
-            if let destination, allowed.contains(where: { Self.contains($0, destination) }) {
+            if let destination, allowed.contains(where: { Self.realPath($0).map { Self.contains($0, destination) } ?? false }) {
                 guard !Self.hasOtherNames(destination) else { throw Unreadable() }
                 return
             }
@@ -56,8 +56,8 @@ struct RepositoryWrites {
         /// Checks what's in `folder`, and in the folders there, or that links there lead to, down to `depth`.
         func walk(_ folder: String, _ name: String, depth: Int, within allowed: [String],
                   mayHaveOtherNames: (String) -> Bool = { _ in false }) throws {
-            let allowed = allowed + (Self.realPath(folder).map { [$0] } ?? [])
-            for entry in try Self.entries(of: folder) {
+            let allowed = allowed + [folder]
+            for entry in try listings.entries(of: folder) {
                 let path = folder + "/" + entry.name, entryName = name + "/" + entry.name
                 switch entry.kind {
                 case .link:
@@ -129,7 +129,7 @@ struct RepositoryWrites {
 
     // MARK: - Files
 
-    private enum Kind { case link, folder, file, other }
+    enum Kind { case link, folder, file, other }
 
     private static func contains(_ folder: String, _ path: String) -> Bool {
         path.utf8.elementsEqual(folder.utf8) || path.utf8.starts(with: (folder == "/" ? "/" : folder + "/").utf8)
@@ -212,7 +212,7 @@ struct RepositoryWrites {
     }
 
     /// What's in `folder`, or nothing when it isn't there.
-    private static func entries(of folder: String) throws -> [(name: String, kind: Kind)] {
+    fileprivate static func entries(of folder: String) throws -> [(name: String, kind: Kind)] {
         guard let directory = opendir(folder) else {
             if errno == ENOENT || errno == ENOTDIR { return [] }
             throw Unreadable()
@@ -236,6 +236,48 @@ struct RepositoryWrites {
             if let kind { result.append((name, kind)) }
         }
         return result
+    }
+}
+
+/// What's in folders that hold only other folders, as nearly all of Git LFS's 256 do: a folder on a server
+/// takes several requests to list and one to see that it hasn't changed. Adding a link or a file, or
+/// putting one in a folder's place, changes the folder it's in. Others are listed every time, since a
+/// file can get a second name, or a link lead elsewhere, without that.
+final class FolderListings: @unchecked Sendable {
+    typealias Entry = (name: String, kind: RepositoryWrites.Kind)
+
+    /// The most names to keep. A full Git LFS folder has 65,536.
+    private static let limit = 400_000
+
+    private let lock = NSLock()
+    private let keepsEveryAnswer: Bool
+    private var known: [Data: (status: FileState.Status, entries: [Entry])] = [:]
+    private var names = 0
+    private var listed = 0
+
+    /// `keepsEveryAnswer` is for tests, as in `RepositoryTrust`.
+    init(keepsEveryAnswer: Bool = false) { self.keepsEveryAnswer = keepsEveryAnswer }
+
+    /// How many folders had to be listed so far.
+    var listedCount: Int { lock.withLock { listed } }
+
+    func entries(of folder: String) throws -> [Entry] {
+        let key = Data(folder.utf8), started = Date().timeIntervalSince1970
+        let status = FileState.status(folder)
+        if let status, let entries = lock.withLock({ known[key].flatMap { $0.status == status ? $0.entries : nil } }) { return entries }
+        let entries = try RepositoryWrites.entries(of: folder)
+        let state = FileState(of: folder)
+        let keeps = status?.isFolder == true && state.link == status && entries.allSatisfy { $0.kind == .folder }
+            && (keepsEveryAnswer || state.isSettled(at: started))
+        lock.withLock {
+            listed += 1
+            if let old = known.removeValue(forKey: key) { names -= old.entries.count + 1 }
+            guard keeps, let status, entries.count < Self.limit else { return }
+            if names + entries.count >= Self.limit { (known, names) = ([:], 0) }
+            known[key] = (status, entries)
+            names += entries.count + 1
+        }
+        return entries
     }
 }
 

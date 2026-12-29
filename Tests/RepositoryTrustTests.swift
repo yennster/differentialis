@@ -1035,7 +1035,8 @@ struct RepositoryTrustTests {
         try FileManager.default.createSymbolicLink(atPath: folder.path + "/x.part", withDestinationPath: "/x")
         let git = fixture.directory.path + "/.git"
         func places(_ storage: String) throws -> [String] {
-            let found = try RepositoryWrites(gitDirectory: git, commonDirectory: git, usesLFS: true, lfsStorage: storage).outsidePlaces()
+            let found = try RepositoryWrites(gitDirectory: git, commonDirectory: git, usesLFS: true, lfsStorage: storage)
+                .outsidePlaces(listings: FolderListings())
             #expect(found.lfsStorage == nil)
             return found.places.map(\.command)
         }
@@ -1141,8 +1142,8 @@ struct RepositoryTrustTests {
         }
     }
 
-    @Test("a download doesn't write to a file that lies where its pack will go", arguments: [".promisor", ".rev"])
-    func planted(suffix: String) throws {
+    @Test("a download doesn't write to a file that lies where its pack will go", arguments: [".promisor", ".rev"], ["0666", "group"])
+    func planted(suffix: String, sharing: String) throws {
         let asker = Asker()
         try asker.run {
             let origin = try TemporaryGitRepository()
@@ -1159,7 +1160,7 @@ struct RepositoryTrustTests {
                 let folder = fixture.directory.appendingPathComponent("clone\(number)")
                 try fixture.git(["clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://\(origin.directory.path)", folder.path])
                 try GitRepository(url: folder).launch(["config", "fetch.unpackLimit", "1"])
-                try GitRepository(url: folder).launch(["config", "core.sharedRepository", "0666"])
+                try GitRepository(url: folder).launch(["config", "core.sharedRepository", sharing])
                 let packs = folder.appendingPathComponent(".git/objects/pack")
                 func files() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: packs.path)) }
                 let before = try files()
@@ -1170,6 +1171,313 @@ struct RepositoryTrustTests {
             #expect(try Data(contentsOf: mine) == Data("mine\n".utf8))
             #expect(try FileManager.default.attributesOfItem(atPath: mine.path)[.posixPermissions] as? Int == 0o600)
         }
+    }
+
+    /// A repository with a full Git LFS folder.
+    private func fullLFS() throws -> (fixture: TemporaryGitRepository, lfs: URL) {
+        let fixture = try TemporaryGitRepository()
+        try fixture.git(["config", "filter.lfs.required", "true"])
+        try fixture.git(["config", "filter.lfs.process", "git-lfs filter-process"])
+        let lfs = fixture.directory.appendingPathComponent(".git/lfs")
+        for number in 0..<256 {
+            let name = String(format: "%02x", number)
+            try FileManager.default.createDirectory(at: lfs.appendingPathComponent("objects/\(name)/\(name)"), withIntermediateDirectories: true)
+        }
+        return (fixture, lfs)
+    }
+
+    @Test("folders that didn't change aren't listed again, and a link or file planted later is still found", arguments: Planted.allCases)
+    func plantedLater(kind: Planted) throws {
+        let asker = Asker()
+        try asker.run {
+            let (fixture, lfs) = try fullLFS()
+            let elsewhere = fixture.directory.appendingPathComponent("elsewhere")
+            try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+            let file = elsewhere.appendingPathComponent("file")
+            try Data("mine".utf8).write(to: file)
+            func places() throws -> [String] {
+                _ = try asker.trust.environment(for: fixture.repository)
+                return asker.last.flatMap(\.programs).filter(\.isOutsidePlace).map(\.setting)
+            }
+            func isOff() throws -> Bool { try asker.trust.environment(for: fixture.repository)["GIT_ALLOW_PROTOCOL"] == "" }
+            let trust = asker.trust
+            // A whole second, which can be put back exactly.
+            let folder = lfs.appendingPathComponent("objects/7f"), date = Date(timeIntervalSince1970: 1_000_000)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: folder.path)
+            Thread.sleep(forTimeInterval: 0.2)
+            #expect(try places().isEmpty)
+            trust.trust(asker.last)
+            #expect(try !isOff())
+            let count = trust.listings.listedCount
+            #expect(count > 256)
+            #expect(try !isOff())
+            #expect(trust.listings.listedCount < count + 5)
+
+            switch kind {
+            case .link:
+                try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("zz"), withDestinationURL: elsewhere)
+            case .linkWithOldDate:
+                try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("zz"), withDestinationURL: elsewhere)
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: folder.path)
+            case .linkForFolder:
+                try FileManager.default.removeItem(at: folder.appendingPathComponent("7f"))
+                try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("7f"), withDestinationURL: elsewhere)
+            case .linkForParent:
+                try FileManager.default.removeItem(at: folder)
+                try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: elsewhere)
+            case .otherFolder:
+                try FileManager.default.createSymbolicLink(at: elsewhere.appendingPathComponent("zz"), withDestinationURL: file)
+                try FileManager.default.removeItem(at: folder)
+                try FileManager.default.moveItem(at: elsewhere, to: folder)
+            case .secondName:
+                try FileManager.default.linkItem(at: file, to: folder.appendingPathComponent("zz"))
+            }
+            #expect(try isOff())
+            if kind != .secondName { #expect(try places().contains { $0.hasPrefix("outside:lfs/objects/7f") }) }
+        }
+    }
+
+    enum Planted: CaseIterable { case link, linkWithOldDate, linkForFolder, linkForParent, otherFolder, secondName }
+
+    @Test("folders that hold a file or a link are listed every time")
+    func listedEveryTime() throws {
+        let listings = FolderListings(keepsEveryAnswer: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["lfs/folders/a", "lfs/files", "lfs/links"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try Data().write(to: folder.appendingPathComponent("lfs/files/x"))
+        try FileManager.default.createSymbolicLink(atPath: folder.path + "/lfs/links/x", withDestinationPath: "../files")
+        func list() throws -> Int {
+            let before = listings.listedCount
+            for name in ["folders", "files", "links"] { _ = try listings.entries(of: folder.path + "/lfs/" + name) }
+            return listings.listedCount - before
+        }
+        #expect(try list() == 3)
+        #expect(try list() == 2)
+    }
+
+    @Test("a folder that has only just changed is listed again, as another change could have the same time")
+    func unsettledFolder() throws {
+        let listings = FolderListings()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A busy computer can take too long between two lines, so once in many is enough.
+        let wasListedAgain = try (0..<50).contains { number in
+            let new = folder.appendingPathComponent("\(number)")
+            try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+            let before = listings.listedCount
+            for _ in 0..<2 { _ = try listings.entries(of: new.path) }
+            return listings.listedCount == before + 2
+        }
+        #expect(wasListedAgain)
+    }
+
+    private func mode(_ url: URL) throws -> Int {
+        try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
+    }
+
+    /// The index and shared index files in a git directory, by number.
+    private func indexes(in git: URL) throws -> [String: Int] {
+        try FileManager.default.contentsOfDirectory(atPath: git.path).filter { $0 == "index" || $0.hasPrefix("sharedindex.") }
+            .reduce(into: [:]) { $0[$1] = try FileManager.default.attributesOfItem(atPath: git.path + "/" + $1)[.systemFileNumber] as? Int }
+    }
+
+    @Test("the index of a shared repository keeps its permissions when git replaces it", arguments: [
+        ("group", 0o660, 0o660), ("0664", 0o664, 0o664), ("0640", 0o640, 0o640), ("0600", 0o600, 0o600), ("all", 0o666, 0o664), ("umask", 0o660, nil),
+    ] as [(String, Int, Int?)], [false, true])
+    func sharedIndex(setting: (value: String, mode: Int, expected: Int?), isSplit: Bool) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            try fixture.write("one\n", to: "file.txt")
+            try fixture.commitAll("base")
+            try fixture.git(["config", "core.sharedRepository", setting.value])
+            if isSplit {
+                try fixture.git(["config", "core.splitIndex", "true"])
+                try fixture.git(["config", "splitIndex.maxPercentChange", "0"])
+            }
+            let git = fixture.directory.appendingPathComponent(".git")
+            // What a new file gets from the umask, which the test can't change: other tests use it too.
+            let plain = fixture.directory.appendingPathComponent("plain").path
+            #expect(FileManager.default.createFile(atPath: plain, contents: nil))
+            let expected = try setting.expected ?? mode(URL(fileURLWithPath: plain))
+            try FileManager.default.setAttributes([.posixPermissions: setting.mode], ofItemAtPath: git.path + "/index")
+            let old = try indexes(in: git)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
+                                                  ofItemAtPath: fixture.directory.appendingPathComponent("file.txt").path)
+            _ = try fixture.repository.workingChanges(scope: .all)
+            let new = try indexes(in: git).filter { old[$0.key] != $0.value }
+            #expect(new["index"] != nil)
+            #expect(!isSplit || new.count > 1)
+            for name in new.keys {
+                let found = try mode(git.appendingPathComponent(name))
+                #expect(found == expected, "\(name) \(String(found, radix: 8))")
+            }
+        }
+    }
+
+    /// A folder standing in for a shared git directory with an index everyone can read, and another with a private one.
+    private func sharedFolder() throws -> (folder: URL, git: URL, mine: URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let git = folder.appendingPathComponent("shared/git"), mine = folder.appendingPathComponent("mine/git/index")
+        for url in [git, mine.deletingLastPathComponent()] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        try write("DIRC and more", mode: 0o664, to: git.appendingPathComponent("index"))
+        try write("DIRC and more", mode: 0o600, to: mine)
+        return (folder, git, mine)
+    }
+
+    /// As a new file, like git.
+    private func write(_ text: String, mode: Int, to url: URL) throws {
+        let new = url.appendingPathExtension("new")
+        try Data(text.utf8).write(to: new)
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: new.path)
+        guard rename(new.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    @Test("only a new index of the person's gets the old one's permissions", arguments: ["index", "sharedindex.a"])
+    func notShared(name: String) throws {
+        let (folder, git, mine) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = git.appendingPathComponent(name)
+        func change(_ body: () throws -> Void) throws {
+            try write("DIRC and more", mode: 0o664, to: git.appendingPathComponent("index"))
+            let shared = try #require(SharedIndex(gitDirectory: git.path))
+            try? FileManager.default.removeItem(at: index)
+            Thread.sleep(forTimeInterval: 0.02)
+            try body()
+            shared.keepPermissions()
+        }
+        try change { try FileManager.default.createSymbolicLink(at: index, withDestinationURL: mine) }
+        #expect(try mode(mine) == 0o600)
+        try change { try FileManager.default.linkItem(at: mine, to: index) }
+        #expect(try mode(mine) == 0o600)
+        try change { try write("secret", mode: 0o600, to: index) }
+        #expect(try mode(index) == 0o600)
+        try change { try write("DIRC and more", mode: 0o600, to: index) }
+        #expect(try mode(index) == 0o664)
+        // One that was there all along stays as it is.
+        let shared = try #require(SharedIndex(gitDirectory: git.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: index.path)
+        shared.keepPermissions()
+        #expect(try mode(index) == 0o600)
+    }
+
+    @Test("a comparison that starts while another has just replaced the index keeps the team's permissions")
+    func overlappingRuns() throws {
+        let (folder, git, _) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = git.appendingPathComponent("index")
+        func replace() throws {
+            Thread.sleep(forTimeInterval: 0.02)
+            try write("DIRC and more", mode: 0o600, to: index)
+        }
+        var first = SharedIndex(gitDirectory: git.path)
+        try replace()
+        var second = SharedIndex(gitDirectory: git.path)
+        first?.keepPermissions()
+        first = nil
+        #expect(try mode(index) == 0o664)
+        try replace()
+        second?.keepPermissions()
+        second = nil
+        #expect(try mode(index) == 0o664)
+        // Once none runs, what the index has counts again.
+        try replace()
+        first = SharedIndex(gitDirectory: git.path)
+        try replace()
+        first?.keepPermissions()
+        #expect(try mode(index) == 0o600)
+    }
+
+    @Test("the permissions last as long as any comparison runs there, and stay in that folder")
+    func chainedRuns() throws {
+        let (folder, git, mine) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = git.appendingPathComponent("index")
+        func replace(_ url: URL) throws {
+            Thread.sleep(forTimeInterval: 0.02)
+            try write("DIRC and more", mode: 0o600, to: url)
+        }
+        var first = SharedIndex(gitDirectory: git.path)
+        let other = SharedIndex(gitDirectory: mine.deletingLastPathComponent().path)
+        try replace(mine)
+        other?.keepPermissions()
+        #expect(try mode(mine) == 0o600)
+
+        var second = SharedIndex(gitDirectory: git.path)
+        first?.keepPermissions()
+        first = nil
+        try replace(index)
+        let third = SharedIndex(gitDirectory: git.path)
+        second?.keepPermissions()
+        second = nil
+        try replace(index)
+        third?.keepPermissions()
+        #expect(try mode(index) == 0o664)
+    }
+
+    @Test("another repository put in a shared one's place, before or while git runs, stays private", arguments: [false, true], [false, true])
+    func swappedDirectory(isParent: Bool, isBefore: Bool) throws {
+        let (folder, git, mine) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let place = isParent ? git.deletingLastPathComponent() : git
+        let other = isParent ? mine.deletingLastPathComponent().deletingLastPathComponent() : mine.deletingLastPathComponent()
+        let moved = folder.appendingPathComponent("moved")
+        func swap() throws {
+            try FileManager.default.moveItem(at: place, to: moved)
+            try FileManager.default.createSymbolicLink(at: place, withDestinationURL: other)
+        }
+        if isBefore { try swap() }
+        let shared = SharedIndex(gitDirectory: git.path)
+        #expect((shared == nil) == (isBefore && !isParent))
+        if !isBefore {
+            try write("DIRC and more", mode: 0o600, to: git.appendingPathComponent("index"))
+            try swap()
+        }
+        try write("DIRC and more", mode: 0o600, to: mine)
+        shared?.keepPermissions()
+        #expect(try mode(mine) == 0o600)
+        if !isBefore { #expect(try mode(moved.appendingPathComponent(isParent ? "git/index" : "index")) == 0o664) }
+    }
+
+    @Test("git, Git LFS, and submodules aren't told about a team's setting, and a submodule's own doesn't count")
+    func settingStaysHere() throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            let folder = fixture.directory.appendingPathComponent("sub")
+            try fixture.git(["init", "--quiet", folder.path])
+            let submodule = GitRepository(url: folder)
+            try submodule.launch(["-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "a"])
+            try submodule.launch(["config", "core.sharedRepository", "all"])
+            // One it would ask about, so that it is looked into.
+            try submodule.launch(["config", "filter.a.clean", "cat"])
+            let commit = String(decoding: try submodule.launch(["rev-parse", "HEAD"]), as: UTF8.self).trimmingCharacters(in: .newlines)
+            try fixture.git(["update-index", "--add", "--cacheinfo", "160000,\(commit),sub"])
+            func shared(_ repository: GitRepository, _ arguments: [String]) throws -> String? {
+                try asker.trust.prepare(repository, running: arguments).sharedDirectory
+            }
+            #expect(try shared(fixture.repository, ["diff"]) == nil)
+            #expect(asker.last.count == 1)
+            #expect(try shared(submodule, ["-c", "a.b=c", "diff", "--raw"])?.hasSuffix("sub/.git") == true)
+            #expect(try shared(submodule, ["status"]) == nil)
+            #expect(try submodule.run(["config", "core.sharedRepository"]) == "umask\n")
+        }
+    }
+
+    @Test("which settings share a repository; the last one counts")
+    func sharingSetting() throws {
+        func isShared(_ listing: String) throws -> Bool {
+            try RepositoryConfiguration(listing: Data(listing.utf8), usedLFS: false).isShared
+        }
+        let key = "local\0file:/x\0core.sharedrepository"
+        for value in ["\ngroup", "\nall", "\nTRUE", "\nyes", "\n1", "\n0660", ""] { #expect(try isShared("\(key)\(value)\0")) }
+        for value in ["\numask", "\nFalse", "\nno", "\noff", "\n0", "\n00", "\n"] { #expect(try !isShared("\(key)\(value)\0")) }
+        #expect(try !isShared("\(key)\ngroup\0\(key)\numask\0"))
+        #expect(try !isShared("\(key)\numask\0command\0command line:\0core.sharedrepository\nall\0"))
+        #expect(try !isShared("local\0file:/x\0core.a.sharedrepository\nall\0"))
     }
 
     @Test("the question says what it asks about")
