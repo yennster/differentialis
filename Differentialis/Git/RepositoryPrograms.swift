@@ -139,47 +139,93 @@ private struct ConfigurationKey {
 /// path, which can lead to any file. Only an index that git replaced gets them back here.
 struct SharedIndex: Sendable {
     var gitDirectory: String
-    /// What the setting adds: reading and writing for the group, reading for everyone.
-    var permissions: mode_t
+    var permissions: Permissions
 
-    /// Reads the setting's value as git does, or nil for a setting without one.
-    static func permissions(setting: Data?) -> mode_t {
-        guard let setting else { return 0o060 }
-        let text = String(decoding: setting, as: UTF8.self)
-        switch text {
-        case "group": return 0o060
-        case "all", "world", "everybody": return 0o064
-        default: break
+    /// What the setting makes of a file's permissions. The group can be let to read and write, others only to read.
+    struct Permissions: Equatable, Sendable {
+        var bits: mode_t
+        /// Whether they replace the file's own, as a number does, or add to them.
+        var isExact = false
+
+        static let group = Self(bits: 0o060), all = Self(bits: 0o064)
+
+        /// Reads the setting's value as git does, or nil for a setting without one. Fails when it shares nothing.
+        init?(setting: Data?) {
+            guard let setting else { self = .group; return }
+            let text = String(decoding: setting, as: UTF8.self)
+            switch text {
+            case "group": self = .group
+            case "all", "world", "everybody": self = .all
+            case _ where ["true", "yes", "on"].contains(text.lowercased()): self = .group
+            default:
+                guard let mode = mode_t(text, radix: 8) else { return nil }
+                if mode == 1 { self = .group } else if mode == 2 { self = .all } else {
+                    guard mode & 0o600 == 0o600 else { return nil }
+                    self.init(bits: mode & 0o664, isExact: true)
+                }
+            }
         }
-        if ["true", "yes", "on"].contains(text.lowercased()) { return 0o060 }
-        guard let mode = mode_t(text, radix: 8) else { return 0 }
-        return mode == 1 ? 0o060 : mode == 2 ? 0o064 : mode & 0o600 == 0o600 ? mode & 0o064 : 0
+
+        private init(bits: mode_t, isExact: Bool = false) { (self.bits, self.isExact) = (bits, isExact) }
+
+        func applied(to mode: mode_t) -> mode_t { isExact ? bits : mode & 0o777 | bits }
     }
 
-    /// The index, and the file a split index lists changes to, by number.
-    func files() -> [String: ino_t] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: gitDirectory)) ?? []
-        return names.reduce(into: [:]) { files, name in
-            guard name == "index" || name.hasPrefix("sharedindex.") else { return }
-            var info = stat()
-            if lstat(gitDirectory + "/" + name, &info) == 0 { files[name] = info.st_ino }
+    /// The git directory as it is before git runs, kept open: one put in its place meanwhile, which could be
+    /// a link to another repository, isn't touched.
+    final class Watch {
+        private struct Identity: Equatable { var device: dev_t, number: ino_t }
+
+        private let directory: Int32
+        private let permissions: Permissions
+        private var old: [String: Identity] = [:]
+
+        fileprivate init?(_ index: SharedIndex) {
+            directory = open(index.gitDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            permissions = index.permissions
+            guard directory >= 0 else { return nil }
+            old = files()
+        }
+
+        deinit { if directory >= 0 { close(directory) } }
+
+        /// The index, and the files a split index lists changes to.
+        private func files() -> [String: Identity] {
+            let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard copy >= 0 else { return [:] }
+            guard let listing = fdopendir(copy) else { close(copy); return [:] }
+            defer { closedir(listing) }
+            var files: [String: Identity] = [:]
+            while let entry = readdir(listing) {
+                let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(validatingCString: $0) }
+                }
+                guard let name, name == "index" || name.hasPrefix("sharedindex.") else { continue }
+                var info = stat()
+                if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                    files[name] = Identity(device: info.st_dev, number: info.st_ino)
+                }
+            }
+            return files
+        }
+
+        /// Gives every file that git has put there since the permissions. Each has to be an index of the person's
+        /// with no other name, and is opened first, never through a link.
+        func share() {
+            for (name, identity) in files() where old[name] != identity {
+                let file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard file >= 0 else { continue }
+                defer { close(file) }
+                var info = stat()
+                var signature = [UInt8](repeating: 0, count: 4)
+                guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
+                      read(file, &signature, 4) == 4, signature == Array("DIRC".utf8) else { continue }
+                _ = fchmod(file, permissions.applied(to: info.st_mode))
+            }
         }
     }
 
-    /// Gives every file that is new since `old` the permissions. Each is opened first, never through a link, and
-    /// has to be an index of the person's with no other name.
-    func share(except old: [String: ino_t]) {
-        for (name, number) in files() where old[name] != number {
-            let file = open(gitDirectory + "/" + name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard file >= 0 else { continue }
-            defer { close(file) }
-            var info = stat()
-            var signature = [UInt8](repeating: 0, count: 4)
-            guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
-                  read(file, &signature, 4) == 4, signature == Array("DIRC".utf8) else { continue }
-            _ = fchmod(file, info.st_mode & 0o777 | permissions)
-        }
-    }
+    func watch() -> Watch? { Watch(self) }
 }
 
 /// One repository's configuration, as far as running programs goes.
@@ -207,8 +253,8 @@ struct RepositoryConfiguration {
     /// Where settings put Git LFS's files, and whether they are the repository's.
     private(set) var lfsStorage: String?
     private(set) var ownsLFSStorage = false
-    /// What `core.sharedRepository` adds to a file's permissions (`SharedIndex`).
-    private(set) var sharedPermissions: mode_t = 0
+    /// What `core.sharedRepository` makes of a file's permissions (`SharedIndex`).
+    private(set) var sharedPermissions: SharedIndex.Permissions?
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -247,7 +293,7 @@ struct RepositoryConfiguration {
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             let isPersonal = scope == "system" || scope == "global"
             if key.section == "core" && key.name == "sharedrepository" && key.subsection.isEmpty {
-                sharedPermissions = SharedIndex.permissions(setting: end < entry.endIndex ? value : nil)
+                sharedPermissions = SharedIndex.Permissions(setting: end < entry.endIndex ? value : nil)
             }
             // One without a value changes nothing for Git LFS.
             if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty && end < entry.endIndex {
@@ -433,6 +479,12 @@ final class RepositoryTrust: @unchecked Sendable {
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
+        try prepare(repository, running: arguments).environment
+    }
+
+    /// `environment`, and the index when several people share it and git may replace it running `arguments`:
+    /// only `git diff` does, to save the file times it looked up.
+    func prepare(_ repository: GitRepository, running arguments: [String]) throws -> (environment: [String: String], sharedIndex: SharedIndex?) {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
         var lfsStorage: String?
@@ -485,13 +537,7 @@ final class RepositoryTrust: @unchecked Sendable {
             try set("filter", name, [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")])
         }
         if count > 0 { environment["GIT_CONFIG_COUNT"] = "\(count)" }
-        return environment
-    }
-
-    /// The index of `repository` when several people share it and git may replace it running `arguments`:
-    /// only `git diff` does, to save the file times it looked up.
-    func sharedIndex(of repository: GitRepository, running arguments: [String]) -> SharedIndex? {
-        Self.command(in: arguments) == "diff" ? (try? inspect(repository))?.sharedIndex : nil
+        return (environment, Self.command(in: arguments) == "diff" ? inspection.sharedIndex : nil)
     }
 
     /// Whether anything of the repository's is off right now.
@@ -612,8 +658,8 @@ final class RepositoryTrust: @unchecked Sendable {
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
         inspection.cookieURLs.formUnion(configuration.cookieURLs)
-        if !isSubmodule, configuration.sharedPermissions != 0 {
-            inspection.sharedIndex = SharedIndex(gitDirectory: gitDirectory, permissions: configuration.sharedPermissions)
+        if !isSubmodule, let permissions = configuration.sharedPermissions {
+            inspection.sharedIndex = SharedIndex(gitDirectory: gitDirectory, permissions: permissions)
         }
         let usesLFS = !configuration.lfsFilters.isEmpty
         if !usedLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {

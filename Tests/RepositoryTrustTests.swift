@@ -1274,9 +1274,19 @@ struct RepositoryTrustTests {
         #expect(wasListedAgain)
     }
 
+    private func mode(_ url: URL) throws -> Int {
+        try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
+    }
+
+    /// The index and shared index files in a git directory, by number.
+    private func indexes(in git: URL) throws -> [String: Int] {
+        try FileManager.default.contentsOfDirectory(atPath: git.path).filter { $0 == "index" || $0.hasPrefix("sharedindex.") }
+            .reduce(into: [:]) { $0[$1] = try FileManager.default.attributesOfItem(atPath: git.path + "/" + $1)[.systemFileNumber] as? Int }
+    }
+
     @Test("a team can still read the index git replaced, as its setting says", arguments: [
-        ("group", 0o660), ("true", 0o660), ("YES", 0o660), ("1", 0o660), ("0660", 0o660), ("0640", 0o640), ("all", 0o664), ("world", 0o664),
-        ("everybody", 0o664), ("2", 0o664), ("0664", 0o664), ("0666", 0o664), ("umask", 0o600), ("false", 0o600), ("0", 0o600),
+        ("group", 0o060), ("true", 0o060), ("YES", 0o060), ("1", 0o060), ("all", 0o064), ("world", 0o064), ("everybody", 0o064), ("2", 0o064),
+        ("0660", 0o660), ("0640", 0o640), ("0600", 0o600), ("0664", 0o664), ("0666", 0o664), ("umask", 0), ("false", 0), ("0", 0),
     ] as [(String, Int)], [false, true])
     func sharedIndex(setting: (value: String, mode: Int), isSplit: Bool) throws {
         let asker = Asker()
@@ -1290,77 +1300,113 @@ struct RepositoryTrustTests {
                 try fixture.git(["config", "splitIndex.maxPercentChange", "0"])
             }
             let git = fixture.directory.appendingPathComponent(".git")
-            let shared = SharedIndex(gitDirectory: git.path, permissions: 0)
-            let old = shared.files()
+            // What a new file gets from the umask, which the test can't change: other tests use it too.
+            let plain = fixture.directory.appendingPathComponent("plain").path
+            #expect(FileManager.default.createFile(atPath: plain, contents: nil))
+            let usual = try mode(URL(fileURLWithPath: plain))
+            let old = try indexes(in: git)
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
                                                   ofItemAtPath: fixture.directory.appendingPathComponent("file.txt").path)
             _ = try fixture.repository.workingChanges(scope: .all)
-            let new = shared.files().filter { old[$0.key] != $0.value }
+            let new = try indexes(in: git).filter { old[$0.key] != $0.value }
             #expect(new["index"] != nil)
             #expect(!isSplit || new.count > 1)
             for name in new.keys {
-                // The test can't change its own umask, which other tests use, so what git gave counts too.
-                let mode = try #require(try FileManager.default.attributesOfItem(atPath: git.path + "/" + name)[.posixPermissions] as? Int)
-                #expect(mode & setting.mode == setting.mode && mode & 0o002 == 0, "\(name) \(String(mode, radix: 8))")
-                if setting.mode == 0o600 { #expect(mode & 0o020 == 0) }
+                let found = try mode(git.appendingPathComponent(name))
+                #expect(found == (setting.mode >= 0o600 ? setting.mode : usual | setting.mode), "\(name) \(String(found, radix: 8))")
             }
         }
     }
 
-    @Test("only a new index of the person's gets a team's permissions", arguments: ["index", "sharedindex.a"])
-    func notShared(name: String) throws {
+    /// A folder standing in for a shared git directory, and an index of the person's elsewhere.
+    private func sharedFolder() throws -> (folder: URL, git: URL, mine: URL, shared: SharedIndex) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("git"), withIntermediateDirectories: true)
-        let mine = folder.appendingPathComponent("mine"), index = folder.appendingPathComponent("git/\(name)")
-        let shared = SharedIndex(gitDirectory: folder.path + "/git", permissions: 0o064)
-        func mode(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
-        func write(_ text: String, to url: URL) throws {
-            try Data(text.utf8).write(to: url)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        }
-        try write("DIRC and more", to: mine)
-        try FileManager.default.createSymbolicLink(at: index, withDestinationURL: mine)
-        shared.share(except: [:])
-        #expect(try mode(mine) == 0o600)
-        try FileManager.default.removeItem(at: index)
-        try FileManager.default.linkItem(at: mine, to: index)
-        shared.share(except: [:])
-        #expect(try mode(mine) == 0o600)
-        try FileManager.default.removeItem(at: index)
-        try write("secret", to: index)
-        shared.share(except: [:])
-        #expect(try mode(index) == 0o600)
-        try write("DIRC and more", to: index)
-        shared.share(except: shared.files())
-        #expect(try mode(index) == 0o600)
-        shared.share(except: [:])
-        #expect(try mode(index) == 0o664)
+        let git = folder.appendingPathComponent("git"), mine = folder.appendingPathComponent("mine/index")
+        for url in [git, mine.deletingLastPathComponent()] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        try writePrivately("DIRC and more", to: mine)
+        return (folder, git, mine, SharedIndex(gitDirectory: git.path, permissions: .all))
     }
 
-    @Test("git, Git LFS, and submodules aren't told about a team's setting")
+    private func writePrivately(_ text: String, to url: URL) throws {
+        try Data(text.utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    @Test("only a new index of the person's gets a team's permissions", arguments: ["index", "sharedindex.a"])
+    func notShared(name: String) throws {
+        let (folder, git, mine, shared) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = git.appendingPathComponent(name)
+        func share(_ change: () throws -> Void) throws {
+            try? FileManager.default.removeItem(at: index)
+            let watch = try #require(shared.watch())
+            try change()
+            watch.share()
+        }
+        try share { try FileManager.default.createSymbolicLink(at: index, withDestinationURL: mine) }
+        #expect(try mode(mine) == 0o600)
+        try share { try FileManager.default.linkItem(at: mine, to: index) }
+        #expect(try mode(mine) == 0o600)
+        try share { try writePrivately("secret", to: index) }
+        #expect(try mode(index) == 0o600)
+        try share { try writePrivately("DIRC and more", to: index) }
+        #expect(try mode(index) == 0o664)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: index.path)
+        try #require(shared.watch()).share()
+        #expect(try mode(index) == 0o600)
+    }
+
+    @Test("another repository put in the git directory's place while git runs is left alone", arguments: [false, true])
+    func swappedDirectory(isParent: Bool) throws {
+        let (folder, git, mine, _) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let inner = isParent ? git.appendingPathComponent("mine") : git
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let watch = try #require(SharedIndex(gitDirectory: inner.path, permissions: .all).watch())
+        try FileManager.default.moveItem(at: git, to: folder.appendingPathComponent("moved"))
+        try FileManager.default.createSymbolicLink(at: git, withDestinationURL: isParent ? folder : mine.deletingLastPathComponent())
+        #expect(FileManager.default.fileExists(atPath: inner.path + "/index"))
+        watch.share()
+        #expect(try mode(mine) == 0o600)
+        if !isParent { #expect(SharedIndex(gitDirectory: git.path, permissions: .all).watch() == nil) }
+    }
+
+    @Test("git, Git LFS, and submodules aren't told about a team's setting, and a submodule's own doesn't count")
     func settingStaysHere() throws {
         let asker = Asker()
         try asker.run {
             let fixture = try TemporaryGitRepository()
-            try fixture.git(["config", "core.sharedRepository", "all"])
-            #expect(try fixture.repository.run(["config", "core.sharedRepository"]) == "umask\n")
-            #expect(asker.trust.sharedIndex(of: fixture.repository, running: ["-c", "a.b=c", "diff", "--raw"])?.permissions == 0o064)
-            #expect(asker.trust.sharedIndex(of: fixture.repository, running: ["status"]) == nil)
+            let folder = fixture.directory.appendingPathComponent("sub")
+            try fixture.git(["init", "--quiet", folder.path])
+            let submodule = GitRepository(url: folder)
+            try submodule.launch(["-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "a"])
+            try submodule.launch(["config", "core.sharedRepository", "all"])
+            // One it would ask about, so that it is looked into.
+            try submodule.launch(["config", "filter.a.clean", "cat"])
+            let commit = String(decoding: try submodule.launch(["rev-parse", "HEAD"]), as: UTF8.self).trimmingCharacters(in: .newlines)
+            try fixture.git(["update-index", "--add", "--cacheinfo", "160000,\(commit),sub"])
+            func shared(_ repository: GitRepository, _ arguments: [String]) throws -> SharedIndex? {
+                try asker.trust.prepare(repository, running: arguments).sharedIndex
+            }
+            #expect(try shared(fixture.repository, ["diff"]) == nil)
+            #expect(asker.last.count == 1)
+            #expect(try shared(submodule, ["-c", "a.b=c", "diff", "--raw"])?.permissions == .all)
+            #expect(try shared(submodule, ["status"]) == nil)
+            #expect(try submodule.run(["config", "core.sharedRepository"]) == "umask\n")
         }
     }
 
     @Test("a sharing setting without a value means the group, and the last one counts")
     func sharingSetting() throws {
-        func permissions(_ listing: String) throws -> mode_t {
+        func permissions(_ listing: String) throws -> SharedIndex.Permissions? {
             try RepositoryConfiguration(listing: Data(listing.utf8), usedLFS: false).sharedPermissions
         }
         let key = "core.sharedrepository"
-        #expect(try permissions("local\0file:/x\0\(key)\0") == 0o060)
-        #expect(try permissions("local\0file:/x\0\(key)\n\0") == 0)
-        #expect(try permissions("global\0file:/x\0\(key)\nall\0local\0file:/y\0\(key)\ngroup\0") == 0o060)
-        #expect(try permissions("local\0file:/x\0\(key)\ngroup\0command\0command line:\0\(key)\nall\0") == 0o060)
-        #expect(try permissions("local\0file:/x\0core.a.sharedrepository\nall\0") == 0)
+        #expect(try permissions("local\0file:/x\0\(key)\0") == .group)
+        #expect(try permissions("local\0file:/x\0\(key)\n\0") == nil)
+        #expect(try permissions("global\0file:/x\0\(key)\nall\0local\0file:/y\0\(key)\ngroup\0") == .group)
+        #expect(try permissions("local\0file:/x\0\(key)\ngroup\0command\0command line:\0\(key)\nall\0") == .group)
+        #expect(try permissions("local\0file:/x\0core.a.sharedrepository\nall\0") == nil)
     }
 
     @Test("the question says what it asks about")

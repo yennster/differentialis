@@ -1189,12 +1189,11 @@ struct GitRepository: Sendable {
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
         func run() throws -> Data {
-            let trust = try RepositoryTrust.shared.environment(for: self, running: args)
-            let shared = RepositoryTrust.shared.sharedIndex(of: self, running: args)
-            let indexes = shared?.files() ?? [:]
-            defer { shared?.share(except: indexes) }
+            let trust = try RepositoryTrust.shared.prepare(self, running: args)
+            let index = trust.sharedIndex?.watch()
+            defer { index?.share() }
             do {
-                return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+                return try launch(args, input: input, timeout: timeout, environment: trust.environment.merging(environment) { $1 })
             } catch GitError.commandFailed(let message)
                 where Self.missingObjectMessages.contains(where: message.contains) && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
                 throw GitError.commandFailed("This needs a file the repository doesn’t have. Downloading it made git start itself again and again, so downloads are off until you reopen Differentialis.")

@@ -16,8 +16,8 @@ reaches `main` and CI publishes it.
   command. It now skips those that only hold folders and haven't changed. A link added later is still found.
 
 ### Fixed
-- **Shared repositories stay readable for the team.** With `core.sharedRepository` set to `group` or `all`, comparing
-  could leave an index that teammates couldn't read, depending on your umask.
+- **The index of a shared repository stays readable for the team.** With `core.sharedRepository` set, comparing could leave an
+  index that teammates couldn't read, depending on your umask. New Git LFS files still follow your umask.
 
 ## [0.11.0] — 2026-12-29
 
