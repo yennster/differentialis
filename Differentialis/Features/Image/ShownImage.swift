@@ -9,11 +9,18 @@ struct ShownImage {
     let pixelSize: CGSize
     /// That image's size in points, which Fit takes its proportions from.
     let naturalSize: CGSize
+    /// Set when no copy could be made, so there is nothing to draw.
+    var isTooLarge = false
 
     init(_ image: NSImage) {
         drawn = image
         pixelSize = image.pixelSize
         naturalSize = image.size
+    }
+
+    init(tooLarge image: NSImage) {
+        self.init(image)
+        isTooLarge = true
     }
 
     init(_ copy: NSImage, of original: NSImage) {
@@ -44,49 +51,63 @@ struct LoadedImage {
     let original: NSImage
     let shown: ShownImage
 
-    /// `nil` when `data` isn't an image, or is one too large to show even smaller.
-    init?(_ data: Data) {
-        guard let image = ImageDecoder.image(from: data), let shown = ImageReducer.shown(image, from: data) else { return nil }
+    init?(_ image: NSImage?, data: Data?, shouldStop: () -> Bool = { false }) {
+        guard let image, let data, !shouldStop() else { return nil }
         original = image
-        self.shown = shown
+        shown = ImageReducer.shown(image, from: data)
     }
 }
 
 /// Makes the smaller copies of images that macOS shows nothing for, without an error.
 enum ImageReducer {
-    /// The most memory making one copy may take.
+    /// The most memory making one copy may take where a smaller copy takes less.
     static let maximumBytes = 2 << 30
 
     /// The most memory an image, or a copy, may take once drawn. An image with 16 bits per channel reaches it
     /// with half the pixels.
     static let maximumDrawnBytes = ImageDiffRenderer.maximumOutputPixels * 4
 
-    /// The memory making a copy takes, as a share of the decoded image. Halving once decodes it whole. From two
-    /// halvings on ImageIO makes the copy as it reads the file (measured on macOS 26: 0.37 and 0.1).
-    private static func memoryShare(halvings: Int) -> Double {
-        switch halvings {
-        case ...1: 1.5
-        case 2: 0.4
-        default: 0.1
-        }
+    /// Decoding an image whole to make a copy, as a share of its decoded size.
+    private static let wholeShare = 1.5
+
+    /// The same from two halvings on, for a file that ImageIO makes the copy of as it reads it.
+    private static func streamedShare(halvings: Int) -> Double { halvings == 2 ? 0.4 : 0.1 }
+
+    /// The size in bytes of `image` as it is drawn: 4 per pixel, or 8 for more than 8 bits per channel.
+    private static func drawnBytesPerPixel(_ image: NSImage, _ size: DecodedSize) -> Double {
+        let isDeep = image.representations.contains { $0.bitsPerSample > 8 }
+        return max(size.bytesPerPixel, isDeep ? 8 : 4)
     }
 
-    /// `nil` when even the smallest copy would take more than `maximumBytes`, or can't be made.
     static func shown(_ image: NSImage, from data: Data, maximumDrawnBytes: Int = maximumDrawnBytes,
-                      maximumBytes: Int = maximumBytes) -> ShownImage? {
+                      maximumBytes: Int = maximumBytes,
+                      maximumWholeBytes: Int = ImageDiffRenderer.maximumBytes) -> ShownImage {
         let size = DecodedSize(image)
-        var halvings = ImageDiffRenderer.outputHalvings(
-            canvas: CGSize(width: size.width, height: size.height),
-            maximumPixels: Int(Double(maximumDrawnBytes) / size.bytesPerPixel))
+        let bytesPerPixel = drawnBytesPerPixel(image, size)
+        let decodedBytes = size.width * size.height * bytesPerPixel
+        var halvings = ImageDiffRenderer.outputHalvings(canvas: CGSize(width: size.width, height: size.height),
+                                                        maximumPixels: Int(Double(maximumDrawnBytes) / bytesPerPixel))
         guard halvings > 0, image.hasPixels else { return ShownImage(image) }
-        func fits(_ halvings: Int) -> Bool { size.bytes * memoryShare(halvings: halvings) <= Double(maximumBytes) }
-        while halvings < 3, !fits(halvings) { halvings += 1 }
-        guard fits(halvings) else { return nil }
-        // An image turned upright is in memory already, and its file isn't upright.
-        let copy = ImageDecoder.isTurned(data)
-            ? ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) }
-            : reduced(from: data, size: image.pixelSize, halvings: halvings)
-        return copy.map { ShownImage(ImageDiffRenderer.bitmapImage($0), of: image) }
+        let copy: CGImage?
+        if ImageDecoder.isTurned(data) {
+            // In memory already, and its file isn't upright.
+            copy = ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) }
+        } else if let file = ImageFile(data, size: image.pixelSize) {
+            func fits(_ halvings: Int) -> Bool {
+                decodedBytes * (halvings > 1 ? streamedShare(halvings: halvings) : wholeShare) <= Double(maximumBytes)
+            }
+            if file.isStreamed {
+                while halvings < 3, !fits(halvings) { halvings += 1 }
+                copy = !fits(halvings) ? nil : halvings > 1 ? file.thumbnail(halvings: halvings)
+                    : file.whole().flatMap { redrawn($0, halvings: halvings) }
+            } else {
+                copy = decodedBytes * wholeShare <= Double(maximumWholeBytes)
+                    ? file.whole().flatMap { redrawn($0, halvings: halvings) } : nil
+            }
+        } else {
+            copy = nil
+        }
+        return copy.map { ShownImage(ImageDiffRenderer.bitmapImage($0), of: image) } ?? ShownImage(tooLarge: image)
     }
 
     static func halved(_ length: Int, _ halvings: Int) -> Int { (length + (1 << halvings) - 1) >> halvings }
@@ -107,24 +128,46 @@ enum ImageReducer {
         guard memcmp(data, mark, mark.count) != 0 else { return nil }
         return context.makeImage()
     }
+}
 
-    /// `size` picks the image in a file that holds several. Read apart from the original, uncached, so that the
-    /// whole image doesn't stay in memory.
-    private static func reduced(from data: Data, size: CGSize, halvings: Int) -> CGImage? {
-        let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
-        let index = (0..<CGImageSourceGetCount(source)).first {
-            let properties = CGImageSourceCopyPropertiesAtIndex(source, $0, nil) as? [CFString: Any]
-            return (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue == size.width
-                && (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue == size.height
-        } ?? CGImageSourceGetPrimaryImageIndex(source)
-        guard halvings > 1 else {
-            return CGImageSourceCreateImageAtIndex(source, index, uncached).flatMap { redrawn($0, halvings: halvings) }
+/// An image's file, read apart from the original and uncached, so that the whole image doesn't stay in memory.
+private struct ImageFile {
+    private let source: CGImageSource
+    private let index: Int
+    private let size: CGSize
+    private static let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+
+    /// `size` picks the image in a file that holds several, and then the deepest, as `keepLargestBitmap` does.
+    init?(_ data: Data, size: CGSize) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, Self.uncached) else { return nil }
+        func number(_ key: CFString, _ index: Int) -> Double? {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            return (properties?[key] as? NSNumber)?.doubleValue
         }
-        return CGImageSourceCreateThumbnailAtIndex(source, index, [
+        let matching = (0..<CGImageSourceGetCount(source)).filter {
+            number(kCGImagePropertyPixelWidth, $0) == size.width && number(kCGImagePropertyPixelHeight, $0) == size.height
+        }
+        self.source = source
+        self.size = size
+        index = matching.max { (number(kCGImagePropertyDepth, $0) ?? 0) < (number(kCGImagePropertyDepth, $1) ?? 0) }
+            ?? CGImageSourceGetPrimaryImageIndex(source)
+    }
+
+    /// Whether ImageIO makes a small copy without decoding the whole image first.
+    var isStreamed: Bool {
+        guard CGImageSourceGetType(source) as String? == "public.png" else { return false }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+        return (png?[kCGImagePropertyPNGInterlaceType] as? NSNumber)?.intValue ?? 0 == 0
+    }
+
+    func whole() -> CGImage? { CGImageSourceCreateImageAtIndex(source, index, Self.uncached) }
+
+    func thumbnail(halvings: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: halved(Int(max(size.width, size.height)), halvings),
+            kCGImageSourceThumbnailMaxPixelSize: ImageReducer.halved(Int(max(size.width, size.height)), halvings),
         ] as CFDictionary)
     }
 }

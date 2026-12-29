@@ -187,7 +187,10 @@ struct ImageComparisonView: View {
 
     @ViewBuilder
     private var canvas: some View {
-        if let aImage, let bImage {
+        if [aImage, bImage].contains(where: { $0?.isTooLarge == true }), mode != .difference || aImage == nil || bImage == nil {
+            ContentUnavailableView("Images too large to show", systemImage: "photo.badge.exclamationmark")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let aImage, let bImage {
             Group {
                 switch mode {
                 case .twoUp: twoUp(aImage, bImage)
@@ -535,16 +538,28 @@ struct ImageComparisonView: View {
         decoding = stop
         let images = await withTaskCancellationHandler {
             await LargeWork.decoding.run {
-                let first = stop.isCancelled ? nil : data.0.flatMap { LoadedImage($0) }
-                let second = stop.isCancelled ? nil : data.1.flatMap { LoadedImage($0) }
+                let first = stop.isCancelled ? nil : data.0.flatMap { ImageDecoder.image(from: $0) }
+                let second = stop.isCancelled ? nil : data.1.flatMap { ImageDecoder.image(from: $0) }
                 return Unchecked((first, second))
             }
         } onCancel: {
             stop.cancel()
         }.value
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
-        loadedA = images.0
-        loadedB = images.1
+        // Copying a huge image can take a minute, which mustn't hold up the images of other windows.
+        let decoded = Unchecked(images)
+        let pair = await withTaskCancellationHandler {
+            await LargeWork.copying.run {
+                let first = LoadedImage(decoded.value.0, data: data.0, shouldStop: { stop.isCancelled })
+                let second = LoadedImage(decoded.value.1, data: data.1, shouldStop: { stop.isCancelled })
+                return Unchecked((first, second))
+            }
+        } onCancel: {
+            stop.cancel()
+        }.value
+        guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
+        loadedA = pair.0
+        loadedB = pair.1
         loadedSources = [a, b]
         diffState = .idle
         loadError = nil

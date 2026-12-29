@@ -22,7 +22,7 @@ reaches `main` and CI publishes it.
   objects still follow your umask.
 - **Two-Up, One-Up, and Split show very large images.** The panes stayed empty for an image of about 1 GB or
   more once decoded. One of over 200 million pixels, or 100 million at 16 bits per channel, is now drawn from
-  a smaller copy, while its size, zoom, and the pixel inspector still go by the original.
+  a smaller copy, while its size, zoom, and pixel positions are still the original's.
 - **A damaged image says so.** A file that only starts like an image showed as "0 × 0 px" in an empty pane. The
   other side now fills the view, with a note that this one couldn't be decoded.
 - **The pixel inspector says when images are too large to read,** instead of only that colors can't be read.
