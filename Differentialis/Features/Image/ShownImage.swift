@@ -135,7 +135,7 @@ private struct ImageFile {
     private let source: CGImageSource
     private let index: Int
     private let size: CGSize
-    private static let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    private static var uncached: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
 
     /// `size` picks the image in a file that holds several, and then the deepest, as `keepLargestBitmap` does.
     init?(_ data: Data, size: CGSize) {
