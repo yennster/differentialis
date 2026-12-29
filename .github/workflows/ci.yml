@@ -83,7 +83,8 @@ jobs:
     # retry asks for an Intel Mac instead, which is often free when those aren't. A re-run by a person
     # stays on Apple silicon, so re-running a failure there doesn't move it to Intel.
     runs-on: ${{ (inputs.intel || (github.triggering_actor == 'github-actions[bot]' && (github.run_attempt == 2 || github.run_attempt == 4))) && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 30
+    # Intel Macs take up to 27 minutes, and Apple silicon about 12.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

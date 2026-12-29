@@ -10,6 +10,17 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-29
+
+The Markdown preview reads more kinds of files, and now draws pictures, formulas, and diagrams.
+
+### Security
+- **Difference asks before it compares huge images.** A small file from someone else can hold an
+  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows how much
+  it needs and what your Mac has, and is only compared if you choose **Compare Anyway**. A rotated photo that
+  would take more than 2 GB to turn upright isn't opened. A PDF named like an image is measured by its page
+  size, not by the images inside it.
+
 ### Added
 - **Preview for MDX, Quarto, R Markdown, and Jupyter notebooks.** View As ▸ Preview now reads `.mdx`,
   `.qmd`, `.Rmd`, and `.ipynb` files. MDX components show by name with their properties, and notebooks
@@ -31,13 +42,6 @@ reaches `main` and CI publishes it.
   below the zoom controls.
 - **Difference shows very large results.** The picture could stay empty. One of over 200 million pixels is now
   drawn smaller, with every change kept and counted.
-
-### Security
-- **Difference asks before it compares huge images.** A small file from someone else can hold an
-  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows how much
-  it needs and what your Mac has, and is only compared if you choose **Compare Anyway**. A rotated photo that
-  would take more than 2 GB to turn upright isn't opened. A PDF named like an image is measured by its page
-  size, not by the images inside it.
 
 ## [0.10.0] — 2026-12-28
 
@@ -1129,7 +1133,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/yennster/differentialis/releases/tag/v0.11.0
 [0.10.0]: https://github.com/yennster/differentialis/releases/tag/v0.10.0
 [0.9.2]: https://github.com/yennster/differentialis/releases/tag/v0.9.2
 [0.9.1]: https://github.com/yennster/differentialis/releases/tag/v0.9.1
