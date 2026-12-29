@@ -1364,6 +1364,33 @@ struct RepositoryTrustTests {
         #expect(try mode(index) == 0o600)
     }
 
+    @Test("a comparison that starts while another has just replaced the index keeps the team's permissions")
+    func overlappingRuns() throws {
+        let (folder, git, _) = try sharedFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = git.appendingPathComponent("index")
+        func replace() throws {
+            Thread.sleep(forTimeInterval: 0.02)
+            try write("DIRC and more", mode: 0o600, to: index)
+        }
+        var first = SharedIndex(gitDirectory: git.path)
+        try replace()
+        var second = SharedIndex(gitDirectory: git.path)
+        first?.keepPermissions()
+        first = nil
+        #expect(try mode(index) == 0o664)
+        try replace()
+        second?.keepPermissions()
+        second = nil
+        #expect(try mode(index) == 0o664)
+        // Once none runs, what the index has counts again.
+        try replace()
+        first = SharedIndex(gitDirectory: git.path)
+        try replace()
+        first?.keepPermissions()
+        #expect(try mode(index) == 0o600)
+    }
+
     @Test("another repository put in a shared one's place, before or while git runs, stays private", arguments: [false, true], [false, true])
     func swappedDirectory(isParent: Bool, isBefore: Bool) throws {
         let (folder, git, mine) = try sharedFolder()

@@ -143,8 +143,35 @@ final class SharedIndex {
     /// With the modification date, as a new file can get the number of one just deleted.
     private struct Identity: Equatable { var device: dev_t, number: ino_t, seconds: Int, nanoseconds: Int }
 
+    private struct Directory: Hashable { var device: dev_t, number: ino_t }
+
+    /// The permissions in every directory where git runs now, and how many runs there are. One that starts
+    /// between another's new index and its permissions would otherwise take the wrong ones for the old index's.
+    private static let runs = Runs()
+    private final class Runs: @unchecked Sendable {
+        private let lock = NSLock()
+        private var known: [Directory: (permissions: mode_t, count: Int)] = [:]
+
+        func start(in directory: Directory, read: () -> mode_t?) -> mode_t? {
+            lock.withLock {
+                guard let permissions = known[directory]?.permissions ?? read() else { return nil }
+                known[directory, default: (permissions, 0)].count += 1
+                return permissions
+            }
+        }
+
+        func end(in directory: Directory) {
+            lock.withLock {
+                known[directory]?.count -= 1
+                if known[directory]?.count == 0 { known[directory] = nil }
+            }
+        }
+    }
+
     /// Kept open, since another folder can take its place.
     private let directory: Int32
+    private var run: Directory?
+    /// The old index's, but the owner can always read and write, and nobody outside the group can write.
     private var permissions: mode_t = 0
     private var old: [String: Identity] = [:]
 
@@ -159,13 +186,21 @@ final class SharedIndex {
     init?(gitDirectory: String) {
         directory = open(gitDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         var info = stat()
-        guard directory >= 0, fstatat(directory, "index", &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG,
-              let files = files() else { return nil }
-        permissions = info.st_mode & 0o664 | 0o600
+        guard directory >= 0, fstat(directory, &info) == 0, let files = files() else { return nil }
+        let place = Directory(device: info.st_dev, number: info.st_ino)
+        guard let permissions = Self.runs.start(in: place, read: {
+            guard fstatat(directory, "index", &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            return info.st_mode & 0o664 | 0o600
+        }) else { return nil }
+        self.permissions = permissions
+        run = place
         old = files
     }
 
-    deinit { if directory >= 0 { close(directory) } }
+    deinit {
+        if let run { Self.runs.end(in: run) }
+        if directory >= 0 { close(directory) }
+    }
 
     /// The index, and the files a split index lists changes to.
     private func files() -> [String: Identity]? {

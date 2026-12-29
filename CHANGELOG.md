@@ -18,7 +18,8 @@ reaches `main` and CI publishes it.
 ### Fixed
 - **The index of a shared repository stays readable for the team.** With `core.sharedRepository` set, comparing
   could leave an index that teammates couldn't read, depending on your umask. It now keeps the permissions it
-  had. New Git LFS files and downloaded objects still follow your umask.
+  had. If teammates can't read one now, run `chmod g+rw .git/index` once. New Git LFS files and downloaded
+  objects still follow your umask.
 
 ## [0.11.0] — 2026-12-29
 
