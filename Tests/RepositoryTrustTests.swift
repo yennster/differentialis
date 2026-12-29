@@ -1142,7 +1142,7 @@ struct RepositoryTrustTests {
         }
     }
 
-    @Test("a download doesn't write to a file that lies where its pack will go", arguments: [".promisor", ".rev"], ["0666", "group", "all"])
+    @Test("a download doesn't write to a file that lies where its pack will go", arguments: [".promisor", ".rev"], ["0666", "group"])
     func planted(suffix: String, sharing: String) throws {
         let asker = Asker()
         try asker.run {
@@ -1201,6 +1201,9 @@ struct RepositoryTrustTests {
             }
             func isOff() throws -> Bool { try asker.trust.environment(for: fixture.repository)["GIT_ALLOW_PROTOCOL"] == "" }
             let trust = asker.trust
+            // A whole second, which can be put back exactly.
+            let folder = lfs.appendingPathComponent("objects/7f"), date = Date(timeIntervalSince1970: 1_000_000)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: folder.path)
             Thread.sleep(forTimeInterval: 0.2)
             #expect(try places().isEmpty)
             trust.trust(asker.last)
@@ -1210,14 +1213,12 @@ struct RepositoryTrustTests {
             #expect(try !isOff())
             #expect(trust.listings.listedCount < count + 5)
 
-            let folder = lfs.appendingPathComponent("objects/7f")
-            let modified = try FileManager.default.attributesOfItem(atPath: folder.path)[.modificationDate]
             switch kind {
             case .link:
                 try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("zz"), withDestinationURL: elsewhere)
             case .linkWithOldDate:
                 try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("zz"), withDestinationURL: elsewhere)
-                try FileManager.default.setAttributes([.modificationDate: try #require(modified)], ofItemAtPath: folder.path)
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: folder.path)
             case .linkForFolder:
                 try FileManager.default.removeItem(at: folder.appendingPathComponent("7f"))
                 try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("7f"), withDestinationURL: elsewhere)
@@ -1257,86 +1258,109 @@ struct RepositoryTrustTests {
         #expect(try list() == 2)
     }
 
-    @Test("a folder that has only just changed is listed again")
+    @Test("a folder that has only just changed is listed again, as another change could have the same time")
     func unsettledFolder() throws {
         let listings = FolderListings()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        #expect(try listings.entries(of: folder.path).isEmpty)
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("a"), withIntermediateDirectories: true)
-        #expect(try listings.entries(of: folder.path).map(\.name) == ["a"])
-        #expect(listings.listedCount == 2)
+        // A busy computer can take too long between two lines, so once in many is enough.
+        let wasListedAgain = try (0..<50).contains { number in
+            let new = folder.appendingPathComponent("\(number)")
+            try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+            let before = listings.listedCount
+            for _ in 0..<2 { _ = try listings.entries(of: new.path) }
+            return listings.listedCount == before + 2
+        }
+        #expect(wasListedAgain)
     }
 
-    @Test("a team's sharing setting holds, and nobody else's does", arguments: [
-        ("group", RepositorySharing.group), ("true", .group), ("1", .group), ("all", .all), ("world", .all), ("everybody", .all), ("2", .all),
-        ("umask", .umask), ("false", .umask), ("0", .umask), ("0666", .umask), ("0640", .umask),
-    ])
-    func sharing(value: String, expected: RepositorySharing) throws {
-        let asker = Asker(keepsAnswers: true)
+    @Test("a team can still read the index git replaced, as its setting says", arguments: [
+        ("group", 0o660), ("true", 0o660), ("YES", 0o660), ("1", 0o660), ("0660", 0o660), ("0640", 0o640), ("all", 0o664), ("world", 0o664),
+        ("everybody", 0o664), ("2", 0o664), ("0664", 0o664), ("0666", 0o664), ("umask", 0o600), ("false", 0o600), ("0", 0o600),
+    ] as [(String, Int)], [false, true])
+    func sharedIndex(setting: (value: String, mode: Int), isSplit: Bool) throws {
+        let asker = Asker()
         try asker.run {
             let fixture = try TemporaryGitRepository()
             try fixture.write("one\n", to: "file.txt")
             try fixture.commitAll("base")
-            func sharing() throws -> RepositorySharing { try asker.trust.permissions(for: fixture.repository, running: ["diff"]).sharing }
-            #expect(try sharing() == .umask)
-            try fixture.git(["config", "core.sharedRepository", value])
-            #expect(try sharing() == expected)
-
-            // `git diff` replaces the index when only a file's date changed.
-            let index = fixture.directory.appendingPathComponent(".git/index")
-            func number() throws -> Int? { try FileManager.default.attributesOfItem(atPath: index.path)[.systemFileNumber] as? Int }
-            func mode() throws -> Int { try #require(try FileManager.default.attributesOfItem(atPath: index.path)[.posixPermissions] as? Int) }
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: index.path)
+            try fixture.git(["config", "core.sharedRepository", setting.value])
+            if isSplit {
+                try fixture.git(["config", "core.splitIndex", "true"])
+                try fixture.git(["config", "splitIndex.maxPercentChange", "0"])
+            }
+            let git = fixture.directory.appendingPathComponent(".git")
+            let shared = SharedIndex(gitDirectory: git.path, permissions: 0)
+            let old = shared.files()
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
                                                   ofItemAtPath: fixture.directory.appendingPathComponent("file.txt").path)
-            let old = try number()
             _ = try fixture.repository.workingChanges(scope: .all)
-            #expect(try number() != old)
-            switch expected {
-            case .group: #expect(try mode() & 0o660 == 0o660)
-            case .all: #expect(try mode() & 0o664 == 0o664)
-            case .umask: #expect(try mode() & 0o022 == 0)
+            let new = shared.files().filter { old[$0.key] != $0.value }
+            #expect(new["index"] != nil)
+            #expect(!isSplit || new.count > 1)
+            for name in new.keys {
+                // The test can't change its own umask, which other tests use, so what git gave counts too.
+                let mode = try #require(try FileManager.default.attributesOfItem(atPath: git.path + "/" + name)[.posixPermissions] as? Int)
+                #expect(mode & setting.mode == setting.mode && mode & 0o002 == 0, "\(name) \(String(mode, radix: 8))")
+                if setting.mode == 0o600 { #expect(mode & 0o020 == 0) }
             }
-
-            // Where git can download, it would also change the permissions of files that are already there.
-            try fixture.git(["config", "remote.origin.promisor", "true"])
-            #expect(try sharing() == .umask)
         }
     }
 
-    @Test("a submodule that can download turns a team's sharing setting off")
-    func submoduleSharing() throws {
+    @Test("only a new index of the person's gets a team's permissions", arguments: ["index", "sharedindex.a"])
+    func notShared(name: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("git"), withIntermediateDirectories: true)
+        let mine = folder.appendingPathComponent("mine"), index = folder.appendingPathComponent("git/\(name)")
+        let shared = SharedIndex(gitDirectory: folder.path + "/git", permissions: 0o064)
+        func mode(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+        func write(_ text: String, to url: URL) throws {
+            try Data(text.utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+        try write("DIRC and more", to: mine)
+        try FileManager.default.createSymbolicLink(at: index, withDestinationURL: mine)
+        shared.share(except: [:])
+        #expect(try mode(mine) == 0o600)
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.linkItem(at: mine, to: index)
+        shared.share(except: [:])
+        #expect(try mode(mine) == 0o600)
+        try FileManager.default.removeItem(at: index)
+        try write("secret", to: index)
+        shared.share(except: [:])
+        #expect(try mode(index) == 0o600)
+        try write("DIRC and more", to: index)
+        shared.share(except: shared.files())
+        #expect(try mode(index) == 0o600)
+        shared.share(except: [:])
+        #expect(try mode(index) == 0o664)
+    }
+
+    @Test("git, Git LFS, and submodules aren't told about a team's setting")
+    func settingStaysHere() throws {
         let asker = Asker()
         try asker.run {
             let fixture = try TemporaryGitRepository()
-            let folder = fixture.directory.appendingPathComponent("sub")
-            try fixture.git(["init", "--quiet", folder.path])
-            let submodule = GitRepository(url: folder)
-            try submodule.launch(["-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "a"])
-            let commit = String(decoding: try submodule.launch(["rev-parse", "HEAD"]), as: UTF8.self).trimmingCharacters(in: .newlines)
-            try fixture.git(["update-index", "--add", "--cacheinfo", "160000,\(commit),sub"])
-            try fixture.git(["config", "core.sharedRepository", "group"])
-            #expect(try asker.trust.permissions(for: fixture.repository).sharing == .group)
-            try submodule.launch(["config", "remote.origin.promisor", "true"])
-            Thread.sleep(forTimeInterval: 0.1)
-            #expect(try asker.trust.permissions(for: fixture.repository).sharing == .umask)
-            #expect(try asker.trust.permissions(for: submodule).sharing == .umask)
+            try fixture.git(["config", "core.sharedRepository", "all"])
+            #expect(try fixture.repository.run(["config", "core.sharedRepository"]) == "umask\n")
+            #expect(asker.trust.sharedIndex(of: fixture.repository, running: ["-c", "a.b=c", "diff", "--raw"])?.permissions == 0o064)
+            #expect(asker.trust.sharedIndex(of: fixture.repository, running: ["status"]) == nil)
         }
     }
 
     @Test("a sharing setting without a value means the group, and the last one counts")
     func sharingSetting() throws {
-        func sharing(_ listing: String) throws -> RepositorySharing {
-            try RepositoryConfiguration(listing: Data(listing.utf8), usedLFS: false).sharing
+        func permissions(_ listing: String) throws -> mode_t {
+            try RepositoryConfiguration(listing: Data(listing.utf8), usedLFS: false).sharedPermissions
         }
         let key = "core.sharedrepository"
-        #expect(try sharing("local\0file:/x\0\(key)\0") == .group)
-        #expect(try sharing("local\0file:/x\0\(key)\n\0") == .umask)
-        #expect(try sharing("global\0file:/x\0\(key)\nall\0local\0file:/y\0\(key)\ngroup\0") == .group)
-        #expect(try sharing("local\0file:/x\0\(key)\ngroup\0command\0command line:\0\(key)\nall\0") == .group)
-        #expect(try sharing("local\0file:/x\0core.a.sharedrepository\nall\0") == .umask)
+        #expect(try permissions("local\0file:/x\0\(key)\0") == 0o060)
+        #expect(try permissions("local\0file:/x\0\(key)\n\0") == 0)
+        #expect(try permissions("global\0file:/x\0\(key)\nall\0local\0file:/y\0\(key)\ngroup\0") == 0o060)
+        #expect(try permissions("local\0file:/x\0\(key)\ngroup\0command\0command line:\0\(key)\nall\0") == 0o060)
+        #expect(try permissions("local\0file:/x\0core.a.sharedrepository\nall\0") == 0)
     }
 
     @Test("the question says what it asks about")

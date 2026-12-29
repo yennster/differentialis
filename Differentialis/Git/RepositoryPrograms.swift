@@ -133,16 +133,51 @@ private struct ConfigurationKey {
     var aliasName: String { subsection.isEmpty ? name : subsection }
 }
 
-/// Who may read the files git writes in a repository: what git is told as `core.sharedRepository`.
-enum RepositorySharing: String, Sendable {
-    case umask, group, all
+/// A repository shared by several people (`core.sharedRepository`), whose index others have to be able to
+/// read. Git isn't told about the setting (`GitRepository.safeConfiguration`): it would pass it on to Git LFS, other
+/// programs, and submodules, which can write in the person's other folders, and it changes permissions by
+/// path, which can lead to any file. Only an index that git replaced gets them back here.
+struct SharedIndex: Sendable {
+    var gitDirectory: String
+    /// What the setting adds: reading and writing for the group, reading for everyone.
+    var permissions: mode_t
 
     /// Reads the setting's value as git does, or nil for a setting without one.
-    init(setting: Data?) {
-        self = switch setting.map({ String(decoding: $0, as: UTF8.self) }) {
-        case nil, "group", "true", "1": .group
-        case "all", "world", "everybody", "2": .all
-        default: .umask
+    static func permissions(setting: Data?) -> mode_t {
+        guard let setting else { return 0o060 }
+        let text = String(decoding: setting, as: UTF8.self)
+        switch text {
+        case "group": return 0o060
+        case "all", "world", "everybody": return 0o064
+        default: break
+        }
+        if ["true", "yes", "on"].contains(text.lowercased()) { return 0o060 }
+        guard let mode = mode_t(text, radix: 8) else { return 0 }
+        return mode == 1 ? 0o060 : mode == 2 ? 0o064 : mode & 0o600 == 0o600 ? mode & 0o064 : 0
+    }
+
+    /// The index, and the file a split index lists changes to, by number.
+    func files() -> [String: ino_t] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: gitDirectory)) ?? []
+        return names.reduce(into: [:]) { files, name in
+            guard name == "index" || name.hasPrefix("sharedindex.") else { return }
+            var info = stat()
+            if lstat(gitDirectory + "/" + name, &info) == 0 { files[name] = info.st_ino }
+        }
+    }
+
+    /// Gives every file that is new since `old` the permissions. Each is opened first, never through a link, and
+    /// has to be an index of the person's with no other name.
+    func share(except old: [String: ino_t]) {
+        for (name, number) in files() where old[name] != number {
+            let file = open(gitDirectory + "/" + name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard file >= 0 else { continue }
+            defer { close(file) }
+            var info = stat()
+            var signature = [UInt8](repeating: 0, count: 4)
+            guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
+                  read(file, &signature, 4) == 4, signature == Array("DIRC".utf8) else { continue }
+            _ = fchmod(file, info.st_mode & 0o777 | permissions)
         }
     }
 }
@@ -172,9 +207,8 @@ struct RepositoryConfiguration {
     /// Where settings put Git LFS's files, and whether they are the repository's.
     private(set) var lfsStorage: String?
     private(set) var ownsLFSStorage = false
-    /// `core.sharedRepository`, when it lets the person's group, or everyone, read what git writes. Other
-    /// modes don't count.
-    private(set) var sharing = RepositorySharing.umask
+    /// What `core.sharedRepository` adds to a file's permissions (`SharedIndex`).
+    private(set) var sharedPermissions: mode_t = 0
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -213,7 +247,7 @@ struct RepositoryConfiguration {
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             let isPersonal = scope == "system" || scope == "global"
             if key.section == "core" && key.name == "sharedrepository" && key.subsection.isEmpty {
-                sharing = RepositorySharing(setting: end < entry.endIndex ? value : nil)
+                sharedPermissions = SharedIndex.permissions(setting: end < entry.endIndex ? value : nil)
             }
             // One without a value changes nothing for Git LFS.
             if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty && end < entry.endIndex {
@@ -315,9 +349,7 @@ final class RepositoryTrust: @unchecked Sendable {
         var filtersToKeepOff: Set<Data> = []
         var hooks: Set<Data> = []
         var cookieURLs: Set<Data> = []
-        /// What the repository's settings say, and whether git may download objects there or in a submodule.
-        var sharing = RepositorySharing.umask
-        var canDownload = false
+        var sharedIndex: SharedIndex?
         /// Something couldn't be looked into, so everything stays off whatever is trusted.
         var isIncomplete = false
         /// Why git may only run commands that don't look for changes, such as a submodule that can't be checked.
@@ -401,14 +433,6 @@ final class RepositoryTrust: @unchecked Sendable {
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
-        try permissions(for: repository, running: arguments).environment
-    }
-
-    /// `environment`, and who may read what git writes. Git also changes the permissions of a file that already lies where a
-    /// downloaded object goes, which can be another name of any file of the person's, so a team's setting
-    /// holds only where git downloads none. What else git and Git LFS write is always a new file.
-    func permissions(for repository: GitRepository, running arguments: [String] = []) throws
-        -> (environment: [String: String], sharing: RepositorySharing) {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
         var lfsStorage: String?
@@ -461,8 +485,13 @@ final class RepositoryTrust: @unchecked Sendable {
             try set("filter", name, [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")])
         }
         if count > 0 { environment["GIT_CONFIG_COUNT"] = "\(count)" }
-        let mayShare = !inspection.canDownload && !inspection.isIncomplete && inspection.uncheckedChanges == nil
-        return (environment, mayShare ? inspection.sharing : .umask)
+        return environment
+    }
+
+    /// The index of `repository` when several people share it and git may replace it running `arguments`:
+    /// only `git diff` does, to save the file times it looked up.
+    func sharedIndex(of repository: GitRepository, running arguments: [String]) -> SharedIndex? {
+        Self.command(in: arguments) == "diff" ? (try? inspect(repository))?.sharedIndex : nil
     }
 
     /// Whether anything of the repository's is off right now.
@@ -472,11 +501,15 @@ final class RepositoryTrust: @unchecked Sendable {
 
     /// Whether git runs `arguments` without looking for changes in submodules, which runs git there.
     private static func staysOutOfSubmodules(_ arguments: [String]) -> Bool {
-        var rest = arguments[...]
-        while let first = rest.first, first.hasPrefix("-") { rest = rest.dropFirst(first == "-c" ? 2 : 1) }
-        guard let command = rest.first else { return true }
+        guard let command = command(in: arguments) else { return true }
         return ["cat-file", "check-ignore", "config", "diff-tree", "for-each-ref", "hash-object", "log", "ls-files",
                 "ls-tree", "merge-base", "rev-parse", "symbolic-ref"].contains(command)
+    }
+
+    private static func command(in arguments: [String]) -> String? {
+        var rest = arguments[...]
+        while let first = rest.first, first.hasPrefix("-") { rest = rest.dropFirst(first == "-c" ? 2 : 1) }
+        return rest.first
     }
 
     /// The transports built into git. Every other one is a program a URL names (`ext::sh …`, or `x://` for
@@ -579,8 +612,9 @@ final class RepositoryTrust: @unchecked Sendable {
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
         inspection.cookieURLs.formUnion(configuration.cookieURLs)
-        if !isSubmodule { inspection.sharing = configuration.sharing }
-        if configuration.canDownload { inspection.canDownload = true }
+        if !isSubmodule, configuration.sharedPermissions != 0 {
+            inspection.sharedIndex = SharedIndex(gitDirectory: gitDirectory, permissions: configuration.sharedPermissions)
+        }
         let usesLFS = !configuration.lfsFilters.isEmpty
         if !usedLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {
             inspection.filtersToKeepOff.formUnion(configuration.lfsFilters)
@@ -671,7 +705,8 @@ final class RepositoryTrust: @unchecked Sendable {
 }
 
 /// Enough about a path to notice that what reading it gives has changed: the file itself and, through any
-/// links, the one it leads to. The status-change time can't be set back, as the modification date can.
+/// links, the one it leads to. The status-change time can't be set back, as the modification date can, except on some
+/// file servers, by someone who could as well make the change just after it was looked for.
 struct FileState: Equatable {
     struct Status: Equatable {
         var isFolder: Bool

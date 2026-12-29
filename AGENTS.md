@@ -852,10 +852,11 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   `RepositoryTrust` calls `launch`, which skips all this. Compare names and commands as bytes: Swift calls
   differently composed text equal, and git doesn't. `RepositoryWrites` finds links that would have a
   download write outside the git directory, and they are asked about like programs. It looks before every
-  run; `FolderListings` keeps only what's in folders that hold nothing but folders, until their status-change time moves. A new place that git
+  run; `FolderListings` keeps only what's in folders that hold nothing but folders, until their status-change time moves.
+  `core.sharedRepository` stays off for git, which would hand it to Git LFS and submodules and change permissions through links;
+  `SharedIndex` gives an index that `git diff` replaced the team's permissions instead. A new place that git
   or Git LFS writes to goes there; housekeeping a viewer doesn't need is off in `safeConfiguration`. A new setting that makes git run a program goes in
-  `RepositoryConfiguration` (which also reads `core.sharedRepository`: it holds only where nothing can be downloaded, since git
-  then changes the permissions of files already there), and a new file it reads settings from in `inspect`'s evidence, each with a
+  `RepositoryConfiguration`, and a new file it reads settings from in `inspect`'s evidence, each with a
   test. Run git only through it. While git runs, `ProcessBox` watches its process group. A download inside a download,
   very deep nesting, or hundreds of programs (`ProcessGroup.isRunningAway`; a server can stay under a
   count alone) stops them all, and `runData` tries again with that repository's downloads and filters off until
