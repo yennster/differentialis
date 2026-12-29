@@ -49,7 +49,7 @@ struct ImageAlignmentTests {
 
     @MainActor
     private func render(_ image: NSImage, layout: AlignedCanvasLayout, viewSize: CGSize) throws -> [[RGBA]] {
-        let renderer = ImageRenderer(content: AlignedImageLayer(image: image, layout: layout,
+        let renderer = ImageRenderer(content: AlignedImageLayer(image: ShownImage(image), layout: layout,
                                                                 zoom: ZoomPanState(), viewSize: viewSize))
         renderer.scale = 1
         let cg = try #require(renderer.cgImage)
@@ -196,7 +196,7 @@ struct ImageAlignmentTests {
         let origin = ImagePlacement(layout: AlignedCanvasLayout([image.pixelSize]), viewSize: viewSize, zoom: zoom,
                                     displayScale: displayScale).origin
         let x = Int((origin.x * displayScale).rounded()), y = Int((origin.y * displayScale).rounded())
-        let out = try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize), displayScale: displayScale)
+        let out = try render(ZoomableImageLayer(image: ShownImage(image), zoom: zoom, viewSize: viewSize), displayScale: displayScale)
         expectSamePixels(out[y..<(y + 23)].map { Array($0[x..<(x + 41)]) }, source)
     }
 
@@ -209,9 +209,9 @@ struct ImageAlignmentTests {
         zoom.showActualPixels()
         let layout = AlignedCanvasLayout([image.pixelSize])
         let viewSize = CGSize(width: 41 / displayScale, height: 23 / displayScale)
-        expectSamePixels(try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize),
+        expectSamePixels(try render(ZoomableImageLayer(image: ShownImage(image), zoom: zoom, viewSize: viewSize),
                                     displayScale: displayScale), source)
-        expectSamePixels(try render(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize),
+        expectSamePixels(try render(AlignedImageLayer(image: ShownImage(image), layout: layout, zoom: zoom, viewSize: viewSize),
                                     displayScale: displayScale), source)
     }
 
@@ -223,7 +223,7 @@ struct ImageAlignmentTests {
         zoom.showActualPixels()
         let viewSize = CGSize(width: 60, height: 80)   // the shared 30 x 20 is centered, from (15, 30)
         for (image, other) in [(a, b), (b, a)] {
-            let out = try render(ZoomableImageLayer(image: image, alignedWith: other, zoom: zoom, viewSize: viewSize),
+            let out = try render(ZoomableImageLayer(image: ShownImage(image), alignedWith: ShownImage(other), zoom: zoom, viewSize: viewSize),
                                  displayScale: 1)
             let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: image)))
             for (x, y) in [(0, 0), (29, 19), (13, 7)] {
@@ -242,7 +242,7 @@ struct ImageAlignmentTests {
         clear.addRepresentation(rep)
         let b = makeImage(width: 40, height: 30)
         func split(_ a: NSImage, _ b: NSImage) throws -> [[RGBA]] {
-            try render(SplitImageView(a: a, b: b, fraction: .constant(0.5), zoom: ZoomPanState())
+            try render(SplitImageView(a: ShownImage(a), b: ShownImage(b), fraction: .constant(0.5), zoom: ZoomPanState())
                 .frame(width: 400, height: 300), displayScale: 1)
         }
         let withB = try split(clear, b), without = try split(clear, clear)
@@ -282,7 +282,7 @@ struct ImageAlignmentTests {
         zoom.showActualPixels()
         // Twice the canvas, so Fit (2x) and 1:1 differ. The shared top 20 rows are centered, which
         // puts the canvas at (20, 50).
-        let out = try render(AlignedImageLayer(image: b, layout: layout, zoom: zoom,
+        let out = try render(AlignedImageLayer(image: ShownImage(b), layout: layout, zoom: zoom,
                                                viewSize: CGSize(width: 80, height: 120)), displayScale: 1)
         let source = pixels(of: try #require(ImageDiffRenderer.cgImage(from: b)))
         #expect(isClose(out[50 + 5][20 + 5], source[5][5]))

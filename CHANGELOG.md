@@ -20,6 +20,13 @@ reaches `main` and CI publishes it.
   could leave an index that teammates couldn't read, depending on your umask. It now keeps the permissions it
   had. If teammates can't read one now, run `git add` on a changed file in Terminal once. New Git LFS files and downloaded
   objects still follow your umask.
+- **Two-Up, One-Up, and Split show very large images.** The panes stayed empty for an image of about 1 GB or
+  more once decoded, and Two-Up could leave one side empty for a smaller pair. An image that takes over 800 MB
+  decoded (200 million pixels, or 100 million at 16 bits per channel), or a pair that takes over 1 GB, is now
+  drawn from smaller copies, while the size, zoom, and pixel positions are still the original's.
+- **A damaged image says so.** A file that only starts like an image showed as "0 × 0 px" in an empty pane. The
+  other side now fills the view, with a note that this one couldn't be decoded.
+- **The pixel inspector says when images are too large to read,** instead of only that colors can't be read.
 
 ## [0.11.0] — 2026-12-29
 

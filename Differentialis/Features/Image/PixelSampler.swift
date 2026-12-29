@@ -4,9 +4,14 @@ import AppKit
 ///
 /// Decodes each image once, off the main actor, so that following the pointer only reads memory.
 final class PixelSampler: Sendable {
-    /// The most memory the decoded pair may take. Images can come from anyone, and a small file can
-    /// hold an enormous one.
-    static let maximumBytes = 512 << 20
+    /// The most memory reading a pair may take: the decoded images and their copies. Images can come from
+    /// anyone, and a small file can hold an enormous one.
+    static let maximumBytes = 1 << 30
+
+    enum Failure: Error {
+        case tooLarge
+        case unreadable
+    }
 
     let colorSpace: CGColorSpace
     /// The name of the color space the values are in, unless they are sRGB values from the files.
@@ -14,18 +19,22 @@ final class PixelSampler: Sendable {
     private let a: PixelBuffer?
     private let b: PixelBuffer?
 
-    /// `nil` when an image can't be read or the pair is too large, or once `shouldStop` returns true.
-    init?(a imageA: NSImage?, b imageB: NSImage?, shouldStop: () -> Bool = { false }) {
+    init(a imageA: NSImage?, b imageB: NSImage?, maximumBytes: Int = maximumBytes,
+         shouldStop: () -> Bool = { false }) throws(Failure) {
         let sources = [imageA, imageB].map { $0.flatMap { $0.pixelSize.width > 0 && $0.pixelSize.height > 0 ? $0 : nil } }
         // Before anything is decoded, since a PDF is drawn at its full size here.
-        let area = sources.compactMap { $0?.pixelSize }.reduce(0) { $0 + $1.width * $1.height }
-        guard area > 0, area * 4 <= CGFloat(Self.maximumBytes) else { return nil }
+        let sizes = sources.compactMap { $0.map { DecodedSize($0) } }
+        let decodedBytes = sizes.reduce(0) { $0 + $1.bytes }
+        guard decodedBytes > 0 else { throw .unreadable }
+        guard decodedBytes + sizes.reduce(0, { $0 + $1.width * $1.height * 4 }) <= Double(maximumBytes) else {
+            throw .tooLarge
+        }
 
         var images: [CGImage?] = []
         for source in sources {
-            if shouldStop() { return nil }
+            if shouldStop() { throw .unreadable }
             let image = source.flatMap(ImageDiffRenderer.cgImage(from:))
-            guard (image == nil) == (source == nil) else { return nil }
+            guard (image == nil) == (source == nil) else { throw .unreadable }
             images.append(image)
         }
         let present = images.compactMap { $0 }
@@ -34,10 +43,10 @@ final class PixelSampler: Sendable {
         // The second try is for a shared space a bitmap can't use, such as extended (HDR) ones.
         for space in [shared, p3] {
             let bytes = present.reduce(0.0) { $0 + PixelBuffer.bytes(for: $1, in: space) }
-            guard bytes <= Double(Self.maximumBytes) else { return nil }
+            guard decodedBytes + bytes <= Double(maximumBytes) else { throw .tooLarge }
             var buffers: [PixelBuffer?] = []
             for image in images {
-                if shouldStop() { return nil }
+                if shouldStop() { throw .unreadable }
                 buffers.append(image.flatMap { PixelBuffer($0, colorSpace: space) })
             }
             guard zip(images, buffers).allSatisfy({ ($0 == nil) == ($1 == nil) }) else { continue }
@@ -49,7 +58,7 @@ final class PixelSampler: Sendable {
             colorSpaceName = isSRGB ? (isConverted ? "sRGB" : nil) : NSColorSpace(cgColorSpace: space)?.localizedName
             return
         }
-        return nil
+        throw .unreadable
     }
 
     /// Both sides' colors at `pixel`; `nil` for a side that doesn't reach that far.

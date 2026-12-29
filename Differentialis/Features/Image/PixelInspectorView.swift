@@ -4,11 +4,18 @@ import SwiftUI
 /// panel and the marks read it, so following the pointer doesn't redraw the images.
 @MainActor @Observable
 final class PixelInspector {
-    enum Reading {
+    enum Reading: Sendable {
         case loading
         case ready(PixelSampler)
-        /// The images couldn't be read, or are too large to decode again.
-        case unavailable
+        case unavailable(PixelSampler.Failure)
+
+        var problem: String? {
+            switch self {
+            case .unavailable(.tooLarge): "Images too large to read colors"
+            case .unavailable(.unreadable): "Colors can’t be read"
+            case .loading, .ready: nil
+            }
+        }
     }
 
     var reading = Reading.loading
@@ -226,8 +233,8 @@ private struct PixelInspectorPanel: View {
                 position.frame(width: 126, alignment: .leading)
                 ForEach(["R", "G", "B", "A"], id: \.self) { channel($0).foregroundStyle(.secondary) }
             }
-            if case .unavailable = reading {
-                unavailable.gridCellAnchor(.leading)
+            if let problem = reading.problem {
+                unavailable(problem).gridCellColumns(5).gridCellAnchor(.leading)
             } else {
                 ForEach(sides) { row($0) }
                 if sides.count == 2 { deltaRow(delta(sides)) }
@@ -248,8 +255,8 @@ private struct PixelInspectorPanel: View {
     private func compactValues(_ sides: [Side]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             position
-            if case .unavailable = reading {
-                unavailable
+            if let problem = reading.problem {
+                unavailable(problem)
             } else {
                 ForEach(sides) { color($0) }
                 if sides.count == 2 {
@@ -270,8 +277,8 @@ private struct PixelInspectorPanel: View {
         Text(verbatim: "\(pixel.x), \(pixel.y)")
     }
 
-    private var unavailable: some View {
-        Text("Colors can’t be read").font(.system(size: 11)).foregroundStyle(.secondary)
+    private func unavailable(_ problem: String) -> some View {
+        Text(problem).font(.system(size: 11)).foregroundStyle(.secondary)
     }
 
     private func color(_ side: Side) -> some View {
@@ -335,11 +342,8 @@ private struct PixelInspectorPanel: View {
 
     private func spokenValues(_ sides: [Side]) -> String {
         var parts = ["Pixel \(pixel.x), \(pixel.y)"]
-        switch reading {
-        case .loading: return (parts + ["Reading colors"]).joined(separator: "; ")
-        case .unavailable: return (parts + ["Colors can’t be read"]).joined(separator: "; ")
-        case .ready: break
-        }
+        if let problem = reading.problem { return (parts + [problem]).joined(separator: "; ") }
+        if case .loading = reading { return (parts + ["Reading colors"]).joined(separator: "; ") }
         parts += sides.map { "\($0.id) \($0.color?.hex ?? "no pixel")" }
         if let delta = delta(sides) {
             parts.append(delta.isChanged
