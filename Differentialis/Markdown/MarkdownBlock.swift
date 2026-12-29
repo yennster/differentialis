@@ -22,9 +22,12 @@ struct MarkdownSpan: Hashable, Sendable {
     var picture: String?
     /// The footnote it refers to; the text is that note's number.
     var note: String?
+    /// The formula it is; the text is the formula's source.
+    var formula: MarkdownFormula?
 
     func looksLike(_ other: MarkdownSpan) -> Bool {
         style == other.style && link == other.link && image == other.image && picture == other.picture && note == nil && other.note == nil
+            && formula == other.formula
     }
 }
 
@@ -45,7 +48,8 @@ struct MarkdownText: Hashable, Sendable {
     mutating func append(_ span: MarkdownSpan) {
         guard !span.text.isEmpty else { return }
         guard let last = spans.last else { spans.append(span); return }
-        if last.looksLike(span) {
+        // Two formulas side by side stay two.
+        if span.formula == nil, last.looksLike(span) {
             spans[spans.count - 1].text += span.text
             return
         }
@@ -217,6 +221,7 @@ struct MarkdownBlock: Hashable, Sendable {
                 add(span.link.map { "l" + $0 } ?? "")
                 add(span.image.map { "i" + $0 } ?? "")
                 if let picture = span.picture { add(picture) }
+                if let formula = span.formula { add((formula.isDisplay ? "display formula " : "formula ") + formula.source) }
             }
         }
         for container in containers {
@@ -268,6 +273,12 @@ extension MarkdownBlock {
 
     /// Where its images are.
     var images: [String] { texts.flatMap { $0.spans.compactMap(\.image) } }
+
+    /// The distinct formulas in its text, in order.
+    var formulas: [MarkdownFormula] {
+        var seen = Set<MarkdownFormula>()
+        return texts.flatMap { $0.spans.compactMap(\.formula) }.filter { seen.insert($0).inserted }
+    }
 
     /// Notes which picture each image shows, so that a replaced one is a change.
     func showing(_ pictures: [ExactText: MarkdownPicture]) -> MarkdownBlock {

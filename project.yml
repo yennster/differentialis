@@ -15,6 +15,13 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     revision: 7653e0fd5fedeac1951de8059ca891396f8b808c   # 2.11.1
+  # Only for DifferentialisDrawing, never the app itself. Both draw text anyone could have written.
+  MermaidKit:
+    url: https://github.com/2389-research/mermaidkit
+    revision: d1e6de6d30728d1b829ccac836bf1abd2f6359e1
+  SwaTex:
+    url: https://github.com/phrasehq/swatex
+    revision: 712690daa4313aebb570f1f5a184f371199276c3   # 0.6.1
 targets:
   Differentialis:
     type: application
@@ -28,6 +35,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: Sparkle
+      - target: DifferentialisDrawing
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.differentialis.Differentialis
@@ -45,6 +53,38 @@ targets:
         CODE_SIGNING_ALLOWED: "YES"
         COMBINE_HIDPI_IMAGES: "YES"
         ENABLE_PREVIEWS: "YES"
+        DEAD_CODE_STRIPPING: "YES"
+  # Draws formulas and diagrams for the Markdown preview in a sandbox without the user's files or the network, so
+  # that a broken one can't harm or crash the app.
+  DifferentialisDrawing:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Drawing
+        excludes:
+          - Info.plist
+          - Drawing.entitlements
+          - Licenses.txt
+      - path: Drawing/Licenses.txt
+        buildPhase: resources
+      - path: Differentialis/Features/Markdown/DrawingService.swift
+    dependencies:
+      - package: MermaidKit
+        product: MermaidRender
+      - package: SwaTex
+        product: SwaTex
+      - package: SwaTex
+        product: SwaTexRender
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.differentialis.Differentialis.Drawing
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_FILE: Drawing/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Drawing/Drawing.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: "YES"
+        SKIP_INSTALL: "YES"
         DEAD_CODE_STRIPPING: "YES"
   DifferentialisTests:
     type: bundle.unit-test

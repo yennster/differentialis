@@ -7,8 +7,10 @@ Guidance for AI coding agents working in the **Differentialis** repository.
 Differentialis is a native **macOS 26 (Tahoe)** app for comparing and merging
 text, pasted snippets, images, and folders, with git built in. It is written in
 **Swift 6 / SwiftUI**, with AppKit bridges and Apple's Liquid Glass APIs. The diff,
-merge, and git engines have no third-party dependencies; **Sparkle is the sole
-package dependency**, used for in-app updates. Git runs through `/usr/bin/git`.
+merge, and git engines have no third-party dependencies, and **Sparkle is the only
+package in the app itself**, used for in-app updates. `Drawing/`, the sandboxed
+service that draws formulas and diagrams, also has MermaidKit and SwaTex. Don't add
+other packages, or link those two into the app. Git runs through `/usr/bin/git`.
 
 There is no backend, database, account system, or runtime service to start. App
 content comes from local files, in-memory text, and local git repositories;
@@ -133,6 +135,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/MarkdownDiffTests.swift` | Rendered Markdown diff: pairing edited blocks, highlights (words, style, links, checkboxes, table cells/rows/columns, code lines), list renumbering, front matter, byte equality, tracked-changes weaving that reduces to either version, excerpts of enormous blocks, column widths, bounded time |
 | `Tests/MarkdownMDXTests.swift` | MDX: components, properties, nesting, code and expressions, what stays Markdown, fences and comments, markers, `{r}` fences, depth and time limits, random text |
 | `Tests/MarkdownFootnoteTests.swift` | Footnote numbering and order, code left alone, adding a note, alert markers and kinds, time limits |
+| `Tests/MarkdownMathTests.swift` | Which `$` start a formula, code and prices left alone, whole-formula marks, which fences are drawings, time limits |
+| `Tests/MarkdownDrawingTests.swift` | (Mac only) The drawing service: formulas, diagrams, a crash that leaves the next drawing working, its sandbox, refused sizes |
 | `Tests/NotebookTests.swift` | Jupyter notebooks: cells, output (streams, errors, pictures and HTML named), reruns, damaged and hostile files |
 | `Tests/MarkdownParserTests.swift` | (Mac only) What Foundation's Markdown parser gives for the constructs the preview shows, links that may open, HTML kept as text, deep nesting, the size limit |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side, room for the copy arrows |
@@ -169,6 +173,7 @@ Differentialis/
 ├── DesignSystem/ Theme accessors/manager/import, Liquid Glass components, AppKit popover
 └── Resources/    Assets.xcassets, Info.plist, bundled differentialis launcher
 
+Drawing/          XPC service that draws formulas and diagrams, in a sandbox; its packages' licenses
 Tests/            Swift Testing suites; git tests create real temporary repositories
 docs/             User guides (features, shortcuts, command line), development.md, ROADMAP.md (backlog)
 site/             Static marketing site (HTML/CSS/JS), screenshots, llms.txt
@@ -584,6 +589,14 @@ nested repository. Paths are bytes there (`PicturePath`), never split as Swift t
 mark is another `Character`, but the system still sees a slash. Both sides name a picture by its SHA-256,
 part of the block's `key`, so a replaced one is a change; one that wasn't read gets an `id` the other side
 can't have. `MarkdownPictureFile` checks the format and pixel count from the header before anything decodes.
+
+Formulas (`MarkdownMath`, a pass like the others; not in MDX, where `$` is JavaScript's) and `mermaid` fences
+are drawn by the `Drawing/` service, never in the app: the packages crash on some broken input. The service has
+no access to the user's files or the network, refuses to run without its sandbox, and ends itself past `DrawingLimits`' time or
+memory. `MarkdownDrawings` asks for one at a time, remembers what broke it, and takes back plain pixels, whose
+size it checks. What can't be drawn shows its source. A formula is marked whole when any of it changed. When
+updating either package, read the changes, pin the new commit in `project.yml`, and update
+`Drawing/Licenses.txt`. The release signs the service with `Drawing.entitlements`, and stops if they are missing.
 
 ### Feature owners
 

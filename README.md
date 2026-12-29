@@ -108,4 +108,4 @@ dependencies; [Sparkle](https://sparkle-project.org) handles in-app updates.
 
 ## License
 
-[MIT](LICENSE) © Jenny Speelman
+[MIT](LICENSE) © Jenny Speelman. [Packages it uses to draw formulas and diagrams](Drawing/Licenses.txt)

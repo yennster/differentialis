@@ -226,11 +226,14 @@ struct MarkdownDiff: Sendable {
         var image: String?
         var picture: String?
         var note: String?
+        /// Whole, so that one changed symbol marks all of a formula: it is drawn as one.
+        var formula: MarkdownFormula?
     }
 
     private static func looks(_ text: MarkdownText) -> [Look] {
         text.spans.flatMap { span in
-            Array(repeating: Look(style: span.style, link: span.link, image: span.image, picture: span.picture, note: span.note), count: span.text.count)
+            Array(repeating: Look(style: span.style, link: span.link, image: span.image, picture: span.picture, note: span.note,
+                                  formula: span.formula), count: span.text.count)
         }
     }
 

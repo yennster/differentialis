@@ -19,6 +19,8 @@ struct MarkdownBlockView: View, Equatable {
     let pictures: [String: MarkdownPictureFile]
 
     @Environment(\.colorScheme) private var colorScheme
+    /// The formulas in its text that are drawn so far.
+    @State private var formulas: [MarkdownFormula: MarkdownDrawn] = [:]
 
     enum Change { case removed, added }
 
@@ -39,6 +41,79 @@ struct MarkdownBlockView: View, Equatable {
         margined
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkTooltip(links: links))
+            .task(id: FormulaStyle(isDark: colorScheme == .dark, size: textSize * Self.formulaScale)) { await drawFormulas() }
+            .onDisappear { formulas = formulas.mapValues(\.emptied) }
+    }
+
+    // MARK: - Formulas and diagrams
+
+    private struct FormulaStyle: Hashable {
+        var isDark: Bool
+        var size: Double
+    }
+
+    /// Formulas' letters are small for their size.
+    private static let formulaScale = 1.15
+    /// Formulas drawn in one block's text: each is a view of its own, unlike text. And the memory they may take.
+    private static let maximumFormulas = 200
+    private static let maximumFormulaBytes = 16 << 20
+
+    /// The size of the block's own text.
+    private var textSize: Double {
+        guard case .heading(let level, _) = block.content else { return size }
+        return size * [1.9, 1.45, 1.2, 1.05, 1, 1][min(max(level, 1), 6) - 1]
+    }
+
+    private func drawFormulas() async {
+        let wanted = block.formulas.prefix(Self.maximumFormulas)
+        guard !wanted.isEmpty else { return }
+        var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
+        var bytes = 0
+        var shown = ContinuousClock.now
+        for formula in wanted {
+            let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: true, isDisplay: formula.isDisplay)
+            let result = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark,
+                                                                  fontSize: textSize * Self.formulaScale))
+            guard !Task.isCancelled else { return }
+            bytes += result?.bytes ?? 0
+            guard bytes <= Self.maximumFormulaBytes else { break }
+            drawn[formula] = result
+            // Each update lays the text out again.
+            if ContinuousClock.now - shown > .milliseconds(200) {
+                // Those still to come keep their room.
+                formulas.merge(drawn) { $1 }
+                shown = .now
+            }
+        }
+        formulas = drawn
+    }
+
+    /// A formula as part of a line of text, tinted if it changed.
+    private func formulaText(_ drawn: MarkdownDrawn, _ source: String, _ change: Change?) -> Text {
+        let fill = change.map { NSColor(highlight($0)) }
+        let image = NSImage(size: drawn.size, flipped: false) { rect in
+            if let fill {
+                fill.setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+            }
+            if let image = drawn.image { NSGraphicsContext.current?.cgContext.draw(image, in: rect) }
+            return true
+        }
+        return Text(Image(nsImage: image)).baselineOffset(drawn.baseline - drawn.size.height)
+            .accessibilityLabel(Text(verbatim: source))
+    }
+
+    /// Set for a drawing that changed. It is marked whole.
+    private var drawingChange: Change? {
+        if let whole { return whole }
+        if version == .old { return removed.focus != nil || removed.language ? .removed : nil }
+        return added.focus != nil || added.language ? .added : nil
+    }
+
+    @ViewBuilder
+    private func drawingView(_ drawing: MarkdownDrawing, @ViewBuilder source: () -> some View) -> some View {
+        MarkdownDrawingView(drawing: drawing, fontSize: size * Self.formulaScale * 1.1,
+                            border: drawingChange.map { $0 == .removed ? Theme.removed : Theme.added }, source: source)
     }
 
     // MARK: - Titles and icons
@@ -70,6 +145,10 @@ struct MarkdownBlockView: View, Equatable {
     private var kind: Kind? {
         switch block.content {
         case .code(let language, _):
+            if let drawing = block.content.drawing {
+                return drawing.kind == .math ? Kind(title: "Formula", symbol: "function")
+                    : Kind(title: "Diagram", symbol: "point.3.connected.trianglepath.dotted")
+            }
             var detail: String?
             for case .cell(let count?) in block.containers { detail = String(count) }
             return Kind(title: language ?? "Code", symbol: "chevron.left.forwardslash.chevron.right", detail: detail)
@@ -82,7 +161,7 @@ struct MarkdownBlockView: View, Equatable {
 
     /// Code sits lower than text, inside its background.
     private var isInset: Bool {
-        if case .code = block.content { return true }
+        if case .code = block.content { return block.content.drawing == nil }
         return false
     }
 
@@ -267,8 +346,8 @@ struct MarkdownBlockView: View, Equatable {
     @ViewBuilder
     private var content: some View {
         switch block.content {
-        case .heading(let level, let text):
-            paragraph(text, size: size * [1.9, 1.45, 1.2, 1.05, 1, 1][min(max(level, 1), 6) - 1], weight: .bold)
+        case .heading(_, let text):
+            paragraph(text, size: textSize, weight: .bold)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             if layout == .icons, case .alert(let alert, isStart: true)? = block.containers.last {
@@ -284,7 +363,17 @@ struct MarkdownBlockView: View, Equatable {
                 paragraph(text, size: size)
             }
         case .code(let language, let text):
-            if layout == .cards, let kind { card(kind) { codeText(text) } } else { code(text, language: language) }
+            if let drawing = block.content.drawing {
+                if layout == .cards, let kind {
+                    card(kind) { drawingView(drawing) { codeText(text) }.padding(.horizontal, 12).padding(.vertical, 4) }
+                } else {
+                    drawingView(drawing) { code(text, language: language) }
+                }
+            } else if layout == .cards, let kind {
+                card(kind) { codeText(text) }
+            } else {
+                code(text, language: language)
+            }
         case .component(let component):
             componentView(component)
         case .output(let output):
@@ -468,11 +557,15 @@ struct MarkdownBlockView: View, Equatable {
         let limit = MarkdownExcerpt.cellCharacters(cells: rows.count * columns)
         let isCut = rows.count < table.rows.count || columns < table.alignments.count
             || rows.contains { row in table.rows[row].prefix(columns).contains { $0.count > limit } }
+        let withFormulas = rows.reduce(0) { $0 + table.rows[$1].prefix(columns).count { $0.spans.contains { $0.formula != nil } } }
+        let maximumFormulas = 2 * Self.maximumFormulas / max(1, withFormulas)
+        // Read here: cells that read it themselves aren't all redrawn when it changes.
+        let formulas = formulas
         return VStack(alignment: .leading, spacing: 6) {
             MarkdownTableLayout(columns: max(1, columns), minimum: minimumWidths(table, rows, columns)) {
                 ForEach(rows, id: \.self) { row in
                     ForEach(0..<columns, id: \.self) { column in
-                        cell(table, row, column, limit: limit)
+                        cell(table, row, column, limit: limit, formulas: formulas, maximumFormulas: maximumFormulas)
                             .clipped()
                             .overlay { Rectangle().strokeBorder(line, lineWidth: 0.5) }
                     }
@@ -494,7 +587,8 @@ struct MarkdownBlockView: View, Equatable {
         }
     }
 
-    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int) -> some View {
+    private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int,
+                      formulas: [MarkdownFormula: MarkdownDrawn], maximumFormulas: Int) -> some View {
         let text = column < table.rows[row].count ? table.rows[row][column] : MarkdownText()
         let place = MarkdownMarks.Cell(row: row, column: column)
         let count = text.count
@@ -510,7 +604,10 @@ struct MarkdownBlockView: View, Equatable {
         }
         return styled(text, changes: changes, size: size, weight: row == 0 ? .semibold : .regular,
                       range: MarkdownExcerpt.characters(count: count, focus: removed.cellFocus[place] ?? added.cellFocus[place],
-                                                        limit: limit))
+                                                        limit: limit),
+                      formulas: formulas,
+                      // All of a cell's or none.
+                      maximumFormulas: text.spans.count { $0.formula != nil } <= maximumFormulas ? maximumFormulas : 0)
             .multilineTextAlignment(alignment.text)
             .textSelection(.enabled)
             .padding(.horizontal, 8).padding(.vertical, 6)
@@ -547,19 +644,30 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func styled(_ text: MarkdownText, changes: [ChangedRange], size: CGFloat, weight: Font.Weight = .regular,
-                        range: Range<Int>) -> Text {
+                        range: Range<Int>, formulas: [MarkdownFormula: MarkdownDrawn]? = nil,
+                        maximumFormulas: Int = Self.maximumFormulas) -> Text {
+        let formulas = formulas ?? self.formulas
         var parts: [Text] = []
         var result = AttributedString()
         var offset = 0
-        var symbols = 0
+        var symbols = 0, drawnCount = 0
         let misleading = Set(text.links.lazy.filter(\.isMisleading).map(\.address))
         for span in text.spans {
             let characters = Array(span.text)
             defer { offset += characters.count }
             let shown = range.clamped(to: offset..<(offset + characters.count))
             guard !shown.isEmpty else { continue }
+            // A link's text has to stay text to be clicked.
+            if let formula = span.formula, span.link == nil, shown.count == characters.count, drawnCount < maximumFormulas,
+               let drawn = formulas[formula] {
+                drawnCount += 1
+                parts.append(Text(result))
+                result = AttributedString()
+                parts.append(formulaText(drawn, formula.source, changes.first { $0.range.overlaps(shown) }?.change))
+                continue
+            }
             var attributes = AttributeContainer()
-            let isCode = span.style.contains(.code), isHTML = span.style.contains(.html)
+            let isCode = span.style.contains(.code) || span.formula != nil, isHTML = span.style.contains(.html)
             var font = isCode || isHTML ? Theme.codeFont(size: size * 0.9)
                 : .system(size: size, weight: span.style.contains(.bold) ? .bold : weight)
             if span.style.contains(.italic) { font = font.italic() }

@@ -69,6 +69,7 @@ mac_only=(
     ImageAlignmentTests
     ImageDiffTests
     ImageOrientationTests
+    MarkdownDrawingTests
     MenuCommandTests
     MergeSessionTests
     PathBarControlsTests

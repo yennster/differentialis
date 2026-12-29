@@ -61,6 +61,8 @@ struct MarkdownWoven: Sendable {
             guard let woven = Self.weave(old, new, marks.left.text, marks.right.text) else { return nil }
             block.content = .paragraph(woven.text)
             (removed.text, added.text) = (woven.removed, woven.added)
+        // Two drawings don't combine into one.
+        case (.code, .code) where a.content.drawing != nil || b.content.drawing != nil: return nil
         case (.code(_, let old), .code(let language, let new)):
             let woven = Self.weaveLines(old, new)
             block.content = .code(language: language, woven.text)

@@ -162,6 +162,13 @@ jobs:
             sign "$SPARKLE"
           fi
 
+          # The process that draws formulas and diagrams. Its sandbox is the point of it, so a release
+          # without one must not ship.
+          DRAWING="$APP/Contents/XPCServices/DifferentialisDrawing.xpc"
+          sign --entitlements Drawing/Drawing.entitlements "$DRAWING"
+          codesign -d --entitlements - --xml "$DRAWING" 2>/dev/null | plutil -convert json -o - - \
+            | grep -q '"com.apple.security.app-sandbox":true' || { echo "::error::The drawing service has no sandbox."; exit 1; }
+
           # Any other bundled dylibs.
           find "$FRAMEWORKS" -type f -name "*.dylib" -print0 2>/dev/null \
             | xargs -0 -I{} codesign --force --options runtime --timestamp --sign "$IDENTITY" {} || true

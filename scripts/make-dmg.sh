@@ -28,6 +28,11 @@ rm -f "$OUT"
 sig="$(codesign -dvv "$APP" 2>&1 || true)"
 if echo "$sig" | grep -q "Signature=adhoc" || echo "$sig" | grep -qi "not signed"; then
   codesign --force --deep --sign - "$APP" 2>/dev/null || true
+  # Signing deep drops the drawing service's sandbox, and it doesn't run without one.
+  root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+  codesign --force --sign - --entitlements "$root/Drawing/Drawing.entitlements" \
+    "$APP/Contents/XPCServices/DifferentialisDrawing.xpc"
+  codesign --force --sign - "$APP"
 fi
 
 app_name="$(basename "$APP")"
