@@ -21,7 +21,18 @@ struct SyntaxMergeTests {
         fi
         \(merge)
         """
-        try source.write(to: script, atomically: true, encoding: .utf8)
+        // `cp` writes the script, not this process: a program another test starts meanwhile would hold a
+        // file being written here open for a moment, and Linux won't run one ("text file busy").
+        let text = folder.appendingPathComponent("script.txt")
+        try source.write(to: text, atomically: true, encoding: .utf8)
+        let copy = Process()
+        copy.executableURL = URL(fileURLWithPath: "/bin/cp")
+        copy.arguments = [text.path, script.path]
+        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+            copy.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+            do { try copy.run() } catch { continuation.resume(throwing: error) }
+        }
+        try #require(status == 0)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return try await body(SyntaxMerger(executable: script), folder)
     }

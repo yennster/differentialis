@@ -133,6 +133,115 @@ private struct ConfigurationKey {
     var aliasName: String { subsection.isEmpty ? name : subsection }
 }
 
+/// The index of a repository several people share (`core.sharedRepository`), while git runs. One that git
+/// puts in its place gets the permissions the old one had, so the others can still read it. Git isn't told about
+/// the setting (`GitRepository.safeConfiguration`): it would pass it on to Git LFS, other programs, and submodules,
+/// which can write in the person's other folders, and it changes permissions by path, which can lead to any file.
+/// The setting doesn't say which permissions to give, as someone could swap folders between reading it and here:
+/// whichever folder this is, its index stays as open as it was.
+final class SharedIndex {
+    /// With the modification date, as a new file can get the number of one just deleted.
+    private struct Identity: Equatable { var device: dev_t, number: ino_t, seconds: Int, nanoseconds: Int }
+
+    private struct Directory: Hashable { var device: dev_t, number: ino_t }
+
+    /// The permissions in every directory where git runs now, and how many runs there are. One that starts
+    /// between another's new index and its permissions would otherwise take the wrong ones for the old index's.
+    private static let runs = Runs()
+    private final class Runs: @unchecked Sendable {
+        private let lock = NSLock()
+        private var known: [Directory: (permissions: mode_t, count: Int)] = [:]
+
+        func start(in directory: Directory, read: () -> mode_t?) -> mode_t? {
+            lock.withLock {
+                guard let permissions = known[directory]?.permissions ?? read() else { return nil }
+                known[directory, default: (permissions, 0)].count += 1
+                return permissions
+            }
+        }
+
+        func end(in directory: Directory) {
+            lock.withLock {
+                known[directory]?.count -= 1
+                if known[directory]?.count == 0 { known[directory] = nil }
+            }
+        }
+    }
+
+    /// Kept open, since another folder can take its place.
+    private let directory: Int32
+    private var run: Directory?
+    /// The old index's, but the owner can always read and write, and nobody outside the group can write.
+    private var permissions: mode_t = 0
+    private var old: [String: Identity] = [:]
+
+    /// Whether a value of the setting, or nil for a setting without one, shares the repository.
+    static func isShared(setting: Data?) -> Bool {
+        guard let setting else { return true }
+        let text = String(decoding: setting, as: UTF8.self).lowercased()
+        return !["", "umask", "false", "no", "off"].contains(text) && Int(text) != 0
+    }
+
+    /// Fails when there is no index to keep the permissions of.
+    init?(gitDirectory: String) {
+        directory = open(gitDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        var info = stat()
+        guard directory >= 0, fstat(directory, &info) == 0, let files = files() else { return nil }
+        let place = Directory(device: info.st_dev, number: info.st_ino)
+        guard let permissions = Self.runs.start(in: place, read: {
+            guard fstatat(directory, "index", &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            return info.st_mode & 0o664 | 0o600
+        }) else { return nil }
+        self.permissions = permissions
+        run = place
+        old = files
+    }
+
+    deinit {
+        if let run { Self.runs.end(in: run) }
+        if directory >= 0 { close(directory) }
+    }
+
+    /// The index, and the files a split index lists changes to.
+    private func files() -> [String: Identity]? {
+        let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard copy >= 0 else { return nil }
+        guard let listing = fdopendir(copy) else { close(copy); return nil }
+        defer { closedir(listing) }
+        var files: [String: Identity] = [:]
+        while let entry = readdir(listing) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(validatingCString: $0) }
+            }
+            guard let name, name == "index" || name.hasPrefix("sharedindex.") else { continue }
+            var info = stat()
+            guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            #if canImport(Darwin)
+            let modified = info.st_mtimespec
+            #else
+            let modified = info.st_mtim
+            #endif
+            files[name] = Identity(device: info.st_dev, number: info.st_ino, seconds: modified.tv_sec, nanoseconds: modified.tv_nsec)
+        }
+        return files
+    }
+
+    /// Gives the permissions to every file put there since. Each has to be an index of the person's with no
+    /// other name, and is opened first, never through a link.
+    func keepPermissions() {
+        for (name, identity) in files() ?? [:] where old[name] != identity {
+            let file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard file >= 0 else { continue }
+            defer { close(file) }
+            var info = stat()
+            var signature = [UInt8](repeating: 0, count: 4)
+            guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
+                  read(file, &signature, 4) == 4, signature == Array("DIRC".utf8) else { continue }
+            _ = fchmod(file, permissions)
+        }
+    }
+}
+
 /// One repository's configuration, as far as running programs goes.
 struct RepositoryConfiguration {
     /// Programs to ask about: those the repository itself names. The same ones in the person's own
@@ -158,6 +267,8 @@ struct RepositoryConfiguration {
     /// Where settings put Git LFS's files, and whether they are the repository's.
     private(set) var lfsStorage: String?
     private(set) var ownsLFSStorage = false
+    /// Whether `core.sharedRepository` lets other people use the repository.
+    private(set) var isShared = false
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -195,6 +306,9 @@ struct RepositoryConfiguration {
             let savesCookiesFor = key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             let isPersonal = scope == "system" || scope == "global"
+            if key.section == "core" && key.name == "sharedrepository" && key.subsection.isEmpty {
+                isShared = SharedIndex.isShared(setting: end < entry.endIndex ? value : nil)
+            }
             // One without a value changes nothing for Git LFS.
             if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty && end < entry.endIndex {
                 lfsStorage = String(decoding: value, as: UTF8.self)
@@ -295,6 +409,8 @@ final class RepositoryTrust: @unchecked Sendable {
         var filtersToKeepOff: Set<Data> = []
         var hooks: Set<Data> = []
         var cookieURLs: Set<Data> = []
+        /// The git directory, if several people share it.
+        var sharedDirectory: String?
         /// Something couldn't be looked into, so everything stays off whatever is trusted.
         var isIncomplete = false
         /// Why git may only run commands that don't look for changes, such as a submodule that can't be checked.
@@ -306,6 +422,7 @@ final class RepositoryTrust: @unchecked Sendable {
     private let lock = NSLock()
     private let fileURL: URL?
     private let keepsEveryAnswer: Bool
+    let listings: FolderListings
     private var trusted: [RepositoryProgramSet.Place: Set<RepositoryProgram>] = [:]
     private var declined: Set<RepositoryProgramSet.Place> = []
     private var inspections: [Data: Inspection] = [:]
@@ -317,6 +434,7 @@ final class RepositoryTrust: @unchecked Sendable {
     init(fileURL: URL?, keepsEveryAnswer: Bool = false) {
         self.fileURL = fileURL
         self.keepsEveryAnswer = keepsEveryAnswer
+        listings = FolderListings(keepsEveryAnswer: keepsEveryAnswer)
         guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
         guard let sets = try? JSONDecoder().decode([LenientDecodable<RepositoryProgramSet>].self, from: data) else {
             let backup = fileURL.appendingPathExtension("corrupt")
@@ -376,6 +494,12 @@ final class RepositoryTrust: @unchecked Sendable {
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
+        try prepare(repository, running: arguments).environment
+    }
+
+    /// `environment`, and the git directory when several people share it and git may replace the index there running
+    /// `arguments`: only `git diff` does, to save the file times it looked up.
+    func prepare(_ repository: GitRepository, running arguments: [String]) throws -> (environment: [String: String], sharedDirectory: String?) {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
         var lfsStorage: String?
@@ -383,7 +507,7 @@ final class RepositoryTrust: @unchecked Sendable {
             let writes = found.writes
             var set = found.set
             do {
-                let outside = try writes.outsidePlaces()
+                let outside = try writes.outsidePlaces(listings: listings)
                 set.programs += outside.places
                 // It holds for git in the submodules too.
                 if index == 0 { lfsStorage = outside.lfsStorage }
@@ -428,7 +552,7 @@ final class RepositoryTrust: @unchecked Sendable {
             try set("filter", name, [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")])
         }
         if count > 0 { environment["GIT_CONFIG_COUNT"] = "\(count)" }
-        return environment
+        return (environment, Self.command(in: arguments) == "diff" ? inspection.sharedDirectory : nil)
     }
 
     /// Whether anything of the repository's is off right now.
@@ -438,11 +562,15 @@ final class RepositoryTrust: @unchecked Sendable {
 
     /// Whether git runs `arguments` without looking for changes in submodules, which runs git there.
     private static func staysOutOfSubmodules(_ arguments: [String]) -> Bool {
-        var rest = arguments[...]
-        while let first = rest.first, first.hasPrefix("-") { rest = rest.dropFirst(first == "-c" ? 2 : 1) }
-        guard let command = rest.first else { return true }
+        guard let command = command(in: arguments) else { return true }
         return ["cat-file", "check-ignore", "config", "diff-tree", "for-each-ref", "hash-object", "log", "ls-files",
                 "ls-tree", "merge-base", "rev-parse", "symbolic-ref"].contains(command)
+    }
+
+    private static func command(in arguments: [String]) -> String? {
+        var rest = arguments[...]
+        while let first = rest.first, first.hasPrefix("-") { rest = rest.dropFirst(first == "-c" ? 2 : 1) }
+        return rest.first
     }
 
     /// The transports built into git. Every other one is a program a URL names (`ext::sh …`, or `x://` for
@@ -545,6 +673,7 @@ final class RepositoryTrust: @unchecked Sendable {
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
         inspection.cookieURLs.formUnion(configuration.cookieURLs)
+        if !isSubmodule, configuration.isShared { inspection.sharedDirectory = gitDirectory }
         let usesLFS = !configuration.lfsFilters.isEmpty
         if !usedLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {
             inspection.filtersToKeepOff.formUnion(configuration.lfsFilters)
@@ -635,13 +764,15 @@ final class RepositoryTrust: @unchecked Sendable {
 }
 
 /// Enough about a path to notice that what reading it gives has changed: the file itself and, through any
-/// links, the one it leads to. The status-change time can't be set back, as the modification date can.
-private struct FileState: Equatable {
-    private struct Status: Equatable {
+/// links, the one it leads to. The status-change time can't be set back, as the modification date can, except on some
+/// file servers, by someone who could as well make the change just after it was looked for.
+struct FileState: Equatable {
+    struct Status: Equatable {
+        var isFolder: Bool
         var device: UInt64, number: UInt64, size: Int64, modified: TimeInterval, changed: TimeInterval
     }
 
-    private var link: Status?
+    private(set) var link: Status?
     private var target: Status?
     private var isLocal: Bool
 
@@ -655,7 +786,7 @@ private struct FileState: Equatable {
     }
 
     init(of path: String) {
-        link = Self.status { lstat(path, &$0) }
+        link = Self.status(path)
         target = Self.status { stat(path, &$0) }
         isLocal = Self.isLocal(path) && Self.isLocal(path.pathParts.folder)
     }
@@ -669,6 +800,9 @@ private struct FileState: Equatable {
         #endif
     }
 
+    /// The path itself, not what a link there leads to.
+    static func status(_ path: String) -> Status? { status { lstat(path, &$0) } }
+
     private static func status(_ read: (inout stat) -> Int32) -> Status? {
         var info = stat()
         guard read(&info) == 0 else { return nil }
@@ -678,7 +812,7 @@ private struct FileState: Equatable {
         let modified = info.st_mtim, changed = info.st_ctim
         #endif
         func seconds(_ time: timespec) -> TimeInterval { TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1e9 }
-        return Status(device: UInt64(truncatingIfNeeded: info.st_dev), number: UInt64(info.st_ino), size: Int64(info.st_size),
+        return Status(isFolder: info.st_mode & S_IFMT == S_IFDIR, device: UInt64(truncatingIfNeeded: info.st_dev), number: UInt64(info.st_ino), size: Int64(info.st_size),
                       modified: seconds(modified), changed: seconds(changed))
     }
 }
