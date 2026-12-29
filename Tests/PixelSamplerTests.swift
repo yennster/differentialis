@@ -26,8 +26,8 @@ struct PixelSamplerTests {
 
     @Test("Values are the ones in the file, row 0 at the top")
     func fileValues() throws {
-        let sampler = try #require(PixelSampler(a: image(width: 9, height: 5, color: pattern),
-                                                b: image(width: 4, height: 7) { x, y in [200, 100, 50, UInt8(40 * y)] }))
+        let sampler = try PixelSampler(a: image(width: 9, height: 5, color: pattern),
+                                                b: image(width: 4, height: 7) { x, y in [200, 100, 50, UInt8(40 * y)] })
         #expect(sampler.colorSpaceName == nil)
         for (x, y) in [(0, 0), (8, 0), (0, 4), (8, 4), (3, 2)] {
             let c = try #require(sampler.colors(at: PixelPoint(x: x, y: y)).a).bytes
@@ -45,13 +45,13 @@ struct PixelSamplerTests {
     func colorSpaces() throws {
         let p3 = space(CGColorSpace.displayP3)
         let red = { (_: Int, _: Int) -> [UInt8] in [255, 0, 0, 255] }
-        let same = try #require(PixelSampler(a: image(width: 2, height: 2, space: p3, color: red),
-                                             b: image(width: 2, height: 2, space: p3, color: red)))
+        let same = try PixelSampler(a: image(width: 2, height: 2, space: p3, color: red),
+                                             b: image(width: 2, height: 2, space: p3, color: red))
         #expect(same.colors(at: PixelPoint(x: 0, y: 0)).a?.hex == "#FF0000FF")
         #expect(same.colorSpaceName?.contains("P3") == true)
 
-        let mixed = try #require(PixelSampler(a: image(width: 2, height: 2, color: red),
-                                              b: image(width: 2, height: 2, space: p3, color: red)))
+        let mixed = try PixelSampler(a: image(width: 2, height: 2, color: red),
+                                              b: image(width: 2, height: 2, space: p3, color: red))
         let colors = mixed.colors(at: PixelPoint(x: 0, y: 0))
         #expect(colors.a != colors.b && colors.b?.hex == "#FF0000FF")
         #expect(mixed.colorSpaceName?.contains("P3") == true)
@@ -59,13 +59,13 @@ struct PixelSamplerTests {
 
     @Test("The magnified part keeps its place at the image's edges")
     func neighborhood() throws {
-        let sampler = try #require(PixelSampler(a: image(width: 9, height: 5, color: pattern),
-                                                b: image(width: 3, height: 3, color: pattern)))
+        let sampler = try PixelSampler(a: image(width: 9, height: 5, color: pattern),
+                                                b: image(width: 3, height: 3, color: pattern))
         let inside = try #require(sampler.neighborhoods(of: PixelPoint(x: 4, y: 2), radius: 2).a)
         #expect(inside.frame == CGRect(x: 0, y: 0, width: 5, height: 5))
         let corner = try #require(sampler.neighborhoods(of: PixelPoint(x: 0, y: 4), radius: 2).a)
         #expect(corner.frame == CGRect(x: 2, y: 0, width: 3, height: 3))
-        let cropped = try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(corner.image), b: nil))
+        let cropped = try PixelSampler(a: ImageDiffRenderer.bitmapImage(corner.image), b: nil)
         #expect(cropped.colors(at: PixelPoint(x: 0, y: 2)).a == sampler.colors(at: PixelPoint(x: 0, y: 4)).a)
         // B ends before this pixel, but some of it is still in view.
         let past = sampler.neighborhoods(of: PixelPoint(x: 4, y: 1), radius: 2).b
@@ -84,7 +84,7 @@ struct PixelSamplerTests {
 
     @Test("Grays are converted to sRGB, and that is said")
     func grayscale() throws {
-        let sampler = try #require(PixelSampler(a: gray([0, 20, 255]), b: gray([0, 21, 255])))
+        let sampler = try PixelSampler(a: gray([0, 20, 255]), b: gray([0, 21, 255]))
         #expect(sampler.colorSpaceName == "sRGB")
         #expect(sampler.colors(at: PixelPoint(x: 2, y: 0)).a?.hex == "#FFFFFFFF")
         let dark = sampler.colors(at: PixelPoint(x: 1, y: 0))
@@ -97,15 +97,15 @@ struct PixelSamplerTests {
     func agreesWithDifference() throws {
         let p3 = space(CGColorSpace.displayP3)
         let a = image(width: 16, height: 16) { x, y in [UInt8(x * 16), UInt8(y * 16), 93, 255] }
-        let source = try #require(PixelSampler(a: a, b: nil))
+        let source = try PixelSampler(a: a, b: nil)
         // The closest 8-bit Display P3 color to each sRGB one: nearly all are off by under one step.
-        let converted = try #require(PixelSampler(a: a, b: image(width: 1, height: 1, space: p3) { _, _ in [0, 0, 0, 255] }))
+        let converted = try PixelSampler(a: a, b: image(width: 1, height: 1, space: p3) { _, _ in [0, 0, 0, 255] })
         let b = image(width: 16, height: 16, space: p3) { x, y in
             let c = converted.colors(at: PixelPoint(x: x, y: y)).a!.bytes
             return [UInt8(c.r), UInt8(c.g), UInt8(c.b), 255]
         }
         #expect(source.colorSpaceName == nil)
-        let sampler = try #require(PixelSampler(a: a, b: b))
+        let sampler = try PixelSampler(a: a, b: b)
         var changed = 0
         for y in 0..<16 {
             for x in 0..<16 {
@@ -130,7 +130,7 @@ struct PixelSamplerTests {
             provider: indexes, decode: nil,
             shouldInterpolate: false, intent: .defaultIntent)))
         for other in [untagged, indexed] {
-            let sampler = try #require(PixelSampler(a: tagged, b: other))
+            let sampler = try PixelSampler(a: tagged, b: other)
             #expect(sampler.colorSpaceName == nil)
             #expect(sampler.colors(at: PixelPoint(x: 0, y: 0)).b?.hex == "#C86432FF")
             #expect(sampler.colors(at: PixelPoint(x: 1, y: 0)).b?.hex == "#0ADC82FF")
@@ -145,9 +145,27 @@ struct PixelSamplerTests {
             Issue.record("drawn")
             return true
         })
-        #expect(PixelSampler(a: huge, b: nil) == nil)
-        #expect(PixelSampler(a: image(width: 2, height: 2, color: pattern), b: huge) == nil)
-        #expect(PixelSampler(a: image(width: 2, height: 2, color: pattern), b: nil, shouldStop: { true }) == nil)
+        let small = image(width: 2, height: 2, color: pattern)
+        #expect(throws: PixelSampler.Failure.tooLarge) { try PixelSampler(a: huge, b: nil) }
+        #expect(throws: PixelSampler.Failure.tooLarge) { try PixelSampler(a: small, b: huge) }
+        #expect(throws: PixelSampler.Failure.unreadable) { try PixelSampler(a: small, b: nil, shouldStop: { true }) }
+        #expect(throws: PixelSampler.Failure.unreadable) { try PixelSampler(a: nil, b: nil) }
+    }
+
+    @Test("The limit counts the decoded images as well as their copies")
+    func limitCountsOriginals() throws {
+        let source = gray([1, 2, 3, 4])
+        // 4 pixels decoded at 4 bytes, copied at 8 since the color space changes.
+        #expect(throws: PixelSampler.Failure.tooLarge) { try PixelSampler(a: source, b: nil, maximumBytes: 47) }
+        _ = try PixelSampler(a: source, b: nil, maximumBytes: 48)
+    }
+
+    @Test("The panel says when images are too large, rather than unreadable")
+    @MainActor
+    func problems() {
+        #expect(PixelInspector.Reading.unavailable(.tooLarge).problem?.contains("too large") == true)
+        #expect(PixelInspector.Reading.unavailable(.unreadable).problem == "Colors can’t be read")
+        #expect(PixelInspector.Reading.loading.problem == nil)
     }
 
     @Test("Zoomed in, each pixel is where it is drawn", arguments: [false, true])
@@ -166,8 +184,8 @@ struct PixelSamplerTests {
                                        viewSize: viewSize, zoom: zoom, displayScale: 1)
         // The renderer blends neighboring pixels, but each stays on its own side of the middle value
         // well past its center, so this catches a drift of a quarter of a pixel.
-        let drawn = try render(ZoomableImageLayer(image: image, zoom: zoom, viewSize: viewSize), viewSize)
-        let source = try #require(PixelSampler(a: image, b: nil))
+        let drawn = try render(ZoomableImageLayer(image: ShownImage(image), zoom: zoom, viewSize: viewSize), viewSize)
+        let source = try PixelSampler(a: image, b: nil)
         func isLight(_ c: (r: Int, g: Int, b: Int, a: Int)) -> [Bool] { [c.r > 125, c.g > 125, c.b > 125] }
         var checked = 0
         for y in 0..<Int(image.pixelSize.height) {
@@ -211,8 +229,13 @@ struct PixelSamplerTests {
             let shared = ImagePlacement(layout: layout, viewSize: viewSize, zoom: zoom, displayScale: 1)
             let alone = ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size, alignedWith: other.pixelSize,
                                        viewSize: viewSize, zoom: zoom, displayScale: 1)
-            try check(AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: viewSize), image, shared, viewSize)
-            try check(ZoomableImageLayer(image: image, alignedWith: other, zoom: zoom, viewSize: viewSize), image, alone, viewSize)
+            // The image itself, and the smaller copy that a huge one is drawn from.
+            let copy = try #require(ImageDiffRenderer.cgImage(from: image).flatMap { ImageReducer.redrawn($0, halvings: 1) })
+            for shown in [ShownImage(image), ShownImage(ImageDiffRenderer.bitmapImage(copy), of: image)] {
+                try check(AlignedImageLayer(image: shown, layout: layout, zoom: zoom, viewSize: viewSize), image, shared, viewSize)
+                try check(ZoomableImageLayer(image: shown, alignedWith: ShownImage(other), zoom: zoom, viewSize: viewSize),
+                          image, alone, viewSize)
+            }
         }
     }
 
@@ -222,14 +245,14 @@ struct PixelSamplerTests {
             .environment(\.displayScale, 1))
         renderer.scale = 1
         let rendered = try #require(renderer.cgImage)
-        return try #require(PixelSampler(a: ImageDiffRenderer.bitmapImage(rendered), b: nil))
+        return try PixelSampler(a: ImageDiffRenderer.bitmapImage(rendered), b: nil)
     }
 
     @MainActor
     private func check(_ view: some View, _ image: NSImage, _ placement: ImagePlacement, _ viewSize: CGSize,
                        sourceLocation: SourceLocation = #_sourceLocation) throws {
         let drawn = try render(view, viewSize)
-        let source = try #require(PixelSampler(a: image, b: nil))
+        let source = try PixelSampler(a: image, b: nil)
         let block = 8
         var checked = 0
         for blockY in 0..<(Int(image.pixelSize.height) / block) {

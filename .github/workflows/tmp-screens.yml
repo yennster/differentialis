@@ -8,16 +8,32 @@ concurrency:
   group: tmp-screens-l44nqg
   cancel-in-progress: true
 jobs:
+  tests:
+    runs-on: macos-26-intel
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet $(for s in ShownImageTests PixelSamplerTests ImageAlignmentTests ImageOrientationTests ImageDiffTests ImageGeometryTests; do echo -only-testing:DifferentialisTests/$s; done)
   shots:
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 32
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: one, which: 'small rgba rgb'}
-          - {name: two, which: 'gray deep wide'}
-          - {name: three, which: 'big huge'}
+          - {name: small, which: small}
+          - {name: rgba, which: rgba}
+          - {name: deep, which: deep}
+          - {name: gray, which: gray}
+          - {name: big, which: big}
+          - {name: huge, which: huge}
+          - {name: wide, which: wide}
+          - {name: hatch, which: hatch}
     env: {WHICH: '${{ matrix.which }}'}
     steps:
       - uses: actions/checkout@v7
@@ -49,7 +65,7 @@ jobs:
         with: {name: '${{ matrix.name }}-probe', path: shots, retention-days: 5}
       - name: scenes
         run: bash tmpshots/scenes.sh
-        timeout-minutes: 14
+        timeout-minutes: 6
         continue-on-error: true
       - uses: actions/upload-artifact@v7
         if: always()

@@ -5,8 +5,8 @@ import ImageIO
 
 /// A zoomable, pannable image that drives a shared `ZoomPanState`.
 struct ZoomableImageView: View {
-    let image: NSImage
-    var alignedWith: NSImage?
+    let image: ShownImage
+    var alignedWith: ShownImage?
     let zoom: ZoomPanState
 
     var body: some View {
@@ -15,7 +15,7 @@ struct ZoomableImageView: View {
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
                 .inspectsPixels(in: geo, extent: image.pixelSize) {
-                    ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
+                    ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.naturalSize,
                                    alignedWith: alignedWith?.pixelSize, viewSize: geo.size, zoom: zoom, displayScale: $0)
                 }
         }
@@ -27,19 +27,19 @@ struct ZoomableImageView: View {
 /// One image centered in `viewSize` with the shared zoom and pan applied. Gestures are left to
 /// the caller.
 struct ZoomableImageLayer: View {
-    let image: NSImage
+    let image: ShownImage
     /// The image in the other pane. At actual pixels both are pinned to the top-left of one shared
     /// canvas, like the other modes, so the panes show the same region when the sizes differ.
-    var alignedWith: NSImage?
+    var alignedWith: ShownImage?
     let zoom: ZoomPanState
     let viewSize: CGSize
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        PlacedImage(image: image,
-                    placement: ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.size,
+        PlacedImage(image: image.drawn,
+                    placement: ImagePlacement(pixelSize: image.pixelSize, naturalSize: image.naturalSize,
                                               alignedWith: alignedWith?.pixelSize, viewSize: viewSize, zoom: zoom,
-                                              displayScale: displayScale),
+                                              displayScale: displayScale).reduced(by: image.reduction),
                     zoomScale: zoom.scale)
             .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
     }
@@ -199,10 +199,8 @@ extension AlignedCanvasLayout {
 /// whole canvas, so every layer built from the same layout stays registered. Gestures are left to
 /// the caller.
 struct AlignedImageLayer: View {
-    let image: NSImage
+    let image: ShownImage
     let layout: AlignedCanvasLayout
-    /// How many canvas pixels, across and down, one pixel of `image` stands for.
-    var reduction: CGFloat = 1
     let zoom: ZoomPanState
     let viewSize: CGSize
     @Environment(\.displayScale) private var displayScale
@@ -211,8 +209,7 @@ struct AlignedImageLayer: View {
         let fitScale = layout.fitScale(in: viewSize)
         let placement = ImagePlacement(layout: layout, viewSize: viewSize, zoom: zoom, displayScale: displayScale)
         ZStack(alignment: .topLeading) {
-            let uncovered = layout.uncoveredRects(for: CGSize(width: image.pixelSize.width * reduction,
-                                                              height: image.pixelSize.height * reduction))
+            let uncovered = layout.uncoveredRects(for: image.pixelSize)
             if !uncovered.isEmpty, fitScale > 0 {
                 // Under the image, so the hatch's edge, soft once enlarged, never covers its pixels.
                 // Drawn at the fit size and enlarged from there: at actual pixels a large canvas
@@ -222,7 +219,7 @@ struct AlignedImageLayer: View {
                     .scaleEffect(placement.pointsPerPixel.width / fitScale, anchor: .topLeading)
                     .offset(x: placement.origin.x, y: placement.origin.y)
             }
-            PlacedImage(image: image, placement: placement.reduced(by: reduction), zoomScale: zoom.scale)
+            PlacedImage(image: image.drawn, placement: placement.reduced(by: image.reduction), zoomScale: zoom.scale)
         }
         .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
         .accessibilityHidden(true)
@@ -231,14 +228,13 @@ struct AlignedImageLayer: View {
 
 /// A zoomable, pannable `AlignedImageLayer`, the aligned counterpart of `ZoomableImageView`.
 struct AlignedImageView: View {
-    let image: NSImage
+    let image: ShownImage
     let layout: AlignedCanvasLayout
-    var reduction: CGFloat = 1
     let zoom: ZoomPanState
 
     var body: some View {
         GeometryReader { geo in
-            AlignedImageLayer(image: image, layout: layout, reduction: reduction, zoom: zoom, viewSize: geo.size)
+            AlignedImageLayer(image: image, layout: layout, zoom: zoom, viewSize: geo.size)
                 .contentShape(Rectangle())
                 .zoomPanGestures(zoom)
                 .inspectsPixels(in: geo, extent: layout.canvas) {
@@ -682,6 +678,8 @@ enum ImageDecoder {
         }
         guard let image = NSImage(data: data) else { return nil }
         keepLargestBitmap(of: image)
+        // What AppKit gives for a file that only starts like an image.
+        guard image.pixelSize.width > 0, image.pixelSize.height > 0 else { return nil }
         return image
     }
 
@@ -724,7 +722,8 @@ enum ImageDecoder {
         let swaps = swapsDimensions(orientation)
         let width = swaps ? storedHeight : storedWidth
         let height = swaps ? storedWidth : storedHeight
-        guard width > 0, height > 0, let context = uprightContext(for: image, width: width, height: height) else {
+        guard width > 0, height > 0, let context = Self.context(for: image, width: width, height: height,
+                                                                   isDeep: needsDeepCopy(image)) else {
             return nil
         }
         // Core Graphics is bottom-up: these map the stored image, drawn at its own size, onto the
@@ -755,13 +754,13 @@ enum ImageDecoder {
         return context.makeImage()
     }
 
-    /// A bitmap context for the upright copy: the source's RGB color space where Core Graphics
-    /// supports it (else sRGB), at 16 bits for deep or translucent sources and 8 bits otherwise.
-    private static func uprightContext(for image: CGImage, width: Int, height: Int) -> CGContext? {
+    /// A bitmap context for a copy of `image`: its RGB color space where Core Graphics supports it (else
+    /// sRGB), at 16 bits per channel if `isDeep` and 8 bits otherwise.
+    static func context(for image: CGImage, width: Int, height: Int, isDeep: Bool) -> CGContext? {
         let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? srgb
         let premultipliedLast = CGImageAlphaInfo.premultipliedLast.rawValue
-        if needsDeepCopy(image),
+        if isDeep,
            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16,
                                    bytesPerRow: 0, space: space,
                                    bitmapInfo: premultipliedLast) {
@@ -816,9 +815,8 @@ extension NSImage {
     var hasPixels: Bool {
         representations.contains { $0.pixelsWide > 0 && $0.pixelsHigh > 0 && !($0 is NSPDFImageRep) }
     }
+}
 
-    var pixelDescription: String {
-        let p = pixelSize
-        return "\(Int(p.width)) × \(Int(p.height)) px"
-    }
+extension CGSize {
+    var pixelDescription: String { "\(Int(width)) × \(Int(height)) px" }
 }

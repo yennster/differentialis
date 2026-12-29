@@ -18,10 +18,10 @@ struct ImageGeometryTests {
         zoom.offset = CGSize(width: 7, height: -4)
         let full = ImagePlacement(layout: AlignedCanvasLayout([CGSize(width: 400, height: 200)]),
                                   viewSize: CGSize(width: 100, height: 100), zoom: zoom, displayScale: 2)
-        let reduced = full.reduced(by: 4)
+        let reduced = full.reduced(by: CGSize(width: 4, height: 2))
         #expect(reduced.origin == full.origin)
         #expect(reduced.pointsPerPixel.width * 100 == full.pointsPerPixel.width * 400)
-        #expect(reduced.pointsPerPixel.height * 50 == full.pointsPerPixel.height * 200)
+        #expect(reduced.pointsPerPixel.height * 100 == full.pointsPerPixel.height * 200)
     }
 
     @Test("Fit centers the canvas and maps its corners")

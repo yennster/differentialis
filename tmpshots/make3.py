@@ -19,11 +19,11 @@ def png(n,w,h,depth,ct,box=None):
         z.append(c.compress(r))
     z.append(c.flush())
     open(f'{d}/{n}','wb').write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',w,h,depth,ct,0,0,0))+ch(b'IDAT',b''.join(z))+ch(b'IEND',b''))
-S={'rgba':(16000,16384,8,6),'rgb':(16000,16384,8,2),'gray':(17000,17000,8,0),'deep':(12000,12000,16,6),'wide':(60000,2000,8,6),'big':(24000,24000,8,6),'small':(4000,3000,8,6),'huge':(40000,40000,8,2)}
+S={'rgba':(16000,16384,8,6),'rgb':(16000,16384,8,2),'gray':(17000,17000,8,0),'deep':(12000,12000,16,6),'wide':(60000,2000,8,6),'big':(24000,24000,8,6),'hatch':(14000,18000,8,2),'small':(4000,3000,8,6),'huge':(40000,40000,8,2)}
 for k in sys.argv[2:]:
     w,h,b,c=S[k]
     png(f'{k}-a.png',w,h,b,c); 
-    if k!='huge': png(f'{k}-b.png',w,h,b,c,(w//3,h//3,w//3+w//5,h//3+h//5))
+    png(f'{k}-b.png',w,h,b,c,(w//3,h//3,w//3+w//5,h//3+h//5)) if k!='hatch' else png('hatch-b.png',18000,13000,8,2,(6000,6000,9000,9000))
 good=open(f'{d}/small-a.png','rb').read() if 'small' in sys.argv else None
 if good:
     i=good.index(b'IDAT')
