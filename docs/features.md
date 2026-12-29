@@ -87,7 +87,9 @@ changelog aren't in the download yet.
 - The eyedropper button opens the **pixel inspector**: the position under the pointer, both sides' colors as
   hex and RGBA, the change in each channel, and the surrounding pixels enlarged. Values are the ones in the
   files when both use the same RGB color space; otherwise they are converted to one, and the panel names it.
-  A pair that needs more than 512 MB once decoded shows no colors.
+  A pair that would take more than 1 GB of memory to read shows no colors.
+- An image of over 200 million pixels (100 million at 16 bits per channel) is drawn from a smaller copy, so it looks coarser when zoomed in. Sizes
+  and positions are still the original's.
 - **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
   Its tolerance slider hides compression noise. A result of over 200 million pixels is drawn smaller, but every
   pixel is still compared and counted. A pair that would take more than 4 GB of memory to compare

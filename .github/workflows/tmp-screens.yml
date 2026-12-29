@@ -18,22 +18,21 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
-          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet $(for s in ShownImageTests PixelSamplerTests ImageAlignmentTests ImageOrientationTests ImageDiffTests ImageGeometryTests; do echo -only-testing:DifferentialisTests/$s; done)
+          xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet $(for s in ShownImageTests PixelSamplerTests ImageOrientationTests; do echo -only-testing:DifferentialisTests/$s; done)
   shots:
-    runs-on: macos-26-intel
-    timeout-minutes: 32
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: small, which: small}
-          - {name: rgba, which: rgba}
-          - {name: deep, which: deep}
-          - {name: gray, which: gray}
-          - {name: big, which: big}
-          - {name: huge, which: huge}
-          - {name: wide, which: wide}
-          - {name: hatch, which: hatch}
+          - {name: side17, which: side17, os: macos-26-intel}
+          - {name: tall20, which: tall20, os: macos-26-intel}
+          - {name: side30, which: side30, os: macos-26-intel}
+          - {name: side17-arm, which: side17, os: macos-26}
+          - {name: side60-arm, which: side60, os: macos-26}
+          - {name: deep, which: deep, os: macos-26-intel}
+          - {name: gray-arm, which: gray, os: macos-26}
     env: {WHICH: '${{ matrix.which }}'}
     steps:
       - uses: actions/checkout@v7
@@ -45,7 +44,7 @@ jobs:
         id: app
         with:
           path: build/Build/Products/Debug
-          key: tmp-app-O-${{ hashFiles('Differentialis/**', 'project.yml') }}
+          key: tmp-app-O-${{ runner.arch }}-${{ hashFiles('Differentialis/**', 'project.yml') }}
       - if: steps.app.outputs.cache-hit != 'true'
         run: |
           [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -63,6 +62,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: '${{ matrix.name }}-probe', path: shots, retention-days: 5}
+      - name: first
+        run: bash tmpshots/first.sh
+        timeout-minutes: 5
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: '${{ matrix.name }}-first', path: shots, retention-days: 5}
       - name: scenes
         run: bash tmpshots/scenes.sh
         timeout-minutes: 6

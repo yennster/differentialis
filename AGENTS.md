@@ -128,6 +128,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/ImageAlignmentTests.swift` | Split/One-Up shared canvas: fit scale, top-down uncovered rects, rendered alignment and hatch (also at 1:1); 1:1 rendered pixel for pixel, sharp or smooth drawing per scale and for vector images, Two-Up lined up at 1:1, Split with transparent images, the largest of several sizes in a file |
 | `Tests/ImageZoomTests.swift` | Fit and 1:1 scale math per screen scale, recentering, zoom limits, when pixels turn sharp, canvas backgrounds |
 | `Tests/ImageGeometryTests.swift` | Which pixel is under a point across Fit, 1:1, zoom, pan, screen scales, image sizes, and uneven DPI; which corner the pixel inspector's panel takes; hex colors and per-channel differences |
+| `Tests/ShownImageTests.swift` | Damaged files refused, smaller copies of huge images (decoded whole or streamed, the right version of several, original sizes kept) |
 | `Tests/PixelSamplerTests.swift` | Pixel inspector on real images: file values, color spaces and agreement with Difference, grayscale, the size limit, the enlarged part at edges, and points checked against what the views draw |
 | `Tests/ThemeImportTests.swift` | `.tmTheme` import (including code-color scopes), theme-file `syntax` and `moved` colors, hex colors, observable settings clamping |
 | `Tests/ColorblindThemeTests.swift` | Colorblind presets: change colors stay apart under simulated protanopia, deuteranopia, and tritanopia, WCAG AA contrast on canvas, chips, and badges, export/import round trip |
@@ -694,10 +695,10 @@ Important feature invariants:
   File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and
-  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner; "Compare Anyway" lifts the limit for that load only). macOS shows nothing for an image of 1 GB, and Core Graphics draws nothing into a bitmap of over 2 GB, neither with an error: a huge result is halved (`outputHalvings`), and pixels are read in checked bands (`topLeftRGBA16`).
+  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner; "Compare Anyway" lifts the limit for that load only). macOS shows nothing for an image of 1 GB, and Core Graphics draws nothing into a bitmap of over 2 GB, neither with an error: a huge result is halved (`outputHalvings`), the panes draw a huge original from a smaller copy (`ShownImage`, which carries the original's size; never lay out by `drawn`'s), and pixels are read in checked bands (`topLeftRGBA16`).
   Images can come from anyone and a small file can hold an enormous one: work out the
   memory (`DecodedSize`) and check a limit before anything decodes, rasterizes, or allocates a canvas
-  (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `PixelSampler.maximumBytes`), and run
+  (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `ImageReducer.maximumBytes`, `PixelSampler.maximumBytes`), and run
   work that can take gigabytes through `LargeWork`, since a limit per call doesn't bound overlapping calls.
   A ready render carries its `PixelDifferenceStats` and the tolerance it used; moving the
   Tolerance slider re-renders after a short debounce while the previous render stays visible (unless keeping it would pass the memory limit),

@@ -57,7 +57,7 @@ struct ShownImageTests {
     func untouched() throws {
         let data = try file([quarters(width: 40, height: 20)], as: .png)
         let image = try #require(ImageDecoder.image(from: data))
-        let shown = try #require(ImageReducer.shown(image, from: data, maximumPixels: 800))
+        let shown = try #require(ImageReducer.shown(image, from: data, maximumDrawnBytes: 3200))
         #expect(shown.drawn === image && shown.reduction == CGSize(width: 1, height: 1))
     }
 
@@ -65,23 +65,44 @@ struct ShownImageTests {
     func halved(deep: Bool) throws {
         let data = try file([quarters(width: 402, height: 200, deep: deep)], as: .png)
         let image = try #require(ImageDecoder.image(from: data))
-        let shown = try #require(ImageReducer.shown(image, from: data, maximumPixels: 402 * 200 - 1))
+        let shown = try #require(ImageReducer.shown(image, from: data, maximumDrawnBytes: 402 * 200 * (deep ? 8 : 4) - 1))
         #expect(shown.drawn.pixelSize == CGSize(width: 201, height: 100))
         #expect(shown.pixelSize == CGSize(width: 402, height: 200) && shown.naturalSize == image.size)
         #expect(shown.reduction == CGSize(width: 2, height: 2))
         try expectQuarters(shown)
     }
 
-    @Test("One too large to decode whole is read as a much smaller copy, or not at all")
+    @Test("One too large to decode whole is read as a smaller copy, or not at all")
     func streamed() throws {
         let data = try file([quarters(width: 800, height: 404)], as: .png)
         let image = try #require(ImageDecoder.image(from: data))
-        let shown = try #require(ImageReducer.shown(image, from: data, maximumPixels: 100_000, maximumBytes: 1))
-        #expect(shown.drawn.pixelSize.width == 100 && (50...51).contains(shown.drawn.pixelSize.height))
-        #expect(shown.pixelSize == CGSize(width: 800, height: 404))
-        #expect(abs(shown.reduction.height * shown.drawn.pixelSize.height - 404) < 0.001)
+        let decoded = 800 * 404 * 4
+        func shown(_ maximumBytes: Int) -> ShownImage? {
+            ImageReducer.shown(image, from: data, maximumDrawnBytes: decoded - 1, maximumBytes: maximumBytes)
+        }
+        for (limit, width) in [(decoded * 3 / 2, 400), (decoded * 3 / 2 - 1, 200), (decoded * 2 / 5 - 1, 100)] {
+            let shown = try #require(shown(limit))
+            #expect(shown.drawn.pixelSize.width == CGFloat(width), "\(limit)")
+            #expect(shown.pixelSize == CGSize(width: 800, height: 404))
+            #expect(abs(shown.reduction.height * shown.drawn.pixelSize.height - 404) < 0.001)
+            try expectQuarters(shown)
+        }
+        #expect(shown(decoded / 10 - 1) == nil)
+    }
+
+    @Test("The copy of a photo turned upright is upright too", arguments: [10_000_000, 400 * 200 * 4])
+    func turned(maximumBytes: Int) throws {
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.tiff.identifier as CFString, 1, nil))
+        // Stored a half turn from how it is shown.
+        CGImageDestinationAddImage(destination, try #require(ImageDecoder.upright(quarters(width: 400, height: 200), orientation: .down)),
+                                   [kCGImagePropertyOrientation: CGImagePropertyOrientation.down.rawValue] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        let image = try #require(ImageDecoder.image(from: data as Data))
+        let shown = try #require(ImageReducer.shown(image, from: data as Data, maximumDrawnBytes: 400 * 200 * 4 - 1,
+                                                    maximumBytes: maximumBytes))
+        #expect(shown.drawn.pixelSize.width < 400)
         try expectQuarters(shown)
-        #expect(ImageReducer.shown(image, from: data, maximumPixels: 100_000, maximumBytes: 1, maximumReadBytes: 1) == nil)
     }
 
     @Test("The copy is of the version that is compared when a file holds several")
@@ -89,8 +110,8 @@ struct ShownImageTests {
         let data = try file([quarters(width: 80, height: 40), quarters(width: 400, height: 160)], as: .tiff)
         let image = try #require(ImageDecoder.image(from: data))
         #expect(image.pixelSize == CGSize(width: 400, height: 160))
-        let shown = try #require(ImageReducer.shown(image, from: data, maximumPixels: 10_000, maximumBytes: 1))
-        #expect(shown.drawn.pixelSize == CGSize(width: 50, height: 20))
+        let shown = try #require(ImageReducer.shown(image, from: data, maximumDrawnBytes: 400 * 160, maximumBytes: 400 * 160 * 4))
+        #expect(shown.drawn.pixelSize == CGSize(width: 100, height: 40))
         try expectQuarters(shown)
     }
 }

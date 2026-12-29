@@ -696,6 +696,11 @@ enum ImageDecoder {
         image.size = largest.size
     }
 
+    /// Whether `image(from:)` turns the image in `data` upright.
+    static func isTurned(_ data: Data) -> Bool {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(orientation).map { $0 != .up } ?? false
+    }
+
     /// The orientation tag of the primary image in `source`, if it has one.
     static func orientation(of source: CGImageSource) -> CGImagePropertyOrientation? {
         let index = CGImageSourceGetPrimaryImageIndex(source)

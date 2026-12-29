@@ -54,27 +54,38 @@ struct LoadedImage {
 
 /// Makes the smaller copies of images that macOS shows nothing for, without an error.
 enum ImageReducer {
-    /// The most memory decoding an image whole to halve it may take.
+    /// The most memory making one copy may take.
     static let maximumBytes = 2 << 30
 
-    /// The largest image that is read at all. Reading one takes about a tenth of this and, on a slow Mac, over
-    /// a minute.
-    static let maximumReadBytes = 40 << 30
+    /// The most memory an image, or a copy, may take once drawn. An image with 16 bits per channel reaches it
+    /// with half the pixels.
+    static let maximumDrawnBytes = ImageDiffRenderer.maximumOutputPixels * 4
 
-    /// From this many halvings on, ImageIO makes a copy while it reads the file, without the whole image
-    /// ever being in memory.
-    private static let streamedHalvings = 3
+    /// The memory making a copy takes, as a share of the decoded image. Halving once decodes it whole. From two
+    /// halvings on ImageIO makes the copy as it reads the file (measured on macOS 26: 0.37 and 0.1).
+    private static func memoryShare(halvings: Int) -> Double {
+        switch halvings {
+        case ...1: 1.5
+        case 2: 0.4
+        default: 0.1
+        }
+    }
 
-    static func shown(_ image: NSImage, from data: Data, maximumPixels: Int = ImageDiffRenderer.maximumOutputPixels,
-                      maximumBytes: Int = maximumBytes, maximumReadBytes: Int = maximumReadBytes) -> ShownImage? {
+    /// `nil` when even the smallest copy would take more than `maximumBytes`, or can't be made.
+    static func shown(_ image: NSImage, from data: Data, maximumDrawnBytes: Int = maximumDrawnBytes,
+                      maximumBytes: Int = maximumBytes) -> ShownImage? {
         let size = DecodedSize(image)
-        let halvings = ImageDiffRenderer.outputHalvings(canvas: CGSize(width: size.width, height: size.height),
-                                                        maximumPixels: maximumPixels)
+        var halvings = ImageDiffRenderer.outputHalvings(
+            canvas: CGSize(width: size.width, height: size.height),
+            maximumPixels: Int(Double(maximumDrawnBytes) / size.bytesPerPixel))
         guard halvings > 0, image.hasPixels else { return ShownImage(image) }
-        let copy = size.bytes * 1.5 <= Double(maximumBytes)
+        func fits(_ halvings: Int) -> Bool { size.bytes * memoryShare(halvings: halvings) <= Double(maximumBytes) }
+        while halvings < 3, !fits(halvings) { halvings += 1 }
+        guard fits(halvings) else { return nil }
+        // An image turned upright is in memory already, and its file isn't upright.
+        let copy = halvings == 1 || ImageDecoder.isTurned(data)
             ? ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) }
-            : size.bytes <= Double(maximumReadBytes)
-                ? thumbnail(from: data, size: image.pixelSize, halvings: max(halvings, streamedHalvings)) : nil
+            : thumbnail(from: data, size: image.pixelSize, halvings: halvings)
         return copy.map { ShownImage(ImageDiffRenderer.bitmapImage($0), of: image) }
     }
 
