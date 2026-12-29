@@ -695,7 +695,7 @@ Important feature invariants:
   File Properties swaps width/height for quarter-turn orientations to match. SVG is routed
   to text in `ComparisonSource.kind` (AppKit can't rasterize it). Expensive Difference
   rendering runs off-main only when that mode needs it, is guarded by image revision, and
-  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner; "Compare Anyway" lifts the limit for that load only). macOS shows nothing for an image of 1 GB, and Core Graphics draws nothing into a bitmap of over 2 GB, neither with an error: a huge result is halved (`outputHalvings`), the panes draw a huge original from a smaller copy (`ShownImage`, which carries the original's size; never lay out by `drawn`'s), and pixels are read in checked bands (`topLeftRGBA16`).
+  ends in `DiffRenderState.ready`, `.failed`, or `.tooLarge` (an error view, never an endless spinner; "Compare Anyway" lifts the limit for that load only). macOS shows nothing for an image of 1 GB, and Core Graphics draws nothing into a bitmap of over 2 GB, neither with an error: a huge result is halved (`outputHalvings`), the panes draw a huge original from a smaller copy (`ShownImage`; the two sides share 1 GB, because an Intel Mac left the second of two 610 MB images empty. It carries the original's size; never lay out by `drawn`'s), and pixels are read in checked bands (`topLeftRGBA16`).
   Images can come from anyone and a small file can hold an enormous one: work out the
   memory (`DecodedSize`) and check a limit before anything decodes, rasterizes, or allocates a canvas
   (`ImageDiffRenderer.maximumBytes`, `ImageDecoder.maximumUprightBytes`, `ImageReducer.maximumBytes`, `PixelSampler.maximumBytes`), and run
