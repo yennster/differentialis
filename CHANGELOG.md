@@ -16,6 +16,11 @@ reaches `main` and CI publishes it.
   USB sticks, may not show every change, so nothing is skipped there now. That takes longer,
   most of all with many submodules or Git LFS files.
 
+### Fixed
+- **A commit with a short message no longer pushes the window's content out of view on macOS 27.** In a repository's
+  history, the sidebar looked empty, the list headers were missing, and the diff's controls sat under the toolbar
+  ([#259](https://github.com/yennster/differentialis/issues/259)).
+
 ## [0.11.1] — 2026-12-29
 
 This release fixes long hangs in folders with tens of thousands of files, and very large images that showed
