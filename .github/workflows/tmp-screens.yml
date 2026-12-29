@@ -15,11 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {name: p490, which: p490, os: macos-26-intel, raw: 0}
+          - {name: d490, which: d490, os: macos-26-intel, raw: 0}
           - {name: p784, which: p784, os: macos-26-intel, raw: 0}
-          - {name: d793, which: d793, os: macos-26-intel, raw: 0}
           - {name: d610, which: d610, os: macos-26-intel, raw: 0}
-          - {name: d793-arm, which: d793, os: macos-26, raw: 0}
-          - {name: rgba, which: rgba, os: macos-26-intel, raw: 0}
     env: {WHICH: '${{ matrix.which }}'}
     steps:
       - uses: actions/checkout@v7

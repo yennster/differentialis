@@ -550,8 +550,11 @@ struct ImageComparisonView: View {
         let decoded = Unchecked(images)
         let pair = await withTaskCancellationHandler {
             await LargeWork.copying.run {
-                let first = LoadedImage(decoded.value.0, data: data.0, shouldStop: { stop.isCancelled })
-                let second = LoadedImage(decoded.value.1, data: data.1, shouldStop: { stop.isCancelled })
+                let limits = ImageReducer.maximumDrawnBytes(decoded.value.0, decoded.value.1)
+                let first = LoadedImage(decoded.value.0, data: data.0, maximumDrawnBytes: limits.a,
+                                        shouldStop: { stop.isCancelled })
+                let second = LoadedImage(decoded.value.1, data: data.1, maximumDrawnBytes: limits.b,
+                                         shouldStop: { stop.isCancelled })
                 return Unchecked((first, second))
             }
         } onCancel: {

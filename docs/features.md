@@ -88,8 +88,9 @@ changelog aren't in the download yet.
   hex and RGBA, the change in each channel, and the surrounding pixels enlarged. Values are the ones in the
   files when both use the same RGB color space; otherwise they are converted to one, and the panel names it.
   A pair that would take more than 1 GB of memory to read shows no colors.
-- An image of over 200 million pixels (100 million at 16 bits per channel) is drawn from a smaller copy, so it looks coarser when zoomed in. Sizes
-  and positions are still the original's.
+- An image of over 200 million pixels (100 million at 16 bits per channel) is drawn from a smaller copy, so it
+  looks coarser when zoomed in. So is a side of over 125 million pixels (62 million at 16 bits) when the pair
+  would take more than 1 GB of memory. Sizes and positions are still the original's.
 - **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
   Its tolerance slider hides compression noise. A result of over 200 million pixels is drawn smaller, but every
   pixel is still compared and counted. A pair that would take more than 4 GB of memory to compare

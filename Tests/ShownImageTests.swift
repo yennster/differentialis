@@ -91,6 +91,27 @@ struct ShownImageTests {
         #expect(shown(decoded * 3 / 20 - 1).isTooLarge && !shown(decoded * 3 / 20 + 1).isTooLarge)
     }
 
+    @Test("Two images share the memory macOS draws both sides with")
+    func pairLimits() {
+        func image(_ width: Int, _ height: Int) -> NSImage {
+            let rep = NSCustomImageRep(size: CGSize(width: 10, height: 10), flipped: false) { _ in true }
+            rep.pixelsWide = width
+            rep.pixelsHigh = height
+            let image = NSImage(size: rep.size)
+            image.addRepresentation(rep)
+            return image
+        }
+        let small = image(1000, 1000), middle = image(15_000, 10_000), large = image(20_000, 10_000)
+        func limits(_ a: NSImage?, _ b: NSImage?) -> [Int] {
+            let limits = ImageReducer.maximumDrawnBytes(a, b)
+            return [limits.a, limits.b]
+        }
+        #expect(limits(large, nil) == [800_000_000, 500_000_000])
+        #expect(limits(large, small) == [800_000_000, 500_000_000])
+        #expect(limits(small, image(10_000, 10_000)) == [600_000_000, 800_000_000])
+        #expect(limits(middle, middle) == [500_000_000, 500_000_000])
+    }
+
     @Test("A photo is copied as it is read", arguments: [UTType.jpeg, .heic])
     func photos(type: UTType) throws {
         let data = try file([quarters(width: 800, height: 400)], as: type)

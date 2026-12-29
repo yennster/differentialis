@@ -51,10 +51,10 @@ struct LoadedImage {
     let original: NSImage
     let shown: ShownImage
 
-    init?(_ image: NSImage?, data: Data?, shouldStop: () -> Bool = { false }) {
+    init?(_ image: NSImage?, data: Data?, maximumDrawnBytes: Int, shouldStop: () -> Bool = { false }) {
         guard let image, let data, !shouldStop() else { return nil }
         original = image
-        shown = ImageReducer.shown(image, from: data)
+        shown = ImageReducer.shown(image, from: data, maximumDrawnBytes: maximumDrawnBytes)
     }
 }
 
@@ -66,6 +66,25 @@ enum ImageReducer {
     /// The most memory an image, or a copy, may take once drawn. An image with 16 bits per channel reaches it
     /// with half the pixels.
     static let maximumDrawnBytes = ImageDiffRenderer.maximumOutputPixels * 4
+
+    /// The most memory the two images of a pair may take together. On an Intel Mac, a pair of 610 MB each left
+    /// the second pane empty.
+    static let maximumPairBytes = 1_000_000_000
+
+    /// How much of `maximumPairBytes` each side may take: half, and what the other side leaves.
+    static func maximumDrawnBytes(_ a: NSImage?, _ b: NSImage?) -> (a: Int, b: Int) {
+        func limit(besides other: NSImage?) -> Int {
+            let taken = other.map { $0.hasPixels ? drawnBytes($0) : 0 } ?? 0
+            let left = max(Double(maximumPairBytes) - taken, Double(maximumPairBytes / 2))
+            return min(maximumDrawnBytes, Int(left))
+        }
+        return (limit(besides: b), limit(besides: a))
+    }
+
+    private static func drawnBytes(_ image: NSImage) -> Double {
+        let size = DecodedSize(image)
+        return size.width * size.height * drawnBytesPerPixel(image, size)
+    }
 
     /// The memory for decoding an image whole and copying it, as a share of its decoded size.
     private static let wholeShare = 1.5
@@ -81,7 +100,7 @@ enum ImageReducer {
                       maximumWholeBytes: Int = ImageDiffRenderer.maximumBytes) -> ShownImage {
         let size = DecodedSize(image)
         let bytesPerPixel = drawnBytesPerPixel(image, size)
-        let decodedBytes = size.width * size.height * bytesPerPixel
+        let decodedBytes = drawnBytes(image)
         var halvings = ImageDiffRenderer.outputHalvings(canvas: CGSize(width: size.width, height: size.height),
                                                         maximumPixels: Int(Double(maximumDrawnBytes) / bytesPerPixel))
         guard halvings > 0, image.hasPixels else { return ShownImage(image) }
