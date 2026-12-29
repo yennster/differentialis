@@ -1133,7 +1133,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/yennster/differentialis/releases/tag/v0.11.0
 [0.10.0]: https://github.com/yennster/differentialis/releases/tag/v0.10.0
 [0.9.2]: https://github.com/yennster/differentialis/releases/tag/v0.9.2
 [0.9.1]: https://github.com/yennster/differentialis/releases/tag/v0.9.1
