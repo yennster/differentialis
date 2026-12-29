@@ -25,6 +25,7 @@ sources=(
     App/SidebarOrder.swift
     Features/Folder/FolderEntry.swift
     Features/Folder/FolderList.swift
+    Features/Folder/FolderListing.swift
     Features/Folder/FolderScanOptions.swift
     Features/Folder/FolderTree.swift
     Features/Image/ImageGeometry.swift
