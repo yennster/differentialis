@@ -136,6 +136,21 @@ struct ShownImageTests {
         }
     }
 
+    @Test("A side of the same size is copied at the detail of the other one")
+    func matchingDetail() throws {
+        let png = try file([quarters(width: 800, height: 400)], as: .png)
+        let photo = try file([quarters(width: 800, height: 400)], as: .jpeg)
+        let small = try file([quarters(width: 400, height: 200)], as: .png)
+        func load(_ data: Data, _ halvings: Int) throws -> LoadedImage {
+            try #require(LoadedImage(ImageDecoder.image(from: data), data: data, halvings: halvings))
+        }
+        let coarse = try load(png, 2), fine = try load(photo, 1), other = try load(small, 0)
+        #expect(coarse.shown.drawn.pixelSize.width == 200 && fine.shown.drawn.pixelSize.width == 400)
+        #expect(fine.matching(coarse, data: photo) { false }.shown.drawn.pixelSize == CGSize(width: 200, height: 100))
+        #expect(coarse.matching(fine, data: png) { false }.shown.drawn === coarse.shown.drawn)
+        #expect(other.matching(coarse, data: small) { false }.shown.drawn === other.shown.drawn)
+    }
+
     @Test("A format that is always decoded whole is copied at the first size that can be drawn, or not at all")
     func decodedWhole() throws {
         let data = try file([quarters(width: 400, height: 200)], as: .bmp)

@@ -90,7 +90,8 @@ changelog aren't in the download yet.
   A pair that would take more than 1 GB of memory to read shows no colors.
 - An image of over 200 million pixels (100 million at 16 bits per channel) is drawn from a smaller copy, so it
   looks coarser when zoomed in. So is a side of over 125 million pixels (62 million at 16 bits) when the pair
-  would take more than 1 GB of memory. Sizes and positions are still the original's.
+  would take more than 1 GB of memory, and a side of the same size as one that is. Sizes and positions are still
+  the original's. GIF, TIFF, BMP, PSD, WebP, and interlaced PNG files that take over about 1.8 GB aren't shown.
 - **Difference** counts the changed pixels, for example "1,284 px differ (0.42%)" or "Pixel-identical".
   Its tolerance slider hides compression noise. A result of over 200 million pixels is drawn smaller, but every
   pixel is still compared and counted. A pair that would take more than 4 GB of memory to compare

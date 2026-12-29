@@ -551,7 +551,8 @@ struct ImageComparisonView: View {
         let show: @Sendable () -> Unchecked<(LoadedImage?, LoadedImage?)> = {
             let first = LoadedImage(decoded.value.0, data: data.0, halvings: halvings.a, shouldStop: { stop.isCancelled })
             let second = LoadedImage(decoded.value.1, data: data.1, halvings: halvings.b, shouldStop: { stop.isCancelled })
-            return Unchecked((first, second))
+            return Unchecked((first?.matching(second, data: data.0) { stop.isCancelled },
+                              second?.matching(first, data: data.1) { stop.isCancelled }))
         }
         let pair: (LoadedImage?, LoadedImage?)
         if halvings.a > 0 || halvings.b > 0 {

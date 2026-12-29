@@ -56,6 +56,15 @@ struct LoadedImage {
         original = image
         shown = ImageReducer.shown(image, from: data, halvings: halvings)
     }
+
+    /// Copied at the detail of `other`, when that has the same size but had to be made smaller to fit in memory.
+    func matching(_ other: LoadedImage?, data: Data?, shouldStop: () -> Bool) -> LoadedImage {
+        guard let other, !other.shown.isTooLarge, !shown.isTooLarge, other.original.hasPixels, original.hasPixels,
+              other.original.pixelSize == original.pixelSize, other.shown.reduction.width > shown.reduction.width * 1.5
+        else { return self }
+        let halvings = Int(log2(other.shown.reduction.width).rounded())
+        return LoadedImage(original, data: data, halvings: halvings, shouldStop: shouldStop) ?? self
+    }
 }
 
 /// Makes the smaller copies of images that macOS shows nothing for, without an error.
