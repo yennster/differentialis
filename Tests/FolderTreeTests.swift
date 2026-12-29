@@ -227,6 +227,19 @@ struct FolderListTreeTests {
         #expect(list.stepOut(from: "c") == nil && list.stepOut(from: "gone") == nil)
     }
 
+    @Test("from a file that a collapsed folder hides, arrow keys act on the closest listed folder")
+    func arrowKeysFromHiddenFile() {
+        var list = list([entry("a/b/c/x"), entry("a/y"), entry("d/e/z"), entry("root")])
+        list.collapseAll()
+        #expect(list.stepOut(from: "a/b/c/x") == "a/")
+        #expect(outline(list.rows) == ["> a ~2", "> d/e ~1", "root"])
+        #expect(list.stepIn(from: "a/b/c/x") == "a/")
+        #expect(outline(list.rows) == ["v a ~2", "  > b/c ~1", "  y", "> d/e ~1", "root"])
+        #expect(list.stepOut(from: "a/b/c/x") == "a/b/")
+        #expect(list.stepIn(from: "d/e/z") == "d/")
+        #expect(list.stepIn(from: "a/gone") == nil && list.stepOut(from: "a/gone") == nil)
+    }
+
     @Test("the open file stays open while a folder is highlighted, collapsed, or deselected")
     func selection() {
         var list = list([entry("a/x"), entry("b/y")])
@@ -259,6 +272,15 @@ struct FolderListTreeTests {
         list.replace(entries: [], issueCount: 0)
         selection.update(for: list)
         #expect(selection == FolderSelection())
+    }
+
+    @Test("collapsing a highlighted folder's parent moves the highlight to it")
+    func selectionInCollapsedFolder() {
+        var list = list([entry("a/b/x"), entry("a/y"), entry("d/z")])
+        var selection = FolderSelection(file: "d/z", folder: "a/b/")
+        list.collapseAll()
+        selection.update(for: list)
+        #expect(selection == FolderSelection(file: "d/z", folder: "a/"))
     }
 
     @Test("revealing a file opens only the folders above it")

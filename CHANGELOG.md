@@ -20,6 +20,12 @@ reaches `main` and CI publishes it.
   could leave an index that teammates couldn't read, depending on your umask. It now keeps the permissions it
   had. If teammates can't read one now, run `git add` on a changed file in Terminal once. New Git LFS files and downloaded
   objects still follow your umask.
+- **Folders with tens of thousands of files no longer hang the app for minutes.** Opening one, or typing a single
+  letter in its filter, could hang for a minute or more. The list is now filtered, sorted, and arranged in the
+  background, and only the rows on screen are made. Very large folders can still pause it for a few seconds, or
+  about ten when the open file is near the end of the list.
+- **← and → work after Collapse All.** When a closed folder hides the open file, → opens that folder and ←
+  selects it. Before, they did nothing until you picked a row.
 - **Two-Up, One-Up, and Split show very large images.** The panes stayed empty for an image of about 1 GB or
   more once decoded, and Two-Up could leave one side empty for a smaller pair. An image that takes over 800 MB
   decoded (200 million pixels, or 100 million at 16 bits per channel), or a pair that takes over 1 GB, is now

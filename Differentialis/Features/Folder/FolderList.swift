@@ -1,7 +1,8 @@
 import Foundation
 
 /// What the folder list shows, worked out once when the entries or the filter change rather than on
-/// every read: a render reads it many times, and a scan can list tens of thousands of files.
+/// every read: a render reads it many times, and a scan can list tens of thousands of files. The view
+/// changes it through `FolderListing`, which works `Contents` out off the main actor.
 struct FolderList {
     struct Filter: Equatable {
         var changesOnly = true
@@ -27,17 +28,6 @@ struct FolderList {
         var modified = 0
     }
 
-    private(set) var entries: [FolderEntry] = []
-    /// How many items the scan couldn't read.
-    private(set) var issueCount = 0
-    var filter = Filter() {
-        didSet {
-            guard filter != oldValue else { return }
-            if filter.query != oldValue.query || filter.status != oldValue.status { collapsedInResults = [] }
-            applyFilter()
-        }
-    }
-
     /// Tree groups the files under their folders; Flat lists them with their folder's path.
     enum Layout: String {
         case flat, tree
@@ -45,71 +35,138 @@ struct FolderList {
         static let key = "folderListLayout"
     }
 
-    var layout = Layout.flat {
-        didSet { if layout != oldValue { arrange() } }
+    struct Order: Equatable {
+        var key = FolderSortKey.path
+        var ascending = true
     }
-    /// The entries that pass the filter, top to bottom as listed, with those in collapsed folders.
-    private(set) var visible: [FolderEntry] = []
+
+    /// Everything the list is worked out from.
+    struct Request {
+        var entries: [FolderEntry] = []
+        /// The order `entries` are in, sorted again if it isn't `order`.
+        var entriesOrder = Order()
+        /// How many items the scan couldn't read.
+        var issueCount = 0
+        /// Also orders the tree's folders.
+        var order = Order()
+        var filter = Filter()
+        var layout = Layout.flat
+        /// The folders collapsed when this was asked for. `show` checks whether they still are.
+        var collapsed: Set<String> = []
+    }
+
+    /// The slow part, which needs nothing from the list on screen: `FolderListing` works it out off the
+    /// main actor.
+    struct Contents {
+        /// With its entries in order.
+        let request: Request
+        /// The entries that pass the filter, top to bottom as listed, with those in collapsed folders.
+        let visible: [FolderEntry]
+        /// Set only when `visible` is empty: says why, so identical folders don't read like a failed search.
+        let placeholder: FolderListPlaceholder?
+        let stats: Stats
+        fileprivate let rows: [FolderTree.Row]
+        fileprivate let tree: FolderTree
+        fileprivate let changeCount: Int
+
+        init(_ request: Request) {
+            var request = request
+            if request.entriesOrder != request.order {
+                request.entries = FolderEntry.sorted(request.entries, by: request.order.key,
+                                                     ascending: request.order.ascending)
+                request.entriesOrder = request.order
+            }
+            self.request = request
+
+            var stats = Stats(), changeCount = 0
+            for entry in request.entries where entry.status.isChange {
+                changeCount += 1
+                switch entry.status {
+                case .added: stats.added += 1
+                case .removed: stats.removed += 1
+                case .modified: stats.modified += 1
+                case .unknown, .identical: break
+                }
+            }
+            self.stats = stats
+            self.changeCount = changeCount
+
+            let filter = request.filter
+            let matches = FolderListPlaceholder.filter(request.entries, changesOnly: filter.changesOnly,
+                                                       query: filter.query, statusFilter: filter.status)
+            placeholder = matches.isEmpty
+                ? FolderListPlaceholder.resolve(entries: request.entries, changesOnly: filter.changesOnly,
+                                                query: filter.query, statusFilter: filter.status,
+                                                issueCount: request.issueCount)
+                : nil
+            switch request.layout {
+            case .flat:
+                tree = FolderTree()
+                visible = matches
+                rows = matches.map { FolderTree.Row(content: .file($0), depth: 0) }
+            case .tree:
+                tree = FolderTree(matches, sortedBy: request.order.key, ascending: request.order.ascending)
+                visible = tree.files
+                rows = tree.rows(collapsed: request.collapsed)
+            }
+        }
+    }
+
+    private var contents = Contents(Request())
     /// What's listed: `visible` in Flat, and in Tree the folders with what's in the open ones.
     private(set) var rows: [FolderTree.Row] = []
-    private var matches: [FolderEntry] = []
-    private var tree = FolderTree()
-    private var sortKey = FolderSortKey.path
-    private var sortAscending = true
     /// Folders collapsed by the person. A query or status filter starts with every folder open, so a
     /// match is never hidden, and what's collapsed meanwhile is forgotten with it.
     private var collapsed: Set<String> = []
     private var collapsedInResults: Set<String> = []
-    /// Set only when `visible` is empty: says why, so identical folders don't read like a failed search.
-    private(set) var placeholder: FolderListPlaceholder? = .empty
-    private(set) var stats = Stats()
-    private var changeCount = 0
 
+    var entries: [FolderEntry] { contents.request.entries }
+    var issueCount: Int { contents.request.issueCount }
+    var visible: [FolderEntry] { contents.visible }
+    var placeholder: FolderListPlaceholder? { contents.placeholder }
+    var stats: Stats { contents.stats }
     /// How many entries the Changes / All mode covers, before the query and status.
-    var modeEntryCount: Int { filter.changesOnly ? changeCount : entries.count }
+    var modeEntryCount: Int { filter.changesOnly ? contents.changeCount : entries.count }
 
-    /// `entries` arrive sorted by `key`, which also orders the tree's folders.
-    mutating func replace(entries: [FolderEntry], issueCount: Int,
-                          sortedBy key: FolderSortKey = .path, ascending: Bool = true) {
-        self.entries = entries
-        sortKey = key
-        sortAscending = ascending
-        self.issueCount = issueCount
-        stats = Stats()
-        changeCount = 0
-        for entry in entries where entry.status.isChange {
-            changeCount += 1
-            switch entry.status {
-            case .added: stats.added += 1
-            case .removed: stats.removed += 1
-            case .modified: stats.modified += 1
-            case .unknown, .identical: break
-            }
-        }
-        applyFilter()
+    /// Setting this or `layout`, or calling `replace`, works the list out before returning. For tests: the
+    /// view asks `FolderListing`.
+    var filter: Filter {
+        get { contents.request.filter }
+        set { if newValue != filter { change { $0.filter = newValue } } }
     }
 
-    private mutating func applyFilter() {
-        matches = FolderListPlaceholder.filter(entries, changesOnly: filter.changesOnly, query: filter.query,
-                                               statusFilter: filter.status)
-        placeholder = matches.isEmpty
-            ? FolderListPlaceholder.resolve(entries: entries, changesOnly: filter.changesOnly, query: filter.query,
-                                            statusFilter: filter.status, issueCount: issueCount)
-            : nil
-        arrange()
+    var layout: Layout {
+        get { contents.request.layout }
+        set { if newValue != layout { change { $0.layout = newValue } } }
     }
 
-    private mutating func arrange() {
-        switch layout {
-        case .flat:
-            tree = FolderTree()
-            visible = matches
-            rows = matches.map { FolderTree.Row(content: .file($0), depth: 0) }
-        case .tree:
-            tree = FolderTree(matches, sortedBy: sortKey, ascending: sortAscending)
-            visible = tree.files
-            updateRows()
+    /// `entries` arrive sorted by path.
+    mutating func replace(entries: [FolderEntry], issueCount: Int) {
+        change {
+            $0.entries = entries
+            $0.entriesOrder = Order()
+            $0.issueCount = issueCount
         }
+    }
+
+    private mutating func change(_ edit: (inout Request) -> Void) {
+        var request = contents.request
+        edit(&request)
+        request.collapsed = collapsed(under: request.filter)
+        show(Contents(request))
+    }
+
+    /// The folders that are collapsed once `newFilter` is in place.
+    func collapsed(under newFilter: Filter) -> Set<String> {
+        guard newFilter.isActive else { return collapsed }
+        return newFilter.query == filter.query && newFilter.status == filter.status ? collapsedInResults : []
+    }
+
+    /// Shows new contents, with the folders that are collapsed by now.
+    mutating func show(_ contents: Contents) {
+        collapsedInResults = contents.request.filter.isActive ? collapsed(under: contents.request.filter) : []
+        self.contents = contents
+        if activeCollapsed == contents.request.collapsed { rows = contents.rows } else { updateRows() }
     }
 
     // MARK: Collapsing folders
@@ -119,8 +176,8 @@ struct FolderList {
         set { if filter.isActive { collapsedInResults = newValue } else { collapsed = newValue } }
     }
 
-    var canExpand: Bool { tree.folders.contains { $0.isCollapsed(in: activeCollapsed) } }
-    var canCollapse: Bool { tree.folders.contains { !$0.isCollapsed(in: activeCollapsed) } }
+    var canExpand: Bool { contents.tree.folders.contains { $0.isCollapsed(in: activeCollapsed) } }
+    var canCollapse: Bool { contents.tree.folders.contains { !$0.isCollapsed(in: activeCollapsed) } }
 
     mutating func setCollapsed(_ isCollapsed: Bool, _ folder: FolderTree.Folder) {
         if isCollapsed { activeCollapsed.insert(folder.id) } else { activeCollapsed.subtract(folder.joinedIDs) }
@@ -128,12 +185,12 @@ struct FolderList {
     }
 
     mutating func collapseAll() {
-        activeCollapsed.formUnion(tree.folders.map(\.id))
+        activeCollapsed.formUnion(contents.tree.folders.map(\.id))
         updateRows()
     }
 
     mutating func expandAll() {
-        activeCollapsed.subtract(tree.folders.flatMap(\.joinedIDs))
+        activeCollapsed.subtract(contents.tree.folders.flatMap(\.joinedIDs))
         updateRows()
     }
 
@@ -146,9 +203,9 @@ struct FolderList {
     }
 
     /// ← on a row: closes an open folder, or else goes to the folder the row is in. Returns the row to
-    /// select, or nil if there's nothing to do.
+    /// select, or nil if there's nothing to do. From a row that a collapsed folder hides, that's the folder.
     mutating func stepOut(from id: FolderTree.Row.ID) -> FolderTree.Row.ID? {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return closestRow(above: id) }
         if case .folder(let folder, isCollapsed: false) = rows[index].content {
             setCollapsed(true, folder)
             return id
@@ -156,16 +213,29 @@ struct FolderList {
         return rows[..<index].last { $0.depth < rows[index].depth }?.id
     }
 
-    /// → on a row: opens a collapsed folder, or else goes to an open one's first row.
+    /// → on a row: opens a collapsed folder, or else goes to an open one's first row. From a row that a
+    /// collapsed folder hides, opens that folder.
     mutating func stepIn(from id: FolderTree.Row.ID) -> FolderTree.Row.ID? {
-        guard let index = rows.firstIndex(where: { $0.id == id }),
+        let listed = rows.contains { $0.id == id } ? id : closestRow(above: id)
+        guard let index = rows.firstIndex(where: { $0.id == listed }),
               case .folder(let folder, let isCollapsed) = rows[index].content else { return nil }
         guard isCollapsed else { return rows[index + 1].id }
         setCollapsed(false, folder)
-        return id
+        return listed
     }
 
-    private mutating func updateRows() { rows = tree.rows(collapsed: activeCollapsed) }
+    /// The deepest listed folder above a row that a collapsed folder hides.
+    func closestRow(above id: FolderTree.Row.ID) -> FolderTree.Row.ID? {
+        let above = Set(FolderTree.folderIDs(above: id))
+        return rows.last { row in
+            guard case .folder(let folder, isCollapsed: true) = row.content else { return false }
+            return folder.joinedIDs.contains(where: above.contains)
+        }?.id
+    }
+
+    private mutating func updateRows() {
+        rows = layout == .tree ? contents.tree.rows(collapsed: activeCollapsed) : contents.rows
+    }
 }
 
 /// What the folder list has selected: the open file, and in Tree maybe a folder, which takes the
@@ -182,9 +252,12 @@ struct FolderSelection: Equatable {
         if let id, FolderTree.isFolder(id) { folder = id } else { self = FolderSelection(file: id ?? file) }
     }
 
-    /// Drops a highlighted folder that's no longer listed, and moves off a file the filter hides.
+    /// Moves off a highlighted folder that's no longer listed, to the collapsed one that hides it if there
+    /// is one, and moves off a file the filter hides.
     mutating func update(for list: FolderList) {
-        if let folder, !list.rows.contains(where: { $0.id == folder }) { self.folder = nil }
+        if let folder, !list.rows.contains(where: { $0.id == folder }) {
+            self.folder = list.closestRow(above: folder)
+        }
         if !list.visible.contains(where: { $0.id == file }) { file = list.visible.first?.id }
     }
 }
