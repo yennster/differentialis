@@ -10,6 +10,17 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-29
+
+The Markdown preview reads more kinds of files, and now draws pictures, formulas, and diagrams.
+
+### Security
+- **Difference asks before it compares huge images.** A small file from someone else can hold an
+  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows how much
+  it needs and what your Mac has, and is only compared if you choose **Compare Anyway**. A rotated photo that
+  would take more than 2 GB to turn upright isn't opened. A PDF named like an image is measured by its page
+  size, not by the images inside it.
+
 ### Added
 - **Preview for MDX, Quarto, R Markdown, and Jupyter notebooks.** View As ▸ Preview now reads `.mdx`,
   `.qmd`, `.Rmd`, and `.ipynb` files. MDX components show by name with their properties, and notebooks
@@ -31,13 +42,6 @@ reaches `main` and CI publishes it.
   below the zoom controls.
 - **Difference shows very large results.** The picture could stay empty. One of over 200 million pixels is now
   drawn smaller, with every change kept and counted.
-
-### Security
-- **Difference asks before it compares huge images.** A small file from someone else can hold an
-  enormous image, and Difference decoded all of it. A pair that would take more than 4 GB now shows how much
-  it needs and what your Mac has, and is only compared if you choose **Compare Anyway**. A rotated photo that
-  would take more than 2 GB to turn upright isn't opened. A PDF named like an image is measured by its page
-  size, not by the images inside it.
 
 ## [0.10.0] — 2026-12-28
 
