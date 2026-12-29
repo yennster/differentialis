@@ -1150,7 +1150,7 @@ struct GitRepository: Sendable {
     /// for git 2.54, which has no switch for an event. Autocorrection would let an alias with a similar
     /// name stand in for a missing command, and saving cookies during a download would write to any file
     /// the repository picks. After a download git also tidies up and writes a commit graph, and settings can
-    /// have it fetch bundles or packs from other addresses, or reopen a file next to a new pack (`unpackLimit`), or change its permissions (`sharedRepository`): a viewer needs none of it, and each can write
+    /// have it fetch bundles or packs from other addresses, or reopen a file next to a new pack (`unpackLimit`): a viewer needs none of it, and each can write
     /// through a link planted in the git directory. Filters and programs that download missing objects, which
     /// some repositories need, are up to `RepositoryTrust`.
     private static let safeConfiguration = [
@@ -1158,7 +1158,7 @@ struct GitRepository: Sendable {
         "-c", "help.autocorrect=0", "-c", "log.showSignature=false",
         "-c", "http.saveCookies=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
         "-c", "fetch.writeCommitGraph=false", "-c", "fetch.bundleURI=", "-c", "fetch.uriProtocols=",
-        "-c", "fetch.unpackLimit=2147483647", "-c", "core.sharedRepository=umask",
+        "-c", "fetch.unpackLimit=2147483647",
     ]
 
     /// Variables that point git at one repository or change what it reads there, whatever `-C` says:
@@ -1189,9 +1189,10 @@ struct GitRepository: Sendable {
     func runData(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
                  environment: [String: String] = [:]) throws -> Data {
         func run() throws -> Data {
-            let trust = try RepositoryTrust.shared.environment(for: self, running: args)
+            let trust = try RepositoryTrust.shared.permissions(for: self, running: args)
             do {
-                return try launch(args, input: input, timeout: timeout, environment: trust.merging(environment) { $1 })
+                return try launch(args, input: input, timeout: timeout, environment: trust.environment.merging(environment) { $1 },
+                                  sharing: trust.sharing)
             } catch GitError.commandFailed(let message)
                 where Self.missingObjectMessages.contains(where: message.contains) && RepositoryTrust.shared.hasStoppedPrograms(in: self) {
                 throw GitError.commandFailed("This needs a file the repository doesn’t have. Downloading it made git start itself again and again, so downloads are off until you reopen Differentialis.")
@@ -1209,12 +1210,12 @@ struct GitRepository: Sendable {
     private static let missingObjectMessages = ["lazy fetching disabled", "not allowed", "could not get object info", "could not fetch", "unable to read"]
 
     /// `runData` without asking `RepositoryTrust`, for its own look at the configuration. Anything else
-    /// goes through `runData`.
+    /// goes through `runData`. `sharing` replaces the repository's own `core.sharedRepository`.
     func launch(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil,
-                environment: [String: String] = [:]) throws -> Data {
+                environment: [String: String] = [:], sharing: RepositorySharing = .umask) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.gitPath)
-        process.arguments = ["-C", url.path] + Self.safeConfiguration + args
+        process.arguments = ["-C", url.path] + Self.safeConfiguration + ["-c", "core.sharedRepository=\(sharing.rawValue)"] + args
 
         var env = Self.withoutRepositoryVariables(ProcessInfo.processInfo.environment)
         env["PATH"] = Self.appendingSearchPaths(Self.filterSearchPaths, to: env["PATH"])

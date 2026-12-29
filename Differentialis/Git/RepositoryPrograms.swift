@@ -133,6 +133,20 @@ private struct ConfigurationKey {
     var aliasName: String { subsection.isEmpty ? name : subsection }
 }
 
+/// Who may read the files git writes in a repository: what git is told as `core.sharedRepository`.
+enum RepositorySharing: String, Sendable {
+    case umask, group, all
+
+    /// Reads the setting's value as git does, or nil for a setting without one.
+    init(setting: Data?) {
+        self = switch setting.map({ String(decoding: $0, as: UTF8.self) }) {
+        case nil, "group", "true", "1": .group
+        case "all", "world", "everybody", "2": .all
+        default: .umask
+        }
+    }
+}
+
 /// One repository's configuration, as far as running programs goes.
 struct RepositoryConfiguration {
     /// Programs to ask about: those the repository itself names. The same ones in the person's own
@@ -158,6 +172,9 @@ struct RepositoryConfiguration {
     /// Where settings put Git LFS's files, and whether they are the repository's.
     private(set) var lfsStorage: String?
     private(set) var ownsLFSStorage = false
+    /// `core.sharedRepository`, when it lets the person's group, or everyone, read what git writes. Other
+    /// modes don't count.
+    private(set) var sharing = RepositorySharing.umask
     /// The files the settings came from.
     private(set) var origins: Set<String> = []
     /// The files the repository's own settings include, and the file that includes each.
@@ -195,6 +212,9 @@ struct RepositoryConfiguration {
             let savesCookiesFor = key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             let isPersonal = scope == "system" || scope == "global"
+            if key.section == "core" && key.name == "sharedrepository" && key.subsection.isEmpty {
+                sharing = RepositorySharing(setting: end < entry.endIndex ? value : nil)
+            }
             // One without a value changes nothing for Git LFS.
             if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty && end < entry.endIndex {
                 lfsStorage = String(decoding: value, as: UTF8.self)
@@ -295,6 +315,9 @@ final class RepositoryTrust: @unchecked Sendable {
         var filtersToKeepOff: Set<Data> = []
         var hooks: Set<Data> = []
         var cookieURLs: Set<Data> = []
+        /// What the repository's settings say, and whether git may download objects there or in a submodule.
+        var sharing = RepositorySharing.umask
+        var canDownload = false
         /// Something couldn't be looked into, so everything stays off whatever is trusted.
         var isIncomplete = false
         /// Why git may only run commands that don't look for changes, such as a submodule that can't be checked.
@@ -306,6 +329,7 @@ final class RepositoryTrust: @unchecked Sendable {
     private let lock = NSLock()
     private let fileURL: URL?
     private let keepsEveryAnswer: Bool
+    let listings: FolderListings
     private var trusted: [RepositoryProgramSet.Place: Set<RepositoryProgram>] = [:]
     private var declined: Set<RepositoryProgramSet.Place> = []
     private var inspections: [Data: Inspection] = [:]
@@ -317,6 +341,7 @@ final class RepositoryTrust: @unchecked Sendable {
     init(fileURL: URL?, keepsEveryAnswer: Bool = false) {
         self.fileURL = fileURL
         self.keepsEveryAnswer = keepsEveryAnswer
+        listings = FolderListings(keepsEveryAnswer: keepsEveryAnswer)
         guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
         guard let sets = try? JSONDecoder().decode([LenientDecodable<RepositoryProgramSet>].self, from: data) else {
             let backup = fileURL.appendingPathExtension("corrupt")
@@ -376,6 +401,14 @@ final class RepositoryTrust: @unchecked Sendable {
     /// The environment to run git with. Until the person trusts a repository that names programs, it
     /// keeps them from running. Throws when that can't be done for `arguments`.
     func environment(for repository: GitRepository, running arguments: [String] = []) throws -> [String: String] {
+        try permissions(for: repository, running: arguments).environment
+    }
+
+    /// `environment`, and who may read what git writes. Git also changes the permissions of a file that already lies where a
+    /// downloaded object goes, which can be another name of any file of the person's, so a team's setting
+    /// holds only where git downloads none. What else git and Git LFS write is always a new file.
+    func permissions(for repository: GitRepository, running arguments: [String] = []) throws
+        -> (environment: [String: String], sharing: RepositorySharing) {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
         var lfsStorage: String?
@@ -383,7 +416,7 @@ final class RepositoryTrust: @unchecked Sendable {
             let writes = found.writes
             var set = found.set
             do {
-                let outside = try writes.outsidePlaces()
+                let outside = try writes.outsidePlaces(listings: listings)
                 set.programs += outside.places
                 // It holds for git in the submodules too.
                 if index == 0 { lfsStorage = outside.lfsStorage }
@@ -428,7 +461,8 @@ final class RepositoryTrust: @unchecked Sendable {
             try set("filter", name, [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")])
         }
         if count > 0 { environment["GIT_CONFIG_COUNT"] = "\(count)" }
-        return environment
+        let mayShare = !inspection.canDownload && !inspection.isIncomplete && inspection.uncheckedChanges == nil
+        return (environment, mayShare ? inspection.sharing : .umask)
     }
 
     /// Whether anything of the repository's is off right now.
@@ -545,6 +579,8 @@ final class RepositoryTrust: @unchecked Sendable {
         inspection.filtersToKeepOff.formUnion(configuration.filtersToKeepOff)
         inspection.hooks.formUnion(configuration.hooks)
         inspection.cookieURLs.formUnion(configuration.cookieURLs)
+        if !isSubmodule { inspection.sharing = configuration.sharing }
+        if configuration.canDownload { inspection.canDownload = true }
         let usesLFS = !configuration.lfsFilters.isEmpty
         if !usedLFS, RepositoryWrites.leavesFolder(joined(common, "config"), common) {
             inspection.filtersToKeepOff.formUnion(configuration.lfsFilters)
@@ -636,12 +672,13 @@ final class RepositoryTrust: @unchecked Sendable {
 
 /// Enough about a path to notice that what reading it gives has changed: the file itself and, through any
 /// links, the one it leads to. The status-change time can't be set back, as the modification date can.
-private struct FileState: Equatable {
-    private struct Status: Equatable {
+struct FileState: Equatable {
+    struct Status: Equatable {
+        var isFolder: Bool
         var device: UInt64, number: UInt64, size: Int64, modified: TimeInterval, changed: TimeInterval
     }
 
-    private var link: Status?
+    private(set) var link: Status?
     private var target: Status?
     private var isLocal: Bool
 
@@ -655,7 +692,7 @@ private struct FileState: Equatable {
     }
 
     init(of path: String) {
-        link = Self.status { lstat(path, &$0) }
+        link = Self.status(path)
         target = Self.status { stat(path, &$0) }
         isLocal = Self.isLocal(path) && Self.isLocal(path.pathParts.folder)
     }
@@ -669,6 +706,9 @@ private struct FileState: Equatable {
         #endif
     }
 
+    /// The path itself, not what a link there leads to.
+    static func status(_ path: String) -> Status? { status { lstat(path, &$0) } }
+
     private static func status(_ read: (inout stat) -> Int32) -> Status? {
         var info = stat()
         guard read(&info) == 0 else { return nil }
@@ -678,7 +718,7 @@ private struct FileState: Equatable {
         let modified = info.st_mtim, changed = info.st_ctim
         #endif
         func seconds(_ time: timespec) -> TimeInterval { TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1e9 }
-        return Status(device: UInt64(truncatingIfNeeded: info.st_dev), number: UInt64(info.st_ino), size: Int64(info.st_size),
+        return Status(isFolder: info.st_mode & S_IFMT == S_IFDIR, device: UInt64(truncatingIfNeeded: info.st_dev), number: UInt64(info.st_ino), size: Int64(info.st_size),
                       modified: seconds(modified), changed: seconds(changed))
     }
 }

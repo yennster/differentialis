@@ -10,6 +10,17 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Changed
+- **Less waiting with Git LFS on a network folder.** Before git runs, the app looks for links that would have a
+  download write outside the repository. It now lists again only the folders that changed since the last
+  time, instead of up to 256 for every git command. A link added later is still found.
+
+### Fixed
+- **Shared repositories stay readable for the team.** With `core.sharedRepository` set to `group` or `all`, comparing
+  could leave an index, or new Git LFS files, that teammates couldn't read, depending on your umask. The setting
+  now holds, except in a partial clone: git can download there, and would change the permissions of files a
+  hostile repository points it to.
+
 ## [0.11.0] — 2026-12-29
 
 The Markdown preview reads more kinds of files, and now draws pictures, formulas, and diagrams.
