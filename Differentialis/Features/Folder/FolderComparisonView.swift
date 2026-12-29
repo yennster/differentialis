@@ -482,7 +482,7 @@ struct FolderComparisonView: View {
         // Only one scan runs at a time: a refresh or a settings edit stops the walk in progress.
         scanTask?.cancel()
         let reader = FolderReviewReader(aRoot: aRoot, bRoot: bRoot)
-        reviewReader = reader
+        if reviewReader?.reviewScope != reader.reviewScope { reviewReader = reader }
         let marked = model.reviewed.markedPaths(in: reader.reviewScope)
         let previousReviews = reviews.snapshot
         let task = Task.detached {
