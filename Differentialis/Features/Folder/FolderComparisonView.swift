@@ -33,6 +33,8 @@ struct FolderComparisonView: View {
     @State private var reveal: RevealRequest<FolderEntry.ID>?
     /// The rows that can be marked as reviewed, from the last scan.
     @State private var reviewItems: [FolderEntry.ID: ReviewItem] = [:]
+    /// Kept from the scan, because making one asks the file system about both folders.
+    @State private var reviewReader: FolderReviewReader?
     @AppStorage(AutoRefresh.key) private var autoRefresh = AutoRefresh.defaultEnabled
 
     private struct ScanOutcome: Sendable {
@@ -152,9 +154,12 @@ struct FolderComparisonView: View {
                 placeholderView(placeholder)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                let review = self.review
+                let layout = list.layout
                 List(list.rows, selection: rowSelection) { row in
                     // One view per row, whatever is in it. For a `Group`, or a bare `switch`, SwiftUI has to
                     // make every row to count them, which hangs with tens of thousands of files.
+                    // Scrolling to a row runs this for every row above it: leave the work to the row's body.
                     HStack(spacing: 0) {
                         switch row.content {
                         case .folder(let folder, let isCollapsed):
@@ -164,17 +169,12 @@ struct FolderComparisonView: View {
                                 listing.collapse { $0.setCollapsed(!isCollapsed, folder) }
                             }
                         case .file(let entry):
-                            let review = self.review(for: entry)
-                            HStack(spacing: 8) {
-                                rowContent(entry).dimmed(whenReviewed: review)
-                                if let review { ReviewToggle(review: review) }
-                            }
-                            .padding(.leading, list.layout == .tree ? FolderTreeRow.disclosureWidth : 0)
-                            .contextMenu { fileMenu(for: entry) }
+                            FolderFileRow(entry: entry, layout: layout, sortKey: sortKey, aRoot: aRoot, bRoot: bRoot,
+                                          item: reviewItems[entry.id], review: review)
                         }
                     }
                     .padding(.leading, FolderTreeRow.indent(row.depth))
-                    .listRowSeparator(list.layout == .tree ? .hidden : .automatic)
+                    .listRowSeparator(layout == .tree ? .hidden : .automatic)
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
@@ -258,56 +258,6 @@ struct FolderComparisonView: View {
         return .handled
     }
 
-    private func rowContent(_ entry: FolderEntry) -> some View {
-        HStack(spacing: 8) {
-            // Unknown rows always carry a note, but keep their own "?" badge so they
-            // read differently from files that couldn't be compared.
-            Text(entry.error == nil || entry.status == .unknown ? entry.status.letter : "!")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(Theme.badgeForeground)
-                .frame(width: 18, height: 18)
-                .background(entry.error == nil ? entry.status.color : Theme.conflict,
-                            in: RoundedRectangle(cornerRadius: 4))
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    if list.layout == .flat || entry.opensLinkPath {
-                        Image(systemName: entry.opensLinkPath ? "link" : entry.isImage ? "photo" : "doc.text")
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
-                            .help(entry.opensLinkPath ? "Symbolic link" : "")
-                    }
-                    Text(entry.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                        .help(list.layout == .tree ? entry.relativePath : "")
-                        .accessibilityLabel(list.layout == .tree ? entry.relativePath : entry.name)
-                }
-                if list.layout == .flat, !entry.directory.isEmpty {
-                    Text(entry.directory).font(.system(size: 10)).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                if let error = entry.error {
-                    Text(error).font(.system(size: 9.5)).foregroundStyle(Theme.conflict).lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let detail = sortDetail(for: entry) {
-                Text(detail)
-                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    /// Shows the value being sorted on, so the order is explainable at a glance.
-    private func sortDetail(for entry: FolderEntry) -> String? {
-        switch sortKey {
-        case .size:
-            return entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        case .modified:
-            return entry.modified?.formatted(date: .numeric, time: .shortened)
-        case .path, .name, .status, .tests:
-            return nil
-        }
-    }
-
     private var ignoredFooter: some View {
         HStack(spacing: 6) {
             Image(systemName: "eye.slash").font(.system(size: 10.5))
@@ -384,32 +334,13 @@ struct FolderComparisonView: View {
         }
     }
 
-    private var reviewReader: FolderReviewReader? {
-        guard let aRoot, let bRoot else { return nil }
-        return FolderReviewReader(aRoot: aRoot, bRoot: bRoot)
-    }
-
-    private func isReviewed(_ id: FolderEntry.ID, scope: String) -> Bool {
-        guard !model.reviewed.changes.isEmpty, let item = reviewItems[id] else { return false }
-        return reviews.isReviewed(item, scope: scope, marks: model.reviewed)
+    private var review: FolderReview? {
+        reviewReader.map { FolderReview(reader: $0, list: reviews, model: model, refreshRequests: refreshRequests) }
     }
 
     private var reviewedCount: Int {
-        guard !model.reviewed.changes.isEmpty, let scope = reviewReader?.reviewScope else { return 0 }
-        return reviewItems.keys.filter { isReviewed($0, scope: scope) }.count
-    }
-
-    private func review(for entry: FolderEntry) -> RowReview? {
-        guard let reader = reviewReader, let item = reviewItems[entry.id] else { return nil }
-        let reviewed = isReviewed(entry.id, scope: reader.reviewScope)
-        return RowReview(isReviewed: reviewed) {
-            Task {
-                let outcome = await reviews.setReviewed(!reviewed, item, reader: reader, marks: model.reviewed)
-                // Show its new content first.
-                if outcome == .changedOnDisk { refreshRequests.request() }
-                if let message = outcome.message(for: item.path) { model.errorMessage = message }
-            }
-        }
+        guard !model.reviewed.changes.isEmpty, let review else { return 0 }
+        return reviewItems.values.filter(review.isReviewed).count
     }
 
     /// The entry just opened is read as it is on disk now, whatever the scan found.
@@ -419,12 +350,12 @@ struct FolderComparisonView: View {
     }
 
     private var reviewCommands: ReviewCommandActions {
-        guard !scanning, let scope = reviewReader?.reviewScope else { return ReviewCommandActions() }
+        guard !scanning, let review else { return ReviewCommandActions() }
         // Rows with nothing to review (identical files, in All) are never the next one.
         let next = ReviewOrder.nextUnreviewed(after: shownEntry?.id, in: list.visible.map(\.id)) { id in
-            reviewItems[id] == nil || isReviewed(id, scope: scope)
+            reviewItems[id].map(review.isReviewed) ?? true
         }
-        return ReviewCommandActions(current: shownEntry.flatMap { review(for: $0) },
+        return ReviewCommandActions(current: shownEntry.flatMap { reviewItems[$0.id] }.map(review.row(for:)),
                                     selectNextUnreviewed: next.map { id in
                                         { show(id) }
                                     })
@@ -433,29 +364,6 @@ struct FolderComparisonView: View {
     /// The entry whose comparison is on screen.
     private var shownEntry: FolderEntry? {
         list.visible.first { $0.id == selection.file } ?? list.visible.first
-    }
-
-    @ViewBuilder
-    private func fileMenu(for entry: FolderEntry) -> some View {
-        if let review = self.review(for: entry) {
-            Button(review.menuTitle) { review.toggle() }
-            Divider()
-        }
-        // Resolve the absolute path against whichever side actually contains the file.
-        let root = entry.bURL == nil && entry.aURL != nil ? aRoot : (bRoot ?? aRoot)
-        Button("Copy Name") { copyToPasteboard(entry.name) }
-        Button("Copy Path") { copyToPasteboard(entry.relativePath) }
-        if let root {
-            Button("Copy Full Path") {
-                copyToPasteboard(root.appendingPathComponent(entry.relativePath).path)
-            }
-        }
-    }
-
-    private func copyToPasteboard(_ string: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
     }
 
     /// ⌘R while no file is open. An open file publishes its own commands, which these would replace if
@@ -564,6 +472,7 @@ struct FolderComparisonView: View {
         guard let aRoot, let bRoot else {
             guard request == scanRequest else { return }
             selection = FolderSelection()
+            reviewReader = nil
             scanning = false
             refreshing = false
             return
@@ -573,6 +482,7 @@ struct FolderComparisonView: View {
         // Only one scan runs at a time: a refresh or a settings edit stops the walk in progress.
         scanTask?.cancel()
         let reader = FolderReviewReader(aRoot: aRoot, bRoot: bRoot)
+        reviewReader = reader
         let marked = model.reviewed.markedPaths(in: reader.reviewScope)
         let previousReviews = reviews.snapshot
         let task = Task.detached {
@@ -689,18 +599,6 @@ private struct FolderFilterBar: View {
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
         }
         .floatingBarStyle()
-    }
-}
-
-private extension FolderStatus {
-    @MainActor var color: Color {
-        switch self {
-        case .added: return Theme.added
-        case .removed: return Theme.removed
-        case .modified: return Theme.modified
-        case .unknown: return Theme.conflict
-        case .identical: return .secondary
-        }
     }
 }
 
