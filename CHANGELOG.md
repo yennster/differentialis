@@ -25,6 +25,13 @@ reaches `main` and CI publishes it.
   background, and only the rows on screen are made. Very large folders can still pause it for a few seconds.
 - **← and → work after Collapse All.** When a closed folder hides the open file, → opens that folder and ←
   selects it. Before, they did nothing until you picked a row.
+- **Two-Up, One-Up, and Split show very large images.** The panes stayed empty for an image of about 1 GB or
+  more once decoded, and Two-Up could leave one side empty for a smaller pair. An image that takes over 800 MB
+  decoded (200 million pixels, or 100 million at 16 bits per channel), or a pair that takes over 1 GB, is now
+  drawn from smaller copies, while the size, zoom, and pixel positions are still the original's.
+- **A damaged image says so.** A file that only starts like an image showed as "0 × 0 px" in an empty pane. The
+  other side now fills the view, with a note that this one couldn't be decoded.
+- **The pixel inspector says when images are too large to read,** instead of only that colors can't be read.
 
 ## [0.11.0] — 2026-12-29
 

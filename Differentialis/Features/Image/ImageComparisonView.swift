@@ -60,8 +60,8 @@ struct ImageComparisonView: View {
     @Environment(\.changesetRevision) private var changesetRevision
     @Environment(\.fileModeStatus) private var fileModeStatus
 
-    @State private var loadedAImage: NSImage?
-    @State private var loadedBImage: NSImage?
+    @State private var loadedA: LoadedImage?
+    @State private var loadedB: LoadedImage?
     @State private var diffState = DiffRenderState.idle
     @AppStorage("imageDiffMode") private var mode = ImageMode.twoUp
     @AppStorage(CanvasBackground.storageKey) private var canvasBackground = CanvasBackground.checkerboard
@@ -180,14 +180,15 @@ struct ImageComparisonView: View {
     private var tolerance: Double { tolerancePercent / 100 }
     private var displayedA: ComparisonSource { swapped ? b : a }
     private var displayedB: ComparisonSource { swapped ? a : b }
-    private var aImage: NSImage? { swapped ? loadedBImage : loadedAImage }
-    private var bImage: NSImage? { swapped ? loadedAImage : loadedBImage }
+    private var aImage: ShownImage? { (swapped ? loadedB : loadedA)?.shown }
+    private var bImage: ShownImage? { (swapped ? loadedA : loadedB)?.shown }
 
     // MARK: - Canvas
 
     @ViewBuilder
     private var canvas: some View {
-        if let aImage, let bImage {
+        let drawableA = aImage.flatMap { $0.isTooLarge ? nil : $0 }, drawableB = bImage.flatMap { $0.isTooLarge ? nil : $0 }
+        if let aImage, let bImage, mode == .difference || (drawableA != nil && drawableB != nil) {
             Group {
                 switch mode {
                 case .twoUp: twoUp(aImage, bImage)
@@ -197,10 +198,13 @@ struct ImageComparisonView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let single = aImage ?? bImage {
-            // Only one side has an image — an added file (no A) or a deleted file (no B).
+        } else if let single = drawableA ?? drawableB {
+            // Only one side has an image to draw — an added file (no A) or a deleted file (no B).
             // Show the side we have rather than spinning forever waiting for both.
-            singleSided(single, presentIsA: aImage != nil)
+            singleSided(single, presentIsA: drawableA != nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if aImage != nil || bImage != nil {
+            ContentUnavailableView("Images too large to show", systemImage: "photo.badge.exclamationmark")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let loadError {
             ContentUnavailableView("Couldn’t load images", systemImage: "photo.badge.exclamationmark",
@@ -214,7 +218,7 @@ struct ImageComparisonView: View {
     /// One side has no image (an added or deleted file, or an undecodable side): give the
     /// existing image the full canvas, with a status chip describing the absent side,
     /// instead of spending half the view on a placeholder pane.
-    private func singleSided(_ image: NSImage, presentIsA: Bool) -> some View {
+    private func singleSided(_ image: ShownImage, presentIsA: Bool) -> some View {
         let absentSource = presentIsA ? displayedB : displayedA
         let absentIsEmpty = { if case .empty = absentSource { return true } else { return false } }()
         let label = absentIsEmpty
@@ -231,7 +235,7 @@ struct ImageComparisonView: View {
         }
     }
 
-    private func twoUp(_ a: NSImage, _ b: NSImage) -> some View {
+    private func twoUp(_ a: ShownImage, _ b: ShownImage) -> some View {
         GeometryReader { geo in
             let total = max(horizontal ? geo.size.width : geo.size.height, 1)
             let firstLength = max(0, total * twoUpFraction - 4.5)
@@ -267,7 +271,7 @@ struct ImageComparisonView: View {
             .help("Drag to resize the panes · double-click to recenter")
     }
 
-    private func oneUp(_ a: NSImage, _ b: NSImage) -> some View {
+    private func oneUp(_ a: ShownImage, _ b: ShownImage) -> some View {
         ZStack(alignment: .top) {
             // Both sides share one top-left-aligned canvas, so blinking only changes the pixels
             // that differ instead of rescaling and re-centering when the sizes differ.
@@ -288,12 +292,11 @@ struct ImageComparisonView: View {
         case .ready(let rendered):
             // On the pair's canvas, which the render fills, so 1:1 starts where the other modes do.
             let layout = AlignedCanvasLayout([aImage, bImage].compactMap { $0?.pixelSize })
-            AlignedImageView(image: rendered.image, layout: layout,
-                             reduction: CGFloat(rendered.reduction), zoom: zoom)
+            AlignedImageView(image: ShownImage(rendered.image, reduction: rendered.reduction), layout: layout, zoom: zoom)
         case .failed:
             ContentUnavailableView("Couldn’t compute the difference",
                                    systemImage: "photo.badge.exclamationmark",
-                                   description: Text("These images couldn’t be compared pixel by pixel. Two-Up, One-Up, and Split still show both sides."))
+                                   description: Text("These images couldn’t be compared pixel by pixel. The other views don’t depend on this."))
         case .tooLarge(let need, let revision):
             TooLargeView(need: need) {
                 guard revision == imageRevision else { return }
@@ -437,8 +440,8 @@ struct ImageComparisonView: View {
 
     @ViewBuilder
     private var imageDetails: some View {
-        if let aImage { Label("A · \(aImage.pixelDescription)", systemImage: "a.square").foregroundStyle(Theme.removed).help("A · \(aImage.pixelDescription)") }
-        if let bImage { Label("B · \(bImage.pixelDescription)", systemImage: "b.square").foregroundStyle(Theme.modified).help("B · \(bImage.pixelDescription)") }
+        if let aImage { Label("A · \(aImage.pixelSize.pixelDescription)", systemImage: "a.square").foregroundStyle(Theme.removed).help("A · \(aImage.pixelSize.pixelDescription)") }
+        if let bImage { Label("B · \(bImage.pixelSize.pixelDescription)", systemImage: "b.square").foregroundStyle(Theme.modified).help("B · \(bImage.pixelSize.pixelDescription)") }
         if let aImage, let bImage, aImage.pixelSize != bImage.pixelSize {
             Text("Sizes differ")
                 .font(.system(size: 10, weight: .semibold))
@@ -516,11 +519,11 @@ struct ImageComparisonView: View {
         decoding?.cancel()
         decoding = nil
         let keepShowing = (inPlace || loadedSources == [a, b]) && loadError == nil
-            && (loadedAImage != nil || loadedBImage != nil)
+            && (loadedA != nil || loadedB != nil)
         if !keepShowing {
             imageRevision = nil
-            loadedAImage = nil
-            loadedBImage = nil
+            loadedA = nil
+            loadedB = nil
             diffState = .idle
             loadError = nil
             zoom.reset()
@@ -528,8 +531,8 @@ struct ImageComparisonView: View {
         }
         let a = a, b = b
         let key = taskKey
-        // Read the bytes (possibly a git blob) and decode them off the main actor. An oriented
-        // photo is decoded upright here; anything else stays a lazily decoded NSImage.
+        // Read the bytes (possibly a git blob) and decode them off the main actor. An oriented photo is
+        // decoded upright here and a huge image made smaller; anything else stays a lazily decoded NSImage.
         let data = await offMain { (try? a.loadData(), try? b.loadData()) }
         guard !Task.isCancelled, token == loadToken else { return }
         let stop = RenderCancellation()
@@ -544,12 +547,31 @@ struct ImageComparisonView: View {
             stop.cancel()
         }.value
         guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
-        loadedAImage = images.0
-        loadedBImage = images.1
+        let decoded = Unchecked(images), halvings = ImageReducer.halvings(images.0, images.1)
+        let show: @Sendable () -> Unchecked<(LoadedImage?, LoadedImage?)> = {
+            let first = LoadedImage(decoded.value.0, data: data.0, halvings: halvings.a, shouldStop: { stop.isCancelled })
+            let second = LoadedImage(decoded.value.1, data: data.1, halvings: halvings.b, shouldStop: { stop.isCancelled })
+            return Unchecked((first?.matching(second, data: data.0) { stop.isCancelled },
+                              second?.matching(first, data: data.1) { stop.isCancelled }))
+        }
+        let pair: (LoadedImage?, LoadedImage?)
+        if halvings.a > 0 || halvings.b > 0 {
+            // Copying a huge image can take a minute, so images that need no copy don't wait for it.
+            pair = await withTaskCancellationHandler {
+                await LargeWork.copying.run(show)
+            } onCancel: {
+                stop.cancel()
+            }.value
+        } else {
+            pair = show().value
+        }
+        guard !Task.isCancelled, token == loadToken, key == taskKey else { return }
+        loadedA = pair.0
+        loadedB = pair.1
         loadedSources = [a, b]
         diffState = .idle
         loadError = nil
-        if loadedAImage == nil && loadedBImage == nil {
+        if loadedA == nil && loadedB == nil {
             imageRevision = nil
             loadError = "Neither side could be decoded as an image, or both are too large."
             return
@@ -562,24 +584,30 @@ struct ImageComparisonView: View {
     private func readPixelsIfNeeded() async {
         inspector.reading = .loading
         guard inspectsPixels, imageRevision != nil else { return }
-        inspector.start(on: AlignedCanvasLayout([loadedAImage, loadedBImage].compactMap { $0?.pixelSize }))
-        let pair = Unchecked((loadedAImage, loadedBImage))
+        inspector.start(on: AlignedCanvasLayout([loadedA, loadedB].compactMap { $0?.shown.pixelSize }))
+        let pair = Unchecked((loadedA?.original, loadedB?.original))
         // As in `renderDifferenceIfNeeded`: a pair that is no longer shown stops being decoded.
         let stop = RenderCancellation()
-        let sampler = await withTaskCancellationHandler {
-            await offMain { PixelSampler(a: pair.value.0, b: pair.value.1, shouldStop: { stop.isCancelled }) }
+        let reading = await withTaskCancellationHandler {
+            await LargeWork.decoding.run { () -> PixelInspector.Reading in
+                do throws(PixelSampler.Failure) {
+                    return .ready(try PixelSampler(a: pair.value.0, b: pair.value.1, shouldStop: { stop.isCancelled }))
+                } catch {
+                    return .unavailable(error)
+                }
+            }
         } onCancel: {
             stop.cancel()
         }
         guard !Task.isCancelled else { return }
-        inspector.reading = sampler.map(PixelInspector.Reading.ready) ?? .unavailable
+        inspector.reading = reading
     }
 
     private func renderDifferenceIfNeeded() async {
         guard mode == .difference,
               let revision = imageRevision,
-              let ai = loadedAImage,
-              let bi = loadedBImage else { return }
+              let ai = loadedA?.original,
+              let bi = loadedB?.original else { return }
         let tolerance = tolerance
         switch diffState {
         case .failed, .tooLarge:
@@ -639,8 +667,8 @@ final class RenderCancellation: Sendable {
 
 /// Split-reveal comparison with a draggable divider.
 struct SplitImageView: View {
-    let a: NSImage
-    let b: NSImage
+    let a: ShownImage
+    let b: ShownImage
     @Binding var fraction: CGFloat
     let zoom: ZoomPanState
 
@@ -726,7 +754,7 @@ struct SplitImageView: View {
         }
     }
 
-    private func imageLayer(_ image: NSImage, size: CGSize) -> some View {
+    private func imageLayer(_ image: ShownImage, size: CGSize) -> some View {
         AlignedImageLayer(image: image, layout: AlignedCanvasLayout([a.pixelSize, b.pixelSize]),
                           zoom: zoom, viewSize: size)
     }

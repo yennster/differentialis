@@ -27,6 +27,7 @@ func offMainCancellable<T: Sendable>(_ work: @Sendable @escaping () -> T) async 
 /// git or a disk, which would hold up everyone else.
 final class LargeWork: Sendable {
     static let decoding = LargeWork("differentialis.image-decoding")
+    static let copying = LargeWork("differentialis.image-copying")
     static let rendering = LargeWork("differentialis.image-rendering")
 
     private let queue: DispatchQueue
