@@ -83,9 +83,9 @@ enum ImageReducer {
         while halvings < 3, !fits(halvings) { halvings += 1 }
         guard fits(halvings) else { return nil }
         // An image turned upright is in memory already, and its file isn't upright.
-        let copy = halvings == 1 || ImageDecoder.isTurned(data)
+        let copy = ImageDecoder.isTurned(data)
             ? ImageDiffRenderer.cgImage(from: image).flatMap { redrawn($0, halvings: halvings) }
-            : thumbnail(from: data, size: image.pixelSize, halvings: halvings)
+            : reduced(from: data, size: image.pixelSize, halvings: halvings)
         return copy.map { ShownImage(ImageDiffRenderer.bitmapImage($0), of: image) }
     }
 
@@ -108,17 +108,19 @@ enum ImageReducer {
         return context.makeImage()
     }
 
-    /// `size` picks the image in a file that holds several.
-    static func thumbnail(from data: Data, size: CGSize, halvings: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
-        }
+    /// `size` picks the image in a file that holds several. Read apart from the original, uncached, so that the
+    /// whole image doesn't stay in memory.
+    private static func reduced(from data: Data, size: CGSize, halvings: Int) -> CGImage? {
+        let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
         let index = (0..<CGImageSourceGetCount(source)).first {
             let properties = CGImageSourceCopyPropertiesAtIndex(source, $0, nil) as? [CFString: Any]
             return (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue == size.width
                 && (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue == size.height
+        } ?? CGImageSourceGetPrimaryImageIndex(source)
+        guard halvings > 1 else {
+            return CGImageSourceCreateImageAtIndex(source, index, uncached).flatMap { redrawn($0, halvings: halvings) }
         }
-        guard let index else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceShouldCacheImmediately: true,
