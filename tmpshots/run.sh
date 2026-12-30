@@ -2,14 +2,14 @@
 # run.sh <working|sorted|commit|changeset|history>
 WHAT=$1; ROOT="$PWD"; OUT="$ROOT/shots"; mkdir -p "$OUT"; exec > >(tee "$OUT/log.txt") 2>&1
 BUNDLE="$ROOT/build/Build/Products/Debug/Differentialis.app"; ID=app.differentialis.Differentialis
-for t in ax mouse winid keys rclick; do swiftc -O tmpshots/$t.swift -o /tmp/$t || exit 1; done
+for t in ax mouse winid keys rclick scroll; do swiftc -O tmpshots/$t.swift -o /tmp/$t || exit 1; done
 FILES=${FILES:-50000}; FOLDERS=${FOLDERS:-10000}
 python3 tmpshots/make.py /tmp/small 40 8
 if [ $WHAT = history ]; then python3 tmpshots/history.py /tmp/big 3000; else python3 tmpshots/make.py /tmp/big $FILES $FOLDERS; fi
 time git -C /tmp/big status --short | wc -l
 key() { osascript -e "tell application \"System Events\" to $1"; }
 cpu() { ps -o cputime= -p $PID | awk -F: '{print int($(NF)+60*$(NF-1))}'; }
-settle() { local calm=0 t0=$SECONDS a b; while [ $calm -lt 2 ] && [ $((SECONDS-t0)) -lt ${LIMIT:-420} ]; do a=$(cpu); sleep 3; b=$(cpu); if [ $((b-a)) -lt 1 ]; then calm=$((calm+1)); else calm=0; fi; done; echo "$(date +%T) settled after $((SECONDS-t0)) s"; }
+settle() { local calm=0 t0=$SECONDS a b; while [ $calm -lt 2 ] && [ $((SECONDS-t0)) -lt ${LIMIT:-420} ]; do a=$(cpu); sleep 3; b=$(cpu); if [ $((b-a)) -lt 1 ] && ! pgrep -x git > /dev/null; then calm=$((calm+1)); else calm=0; fi; done; echo "$(date +%T) settled after $((SECONDS-t0)) s"; }
 mark() { echo "$(date +%T) == $*"; python3 -c 'import time,sys;print(int(time.time()*1000),"==",*sys.argv[1:])' "$@" >> /tmp/stall.log; }
 shot() { screencapture -x "$OUT/$1.png"; }
 front() { osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $PID) to true"; }
@@ -22,6 +22,7 @@ stop() { kill -9 $PID; sleep 2; }
 prof() { sample $PID ${2:-8} -file "$OUT/sample-$1.txt" > /dev/null & }
 defaults write $ID SUEnableAutomaticChecks -bool false; defaults write $ID SUHasLaunchedBefore -bool true
 defaults write $ID ApplePersistenceIgnoreState -bool true; defaults write $ID appearanceMode -string dark
+defaults write $ID tmpSections -bool ${SECTIONS:-false}
 [ $WHAT = sorted ] && defaults write $ID gitFileSort -string testsFirst
 defaults write com.apple.dock autohide -bool true; killall Dock
 for _ in 1 2; do start; sleep 6; stop; done
@@ -48,10 +49,11 @@ list() { # field x,y
   mark escape-and-type-top; /tmp/keys type "er1.s"; settle; mark clear-top; /tmp/keys clear; settle; shot $WHAT-cleared-top
   mark click; /tmp/mouse $x 330; settle; shot $WHAT-clicked
   mark arrows; for _ in 1 2 3 4 5; do key 'key code 125'; done; settle; shot $WHAT-arrows
+  /tmp/mouse $x 450 move; mark scroll; /tmp/scroll -230; settle; shot $WHAT-scrolled; /tmp/scroll 3000; settle
   mark review; prof review 5; key 'keystroke "r" using {command down, option down}'; settle; shot $WHAT-reviewed
   mark refresh; key 'keystroke "r" using command down'; settle; shot $WHAT-refreshed
 }
-start /tmp/big; settle; shot big-commits
+start /tmp/big; front; size; settle; shot big-commits
 case $WHAT in
 working|sorted) mark open; prof open 10; /tmp/mouse $FILES_BUTTON; settle; list "$FIELD_WORKING";;
 commit) mark open; prof open 10; /tmp/mouse $BIG; settle; list "$FIELD_COMMIT";;
@@ -64,7 +66,6 @@ history)
   mark refresh; key 'keystroke "r" using command down'; settle; shot file-history-refresh;;
 esac
 mark done
-ls ~/Library/Logs/DiagnosticReports
 cp /tmp/stall.log "$OUT/"
 python3 - <<'P'
 name=None; s=[]

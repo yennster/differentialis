@@ -118,6 +118,20 @@ struct GitFileListRow: View {
     }
 }
 
+/// A folder above its files, looking like a section's header.
+struct ChangedFolderHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.middle)
+            .padding(.top, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// The snapshots a file list compares.
 struct GitSides {
     var a: GitSide

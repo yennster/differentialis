@@ -39,23 +39,25 @@ struct GitFileFilterBar: View {
     @AppStorage(GitFileSort.key) private var sort = GitFileSort.name
     /// In a narrow pane the three menus become one, so the field keeps room to type in.
     @State private var isCompact = false
+    /// The menus' items read every file, and the bar is drawn for each letter typed.
+    @State private var present = LastResult<[GitChangedFile], (statuses: [GitFileStatus], extensions: [String])>()
 
     private let statusOrder: [GitFileStatus] = [
         .conflicted, .modified, .added, .deleted, .renamed, .copied, .typeChanged, .untracked,
     ]
 
-    private var statuses: [GitFileStatus] {
-        let present = Set(files.map(\.status))
-        return statusOrder.filter(present.contains)
-    }
+    private var statuses: [GitFileStatus] { present(files, menuItems).statuses }
+    private var fileExtensions: [String] { present(files, menuItems).extensions }
 
-    private var fileExtensions: [String] {
-        Set(files.map { ($0.path as NSString).pathExtension.localizedLowercase })
+    private func menuItems(for files: [GitChangedFile]) -> (statuses: [GitFileStatus], extensions: [String]) {
+        let statuses = Set(files.map(\.status))
+        let extensions = Set(files.map { ($0.path as NSString).pathExtension.localizedLowercase })
             .sorted { lhs, rhs in
                 if lhs.isEmpty { return true }
                 if rhs.isEmpty { return false }
                 return lhs.localizedStandardCompare(rhs) == .orderedAscending
             }
+        return (statusOrder.filter(statuses.contains), extensions)
     }
 
     var body: some View {

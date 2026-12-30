@@ -55,8 +55,15 @@ struct RepositoryView: View {
     @State private var commitReviews = ReviewList()
 
     @State private var reveal: RevealRequest<GitChangedFile.ID>?
-    @State private var orderedWorking = LastResult<ListInput, [(dir: String, files: [GitChangedFile])]>()
+    @State private var orderedWorking = LastResult<ListInput, WorkingList>()
     @State private var orderedChangeset = LastResult<ListInput, [GitChangedFile]>()
+
+    private struct WorkingList {
+        var folders: [ChangedFolder] = []
+        /// In list order, top to bottom.
+        var files: [GitChangedFile]
+        var rows: [ChangedFileRow]
+    }
 
     private struct ListInput: Equatable {
         var files: [GitChangedFile]
@@ -446,10 +453,11 @@ struct RepositoryView: View {
                 } else {
                     let review = workingReview, sides = Self.workingEndpoints(loadedWorkingScope)
                     let showsLayer = loadedWorkingScope == .layer(.all)
+                    let isByFolder = sort == .name
                     List(selection: $selectedFile) {
-                        if sort == .name {
-                            ForEach(groupedWorkingFiles, id: \.dir) { group in
-                                Section(group.dir.isEmpty ? "/" : group.dir) {
+                        if UserDefaults.standard.bool(forKey: "tmpSections") {
+                            ForEach(workingList.folders) { group in
+                                Section(group.title) {
                                     ForEach(group.files) { file in
                                         GitFileListRow(file: file, repo: repo, review: review, sides: sides,
                                                        showsDirectory: false, showsLayer: showsLayer)
@@ -457,9 +465,17 @@ struct RepositoryView: View {
                                 }
                             }
                         } else {
-                            // These orders cut across folders.
-                            ForEach(filteredWorkingFiles) { file in
-                                GitFileListRow(file: file, repo: repo, review: review, sides: sides, showsLayer: showsLayer)
+                            ForEach(workingList.rows) { row in
+                                HStack(spacing: 0) {
+                                    switch row {
+                                    case .folder(let folder):
+                                        ChangedFolderHeader(title: folder.title)
+                                    case .file(let file):
+                                        GitFileListRow(file: file, repo: repo, review: review, sides: sides,
+                                                       showsDirectory: !isByFolder, showsLayer: showsLayer)
+                                    }
+                                }
+                                .selectionDisabled(row.isFolder)
                             }
                         }
                     }
@@ -476,17 +492,18 @@ struct RepositoryView: View {
     }
 
     /// In list order, top to bottom.
-    private var filteredWorkingFiles: [GitChangedFile] {
-        groupedWorkingFiles.flatMap(\.files)
-    }
+    private var filteredWorkingFiles: [GitChangedFile] { workingList.files }
 
-    /// By folder for Name. The other orders cut across folders, so they are one group.
-    private var groupedWorkingFiles: [(dir: String, files: [GitChangedFile])] {
+    /// By folder for Name; the other orders cut across folders.
+    private var workingList: WorkingList {
         orderedWorking(ListInput(files: workingFiles, filter: workingFilter, sort: sort)) { input in
             let shown = input.filter.apply(to: input.files)
-            guard input.sort == .name else { return [(dir: "", files: input.sort.apply(to: shown))] }
-            let groups = Dictionary(grouping: shown) { ($0.path as NSString).deletingLastPathComponent }
-            return groups.keys.sorted().map { (dir: $0, files: groups[$0]!.sorted { $0.path < $1.path }) }
+            guard input.sort == .name else {
+                let files = input.sort.apply(to: shown)
+                return WorkingList(files: files, rows: files.map(ChangedFileRow.file))
+            }
+            let folders = ChangedFolder.grouping(shown)
+            return WorkingList(folders: folders, files: folders.flatMap(\.files), rows: ChangedFileRow.rows(folders))
         }
     }
 

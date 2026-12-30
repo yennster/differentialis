@@ -12,8 +12,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [after]
-        what: [working, sorted, commit, changeset]
+        include:
+          - {app: flat, what: working, folders: 10000, sections: 'false'}
+          - {app: sect500, what: working, folders: 500, sections: 'true'}
+          - {app: sect2000, what: working, folders: 2000, sections: 'true'}
+          - {app: flat, what: sorted, folders: 10000, sections: 'false'}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'before'
@@ -41,7 +44,7 @@ jobs:
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
-      - run: bash tmpshots/run.sh ${{ matrix.what }}
+      - run: FOLDERS=${{ matrix.folders }} SECTIONS=${{ matrix.sections }} bash tmpshots/run.sh ${{ matrix.what }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

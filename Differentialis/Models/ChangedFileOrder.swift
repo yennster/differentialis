@@ -45,6 +45,49 @@ extension GitLineStat {
     var changedLines: Int? { isBinary ? nil : (added ?? 0) + (deleted ?? 0) }
 }
 
+/// The changed files of one folder, under its own header in the working copy's list.
+struct ChangedFolder: Identifiable {
+    /// Relative to the repository; empty for its top level.
+    var path: String
+    var files: [GitChangedFile]
+
+    var id: String { path }
+    var title: String { path.isEmpty ? "/" : path }
+
+    /// Folders in path order, each with its files in path order.
+    static func grouping(_ files: [GitChangedFile]) -> [ChangedFolder] {
+        // Swift's own string slicing: NSString's path methods took over a second for 50,000 files.
+        let groups = Dictionary(grouping: files) { file in
+            file.path.utf8.lastIndex(of: UInt8(ascii: "/")).map { file.path[..<$0] } ?? ""
+        }
+        return groups.map { ChangedFolder(path: String($0.key), files: $0.value.sorted { $0.path < $1.path }) }
+            .sorted { $0.path < $1.path }
+    }
+}
+
+/// A line of a list that shows folder headers and files as rows of one kind.
+enum ChangedFileRow: Identifiable {
+    case folder(ChangedFolder)
+    case file(GitChangedFile)
+
+    /// A file's ID starts with its status letter and a separator, so a folder's never equals one.
+    var id: String {
+        switch self {
+        case .folder(let folder): return folder.path + "/"
+        case .file(let file): return file.id
+        }
+    }
+
+    var isFolder: Bool {
+        if case .folder = self { return true }
+        return false
+    }
+
+    static func rows(_ folders: [ChangedFolder]) -> [ChangedFileRow] {
+        folders.flatMap { folder in [.folder(folder)] + folder.files.map(ChangedFileRow.file) }
+    }
+}
+
 /// Tells test files from production code by the naming conventions of common languages.
 enum TestFile {
     private static let folders: Set<String> = [
