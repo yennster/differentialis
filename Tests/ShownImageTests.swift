@@ -165,6 +165,37 @@ struct ShownImageTests {
         #expect(shown(decoded * 23 / 10 - 1).pixelSize == CGSize(width: 400, height: 200))
     }
 
+    @Test("An image of any color is copied, as the check for a copy left empty has its own", arguments: [false, true])
+    func markColor(deep: Bool) throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: deep ? 16 : 8,
+                                             bytesPerRow: 0, space: space,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let gray = CGFloat(0x5A) / 255
+        context.setFillColor(try #require(CGColor(colorSpace: space, components: [gray, gray, gray, 1])))
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        let data = try file([#require(context.makeImage())], as: .tiff)
+        let image = try #require(ImageDecoder.image(from: data))
+        let shown = ImageReducer.shown(image, from: data, halvings: 1)
+        #expect(!shown.isTooLarge && shown.drawn.pixelSize == CGSize(width: 200, height: 100))
+        let seen = try #require(PixelSampler(a: shown.drawn, b: nil).colors(at: PixelPoint(x: 0, y: 0)).a).bytes
+        #expect(seen.r == 0x5A && seen.g == 0x5A && seen.b == 0x5A)
+    }
+
+    @Test("A copy that Core Graphics draws nothing into is refused", arguments: [false, true])
+    func nothingDrawn(deep: Bool) throws {
+        var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
+                                                      getBytesAtPosition: { _, _, _, _ in 0 }, releaseInfo: nil)
+        let bytes = deep ? 8 : 4
+        let provider = try #require(CGDataProvider(directInfo: nil, size: off_t(400 * 200 * bytes), callbacks: &callbacks))
+        let empty = try #require(CGImage(
+            width: 400, height: 200, bitsPerComponent: bytes * 2, bitsPerPixel: bytes * 8, bytesPerRow: 400 * bytes,
+            space: #require(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        #expect(ImageReducer.redrawn(empty, halvings: 1) == nil)
+    }
+
     @Test("The copy of a photo turned upright is upright too, and is made within a limit")
     func turned() throws {
         let data = NSMutableData()
