@@ -1131,7 +1131,8 @@ struct RepositoryView: View {
         let countsLines = sort == .largest
         let marked = model.reviewed.markedPaths(in: repo.reviewScope)
         let previousReviews = workingReviews.snapshot
-        let currentStyle = inPlace && !workingFiles.isEmpty ? showsSections : nil
+        // Nothing to keep while a spinner or another order is on screen.
+        let currentStyle = inPlace && !workingLoading && sort == .name && !workingFiles.isEmpty ? showsSections : nil
         let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?, Checkpoint?, Bool) in
             var checkpoint: Checkpoint?
             do {

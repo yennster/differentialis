@@ -748,7 +748,7 @@ Important feature invariants:
 - The working copy's file list has a `Section` per folder up to `ChangedFolder.sectionLimit`, for headers that
   stay in view. SwiftUI goes through every section on each change: with 10,000 folders a click took 20 seconds.
   Past the limit it draws `ChangedFileRow`s, folder headers included, by the rule above. A refresh keeps the
-  style on screen, since changing it loses the place in the list. The flat Git lists pause for a few seconds
+  style on screen, since changing it loses the place in the list, unless sections pass twice the limit. The flat Git lists pause for a few seconds
   with 50,000 files, with or without that rule. What these views work out for every file runs on each redraw,
   so keep it in `LastResult`.
 
