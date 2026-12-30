@@ -774,29 +774,38 @@ struct FileState: Equatable {
 
     private(set) var link: Status?
     private var target: Status?
-    private var isLocal: Bool
+    private var changeTimes: ChangeTimes
+
+    /// What a volume's status-change times are worth, best first.
+    private enum ChangeTimes: Int { case exact, fromServer, unreliable }
 
     /// Whether the last change was long enough before `time` that another one can't have the same time: two
-    /// seconds on a volume that keeps whole seconds, or on a server, whose clock can differ.
+    /// seconds on a volume that keeps whole seconds, or on a server, whose clock can differ. Never on a disk that
+    /// may not keep that time, such as FAT or exFAT, so what's read there is read again every time.
     func isSettled(at time: TimeInterval) -> Bool {
-        [link, target].allSatisfy { status in
+        changeTimes != .unreliable && [link, target].allSatisfy { status in
             guard let changed = status?.changed else { return true }
-            return changed < time - (isLocal && changed != changed.rounded(.down) ? 0.05 : 2)
+            return changed < time - (changeTimes == .exact && changed != changed.rounded(.down) ? 0.05 : 2)
         }
     }
 
     init(of path: String) {
         link = Self.status(path)
         target = Self.status { stat(path, &$0) }
-        isLocal = Self.isLocal(path) && Self.isLocal(path.pathParts.folder)
+        let times = [path, path.pathParts.folder].map(Self.changeTimes)
+        changeTimes = times.max { $0.rawValue < $1.rawValue } ?? .unreliable
     }
 
-    private static func isLocal(_ path: String) -> Bool {
+    private static func changeTimes(at path: String) -> ChangeTimes {
         #if canImport(Darwin)
         var info = statfs()
-        return statfs(path, &info) == 0 && info.f_flags & UInt32(MNT_LOCAL) != 0
+        // For what isn't there, the folder it would be in tells.
+        guard statfs(path, &info) == 0 else { return errno == ENOENT || errno == ENOTDIR ? .exact : .unreliable }
+        guard info.f_flags & UInt32(MNT_LOCAL) != 0 else { return .fromServer }
+        let format = withUnsafeBytes(of: info.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return ["apfs", "hfs"].contains(format) ? .exact : .unreliable
         #else
-        return true
+        return .exact
         #endif
     }
 

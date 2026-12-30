@@ -1274,6 +1274,63 @@ struct RepositoryTrustTests {
         #expect(wasListedAgain)
     }
 
+    #if canImport(Darwin)
+    @Test("nothing read from a disk that may not keep status-change times is kept", .serialized,
+          arguments: [("APFS", true), ("HFS+", true), ("ExFAT", false), ("MS-DOS", false)])
+    func diskFormats(format: String, keeps: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let image = folder.appendingPathComponent("disk.dmg").path, disk = folder.appendingPathComponent("disk")
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await hdiutil(["create", "-ov", "-size", "40m", "-fs", format, "-volname", "TEST", image])
+        try await hdiutil(["attach", image, "-nobrowse", "-noautoopen", "-mountpoint", disk.path])
+        defer { _ = try? runHdiutil(["detach", disk.path, "-force"]) }
+
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        func setBack(_ url: URL) throws {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+        let objects = disk.appendingPathComponent("objects"), settings = disk.appendingPathComponent("config")
+        try FileManager.default.createDirectory(at: objects.appendingPathComponent("00"), withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: settings)
+        try setBack(objects)
+        try setBack(settings)
+        try await Task.sleep(for: .seconds(2.5))   // HFS+ keeps whole seconds.
+
+        let listings = FolderListings()
+        for _ in 0..<3 { #expect(try listings.entries(of: objects.path).map(\.name) == ["00"]) }
+        #expect(listings.listedCount == (keeps ? 1 : 3))
+        #expect(FileState(of: settings.path).isSettled(at: Date().timeIntervalSince1970) == keeps)
+        #expect(FileState(of: disk.path + "/missing").isSettled(at: Date().timeIntervalSince1970) == keeps)
+
+        try FileManager.default.createSymbolicLink(atPath: objects.path + "/01", withDestinationPath: folder.path)
+        try setBack(objects)
+        #expect(try listings.entries(of: objects.path).contains { $0.name == "01" && $0.kind == .link })
+    }
+
+    /// Tries three times, as a disk image can be busy for a moment.
+    private func hdiutil(_ arguments: [String]) async throws {
+        for _ in 0..<2 {
+            if try runHdiutil(arguments).status == 0 { return }
+            try await Task.sleep(for: .seconds(2))
+        }
+        let (status, text) = try runHdiutil(arguments)
+        try #require(status == 0, "hdiutil \(arguments[0]): \(text)")
+    }
+
+    private func runHdiutil(_ arguments: [String]) throws -> (status: Int32, text: String) {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return (process.terminationStatus, text)
+    }
+    #endif
+
     private func mode(_ url: URL) throws -> Int {
         try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
     }
