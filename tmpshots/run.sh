@@ -77,3 +77,4 @@ for l in open('/tmp/stall.log'):
 P
 exit 0
 # after 1
+# flat 2

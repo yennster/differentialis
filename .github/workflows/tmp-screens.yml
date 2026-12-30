@@ -14,9 +14,9 @@ jobs:
       matrix:
         include:
           - {app: flat, what: working, folders: 10000, sections: 'false'}
-          - {app: sect500, what: working, folders: 500, sections: 'true'}
-          - {app: sect2000, what: working, folders: 2000, sections: 'true'}
-          - {app: flat, what: sorted, folders: 10000, sections: 'false'}
+          - {app: flat500, what: working, folders: 500, sections: 'false'}
+          - {app: flat, what: commit, folders: 10000, sections: 'false'}
+          - {app: flat, what: changeset, folders: 10000, sections: 'false'}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'before'
@@ -43,6 +43,7 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project Differentialis.xcodeproj -scheme Differentialis -derivedDataPath build -quiet && break; sleep 20; done
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
       - run: FOLDERS=${{ matrix.folders }} SECTIONS=${{ matrix.sections }} bash tmpshots/run.sh ${{ matrix.what }}
       - uses: actions/upload-artifact@v7

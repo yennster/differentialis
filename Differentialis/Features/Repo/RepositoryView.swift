@@ -563,10 +563,19 @@ struct RepositoryView: View {
             ContentUnavailableView("Couldn’t load changes", systemImage: "exclamationmark.triangle",
                                    description: Text(changesetError))
         } else if let changeset, !filteredChangesetFiles.isEmpty {
-            let review = commitReview
-            let sides = GitSides(a: changeset.a, aLabel: changeset.aLabel, b: changeset.b, bLabel: changeset.bLabel)
             List(filteredChangesetFiles, selection: $selectedChangesetFile) { file in
-                GitFileListRow(file: file, repo: repo, review: review, sides: sides)
+                let review = commitReview.row(for: file)
+                GitFileRow(file: file, review: review)
+                    .tag(file.id)
+                    .contextMenu {
+                        GitFileMenu(repo: repo, file: file,
+                                    history: repo.fileHistoryTarget(for: file, a: changeset.a, aLabel: changeset.aLabel,
+                                                                    b: changeset.b, bLabel: changeset.bLabel),
+                                    review: review) {
+                            repo.makeComparison(file: file, a: changeset.a, aLabel: changeset.aLabel,
+                                                b: changeset.b, bLabel: changeset.bLabel)
+                        }
+                    }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
