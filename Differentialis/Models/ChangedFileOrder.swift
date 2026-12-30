@@ -51,6 +51,10 @@ struct ChangedFolder: Identifiable {
     var path: String
     var files: [GitChangedFile]
 
+    /// The most folders a list shows as sections, whose headers stay in view while scrolling. SwiftUI goes
+    /// through every section on each click, so past this a header is a row like the others.
+    static let sectionLimit = 500
+
     var id: String { path }
     var title: String { path.isEmpty ? "/" : path }
 
@@ -58,7 +62,9 @@ struct ChangedFolder: Identifiable {
     static func grouping(_ files: [GitChangedFile]) -> [ChangedFolder] {
         // Swift's own string slicing: NSString's path methods took over a second for 50,000 files.
         let groups = Dictionary(grouping: files) { file in
-            file.path.utf8.lastIndex(of: UInt8(ascii: "/")).map { file.path[..<$0] } ?? ""
+            // Git lists a repository inside this one as `folder/`.
+            let path = file.path.hasSuffix("/") ? file.path.dropLast() : file.path[...]
+            return path.utf8.lastIndex(of: UInt8(ascii: "/")).map { path[..<$0] } ?? ""
         }
         return groups.map { ChangedFolder(path: String($0.key), files: $0.value.sorted { $0.path < $1.path }) }
             .sorted { $0.path < $1.path }

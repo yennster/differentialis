@@ -13,12 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {app: before, what: working, folders: 10000, sections: 'true'}
-          - {app: flat, what: working, folders: 10000, sections: 'false'}
-          - {app: sect1000, what: working, folders: 1000, sections: 'true'}
-          - {app: sect2000, what: working, folders: 2000, sections: 'true'}
-          - {app: before, what: commit, folders: 10000, sections: 'true'}
-          - {app: flat, what: commit, folders: 10000, sections: 'false'}
+          - {app: final, what: working, folders: 10000, sections: 'false'}
+          - {app: final400, what: working, folders: 400, sections: 'false'}
+          - {app: final, what: changeset, folders: 10000, sections: 'false'}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'before'

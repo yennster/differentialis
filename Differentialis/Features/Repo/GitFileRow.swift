@@ -93,8 +93,8 @@ struct GitFileRow: View {
     }
 }
 
-/// A changed file in a `List`: its row and context menu. List closures pass it plain values and leave the
-/// work to its body, which runs only for the rows on screen (see AGENTS.md, folder `List`).
+/// A changed file in the working copy's `List`: its row and context menu. The list's closure passes plain
+/// values and leaves the work to the body, which runs only for the rows on screen (see AGENTS.md).
 struct GitFileListRow: View {
     let file: GitChangedFile
     let repo: GitRepository

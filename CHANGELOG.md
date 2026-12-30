@@ -16,6 +16,13 @@ reaches `main` and CI publishes it.
   USB sticks, may not show every change, so nothing is skipped there now. That takes longer,
   most of all with many submodules or Git LFS files.
 
+### Fixed
+- **Changed files spread over thousands of folders no longer hang the app.** With 50,000 changed files in 10,000
+  folders, each click, arrow key, or search in Changed Files froze it for 20 to 40 seconds. Most now take one to
+  three seconds, and opening or refreshing the list up to ten. With more than 500 folders, a folder's name
+  scrolls with its files instead of staying at the top. Filtering and marking files as reviewed are faster in
+  commits and other Git file lists too.
+
 ## [0.11.1] — 2026-12-29
 
 This release fixes long hangs in folders with tens of thousands of files, and very large images that showed

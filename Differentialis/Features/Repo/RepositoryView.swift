@@ -455,7 +455,7 @@ struct RepositoryView: View {
                     let showsLayer = loadedWorkingScope == .layer(.all)
                     let isByFolder = sort == .name
                     List(selection: $selectedFile) {
-                        if UserDefaults.standard.bool(forKey: "tmpSections") {
+                        if isByFolder, workingList.folders.count <= ChangedFolder.sectionLimit {
                             ForEach(workingList.folders) { group in
                                 Section(group.title) {
                                     ForEach(group.files) { file in
@@ -466,6 +466,7 @@ struct RepositoryView: View {
                             }
                         } else {
                             ForEach(workingList.rows) { row in
+                                // One view per row, whatever is in it (see AGENTS.md).
                                 HStack(spacing: 0) {
                                     switch row {
                                     case .folder(let folder):

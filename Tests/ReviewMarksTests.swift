@@ -363,6 +363,7 @@ struct ChangedFolderTests {
         #expect(folders.map(\.title) == ["/", "a", "a-b", "a/b", "b"])
         #expect(folders.map { $0.files.map(\.path) } == [["a.txt", "b.txt"], ["a/é.txt"], ["a-b/x.txt"], ["a/b/c.txt"], ["b/a.txt", "b/z.txt"]])
         #expect(ChangedFolder.grouping([]).isEmpty)
+        #expect(ChangedFolder.grouping(["nested/", "a/nested/"].map(file)).map(\.path) == ["", "a"])
     }
 
     @Test("Rows hold each folder above its files, with IDs of their own")
