@@ -42,6 +42,8 @@ struct RepositoryView: View {
     /// As of the last load of the Checkpoint list; nil when none is set.
     @State private var checkpoint: Checkpoint?
     @State private var settingCheckpoint = false
+    /// Whether `workingFiles` are listed in sections by folder (see `ChangedFolder.usesSections`).
+    @State private var showsSections = true
     @State private var selectedFile: GitChangedFile.ID?
     @State private var workingFilter = GitFileFilter()
     @State private var changesetFilter = GitFileFilter()
@@ -55,8 +57,15 @@ struct RepositoryView: View {
     @State private var commitReviews = ReviewList()
 
     @State private var reveal: RevealRequest<GitChangedFile.ID>?
-    @State private var orderedWorking = LastResult<ListInput, [(dir: String, files: [GitChangedFile])]>()
+    @State private var orderedWorking = LastResult<ListInput, WorkingList>()
     @State private var orderedChangeset = LastResult<ListInput, [GitChangedFile]>()
+
+    private struct WorkingList {
+        var folders: [ChangedFolder] = []
+        /// In list order, top to bottom.
+        var files: [GitChangedFile]
+        var rows: [ChangedFileRow]
+    }
 
     private struct ListInput: Equatable {
         var files: [GitChangedFile]
@@ -444,16 +453,33 @@ struct RepositoryView: View {
                     ContentUnavailableView.search(text: workingFilter.query)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
+                    let review = workingReview, sides = Self.workingEndpoints(loadedWorkingScope)
+                    let showsLayer = loadedWorkingScope == .layer(.all)
+                    let isByFolder = sort == .name
                     List(selection: $selectedFile) {
-                        if sort == .name {
-                            ForEach(groupedWorkingFiles, id: \.dir) { group in
-                                Section(group.dir.isEmpty ? "/" : group.dir) {
-                                    ForEach(group.files) { workingRow($0, showsDirectory: false) }
+                        if isByFolder, showsSections {
+                            ForEach(workingList.folders) { group in
+                                Section(group.title) {
+                                    ForEach(group.files) { file in
+                                        GitFileListRow(file: file, repo: repo, review: review, sides: sides,
+                                                       showsDirectory: false, showsLayer: showsLayer)
+                                    }
                                 }
                             }
                         } else {
-                            // These orders cut across folders.
-                            ForEach(filteredWorkingFiles) { workingRow($0, showsDirectory: true) }
+                            ForEach(workingList.rows) { row in
+                                // One view per row, whatever is in it (see AGENTS.md).
+                                HStack(spacing: 0) {
+                                    switch row {
+                                    case .folder(let folder):
+                                        ChangedFolderHeader(title: folder.title)
+                                    case .file(let file):
+                                        GitFileListRow(file: file, repo: repo, review: review, sides: sides,
+                                                       showsDirectory: !isByFolder, showsLayer: showsLayer)
+                                    }
+                                }
+                                .selectionDisabled(row.isFolder)
+                            }
                         }
                     }
                     .listStyle(.inset)
@@ -468,30 +494,19 @@ struct RepositoryView: View {
         }
     }
 
-    private func workingRow(_ file: GitChangedFile, showsDirectory: Bool) -> some View {
-        let review = workingReview.row(for: file)
-        return GitFileRow(file: file, showsDirectory: showsDirectory,
-                          showsLayer: loadedWorkingScope == .layer(.all), review: review)
-            .tag(file.id)
-            .contextMenu {
-                GitFileMenu(repo: repo, file: file, history: workingHistoryTarget(for: file), review: review) {
-                    workingComparison(for: file)
-                }
-            }
-    }
-
     /// In list order, top to bottom.
-    private var filteredWorkingFiles: [GitChangedFile] {
-        groupedWorkingFiles.flatMap(\.files)
-    }
+    private var filteredWorkingFiles: [GitChangedFile] { workingList.files }
 
-    /// By folder for Name. The other orders cut across folders, so they are one group.
-    private var groupedWorkingFiles: [(dir: String, files: [GitChangedFile])] {
+    /// By folder for Name; the other orders cut across folders.
+    private var workingList: WorkingList {
         orderedWorking(ListInput(files: workingFiles, filter: workingFilter, sort: sort)) { input in
             let shown = input.filter.apply(to: input.files)
-            guard input.sort == .name else { return [(dir: "", files: input.sort.apply(to: shown))] }
-            let groups = Dictionary(grouping: shown) { ($0.path as NSString).deletingLastPathComponent }
-            return groups.keys.sorted().map { (dir: $0, files: groups[$0]!.sorted { $0.path < $1.path }) }
+            guard input.sort == .name else {
+                let files = input.sort.apply(to: shown)
+                return WorkingList(files: files, rows: files.map(ChangedFileRow.file))
+            }
+            let folders = ChangedFolder.grouping(shown)
+            return WorkingList(folders: folders, files: folders.flatMap(\.files), rows: ChangedFileRow.rows(folders))
         }
     }
 
@@ -666,12 +681,6 @@ struct RepositoryView: View {
     private func workingComparison(for file: GitChangedFile) -> Comparison {
         let sides = Self.workingEndpoints(loadedWorkingScope)
         return repo.makeComparison(file: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
-    }
-
-    /// Show File History for a working row, from the same endpoints `workingComparison` uses.
-    private func workingHistoryTarget(for file: GitChangedFile) -> FileHistoryTarget? {
-        let sides = Self.workingEndpoints(loadedWorkingScope)
-        return repo.fileHistoryTarget(for: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
     }
 
     /// Above an unresolved conflict's Ours ↔ Theirs diff: the way into a real 3-way merge.
@@ -1122,7 +1131,9 @@ struct RepositoryView: View {
         let countsLines = sort == .largest
         let marked = model.reviewed.markedPaths(in: repo.reviewScope)
         let previousReviews = workingReviews.snapshot
-        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?, Checkpoint?) in
+        // Nothing to keep while a spinner or another order is on screen.
+        let currentStyle = inPlace && !workingLoading && sort == .name && !workingFiles.isEmpty ? showsSections : nil
+        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?, Checkpoint?, Bool) in
             var checkpoint: Checkpoint?
             do {
                 var files: [GitChangedFile], stats: [String: GitLineStat]?
@@ -1138,9 +1149,9 @@ struct RepositoryView: View {
                 if let stats { files = repo.attachingLineStats(stats, to: files) }
                 let snapshot = ReviewSnapshot.take(files.compactMap(repo.reviewItem), reader: repo,
                                                    marked: marked, reusing: previousReviews)
-                return (files, snapshot, nil, checkpoint)
+                return (files, snapshot, nil, checkpoint, ChangedFolder.usesSections(for: files, keeping: currentStyle))
             }
-            catch { return (nil, ReviewSnapshot(), error.localizedDescription, checkpoint) }
+            catch { return (nil, ReviewSnapshot(), error.localizedDescription, checkpoint, true) }
         }.value
         guard !Task.isCancelled, token == workingLoadToken else { return }
         checkpoint = outcome.3
@@ -1154,6 +1165,7 @@ struct RepositoryView: View {
         let previousPath = workingFiles.first { $0.id == selectedFile }?.path
         workingError = nil
         workingFiles = files
+        showsSections = outcome.4
         workingReviews.adopt(outcome.1)
         loadedWorkingScope = scope
         selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: filteredWorkingFiles)
@@ -1162,11 +1174,11 @@ struct RepositoryView: View {
     }
 
     /// The snapshots a scope compares.
-    private static func workingEndpoints(_ scope: FilesScope) -> (a: GitSide, aLabel: String, b: GitSide, bLabel: String) {
+    private static func workingEndpoints(_ scope: FilesScope) -> GitSides {
         switch scope {
-        case .layer(.all), .checkpoint: return (.ref("HEAD"), "HEAD", .workingCopy, "Working Copy")
-        case .layer(.staged): return (.ref("HEAD"), "HEAD", .index, "Index")
-        case .layer(.unstaged): return (.index, "Index", .workingCopy, "Working Copy")
+        case .layer(.all), .checkpoint: return GitSides(a: .ref("HEAD"), aLabel: "HEAD", b: .workingCopy, bLabel: "Working Copy")
+        case .layer(.staged): return GitSides(a: .ref("HEAD"), aLabel: "HEAD", b: .index, bLabel: "Index")
+        case .layer(.unstaged): return GitSides(a: .index, aLabel: "Index", b: .workingCopy, bLabel: "Working Copy")
         }
     }
 

@@ -17,6 +17,11 @@ reaches `main` and CI publishes it.
   most of all with many submodules or Git LFS files.
 
 ### Fixed
+- **Changed files spread over thousands of folders no longer hang the app.** With 50,000 changed files in 10,000
+  folders, each click, arrow key, or search in Changed Files froze it for 20 seconds or more. A click now takes
+  about half a second, and opening or refreshing the list a few seconds. When it opens with more than 500 folders,
+  a folder's name scrolls with its files instead of staying at the top. Filtering and marking files as reviewed
+  are faster in commits and other Git file lists too.
 - **A very large image is no longer refused because of one color.** An image that is drawn from a smaller copy,
   such as a TIFF or GIF of over 200 million pixels, was reported as too large when that copy's top-left pixel was
   exactly `#5A5A5A`.

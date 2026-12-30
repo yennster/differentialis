@@ -351,3 +351,39 @@ struct ReviewMarksTests {
         #expect(unstaged["staged.txt"] == nil)
     }
 }
+
+@Suite("Changed files by folder")
+struct ChangedFolderTests {
+    private func file(_ path: String) -> GitChangedFile { GitChangedFile(path: path, oldPath: nil, status: .modified) }
+
+    @Test("Folders and their files are in path order, the top level first")
+    func order() {
+        let folders = ChangedFolder.grouping(["b/z.txt", "b.txt", "a/b/c.txt", "b/a.txt", "a/é.txt", "a.txt", "a-b/x.txt"].map(file))
+        #expect(folders.map(\.path) == ["", "a", "a-b", "a/b", "b"])
+        #expect(folders.map(\.title) == ["/", "a", "a-b", "a/b", "b"])
+        #expect(folders.map { $0.files.map(\.path) } == [["a.txt", "b.txt"], ["a/é.txt"], ["a-b/x.txt"], ["a/b/c.txt"], ["b/a.txt", "b/z.txt"]])
+        #expect(ChangedFolder.grouping([]).isEmpty)
+        #expect(ChangedFolder.grouping(["nested/", "a/nested/"].map(file)).map(\.path) == ["", "a"])
+    }
+
+    @Test("Few folders are sections; a refresh keeps the style on screen")
+    func sections() {
+        func files(folders: Int) -> [GitChangedFile] { (0..<folders).flatMap { [file("\($0)/a"), file("\($0)/b")] } }
+        let limit = ChangedFolder.sectionLimit
+        #expect(ChangedFolder.usesSections(for: files(folders: limit)))
+        #expect(!ChangedFolder.usesSections(for: files(folders: limit + 1)))
+        #expect(ChangedFolder.usesSections(for: files(folders: limit + 1), keeping: true))
+        #expect(!ChangedFolder.usesSections(for: files(folders: 2 * limit + 1), keeping: true))
+        #expect(!ChangedFolder.usesSections(for: files(folders: 1), keeping: false))
+        #expect(ChangedFolder.usesSections(for: []))
+    }
+
+    @Test("Rows hold each folder above its files, with IDs of their own")
+    func rows() {
+        let folders = ChangedFolder.grouping(["a/one.txt", "a/two.txt", "M", "M/x"].map(file))
+        let rows = ChangedFileRow.rows(folders)
+        #expect(rows.map(\.isFolder) == [true, false, true, false, true, false, false])
+        #expect(Set(rows.map(\.id)).count == rows.count)
+        #expect(rows.filter { !$0.isFolder }.map(\.id) == folders.flatMap(\.files).map(\.id))
+    }
+}

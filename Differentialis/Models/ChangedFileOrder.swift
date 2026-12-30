@@ -45,6 +45,64 @@ extension GitLineStat {
     var changedLines: Int? { isBinary ? nil : (added ?? 0) + (deleted ?? 0) }
 }
 
+/// The changed files of one folder, under its own header in the working copy's list.
+struct ChangedFolder: Identifiable {
+    /// Relative to the repository; empty for its top level.
+    var path: String
+    var files: [GitChangedFile]
+
+    /// The most folders a list opens with as sections, whose headers stay in view while scrolling. SwiftUI
+    /// goes through every section on each click, so past this a header is a row like the others.
+    static let sectionLimit = 500
+
+    /// Whether to show `files` as sections. Changing style loses the place in the list, so a refresh keeps
+    /// the one on screen (`current`) unless there are now far too many folders for it.
+    static func usesSections(for files: [GitChangedFile], keeping current: Bool? = nil) -> Bool {
+        if current == false { return false }
+        return Set(files.map(folder)).count <= (current == true ? 2 : 1) * sectionLimit
+    }
+
+    var id: String { path }
+    var title: String { path.isEmpty ? "/" : path }
+
+    /// Folders in path order, each with its files in path order.
+    static func grouping(_ files: [GitChangedFile]) -> [ChangedFolder] {
+        let groups = Dictionary(grouping: files, by: folder)
+        return groups.map { ChangedFolder(path: String($0.key), files: $0.value.sorted { $0.path < $1.path }) }
+            .sorted { $0.path < $1.path }
+    }
+
+    /// Swift's own string slicing: NSString's path methods took over a second for 50,000 files.
+    private static func folder(of file: GitChangedFile) -> Substring {
+        // Git lists a repository inside this one as `folder/`.
+        let path = file.path.hasSuffix("/") ? file.path.dropLast() : file.path[...]
+        return path.utf8.lastIndex(of: UInt8(ascii: "/")).map { path[..<$0] } ?? ""
+    }
+}
+
+/// A line of a list that shows folder headers and files as rows of one kind.
+enum ChangedFileRow: Identifiable {
+    case folder(ChangedFolder)
+    case file(GitChangedFile)
+
+    /// A file's ID starts with its status letter and a separator, so a folder's never equals one.
+    var id: String {
+        switch self {
+        case .folder(let folder): return folder.path + "/"
+        case .file(let file): return file.id
+        }
+    }
+
+    var isFolder: Bool {
+        if case .folder = self { return true }
+        return false
+    }
+
+    static func rows(_ folders: [ChangedFolder]) -> [ChangedFileRow] {
+        folders.flatMap { folder in [.folder(folder)] + folder.files.map(ChangedFileRow.file) }
+    }
+}
+
 /// Tells test files from production code by the naming conventions of common languages.
 enum TestFile {
     private static let folders: Set<String> = [

@@ -121,14 +121,20 @@ struct GitReview {
         }
     }
 
-    func reviewedCount(in files: [GitChangedFile]) -> Int {
-        marks.changes.isEmpty ? 0 : files.filter { isReviewed($0) }.count
+    func reviewedCount(in files: [GitChangedFile]) -> Int { reviewed(in: files).count }
+
+    /// Checks only the files whose path has a mark: working out what a row compares takes too long to
+    /// do for every file of a very large list each time the view is drawn.
+    private func reviewed(in files: [GitChangedFile]) -> [GitChangedFile] {
+        guard !marks.changes.isEmpty else { return [] }
+        let marked = marks.markedPaths(in: scope)
+        return files.filter { marked.contains($0.path) && isReviewed($0) }
     }
 
     /// `shown` is the list top to bottom, as filtered and sorted.
     func commands(current: GitChangedFile?, shown: [GitChangedFile],
                   select: @escaping (GitChangedFile.ID) -> Void) -> ReviewCommandActions {
-        let done = Set(marks.changes.isEmpty ? [] : shown.filter { isReviewed($0) }.map(\.id))
+        let done = Set(reviewed(in: shown).map(\.id))
         let next = ReviewOrder.nextUnreviewed(after: current?.id, in: shown.map(\.id), isReviewed: done.contains)
         return ReviewCommandActions(current: current.flatMap { row(for: $0) }, selectNextUnreviewed: next.map { id in { select(id) } })
     }
