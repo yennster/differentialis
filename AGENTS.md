@@ -865,7 +865,7 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   differently composed text equal, and git doesn't. `RepositoryWrites` finds links that would have a
   download write outside the git directory, and they are asked about like programs. It looks before every
   run; `FolderListings` keeps only what's in folders that hold nothing but folders, until their status-change time moves.
-  Only APFS and HFS+ disks, and servers, are taken to keep that time (`FileState`); on any other disk nothing is kept.
+  Only APFS and HFS+ disks, and servers, are taken to keep that time (`FileState`); on any other local disk nothing is kept.
   `core.sharedRepository` stays off for git, which would hand it to Git LFS and submodules and change permissions through links;
   `SharedIndex` gives an index that `git diff` replaced the old one's permissions instead. A new place that git
   or Git LFS writes to goes there; housekeeping a viewer doesn't need is off in `safeConfiguration`. A new setting that makes git run a program goes in

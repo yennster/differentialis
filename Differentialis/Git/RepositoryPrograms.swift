@@ -799,7 +799,9 @@ struct FileState: Equatable {
     private static func changeTimes(at path: String) -> ChangeTimes {
         #if canImport(Darwin)
         var info = statfs()
-        guard statfs(path, &info) == 0, info.f_flags & UInt32(MNT_LOCAL) != 0 else { return .fromServer }
+        // For what isn't there, the folder it would be in tells.
+        guard statfs(path, &info) == 0 else { return errno == ENOENT || errno == ENOTDIR ? .exact : .unreliable }
+        guard info.f_flags & UInt32(MNT_LOCAL) != 0 else { return .fromServer }
         let format = withUnsafeBytes(of: info.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         return ["apfs", "hfs"].contains(format) ? .exact : .unreliable
         #else

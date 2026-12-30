@@ -1275,16 +1275,16 @@ struct RepositoryTrustTests {
     }
 
     #if canImport(Darwin)
-    @Test("nothing read from a disk that may not keep status-change times is kept",
+    @Test("nothing read from a disk that may not keep status-change times is kept", .serialized,
           arguments: [("APFS", true), ("HFS+", true), ("ExFAT", false), ("MS-DOS", false)])
-    func diskFormats(format: String, keeps: Bool) throws {
+    func diskFormats(format: String, keeps: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let image = folder.appendingPathComponent("disk.dmg").path, disk = folder.appendingPathComponent("disk")
         try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try hdiutil(["create", "-size", "40m", "-fs", format, "-volname", "TEST", image])
-        try hdiutil(["attach", image, "-nobrowse", "-noautoopen", "-mountpoint", disk.path])
-        defer { try? hdiutil(["detach", disk.path, "-force"]) }
+        try await hdiutil(["create", "-ov", "-size", "40m", "-fs", format, "-volname", "TEST", image])
+        try await hdiutil(["attach", image, "-nobrowse", "-noautoopen", "-mountpoint", disk.path])
+        defer { _ = try? runHdiutil(["detach", disk.path, "-force"]) }
 
         let old = Date(timeIntervalSince1970: 1_600_000_000)
         func setBack(_ url: URL) throws {
@@ -1295,7 +1295,7 @@ struct RepositoryTrustTests {
         try Data("one".utf8).write(to: settings)
         try setBack(objects)
         try setBack(settings)
-        Thread.sleep(forTimeInterval: 2.5)   // HFS+ keeps whole seconds.
+        try await Task.sleep(for: .seconds(2.5))   // HFS+ keeps whole seconds.
 
         let listings = FolderListings()
         for _ in 0..<3 { #expect(try listings.entries(of: objects.path).map(\.name) == ["00"]) }
@@ -1308,7 +1308,17 @@ struct RepositoryTrustTests {
         #expect(try listings.entries(of: objects.path).contains { $0.name == "01" && $0.kind == .link })
     }
 
-    private func hdiutil(_ arguments: [String]) throws {
+    /// Tries three times, as a disk image can be busy for a moment.
+    private func hdiutil(_ arguments: [String]) async throws {
+        for _ in 0..<2 {
+            if try runHdiutil(arguments).status == 0 { return }
+            try await Task.sleep(for: .seconds(2))
+        }
+        let (status, text) = try runHdiutil(arguments)
+        try #require(status == 0, "hdiutil \(arguments[0]): \(text)")
+    }
+
+    private func runHdiutil(_ arguments: [String]) throws -> (status: Int32, text: String) {
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         process.arguments = arguments
@@ -1317,7 +1327,7 @@ struct RepositoryTrustTests {
         try process.run()
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
-        try #require(process.terminationStatus == 0, "hdiutil \(arguments[0]): \(text)")
+        return (process.terminationStatus, text)
     }
     #endif
 

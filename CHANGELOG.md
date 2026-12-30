@@ -13,7 +13,8 @@ reaches `main` and CI publishes it.
 ### Security
 - **Repositories on FAT and exFAT disks are checked in full every time.** Before git runs, the app checks a
   repository's settings and Git LFS folders, and skips those that haven't changed. These disks, such as most
-  USB sticks, may not show every change, so nothing is skipped there now. It can take a little longer.
+  USB sticks, may not show every change, so nothing is skipped there now. That takes longer,
+  most of all with many submodules or Git LFS files.
 
 ## [0.11.1] — 2026-12-29
 
