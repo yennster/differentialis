@@ -130,18 +130,9 @@ struct GitChangesetView: View {
                 ContentUnavailableView.search(text: filter.query)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                let review = review, sides = GitSides(a: a, aLabel: aLabel, b: b, bLabel: bLabel), showsLayers = showsLayers
                 List(filteredFiles, selection: $selection) { file in
-                    let rowReview = review.row(for: file)
-                    GitFileRow(file: file, showsLayer: showsLayers, review: rowReview)
-                        .tag(file.id)
-                        .contextMenu {
-                            GitFileMenu(repo: repo, file: file,
-                                        history: repo.fileHistoryTarget(for: file, a: a, aLabel: aLabel,
-                                                                        b: b, bLabel: bLabel),
-                                        review: rowReview) {
-                                repo.makeComparison(file: file, a: a, aLabel: aLabel, b: b, bLabel: bLabel)
-                            }
-                        }
+                    GitFileListRow(file: file, repo: repo, review: review, sides: sides, showsLayer: showsLayers)
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)

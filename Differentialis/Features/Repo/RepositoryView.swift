@@ -444,16 +444,23 @@ struct RepositoryView: View {
                     ContentUnavailableView.search(text: workingFilter.query)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
+                    let review = workingReview, sides = Self.workingEndpoints(loadedWorkingScope)
+                    let showsLayer = loadedWorkingScope == .layer(.all)
                     List(selection: $selectedFile) {
                         if sort == .name {
                             ForEach(groupedWorkingFiles, id: \.dir) { group in
                                 Section(group.dir.isEmpty ? "/" : group.dir) {
-                                    ForEach(group.files) { workingRow($0, showsDirectory: false) }
+                                    ForEach(group.files) { file in
+                                        GitFileListRow(file: file, repo: repo, review: review, sides: sides,
+                                                       showsDirectory: false, showsLayer: showsLayer)
+                                    }
                                 }
                             }
                         } else {
                             // These orders cut across folders.
-                            ForEach(filteredWorkingFiles) { workingRow($0, showsDirectory: true) }
+                            ForEach(filteredWorkingFiles) { file in
+                                GitFileListRow(file: file, repo: repo, review: review, sides: sides, showsLayer: showsLayer)
+                            }
                         }
                     }
                     .listStyle(.inset)
@@ -466,18 +473,6 @@ struct RepositoryView: View {
                                  resultCount: filteredWorkingFiles.count)
             }
         }
-    }
-
-    private func workingRow(_ file: GitChangedFile, showsDirectory: Bool) -> some View {
-        let review = workingReview.row(for: file)
-        return GitFileRow(file: file, showsDirectory: showsDirectory,
-                          showsLayer: loadedWorkingScope == .layer(.all), review: review)
-            .tag(file.id)
-            .contextMenu {
-                GitFileMenu(repo: repo, file: file, history: workingHistoryTarget(for: file), review: review) {
-                    workingComparison(for: file)
-                }
-            }
     }
 
     /// In list order, top to bottom.
@@ -551,19 +546,10 @@ struct RepositoryView: View {
             ContentUnavailableView("Couldn’t load changes", systemImage: "exclamationmark.triangle",
                                    description: Text(changesetError))
         } else if let changeset, !filteredChangesetFiles.isEmpty {
+            let review = commitReview
+            let sides = GitSides(a: changeset.a, aLabel: changeset.aLabel, b: changeset.b, bLabel: changeset.bLabel)
             List(filteredChangesetFiles, selection: $selectedChangesetFile) { file in
-                let review = commitReview.row(for: file)
-                GitFileRow(file: file, review: review)
-                    .tag(file.id)
-                    .contextMenu {
-                        GitFileMenu(repo: repo, file: file,
-                                    history: repo.fileHistoryTarget(for: file, a: changeset.a, aLabel: changeset.aLabel,
-                                                                    b: changeset.b, bLabel: changeset.bLabel),
-                                    review: review) {
-                            repo.makeComparison(file: file, a: changeset.a, aLabel: changeset.aLabel,
-                                                b: changeset.b, bLabel: changeset.bLabel)
-                        }
-                    }
+                GitFileListRow(file: file, repo: repo, review: review, sides: sides)
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
@@ -666,12 +652,6 @@ struct RepositoryView: View {
     private func workingComparison(for file: GitChangedFile) -> Comparison {
         let sides = Self.workingEndpoints(loadedWorkingScope)
         return repo.makeComparison(file: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
-    }
-
-    /// Show File History for a working row, from the same endpoints `workingComparison` uses.
-    private func workingHistoryTarget(for file: GitChangedFile) -> FileHistoryTarget? {
-        let sides = Self.workingEndpoints(loadedWorkingScope)
-        return repo.fileHistoryTarget(for: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
     }
 
     /// Above an unresolved conflict's Ours ↔ Theirs diff: the way into a real 3-way merge.
@@ -1162,11 +1142,11 @@ struct RepositoryView: View {
     }
 
     /// The snapshots a scope compares.
-    private static func workingEndpoints(_ scope: FilesScope) -> (a: GitSide, aLabel: String, b: GitSide, bLabel: String) {
+    private static func workingEndpoints(_ scope: FilesScope) -> GitSides {
         switch scope {
-        case .layer(.all), .checkpoint: return (.ref("HEAD"), "HEAD", .workingCopy, "Working Copy")
-        case .layer(.staged): return (.ref("HEAD"), "HEAD", .index, "Index")
-        case .layer(.unstaged): return (.index, "Index", .workingCopy, "Working Copy")
+        case .layer(.all), .checkpoint: return GitSides(a: .ref("HEAD"), aLabel: "HEAD", b: .workingCopy, bLabel: "Working Copy")
+        case .layer(.staged): return GitSides(a: .ref("HEAD"), aLabel: "HEAD", b: .index, bLabel: "Index")
+        case .layer(.unstaged): return GitSides(a: .index, aLabel: "Index", b: .workingCopy, bLabel: "Working Copy")
         }
     }
 

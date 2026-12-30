@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [before]
-        what: [working, sorted, commit, changeset, history]
+        app: [after]
+        what: [working, sorted, commit, changeset]
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'before'

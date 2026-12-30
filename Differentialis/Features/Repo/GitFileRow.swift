@@ -93,6 +93,39 @@ struct GitFileRow: View {
     }
 }
 
+/// A changed file in a `List`: its row and context menu. List closures pass it plain values and leave the
+/// work to its body, which runs only for the rows on screen (see AGENTS.md, folder `List`).
+struct GitFileListRow: View {
+    let file: GitChangedFile
+    let repo: GitRepository
+    let review: GitReview
+    /// What the row compares when it doesn't carry endpoints of its own.
+    let sides: GitSides
+    var showsDirectory = true
+    var showsLayer = false
+
+    var body: some View {
+        let review = review.row(for: file)
+        GitFileRow(file: file, showsDirectory: showsDirectory, showsLayer: showsLayer, review: review)
+            .contextMenu {
+                GitFileMenu(repo: repo, file: file,
+                            history: repo.fileHistoryTarget(for: file, a: sides.a, aLabel: sides.aLabel,
+                                                            b: sides.b, bLabel: sides.bLabel),
+                            review: review) {
+                    repo.makeComparison(file: file, a: sides.a, aLabel: sides.aLabel, b: sides.b, bLabel: sides.bLabel)
+                }
+            }
+    }
+}
+
+/// The snapshots a file list compares.
+struct GitSides {
+    var a: GitSide
+    var aLabel: String
+    var b: GitSide
+    var bLabel: String
+}
+
 /// The context menu for a changed file. Building it runs no git: the comparison and the merge are
 /// made only when their item is chosen.
 struct GitFileMenu: View {
