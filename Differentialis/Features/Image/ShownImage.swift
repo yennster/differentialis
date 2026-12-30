@@ -156,8 +156,9 @@ enum ImageReducer {
                                                  isDeep: image.bitsPerComponent > 8),
               let data = context.data else { return nil }
         // Core Graphics can draw nothing without an error, so the first pixel starts as a color without
-        // alpha, which no drawn pixel is.
-        let mark = [UInt8](repeating: 0x5A, count: context.bitsPerPixel / 8 * 3 / 4)
+        // alpha, which no drawn pixel is. Alpha is the last quarter of its bytes.
+        let pixelBytes = context.bitsPerPixel / 8, alphaBytes = pixelBytes / 4
+        let mark = [UInt8](repeating: 0x5A, count: pixelBytes - alphaBytes) + [UInt8](repeating: 0, count: alphaBytes)
         data.copyMemory(from: mark, byteCount: mark.count)
         context.interpolationQuality = .high
         context.setBlendMode(.copy)
