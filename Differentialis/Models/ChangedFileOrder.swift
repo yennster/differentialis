@@ -51,23 +51,32 @@ struct ChangedFolder: Identifiable {
     var path: String
     var files: [GitChangedFile]
 
-    /// The most folders a list shows as sections, whose headers stay in view while scrolling. SwiftUI goes
-    /// through every section on each click, so past this a header is a row like the others.
+    /// The most folders a list opens with as sections, whose headers stay in view while scrolling. SwiftUI
+    /// goes through every section on each click, so past this a header is a row like the others.
     static let sectionLimit = 500
+
+    /// Whether to show `files` as sections. Changing style loses the place in the list, so a refresh keeps
+    /// the one on screen (`current`) unless there are now far too many folders for it.
+    static func usesSections(for files: [GitChangedFile], keeping current: Bool? = nil) -> Bool {
+        if current == false { return false }
+        return Set(files.map(folder)).count <= (current == true ? 2 : 1) * sectionLimit
+    }
 
     var id: String { path }
     var title: String { path.isEmpty ? "/" : path }
 
     /// Folders in path order, each with its files in path order.
     static func grouping(_ files: [GitChangedFile]) -> [ChangedFolder] {
-        // Swift's own string slicing: NSString's path methods took over a second for 50,000 files.
-        let groups = Dictionary(grouping: files) { file in
-            // Git lists a repository inside this one as `folder/`.
-            let path = file.path.hasSuffix("/") ? file.path.dropLast() : file.path[...]
-            return path.utf8.lastIndex(of: UInt8(ascii: "/")).map { path[..<$0] } ?? ""
-        }
+        let groups = Dictionary(grouping: files, by: folder)
         return groups.map { ChangedFolder(path: String($0.key), files: $0.value.sorted { $0.path < $1.path }) }
             .sorted { $0.path < $1.path }
+    }
+
+    /// Swift's own string slicing: NSString's path methods took over a second for 50,000 files.
+    private static func folder(of file: GitChangedFile) -> Substring {
+        // Git lists a repository inside this one as `folder/`.
+        let path = file.path.hasSuffix("/") ? file.path.dropLast() : file.path[...]
+        return path.utf8.lastIndex(of: UInt8(ascii: "/")).map { path[..<$0] } ?? ""
     }
 }
 

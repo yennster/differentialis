@@ -42,6 +42,8 @@ struct RepositoryView: View {
     /// As of the last load of the Checkpoint list; nil when none is set.
     @State private var checkpoint: Checkpoint?
     @State private var settingCheckpoint = false
+    /// Whether `workingFiles` are listed in sections by folder (see `ChangedFolder.usesSections`).
+    @State private var showsSections = true
     @State private var selectedFile: GitChangedFile.ID?
     @State private var workingFilter = GitFileFilter()
     @State private var changesetFilter = GitFileFilter()
@@ -455,7 +457,7 @@ struct RepositoryView: View {
                     let showsLayer = loadedWorkingScope == .layer(.all)
                     let isByFolder = sort == .name
                     List(selection: $selectedFile) {
-                        if isByFolder, workingList.folders.count <= ChangedFolder.sectionLimit {
+                        if isByFolder, showsSections {
                             ForEach(workingList.folders) { group in
                                 Section(group.title) {
                                     ForEach(group.files) { file in
@@ -1129,7 +1131,8 @@ struct RepositoryView: View {
         let countsLines = sort == .largest
         let marked = model.reviewed.markedPaths(in: repo.reviewScope)
         let previousReviews = workingReviews.snapshot
-        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?, Checkpoint?) in
+        let currentStyle = inPlace && !workingFiles.isEmpty ? showsSections : nil
+        let outcome = await Task.detached { () -> ([GitChangedFile]?, ReviewSnapshot, String?, Checkpoint?, Bool) in
             var checkpoint: Checkpoint?
             do {
                 var files: [GitChangedFile], stats: [String: GitLineStat]?
@@ -1145,9 +1148,9 @@ struct RepositoryView: View {
                 if let stats { files = repo.attachingLineStats(stats, to: files) }
                 let snapshot = ReviewSnapshot.take(files.compactMap(repo.reviewItem), reader: repo,
                                                    marked: marked, reusing: previousReviews)
-                return (files, snapshot, nil, checkpoint)
+                return (files, snapshot, nil, checkpoint, ChangedFolder.usesSections(for: files, keeping: currentStyle))
             }
-            catch { return (nil, ReviewSnapshot(), error.localizedDescription, checkpoint) }
+            catch { return (nil, ReviewSnapshot(), error.localizedDescription, checkpoint, true) }
         }.value
         guard !Task.isCancelled, token == workingLoadToken else { return }
         checkpoint = outcome.3
@@ -1161,6 +1164,7 @@ struct RepositoryView: View {
         let previousPath = workingFiles.first { $0.id == selectedFile }?.path
         workingError = nil
         workingFiles = files
+        showsSections = outcome.4
         workingReviews.adopt(outcome.1)
         loadedWorkingScope = scope
         selectedFile = GitChangedFile.selection(keeping: selectedFile, path: previousPath, in: filteredWorkingFiles)

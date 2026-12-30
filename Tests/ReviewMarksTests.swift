@@ -366,6 +366,18 @@ struct ChangedFolderTests {
         #expect(ChangedFolder.grouping(["nested/", "a/nested/"].map(file)).map(\.path) == ["", "a"])
     }
 
+    @Test("Few folders are sections; a refresh keeps the style on screen")
+    func sections() {
+        func files(folders: Int) -> [GitChangedFile] { (0..<folders).flatMap { [file("\($0)/a"), file("\($0)/b")] } }
+        let limit = ChangedFolder.sectionLimit
+        #expect(ChangedFolder.usesSections(for: files(folders: limit)))
+        #expect(!ChangedFolder.usesSections(for: files(folders: limit + 1)))
+        #expect(ChangedFolder.usesSections(for: files(folders: limit + 1), keeping: true))
+        #expect(!ChangedFolder.usesSections(for: files(folders: 2 * limit + 1), keeping: true))
+        #expect(!ChangedFolder.usesSections(for: files(folders: 1), keeping: false))
+        #expect(ChangedFolder.usesSections(for: []))
+    }
+
     @Test("Rows hold each folder above its files, with IDs of their own")
     func rows() {
         let folders = ChangedFolder.grouping(["a/one.txt", "a/two.txt", "M", "M/x"].map(file))
