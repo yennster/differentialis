@@ -18,8 +18,8 @@ reaches `main` and CI publishes it.
 
 ### Fixed
 - **A very large image is no longer refused because of one color.** An image that is drawn from a smaller copy,
-  such as a TIFF or GIF of over 200 million pixels, was reported as too large when its top-left pixel was exactly
-  `#5A5A5A`.
+  such as a TIFF or GIF of over 200 million pixels, was reported as too large when that copy's top-left pixel was
+  exactly `#5A5A5A`.
 
 ## [0.11.1] — 2026-12-29
 

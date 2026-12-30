@@ -187,10 +187,11 @@ struct ShownImageTests {
         var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
                                                       getBytesAtPosition: { _, _, _, _ in 0 }, releaseInfo: nil)
         let bytes = deep ? 8 : 4
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let provider = try #require(CGDataProvider(directInfo: nil, size: off_t(400 * 200 * bytes), callbacks: &callbacks))
         let empty = try #require(CGImage(
             width: 400, height: 200, bitsPerComponent: bytes * 2, bitsPerPixel: bytes * 8, bytesPerRow: 400 * bytes,
-            space: #require(CGColorSpace(name: CGColorSpace.sRGB)),
+            space: space,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
             decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         #expect(ImageReducer.redrawn(empty, halvings: 1) == nil)
