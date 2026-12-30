@@ -10,6 +10,11 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Security
+- **Repositories on FAT and exFAT disks are checked in full every time.** Before git runs, the app checks a
+  repository's settings and Git LFS folders, and skips those that haven't changed. These disks, such as most
+  USB sticks, may not show every change, so nothing is skipped there now. It can take a little longer.
+
 ## [0.11.1] — 2026-12-29
 
 This release fixes long hangs in folders with tens of thousands of files, and very large images that showed
