@@ -75,6 +75,7 @@ mac_only=(
     MergeSessionTests
     PathBarControlsTests
     PixelSamplerTests
+    RowTableTests
     ShownImageTests
     ThemeImportTests
 )
