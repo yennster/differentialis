@@ -5,7 +5,7 @@ import SwaTexRender
 
 final class Drawer: NSObject, DrawingService {
     func draw(_ kind: String, source: String, isInline: Bool, isDisplay: Bool, isDark: Bool, fontSize: Double,
-              reply: @escaping @Sendable (Data?, Int, Int, Double) -> Void) {
+              reply: @escaping @Sendable (Data?, Int, Int, Double, UInt64) -> Void) {
         // Both packages follow nesting one call inside another, and the stack of the thread that calls this is
         // small.
         let thread = Thread {
@@ -18,12 +18,14 @@ final class Drawer: NSObject, DrawingService {
                 }
             }
             watchdog.stop()
-            reply(picture?.pixels, picture?.width ?? 0, picture?.height ?? 0, picture?.baseline ?? 0)
+            reply(picture?.pixels, picture?.width ?? 0, picture?.height ?? 0, picture?.baseline ?? 0, Memory.kept())
         }
         thread.stackSize = 64 << 20
         thread.qualityOfService = .userInitiated
         thread.start()
     }
+
+    func quit() { _exit(0) }
 
     private enum Kind: String { case math, mermaid }
 
@@ -93,18 +95,27 @@ private final class Watchdog: @unchecked Sendable {
 
     init() {
         let start = DispatchTime.now().uptimeNanoseconds
+        let maximumMemory = Memory.used() + DrawingLimits.maximumMemory
         timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "watchdog", qos: .userInteractive))
         timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
         timer.setEventHandler {
             let seconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
-            if seconds > DrawingLimits.seconds || Self.memory() > DrawingLimits.maximumMemory { _exit(1) }
+            if seconds > DrawingLimits.seconds || Memory.used() > maximumMemory { _exit(1) }
         }
         timer.resume()
     }
 
     func stop() { timer.cancel() }
+}
 
-    private static func memory() -> UInt64 {
+private enum Memory {
+    /// What stays in use between drawings, after giving back what is only set aside for reuse.
+    static func kept() -> UInt64 {
+        if used() > DrawingLimits.restartMemory { malloc_zone_pressure_relief(nil, 0) }
+        return used()
+    }
+
+    static func used() -> UInt64 {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {

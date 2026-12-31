@@ -62,8 +62,12 @@ actor MarkdownDrawings {
     }()
     private var connection: NSXPCConnection?
     private var isBusy = false
-    /// Formulas go first: they are quick, and it is diagrams that break the process.
-    private var waiting: [(kind: MarkdownDrawing.Kind, turn: CheckedContinuation<Void, Never>)] = []
+    private var queue = MarkdownDrawingQueue<CheckedContinuation<Void, Never>>()
+    private let restartMemory: UInt64
+    /// What the process held after its last drawing.
+    private(set) var memory: UInt64 = 0
+    /// Set while the process is being ended because it grew.
+    private(set) var restart: Task<Void, Never>?
     /// When the process last broke off, to leave it alone for a while if it keeps doing so.
     private var breaks: [ContinuousClock.Instant] = []
     /// The process has answered since it last broke off, so a drawing that breaks it now is to blame.
@@ -71,31 +75,21 @@ actor MarkdownDrawings {
     private static let maximumBreaks = 5
     private static let rest = Duration.seconds(30)
 
-    /// Nil when it can't be drawn. Waits while the process rests.
-    func draw(_ request: Request) async -> MarkdownDrawn? {
-        while !Task.isCancelled {
-            switch await attempt(request) {
-            case .picture(let drawn): return drawn
-            case .broke: return nil
-            case .resting(let duration): try? await Task.sleep(for: duration)
-            }
-        }
-        return nil
-    }
+    init(restartMemory: UInt64 = DrawingLimits.restartMemory) { self.restartMemory = restartMemory }
+
+    /// The process that answered last.
+    private(set) var lastProcess: pid_t?
 
     func attempt(_ request: Request) async -> Answer {
         let key = Key(request)
         if let known = cache.object(forKey: key) { return .picture(known.drawn) }
-        if isBusy { await withCheckedContinuation { waiting.append((request.drawing.kind, $0)) } } else { isBusy = true }
-        defer {
-            if waiting.isEmpty { isBusy = false } else {
-                waiting.remove(at: waiting.firstIndex { $0.kind == .math } ?? 0).turn.resume()
-            }
-        }
+        if isBusy { await withCheckedContinuation { queue.add($0, for: request.drawing.kind) } } else { isBusy = true }
+        defer { endTurn() }
         if let known = cache.object(forKey: key) { return .picture(known.drawn) }
         guard !Task.isCancelled else { return .picture(nil) }
         breaks.removeAll { ContinuousClock.now - $0 > Self.rest }
         if breaks.count >= Self.maximumBreaks { return .resting(Self.rest - (ContinuousClock.now - breaks[0])) }
+        queue.willDraw(request.drawing.kind)
         let drawn: MarkdownDrawn?
         switch await askTwice(request) {
         case .picture(let picture):
@@ -110,6 +104,43 @@ actor MarkdownDrawings {
         // Also what broke it, so that scrolling back doesn't break it again.
         cache.setObject(Entry(drawn), forKey: key, cost: drawn?.bytes ?? 100)
         return .picture(drawn)
+    }
+
+    /// Lets the next one draw, once a process that has grown large is gone. The drawing just made doesn't wait for that.
+    private func endTurn() {
+        guard memory >= restartMemory else { return passTurn() }
+        restart = Task {
+            await quit()
+            restart = nil
+            passTurn()
+        }
+    }
+
+    private func passTurn() {
+        if let turn = queue.next() { turn.resume() } else { isBusy = false }
+    }
+
+    private func quit() async {
+        if let connection {
+            await withCheckedContinuation { continuation in
+                let end = Once<Void>(continuation)
+                let service = connection.remoteObjectProxyWithErrorHandler { _ in end.give(()) } as? any DrawingService
+                guard let service else { return end.give(()) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + DrawingLimits.seconds) { end.give(()) }
+                service.quit()
+            }
+        }
+        await disconnect()
+        // The next drawing may still reach the old process, and then isn't to blame.
+        hasAnswered = false
+    }
+
+    private func disconnect() async {
+        connection?.invalidate()
+        connection = nil
+        memory = 0
+        // Not cut short by scrolling away, which would leave the next one the same dying process.
+        await Task.detached { try? await Task.sleep(for: .milliseconds(300)) }.value
     }
 
     enum Answer: Sendable {
@@ -129,10 +160,7 @@ actor MarkdownDrawings {
             let start = ContinuousClock.now
             let answer = await ask(request)
             guard case .broke = answer else { return answer }
-            connection?.invalidate()
-            connection = nil
-            // Not cut short by scrolling away, which would leave the next one the same dying process.
-            await Task.detached { try? await Task.sleep(for: .milliseconds(300)) }.value
+            await disconnect()
             if isLast || ContinuousClock.now - start > .seconds(DrawingLimits.seconds / 2) { break }
         }
         return .broke
@@ -141,17 +169,26 @@ actor MarkdownDrawings {
     private func ask(_ request: Request) async -> Answer {
         let connection = connection ?? Self.connect()
         self.connection = connection
-        return await withCheckedContinuation { continuation in
+        let reply: Reply = await withCheckedContinuation { continuation in
             let answer = Once(continuation)
-            let service = connection.remoteObjectProxyWithErrorHandler { _ in answer.give(.broke) } as? any DrawingService
-            guard let service else { return answer.give(.broke) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + DrawingLimits.patience) { answer.give(.broke) }
+            let service = connection.remoteObjectProxyWithErrorHandler { _ in answer.give(Reply(answer: .broke)) } as? any DrawingService
+            guard let service else { return answer.give(Reply(answer: .broke)) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + DrawingLimits.patience) { answer.give(Reply(answer: .broke)) }
             service.draw(request.drawing.kind.rawValue, source: request.drawing.source, isInline: request.drawing.isInline,
-                         isDisplay: request.drawing.isDisplay, isDark: request.isDark, fontSize: request.fontSize) { pixels, width, height, baseline in
-                answer.give(.picture(MarkdownDrawn(pixels: pixels, width: width, height: height, baseline: baseline,
-                                                    isInline: request.drawing.isInline)))
+                         isDisplay: request.drawing.isDisplay, isDark: request.isDark, fontSize: request.fontSize) { pixels, width, height, baseline, memory in
+                let picture = MarkdownDrawn(pixels: pixels, width: width, height: height, baseline: baseline,
+                                            isInline: request.drawing.isInline)
+                answer.give(Reply(answer: .picture(picture), memory: memory))
             }
         }
+        memory = reply.memory
+        lastProcess = connection.processIdentifier
+        return reply.answer
+    }
+
+    private struct Reply: Sendable {
+        var answer: Answer
+        var memory: UInt64 = 0
     }
 
     private static func connect() -> NSXPCConnection {
@@ -162,18 +199,71 @@ actor MarkdownDrawings {
     }
 
     /// Resumes with the first answer: a reply, an error, or running out of patience.
-    private final class Once: @unchecked Sendable {
+    private final class Once<Value: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<Answer, Never>?
-        init(_ continuation: CheckedContinuation<Answer, Never>) { self.continuation = continuation }
+        private var continuation: CheckedContinuation<Value, Never>?
+        init(_ continuation: CheckedContinuation<Value, Never>) { self.continuation = continuation }
 
-        func give(_ answer: Answer) {
+        func give(_ value: Value) {
             lock.lock()
             let continuation = continuation
             self.continuation = nil
             lock.unlock()
-            continuation?.resume(returning: answer)
+            continuation?.resume(returning: value)
         }
+    }
+}
+
+/// The formulas drawn in one block's text.
+struct MarkdownFormulas {
+    private(set) var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
+
+    subscript(_ formula: MarkdownFormula) -> MarkdownDrawn? { drawn[formula] }
+
+    /// Off screen. Their size stays, so the page doesn't move when they come back.
+    mutating func empty() { drawn = drawn.mapValues(\.emptied) }
+
+    /// Draws `wanted` in order. Those still to come keep the room they had, but one that can't be drawn again, or
+    /// not for a while, shows its source at once.
+    /// - Parameters:
+    ///   - maximumBytes: Those past it show their source.
+    ///   - show: Called with each update, not more often than needed: the text is laid out again.
+    @MainActor
+    mutating func draw(_ wanted: some Sequence<MarkdownFormula>, maximumBytes: Int,
+                       attempt: (MarkdownFormula) async -> MarkdownDrawings.Answer, show: (Self) -> Void) async {
+        var fresh: [MarkdownFormula: MarkdownDrawn] = [:]
+        var bytes = 0
+        var shown = ContinuousClock.now
+        for formula in wanted {
+            var result: MarkdownDrawn?
+            attempts: while true {
+                let answer = await attempt(formula)
+                guard !Task.isCancelled else { return }
+                switch answer {
+                case .picture(let picture):
+                    result = picture
+                    break attempts
+                case .broke: break attempts
+                case .resting(let duration):
+                    drawn = drawn.merging(fresh) { $1 }.filter { $0.value.image != nil }
+                    show(self)
+                    try? await Task.sleep(for: duration)
+                    guard !Task.isCancelled else { return }
+                }
+            }
+            bytes += result?.bytes ?? 0
+            guard bytes <= maximumBytes else { break }
+            fresh[formula] = result
+            let isLost = result == nil && drawn[formula] != nil
+            if isLost { drawn[formula] = nil }
+            if isLost || ContinuousClock.now - shown > .milliseconds(200) {
+                drawn.merge(fresh) { $1 }
+                show(self)
+                shown = .now
+            }
+        }
+        drawn = fresh
+        show(self)
     }
 }
 
@@ -225,6 +315,7 @@ struct MarkdownDrawingView<Source: View>: View {
                 guard !Task.isCancelled else { return }
                 isPending = false
                 if case .resting(let duration) = answer {
+                    if drawn?.image == nil { drawn = nil }
                     try? await Task.sleep(for: duration)
                     continue
                 }

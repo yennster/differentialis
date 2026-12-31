@@ -6,9 +6,22 @@ import Testing
 @Suite("Drawing service", .serialized)
 struct MarkdownDrawingTests {
     private func draw(_ kind: MarkdownDrawing.Kind, _ source: String, isInline: Bool = false, size: Double = 16) async -> MarkdownDrawn? {
-        await MarkdownDrawings.shared.draw(.init(drawing: MarkdownDrawing(kind: kind, source: source, isInline: isInline,
-                                                                          isDisplay: !isInline),
-                                                 isDark: false, fontSize: size))
+        await draw(request(kind, source, isInline: isInline, size: size), with: .shared)
+    }
+
+    private func request(_ kind: MarkdownDrawing.Kind, _ source: String, isInline: Bool = false,
+                         size: Double = 16) -> MarkdownDrawings.Request {
+        .init(drawing: MarkdownDrawing(kind: kind, source: source, isInline: isInline, isDisplay: !isInline), isDark: false, fontSize: size)
+    }
+
+    private func draw(_ request: MarkdownDrawings.Request, with drawings: MarkdownDrawings) async -> MarkdownDrawn? {
+        while true {
+            switch await drawings.attempt(request) {
+            case .picture(let drawn): return drawn
+            case .broke: return nil
+            case .resting(let duration): try? await Task.sleep(for: duration)
+            }
+        }
     }
 
     /// How many pixels aren't empty.
@@ -51,6 +64,75 @@ struct MarkdownDrawingTests {
             #expect(await draw(.mermaid, "kanban\n  todo[Todo]\n    card[A } b]@{ ticket: \(round)") == nil)
             #expect(await draw(.math, "x_\(round)", isInline: true) != nil)
         }
+    }
+
+    @Test("A process that has grown large is ended, and the next drawing gets a new one")
+    func restarts() async throws {
+        let drawings = MarkdownDrawings(restartMemory: 1)
+        var processes: Set<pid_t> = []
+        for round in 1...3 {
+            #expect(await draw(request(.math, "y_\(round)", isInline: true), with: drawings) != nil)
+            processes.insert(try #require(await drawings.lastProcess))
+        }
+        await drawings.restart?.value
+        #expect(processes.count == 3)
+    }
+
+    @Test("A process that hasn't grown is kept")
+    func keeps() async throws {
+        let drawings = MarkdownDrawings()
+        var processes: Set<pid_t> = []
+        for round in 1...20 {
+            #expect(await draw(request(.math, "z_{\(round)}", isInline: true), with: drawings) != nil)
+            processes.insert(try #require(await drawings.lastProcess))
+        }
+        #expect(processes.count == 1)
+    }
+
+    @Test("After scrolling back, a formula that can't be drawn again shows its source before the rest is done")
+    @MainActor
+    func lost() async throws {
+        let wanted = ["a", "b", "c"].map { MarkdownFormula(source: $0, isDisplay: false) }
+        let picture = try #require(MarkdownDrawn(pixels: Data(count: 400), width: 10, height: 10, baseline: 1))
+        var formulas = MarkdownFormulas()
+        await formulas.draw(wanted, maximumBytes: .max) { _ in .picture(picture) } show: { _ in }
+        #expect(wanted.allSatisfy { formulas[$0]?.image != nil })
+        formulas.empty()
+        #expect(wanted.allSatisfy { formulas[$0] != nil && formulas[$0]?.image == nil })
+
+        var shown = formulas
+        var again = formulas
+        await again.draw(wanted, maximumBytes: .max) { formula in
+            if formula == wanted[2] {
+                #expect(shown[wanted[0]]?.image != nil)
+                #expect(shown[wanted[1]] == nil)
+                // Still to come, so it keeps its room.
+                #expect(shown[wanted[2]] != nil)
+            }
+            return .picture(formula == wanted[1] ? nil : picture)
+        } show: { shown = $0 }
+        #expect(shown[wanted[1]] == nil && shown[wanted[2]]?.image != nil)
+    }
+
+    @Test("While the process rests, formulas scrolled back to show their source")
+    @MainActor
+    func resting() async throws {
+        let wanted = ["a", "b"].map { MarkdownFormula(source: $0, isDisplay: false) }
+        let picture = try #require(MarkdownDrawn(pixels: Data(count: 400), width: 10, height: 10, baseline: 1))
+        var formulas = MarkdownFormulas()
+        await formulas.draw(wanted, maximumBytes: .max) { _ in .picture(picture) } show: { _ in }
+        formulas.empty()
+        var updates: [MarkdownFormulas] = []
+        var hasRested = false
+        await formulas.draw(wanted, maximumBytes: .max) { formula in
+            if formula == wanted[1], !hasRested {
+                hasRested = true
+                return .resting(.milliseconds(1))
+            }
+            return .picture(picture)
+        } show: { updates.append($0) }
+        #expect(updates.first?[wanted[0]]?.image != nil && updates.first?[wanted[1]] == nil)
+        #expect(updates.last?[wanted[1]]?.image != nil)
     }
 
     @Test("What isn't a diagram, or would be too large, isn't drawn")
