@@ -13,11 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: tests, app: new, os: macos-26-intel}
+          - {name: tests, app: new, run: tests.sh, os: macos-26-intel}
           - {name: look-new, app: new, run: look.sh, os: macos-26-intel, retina: 1}
-          - {name: look-old, app: old, run: look.sh, os: macos-26-intel, retina: 1}
-          - {name: look27-new, app: new, run: look.sh, os: xcode-27}
-          - {name: look27-old, app: old, run: look.sh, os: xcode-27}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'old'
@@ -43,7 +40,7 @@ jobs:
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
           for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project Differentialis.xcodeproj -scheme Differentialis -derivedDataPath build -quiet && break; sleep 20; done
-          [ ${{ matrix.name }} = tests ] && exec xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet -only-testing:DifferentialisTests/RowTableTests
+          [ ${{ matrix.name }} = tests ] && exec xcodebuild build-for-testing -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
       - if: matrix.run
         run: RETINA=${{ matrix.retina }} APP=${{ matrix.app }} bash tmpshots/${{ matrix.run }}

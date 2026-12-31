@@ -292,10 +292,10 @@ private final class RowTableRowView: NSTableRowView {
     override func drawSeparator(in dirtyRect: NSRect) {
         guard !isSelected, !isNextRowSelected, let table = superview as? NSTableView,
               table.row(for: self) < table.numberOfRows - 1 else { return }
-        let inset: CGFloat = 16, width = bounds.width - inset * 2
+        let leading: CGFloat = 22, trailing: CGFloat = 16
         NSColor.separatorColor.setFill()
-        NSRect(x: inset, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: width, height: 1).intersection(dirtyRect)
-            .fill(using: .sourceOver)
+        NSRect(x: leading, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: max(bounds.width - leading - trailing, 0), height: 1)
+            .intersection(dirtyRect).fill(using: .sourceOver)
     }
 }
 
