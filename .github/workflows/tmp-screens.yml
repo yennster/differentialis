@@ -13,11 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: tests, app: new, run: tests.sh, os: macos-26-intel}
-          - {name: look-new, app: new, run: look.sh, os: macos-26-intel, retina: 1}
           - {name: a11y-new, app: new, run: a11y.sh, os: macos-26-intel}
           - {name: a11y-old, app: old, run: a11y.sh, os: macos-26-intel}
-          - {name: flat, app: new, run: end.sh flat, os: macos-26-intel}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'old'
