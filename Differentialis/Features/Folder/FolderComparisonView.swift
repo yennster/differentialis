@@ -7,7 +7,7 @@ struct FolderComparisonView: View {
 
     @State private var listing = FolderListing()
     @State private var selection = FolderSelection()
-    @FocusState private var isListFocused: Bool
+    @State private var listFocusCount = 0
     @AppStorage(FolderList.Layout.key) private var layout = FolderList.Layout.flat
     @State private var scanning = true
     /// A Refresh (⌘R) is rescanning with the current list still on screen.
@@ -156,32 +156,18 @@ struct FolderComparisonView: View {
             } else {
                 let review = self.review
                 let layout = list.layout
-                List(list.rows, selection: rowSelection) { row in
-                    // One view per row, whatever is in it. For a `Group`, or a bare `switch`, SwiftUI has to
-                    // make every row to count them, which hangs with tens of thousands of files.
-                    // Scrolling to a row runs this for every row above it: leave the work to the row's body.
-                    HStack(spacing: 0) {
-                        switch row.content {
-                        case .folder(let folder, let isCollapsed):
-                            FolderTreeRow(folder: folder, isCollapsed: isCollapsed) {
-                                selection.pick(folder.id)
-                                isListFocused = true   // For the arrow keys: a button takes no focus.
-                                listing.collapse { $0.setCollapsed(!isCollapsed, folder) }
-                            }
-                        case .file(let entry):
-                            FolderFileRow(entry: entry, layout: layout, sortKey: sortKey, aRoot: aRoot, bRoot: bRoot,
-                                          item: reviewItems[entry.id], review: review)
-                        }
-                    }
-                    .padding(.leading, FolderTreeRow.indent(row.depth))
-                    .listRowSeparator(layout == .tree ? .hidden : .automatic)
+                RowTable(rows: list.rows, selection: selection.row, reveal: reveal, focusCount: listFocusCount,
+                         showsSeparators: layout == .flat,
+                         kindVersion: layout == .flat ? 0 : 1,
+                         kind: { FolderListRow.kind(of: $0, in: layout) },
+                         sample: FolderListRow.sample,
+                         pick: { selection.pick($0) },
+                         step: { isLeft in step { isLeft ? $0.stepOut(from: $1) : $0.stepIn(from: $1) } },
+                         menu: { row(for: $0, layout: layout, review: review).menu },
+                         typeSelectText: FolderListRow.typeSelectText) {
+                    row(for: $0, layout: layout, review: review)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
-                .focused($isListFocused)
-                .onKeyPress(.leftArrow) { step { $0.stepOut(from: $1) } }
-                .onKeyPress(.rightArrow) { step { $0.stepIn(from: $1) } }
-                .scrolls(to: reveal)
+                .underFloatingBars()
             }
         }
         .floatingTopBar { layoutBar }
@@ -190,6 +176,15 @@ struct FolderComparisonView: View {
                 if !ignored.isEmpty { ignoredFooter }
                 FolderFilterBar(listing: listing, sortKey: $sortKey, sortAscending: $sortAscending)
             }
+        }
+    }
+
+    private func row(for row: FolderTree.Row, layout: FolderList.Layout, review: FolderReview?) -> FolderListRow {
+        FolderListRow(row: row, layout: layout, sortKey: sortKey, aRoot: aRoot, bRoot: bRoot,
+                      item: reviewItems[row.id], review: review) { folder, isCollapsed in
+            selection.pick(folder.id)
+            listFocusCount += 1   // For the arrow keys: a button takes no focus.
+            listing.collapse { $0.setCollapsed(!isCollapsed, folder) }
         }
     }
 
@@ -221,7 +216,7 @@ struct FolderComparisonView: View {
         Button {
             action()
             selection.update(for: list)
-            isListFocused = true
+            listFocusCount += 1
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
@@ -232,10 +227,6 @@ struct FolderComparisonView: View {
         .disabled(!isEnabled)
         .help(title)
         .accessibilityLabel(title)
-    }
-
-    private var rowSelection: Binding<FolderTree.Row.ID?> {
-        Binding { selection.row } set: { selection.pick($0) }
     }
 
     /// Selects a row from outside the list, with the folders above it open.
@@ -250,12 +241,12 @@ struct FolderComparisonView: View {
         Task { reveal = RevealRequest(id) }
     }
 
-    private func step(_ move: (inout FolderList, FolderTree.Row.ID) -> FolderTree.Row.ID?) -> KeyPress.Result {
+    private func step(_ move: (inout FolderList, FolderTree.Row.ID) -> FolderTree.Row.ID?) -> Bool {
         guard list.layout == .tree, let current = selection.row,
-              let next = listing.collapse({ move(&$0, current) }) else { return .ignored }
+              let next = listing.collapse({ move(&$0, current) }) else { return false }
         selection.pick(next)
         scroll(to: next)
-        return .handled
+        return true
     }
 
     private var ignoredFooter: some View {

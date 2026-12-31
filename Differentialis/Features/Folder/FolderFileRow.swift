@@ -1,6 +1,61 @@
 import SwiftUI
 import AppKit
 
+/// A row of a folder comparison's list: a file, or a folder in Tree.
+struct FolderListRow: View {
+    let row: FolderTree.Row
+    let layout: FolderList.Layout
+    let sortKey: FolderSortKey
+    let aRoot: URL?
+    let bRoot: URL?
+    let item: ReviewItem?
+    let review: FolderReview?
+    let toggle: (_ folder: FolderTree.Folder, _ isCollapsed: Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            switch row.content {
+            case .folder(let folder, let isCollapsed):
+                FolderTreeRow(folder: folder, isCollapsed: isCollapsed) { toggle(folder, isCollapsed) }
+            case .file(let entry): fileRow(entry)
+            }
+        }
+        .padding(.leading, FolderTreeRow.indent(row.depth))
+    }
+
+    var menu: [RowMenuItem] {
+        guard case .file(let entry) = row.content else { return [] }
+        return fileRow(entry).menu
+    }
+
+    private func fileRow(_ entry: FolderEntry) -> FolderFileRow {
+        FolderFileRow(entry: entry, layout: layout, sortKey: sortKey, aRoot: aRoot, bRoot: bRoot, item: item, review: review)
+    }
+
+    /// For `RowTable`: which lines a row has, which is all its height depends on.
+    static func kind(of row: FolderTree.Row, in layout: FolderList.Layout) -> Int {
+        guard case .file(let entry) = row.content else { return 0 }
+        let showsDirectory = layout == .flat && entry.relativePath.utf8.contains(UInt8(ascii: "/"))
+        return 1 + (showsDirectory ? 1 : 0) + (entry.error == nil ? 0 : 2)
+    }
+
+    /// For `RowTable`: a row of the same kind in plain letters. Some scripts' are taller.
+    static func sample(of row: FolderTree.Row) -> FolderTree.Row {
+        guard case .file(let entry) = row.content else { return row }
+        let sample = FolderEntry(relativePath: entry.directory.isEmpty ? "Name" : "Folder/Name", status: entry.status,
+                                 isImage: false, error: entry.error.map { _ in "Error" }, size: entry.size)
+        return FolderTree.Row(content: .file(sample), depth: row.depth)
+    }
+
+    /// For `RowTable`: what typing selects the row.
+    static func typeSelectText(of row: FolderTree.Row) -> String {
+        switch row.content {
+        case .folder(let folder, _): return folder.name
+        case .file(let entry): return entry.name
+        }
+    }
+}
+
 /// A file in a folder comparison's list.
 struct FolderFileRow: View {
     let entry: FolderEntry
@@ -18,7 +73,6 @@ struct FolderFileRow: View {
             if let review { ReviewToggle(review: review) }
         }
         .padding(.leading, layout == .tree ? FolderTreeRow.disclosureWidth : 0)
-        .contextMenu { menu(review) }
     }
 
     private var content: some View {
@@ -71,21 +125,21 @@ struct FolderFileRow: View {
         }
     }
 
-    @ViewBuilder
-    private func menu(_ review: RowReview?) -> some View {
-        if let review {
-            Button(review.menuTitle) { review.toggle() }
-            Divider()
-        }
+    var menu: [RowMenuItem] {
         // Resolve the absolute path against whichever side actually contains the file.
         let root = entry.bURL == nil && entry.aURL != nil ? aRoot : (bRoot ?? aRoot)
-        Button("Copy Name") { copyToPasteboard(entry.name) }
-        Button("Copy Path") { copyToPasteboard(entry.relativePath) }
-        if let root {
-            Button("Copy Full Path") {
-                copyToPasteboard(root.appendingPathComponent(entry.relativePath).path)
-            }
+        var items: [RowMenuItem] = []
+        if let review = item.flatMap({ review?.row(for: $0) }) {
+            items = [.action(review.menuTitle, review.toggle), .separator]
         }
+        items.append(.action("Copy Name") { copyToPasteboard(entry.name) })
+        items.append(.action("Copy Path") { copyToPasteboard(entry.relativePath) })
+        if let root {
+            items.append(.action("Copy Full Path") {
+                copyToPasteboard(root.appendingPathComponent(entry.relativePath).path)
+            })
+        }
+        return items
     }
 
     private func copyToPasteboard(_ string: String) {
