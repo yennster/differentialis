@@ -25,6 +25,9 @@ reaches `main` and CI publishes it.
 - **A very large image is no longer refused because of one color.** An image that is drawn from a smaller copy,
   such as a TIFF or GIF of over 200 million pixels, was reported as too large when that copy's top-left pixel was
   exactly `#5A5A5A`.
+- **A commit with a short message no longer pushes the window's content out of view.** In a repository's history, the
+  sidebar looked empty, the list headers were missing, and the diff's controls sat under the toolbar
+  ([#259](https://github.com/yennster/differentialis/issues/259)).
 
 ## [0.11.1] — 2026-12-29
 
