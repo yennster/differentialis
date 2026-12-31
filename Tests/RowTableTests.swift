@@ -46,7 +46,7 @@ struct RowTableTests {
         }
 
         /// The row at the top edge of what's in view, below the bar.
-        var top: Int { table.row(at: NSPoint(x: 150, y: coordinator.scrollView.contentView.bounds.minY + 30)) }
+        var top: Int { table.row(at: NSPoint(x: 150, y: coordinator.scrollView.contentView.bounds.minY + 42)) }
 
         func press(_ key: NSEvent.SpecialKey, code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
             let text = String(Character(key.unicodeScalar))
