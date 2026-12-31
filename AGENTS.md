@@ -873,7 +873,7 @@ when it refused (`.failed`), "not a git repository" when there is no working tre
   run; `FolderListings` keeps only what's in folders that hold nothing but folders, until their status-change time moves.
   Only APFS and HFS+ disks, and servers, are taken to keep that time (`FileState`); on any other local disk nothing is kept.
   When the repository's settings pick Git LFS's folder, `LFSStorageSettings` tells Git LFS to use the one that was looked at, by git
-  directory, so it doesn't hold in submodules or a remote on the same Mac.
+  directory, so it doesn't hold in submodules or a remote on the same Mac. Everything stays off unless git then gives each repository the folder expected.
   `core.sharedRepository` stays off for git, which would hand it to Git LFS and submodules and change permissions through links;
   `SharedIndex` gives an index that `git diff` replaced the old one's permissions instead. A new place that git
   or Git LFS writes to goes there; housekeeping a viewer doesn't need is off in `safeConfiguration`. A new setting that makes git run a program goes in

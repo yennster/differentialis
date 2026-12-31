@@ -1008,11 +1008,11 @@ struct RepositoryTrustTests {
         }
     }
 
-    /// The folder Git LFS would be told to use in `gitDirectory`, by git run the way the app runs it for `repository`.
-    private func givenStorage(in gitDirectory: URL, for repository: GitRepository, by trust: RepositoryTrust) throws -> Data? {
+    /// The folder Git LFS would be told to use in `folder`, by git run the way the app runs it for `repository`.
+    private func givenStorage(in folder: URL, for repository: GitRepository, by trust: RepositoryTrust) throws -> Data? {
         let prepared = try trust.prepare(repository, running: ["status"])
         return try withExtendedLifetime(prepared.storageSettings) {
-            try? GitRepository(url: gitDirectory).launch(["config", "--includes", "-z", "--get", "lfs.storage"], environment: prepared.environment)
+            try? GitRepository(url: folder).launch(["config", "--includes", "-z", "--get", "lfs.storage"], environment: prepared.environment)
         }
     }
 
@@ -1026,41 +1026,88 @@ struct RepositoryTrustTests {
             if let setting { try fixture.git(["config", "lfs.storage", setting]) }
             let git = try fixture.git(["rev-parse", "--absolute-git-dir"]).trimmingCharacters(in: .newlines)
             let expected = setting.map { $0 == "/shared" ? $0 : git + "/" + ($0 == "a//b/./c" ? "a/b/c" : $0) }
-            #expect(try givenStorage(in: URL(fileURLWithPath: git), for: fixture.repository, by: asker.trust) == expected.map { Data($0.utf8) + [0] })
+            #expect(try givenStorage(in: fixture.directory, for: fixture.repository, by: asker.trust) == expected.map { Data($0.utf8) + [0] })
         }
     }
 
-    @Test("a repository's Git LFS folder isn't used for its submodules or a remote on this Mac",
-          arguments: ["plain", "a [b]*?\\=c", "é\u{338} x"])
-    func storageStaysHere(name: String) throws {
+    /// A repository at `path` that uses Git LFS, as a submodule of `parent` when there is one.
+    private func lfsRepository(_ path: URL, storage: String?, in parent: GitRepository? = nil) throws -> GitRepository {
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        let repository = GitRepository(url: path)
+        _ = try repository.launch(["init", "--quiet"])
+        _ = try repository.launch(["config", "filter.lfs.process", "git-lfs filter-process"])
+        if let storage { _ = try repository.launch(["config", "lfs.storage", storage]) }
+        if let parent {
+            _ = try parent.launch(["update-index", "--add", "--cacheinfo", "160000,\(String(repeating: "1", count: 40)),\(path.lastPathComponent)"])
+        }
+        return repository
+    }
+
+    @Test("each repository's Git LFS folder is its own: not its submodules', their neighbors', or a remote's on this Mac",
+          arguments: ["plain", "a [b]*?\\=c\"", "é\u{338} x"], [nil, "store"])
+    func storageStaysHere(name: String, storage: String?) throws {
         let asker = Asker()
         try asker.run {
             let remote = try TemporaryGitRepository(), holder = try TemporaryGitRepository()
             let top = holder.directory.appendingPathComponent(name)
-            func make(_ folder: URL, storage: String?) throws -> GitRepository {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let repository = GitRepository(url: folder)
-                _ = try repository.launch(["init", "--quiet"])
-                _ = try repository.launch(["config", "filter.lfs.process", "git-lfs filter-process"])
-                if let storage { _ = try repository.launch(["config", "lfs.storage", storage]) }
-                return repository
-            }
-            let repository = try make(top, storage: "store")
-            for (path, storage) in [("own", "./a//mine"), ("plain", nil)] {
-                _ = try make(top.appendingPathComponent(path), storage: storage)
-                _ = try repository.launch(["update-index", "--add", "--cacheinfo", "160000,\(String(repeating: "1", count: 40)),\(path)"])
-            }
+            let repository = try lfsRepository(top, storage: storage)
+            let submodules = [("own", "./a//mine", "a/mine"), ("plain", nil, nil), ("日", "one", "one"), ("本", "two", "two"), ("語", nil, nil)]
+            for (path, storage, _) in submodules { _ = try lfsRepository(top.appendingPathComponent(path), storage: storage, in: repository) }
             func given(_ folder: URL) throws -> String? {
-                try givenStorage(in: folder.appendingPathComponent(".git"), for: repository, by: asker.trust).map { String(decoding: $0.dropLast(), as: UTF8.self) }
+                try givenStorage(in: folder, for: repository, by: asker.trust).map { String(decoding: $0.dropLast(), as: UTF8.self) }
             }
-            let settings = try asker.trust.environment(for: repository)
-            #expect(!settings.values.contains("lfs.storage"))
+            _ = try asker.trust.environment(for: repository)
+            asker.trust.trust(asker.last)
             for _ in 0..<2 {
-                #expect(try given(top)?.hasSuffix("/.git/store") == true)
-                #expect(try given(top.appendingPathComponent("own"))?.hasSuffix("/own/.git/a/mine") == true)
-                #expect(try given(top.appendingPathComponent("plain")) == nil)
+                #expect(!asker.trust.isRestricted(repository))
+                #expect(try given(top)?.hasSuffix("/.git/store") == storage.map { _ in true })
+                for (path, _, expected) in submodules {
+                    #expect(try given(top.appendingPathComponent(path))?.hasSuffix("/\(path)/.git/\(expected ?? "?")") == expected.map { _ in true })
+                }
                 #expect(try given(remote.directory) == nil)
             }
+        }
+    }
+
+    @Test("a setting that only looks like Git LFS's folder doesn't hide the real one", arguments: ["", "decoy"], [false, true])
+    func hiddenStorage(decoy: String, isSubmodule: Bool) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository()
+            let outside = FileManager.default.temporaryDirectory.appendingPathComponent("DifferentialisGitTests-\(UUID().uuidString)").path
+            let top = try lfsRepository(fixture.directory, storage: isSubmodule ? "store" : nil)
+            let repository = isSubmodule ? try lfsRepository(fixture.directory.appendingPathComponent("sub"), storage: nil, in: top) : top
+            let config = repository.url.appendingPathComponent(".git/config")
+            try append("[lfs]\n\tstorage = \(outside)\n[lfs \"\"]\n\tstorage = \(decoy)\n", to: config)
+            _ = try asker.trust.environment(for: top)
+            #expect(asker.last.flatMap(\.programs).contains { $0.setting == "outside:lfs.storage" })
+            #expect(asker.trust.isRestricted(top))
+        }
+    }
+
+    @Test("a repository planted in a git directory doesn't answer for it", arguments: [false, true])
+    func plantedGitDirectory(isSubmodule: Bool) throws {
+        let asker = Asker()
+        try asker.run {
+            let fixture = try TemporaryGitRepository(), other = try TemporaryGitRepository()
+            try other.git(["config", "lfs.storage", "/elsewhere"])
+            let top = try lfsRepository(fixture.directory, storage: "store")
+            let repository = isSubmodule ? try lfsRepository(fixture.directory.appendingPathComponent("sub"), storage: "mine", in: top) : top
+            try FileManager.default.copyItem(at: other.directory.appendingPathComponent(".git"), to: repository.url.appendingPathComponent(".git/.git"))
+            let given = try givenStorage(in: repository.url, for: top, by: asker.trust)
+            #expect(given.map { String(decoding: $0.dropLast(), as: UTF8.self) }?.hasSuffix(isSubmodule ? "/sub/.git/mine" : "/.git/store") == true)
+        }
+    }
+
+    @Test("when Git LFS can't be told its folder, everything stays off, trusted or not", arguments: ["store", nil])
+    func untoldStorage(storage: String?) throws {
+        let fixture = try TemporaryGitRepository()
+        let trust = RepositoryTrust(fileURL: nil, temporaryFolder: fixture.directory.appendingPathComponent("missing"))
+        try RepositoryTrust.$shared.withValue(trust) {
+            let repository = try lfsRepository(fixture.directory.appendingPathComponent("top"), storage: storage)
+            trust.trust([RepositoryProgramSet(folder: try repository.root().path, gitDirectory: try repository.root().path + "/.git",
+                                              programs: [RepositoryProgram(setting: "filter.lfs.process", command: "git-lfs filter-process")])])
+            #expect(trust.isRestricted(repository) == (storage != nil))
         }
     }
 
@@ -1093,34 +1140,14 @@ struct RepositoryTrustTests {
         }
     }
 
-    @Test("the files that tell Git LFS its folder go away, and without them it is still told")
+    @Test("the files that tell Git LFS its folder go away when git is done")
     func storageSettings() throws {
         var settings = LFSStorageSettings([.init(gitDirectory: "/a", folder: "/b")])
-        let file = try #require(settings?.settings.first?.value)
+        let file = try #require(settings?.file)
         #expect(FileManager.default.fileExists(atPath: file))
         settings = nil
         #expect(!FileManager.default.fileExists(atPath: file.pathParts.folder))
-
-        let storages = ["/top", "/top/sub"].map { LFSStorageSettings.Storage(gitDirectory: $0, folder: $0 + "/store") }
-        let files = try #require(LFSStorageSettings(storages))
-        func keys(_ files: LFSStorageSettings?, holds: Bool) -> [String] {
-            RepositoryTrust.lfsSettings(for: storages, from: files, top: "/top") { _, _ in holds }.map(\.key)
-        }
-        #expect(keys(files, holds: true) == ["includeIf.gitdir/i:/top.path", "includeIf.gitdir/i:/top/sub.path"])
-        #expect(keys(files, holds: false) == ["lfs.storage"])
-        #expect(keys(nil, holds: true) == ["lfs.storage"])
-        #expect(LFSStorageSettings.pattern(for: "/a*\\/é\n*é/[x") == "/a\\*\\\\/*\\**/\\[x")
-    }
-
-    @Test("whether a file's setting reaches Git LFS is looked at where Git LFS runs git")
-    func storageSettingHolds() throws {
-        let fixture = try TemporaryGitRepository()
-        let git = try fixture.git(["rev-parse", "--absolute-git-dir"]).trimmingCharacters(in: .newlines)
-        let storage = LFSStorageSettings.Storage(gitDirectory: git, folder: git + "/store")
-        let elsewhere = LFSStorageSettings.Storage(gitDirectory: git + "x", folder: git + "/store")
-        let right = try #require(LFSStorageSettings([storage])), wrong = try #require(LFSStorageSettings([elsewhere]))
-        #expect(RepositoryTrust(fileURL: nil).holds(right.settings[0], for: storage))
-        #expect(!RepositoryTrust(fileURL: nil).holds(wrong.settings[0], for: storage))
+        #expect(LFSStorageSettings.pattern(for: "/a*\\/é\n[x") == Data("/a\\*\\\\/é?\\[x".utf8))
     }
 
     @Test("a Git LFS folder whose name ends in a space keeps downloads off, as Git LFS can take it for another", arguments: ["store ", "store /"])
