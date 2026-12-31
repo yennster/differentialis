@@ -160,8 +160,8 @@ struct RepositoryView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             changesetDiffColumn
-                // minHeight 0: a commit message keeps its full height, and macOS 27 measures it at
-                // almost no width, so the window's content would grow far taller than the window.
+                // minHeight 0: a commit message keeps its full height, however narrow the split view
+                // measures it, and would make the window's content far taller than the window.
                 .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
                 .layoutPriority(1)   // The lists open narrow, so the diff gets the room.
         }
@@ -600,6 +600,7 @@ struct RepositoryView: View {
     private var changesetDiffColumn: some View {
         ZStack {
             changesetDiffContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)   // Centers the placeholders.
         }
     }
 
