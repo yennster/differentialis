@@ -10,6 +10,15 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Fixed
+- **Diagrams no longer wait for every formula in another window.** In the Markdown preview, a document full of slow
+  formulas held back all diagrams until it was done
+  ([#249](https://github.com/yennster/differentialis/issues/249)).
+- **A formula or diagram is no longer given up on because of memory that earlier ones used.** The process that draws
+  them starts afresh when it has grown large.
+- **A formula that can't be drawn again no longer leaves a gap when you scroll back to it.** Its source shows
+  without waiting for the rest of its paragraph.
+
 ## [0.11.2] — 2026-12-31
 
 This release fixes a repository's history pushing the sidebar and the diff's controls out of view, and long
