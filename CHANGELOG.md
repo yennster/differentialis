@@ -16,8 +16,8 @@ reaches `main` and CI publishes it.
   ([#249](https://github.com/yennster/differentialis/issues/249)).
 - **A formula or diagram is no longer given up on because of memory that earlier ones used.** The process that draws
   them starts afresh when it has grown large.
-- **A formula that can't be drawn again shows its source at once when you scroll back to it.** Its place stayed
-  blank until the rest of its paragraph was drawn.
+- **A formula that can't be drawn again no longer leaves a gap when you scroll back to it.** Its source shows
+  without waiting for the rest of its paragraph.
 
 ## [0.11.2] — 2026-12-31
 

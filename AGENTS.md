@@ -594,13 +594,14 @@ part of the block's `key`, so a replaced one is a change; one that wasn't read g
 can't have. `MarkdownPictureFile` checks the format and pixel count from the header before anything decodes.
 
 Formulas (`MarkdownMath`, a pass like the others; not in MDX, where `$` is JavaScript's) and `mermaid` fences
-are drawn by the `Drawing/` service, never in the app: the packages crash on some broken input. The service has
-no access to the user's files or the network, refuses to run without its sandbox, and ends itself past `DrawingLimits`' time or
-memory (counted per drawing). The app ends it between drawings once it holds `restartMemory`. `MarkdownDrawings` asks for one at a time, letting a
-diagram through after every few formulas (`MarkdownDrawingQueue`), remembers what broke it, and takes back plain pixels, whose
-size it checks. What can't be drawn shows its source. A formula is marked whole when any of it changed. When
-updating either package, read the changes, pin the new commit in `project.yml`, and update
-`Drawing/Licenses.txt`. The release signs the service with `Drawing.entitlements`, and stops if they are missing.
+are drawn by the `Drawing/` service, never in the app: the packages crash on some broken input. The service
+has no access to the user's files or the network, refuses to run without its sandbox, and ends itself past
+`DrawingLimits`' time or memory (counted per drawing). The app ends it between drawings once it holds
+`restartMemory`. `MarkdownDrawings` asks for one at a time, letting a diagram through after every few formulas
+(`MarkdownDrawingQueue`), remembers what broke it, and takes back plain pixels, whose size it checks. What
+can't be drawn shows its source. A formula is marked whole when any of it changed. When updating either
+package, read the changes, pin the new commit in `project.yml`, and update `Drawing/Licenses.txt`. The release
+signs the service with `Drawing.entitlements`, and stops if they are missing.
 
 ### Feature owners
 

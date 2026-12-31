@@ -77,7 +77,7 @@ actor MarkdownDrawings {
 
     init(restartMemory: UInt64 = DrawingLimits.restartMemory) { self.restartMemory = restartMemory }
 
-    /// The process that answered last.
+    /// The process that answered last, for tests.
     private(set) var lastProcess: pid_t?
 
     func attempt(_ request: Request) async -> Answer {
@@ -182,7 +182,7 @@ actor MarkdownDrawings {
             }
         }
         memory = reply.memory
-        lastProcess = connection.processIdentifier
+        if case .picture = reply.answer { lastProcess = connection.processIdentifier }
         return reply.answer
     }
 

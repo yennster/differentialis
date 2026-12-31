@@ -122,17 +122,17 @@ struct MarkdownDrawingTests {
         var formulas = MarkdownFormulas()
         await formulas.draw(wanted, maximumBytes: .max) { _ in .picture(picture) } show: { _ in }
         formulas.empty()
-        var updates: [MarkdownFormulas] = []
+        var shown = formulas
         var hasRested = false
         await formulas.draw(wanted, maximumBytes: .max) { formula in
             if formula == wanted[1], !hasRested {
                 hasRested = true
                 return .resting(.milliseconds(1))
             }
+            if formula == wanted[1] { #expect(shown[wanted[0]]?.image != nil && shown[wanted[1]] == nil) }
             return .picture(picture)
-        } show: { updates.append($0) }
-        #expect(updates.first?[wanted[0]]?.image != nil && updates.first?[wanted[1]] == nil)
-        #expect(updates.last?[wanted[1]]?.image != nil)
+        } show: { shown = $0 }
+        #expect(hasRested && shown[wanted[1]]?.image != nil)
     }
 
     @Test("What isn't a diagram, or would be too large, isn't drawn")

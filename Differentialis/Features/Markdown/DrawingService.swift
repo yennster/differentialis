@@ -34,8 +34,8 @@ enum DrawingLimits {
     static let patience = 20.0
     /// For one drawing, on top of what earlier ones left behind, so that it isn't stopped because of them.
     static let maximumMemory: UInt64 = 1 << 30
-    /// Once the process holds this much between drawings, the app has it start afresh. Large diagrams leave
-    /// about 40 MB. macOS starts a process no sooner than ten seconds after the last, so this shouldn't happen often.
+    /// Once the process holds this much between drawings, the app has it start afresh. After a dozen
+    /// large diagrams it holds about 40 MB in all. macOS starts a process no sooner than ten seconds after the last, so this shouldn't happen often.
     static let restartMemory: UInt64 = 256 << 20
 
     /// Whether a picture of this size may be made or shown.
