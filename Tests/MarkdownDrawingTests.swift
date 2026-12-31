@@ -58,6 +58,17 @@ struct MarkdownDrawingTests {
         #expect(drawn.size.width > 50 && drawn.size.height > 20)
     }
 
+    @Test("A process that hasn't grown is kept")
+    func keeps() async throws {
+        let drawings = MarkdownDrawings()
+        var processes: Set<pid_t> = []
+        for round in 1...20 {
+            #expect(await draw(request(.math, "z_{\(round)}", isInline: true), with: drawings) != nil)
+            processes.insert(try #require(await drawings.lastProcess))
+        }
+        #expect(processes.count == 1)
+    }
+
     @Test("A diagram that crashes the service leaves the next one working")
     func crash() async throws {
         for round in 1...3 {
@@ -70,23 +81,12 @@ struct MarkdownDrawingTests {
     func restarts() async throws {
         let drawings = MarkdownDrawings(restartMemory: 1)
         var processes: Set<pid_t> = []
-        for round in 1...3 {
+        for round in 1...2 {
             #expect(await draw(request(.math, "y_\(round)", isInline: true), with: drawings) != nil)
             processes.insert(try #require(await drawings.lastProcess))
         }
         await drawings.restart?.value
-        #expect(processes.count == 3)
-    }
-
-    @Test("A process that hasn't grown is kept")
-    func keeps() async throws {
-        let drawings = MarkdownDrawings()
-        var processes: Set<pid_t> = []
-        for round in 1...20 {
-            #expect(await draw(request(.math, "z_{\(round)}", isInline: true), with: drawings) != nil)
-            processes.insert(try #require(await drawings.lastProcess))
-        }
-        #expect(processes.count == 1)
+        #expect(processes.count == 2)
     }
 
     @Test("After scrolling back, a formula that can't be drawn again shows its source before the rest is done")

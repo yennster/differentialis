@@ -25,7 +25,7 @@ final class Drawer: NSObject, DrawingService {
         thread.start()
     }
 
-    func quit() { _exit(0) }
+    func quit(reply: @escaping @Sendable () -> Void) { _exit(0) }
 
     private enum Kind: String { case math, mermaid }
 

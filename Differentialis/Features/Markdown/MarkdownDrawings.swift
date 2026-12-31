@@ -127,7 +127,7 @@ actor MarkdownDrawings {
                 let service = connection.remoteObjectProxyWithErrorHandler { _ in end.give(()) } as? any DrawingService
                 guard let service else { return end.give(()) }
                 DispatchQueue.global().asyncAfter(deadline: .now() + DrawingLimits.seconds) { end.give(()) }
-                service.quit()
+                service.quit { end.give(()) }
             }
         }
         await disconnect()
