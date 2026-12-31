@@ -129,6 +129,9 @@ private struct ConfigurationKey {
         if first < last { subsection = text(key[(first + 1)..<last]) }
     }
 
+    /// Whether `key`, as git lists it, is this one. A subsection can be empty (`[lfs ""]`), which makes it another setting.
+    static func isPlain(_ key: Data, _ name: String) -> Bool { key == Data(name.utf8) }
+
     /// `alias.x`, or `alias.x.command` in newer versions of git.
     var aliasName: String { subsection.isEmpty ? name : subsection }
 }
@@ -242,6 +245,50 @@ final class SharedIndex {
     }
 }
 
+/// Settings that tell Git LFS which folder to use in one repository alone. A plain `lfs.storage` in the environment
+/// would hold wherever Git LFS runs git: in submodules, and in a remote on the same Mac, where it would look for
+/// the remote's files in the wrong folder. Git takes a setting for one git directory only by including a file, and
+/// the files go away with this object.
+final class LFSStorageSettings {
+    struct Storage {
+        var gitDirectory: String
+        var folder: String
+    }
+
+    private let folder: URL
+    /// The file for git to include, whichever repository it runs in.
+    var file: String { folder.appendingPathComponent("settings").path }
+
+    init?(_ storages: [Storage], in temporaryFolder: URL = FileManager.default.temporaryDirectory) {
+        folder = temporaryFolder.appendingPathComponent("lfs-storage-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            var settings = Data()
+            for (index, storage) in storages.enumerated() {
+                settings += Data("[includeIf \"gitdir:".utf8) + Self.quoted(Self.pattern(for: storage.gitDirectory)) + Data("\"]\n\tpath = \(index)\n".utf8)
+                try (Data("[lfs]\n\tstorage = \"".utf8) + Self.quoted(Data(storage.folder.utf8)) + Data("\"\n".utf8))
+                    .write(to: folder.appendingPathComponent("\(index)"))
+            }
+            try settings.write(to: URL(fileURLWithPath: file))
+        } catch {
+            return nil
+        }
+    }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    private static func escaped(_ text: Data, _ characters: String) -> Data {
+        Data(text.flatMap { characters.utf8.contains($0) ? [UInt8(ascii: "\\"), $0] : [$0] })
+    }
+
+    private static func quoted(_ text: Data) -> Data { escaped(text, "\"\\") }
+
+    /// A pattern that matches only `path`, or one with another character for a line break, which can't be written there.
+    static func pattern(for path: String) -> Data {
+        Data(escaped(Data(path.utf8), "*?[\\").map { $0 == 0x0A ? UInt8(ascii: "?") : $0 })
+    }
+}
+
 /// One repository's configuration, as far as running programs goes.
 struct RepositoryConfiguration {
     /// Programs to ask about: those the repository itself names. The same ones in the person's own
@@ -306,11 +353,11 @@ struct RepositoryConfiguration {
             let savesCookiesFor = key.section == "http" && key.name == "savecookies" && !key.subsection.isEmpty
                 ? Data(fullKey.dropFirst("http.".count).dropLast(key.name.utf8.count + 1)) : nil
             let isPersonal = scope == "system" || scope == "global"
-            if key.section == "core" && key.name == "sharedrepository" && key.subsection.isEmpty {
+            if ConfigurationKey.isPlain(fullKey, "core.sharedrepository") {
                 isShared = SharedIndex.isShared(setting: end < entry.endIndex ? value : nil)
             }
             // One without a value changes nothing for Git LFS.
-            if key.section == "lfs" && key.name == "storage" && key.subsection.isEmpty && end < entry.endIndex {
+            if ConfigurationKey.isPlain(fullKey, "lfs.storage") && end < entry.endIndex {
                 lfsStorage = String(decoding: value, as: UTF8.self)
                 ownsLFSStorage = !isPersonal
             }
@@ -322,7 +369,7 @@ struct RepositoryConfiguration {
                 if key.section == "hook" { hooks.insert(Data(fullKey.dropFirst("hook.".count).dropLast(key.name.utf8.count + 1))) }
                 if let savesCookiesFor { cookieURLs.insert(savesCookiesFor) }
                 if key.section == "http" && key.name == "cookiefile" { namesCookieFile = true }
-                if key.section == "core" && key.name == "worktree" { workTree = String(decoding: value, as: UTF8.self) }
+                if ConfigurationKey.isPlain(fullKey, "core.worktree") { workTree = String(decoding: value, as: UTF8.self) }
                 if (key.section == "include" || key.section == "includeif") && key.name == "path" {
                     includes.append((String(decoding: value, as: UTF8.self), file))
                 }
@@ -402,9 +449,15 @@ final class RepositoryTrust: @unchecked Sendable {
     /// Task-local so that a test can use its own.
     @TaskLocal static var shared = RepositoryTrust(fileURL: defaultFileURL)
 
+    /// Where git runs in a repository, and with which variables, when the app or another git starts it there.
+    struct Start {
+        var folder: String
+        var variables: [String: String]
+    }
+
     private struct Inspection {
         /// The repository's own set first, then its submodules' when there's something to look for.
-        var sets: [(set: RepositoryProgramSet, writes: RepositoryWrites)] = []
+        var sets: [(set: RepositoryProgramSet, writes: RepositoryWrites, start: Start)] = []
         var filters: Set<Data> = []
         var filtersToKeepOff: Set<Data> = []
         var hooks: Set<Data> = []
@@ -422,16 +475,21 @@ final class RepositoryTrust: @unchecked Sendable {
     private let lock = NSLock()
     private let fileURL: URL?
     private let keepsEveryAnswer: Bool
+    private let temporaryFolder: URL
     let listings: FolderListings
     private var trusted: [RepositoryProgramSet.Place: Set<RepositoryProgram>] = [:]
     private var declined: Set<RepositoryProgramSet.Place> = []
     private var inspections: [Data: Inspection] = [:]
+    /// The folders for Git LFS found to hold since the last inspection, and how many inspections there were.
+    private var checkedStorages: Set<[Data]> = []
+    private var inspectionCount = 0
     private var stopped: Set<Data> = []
     private var observer: (@Sendable (URL, [RepositoryProgramSet]) -> Void)?
 
     /// With no file, trust is forgotten when the app quits. `keepsEveryAnswer` is for tests of noticing a
     /// change: otherwise an answer isn't kept when a file it came from has only just changed.
-    init(fileURL: URL?, keepsEveryAnswer: Bool = false) {
+    init(fileURL: URL?, keepsEveryAnswer: Bool = false, temporaryFolder: URL = FileManager.default.temporaryDirectory) {
+        self.temporaryFolder = temporaryFolder
         self.fileURL = fileURL
         self.keepsEveryAnswer = keepsEveryAnswer
         listings = FolderListings(keepsEveryAnswer: keepsEveryAnswer)
@@ -498,22 +556,27 @@ final class RepositoryTrust: @unchecked Sendable {
     }
 
     /// `environment`, and the git directory when several people share it and git may replace the index there running
-    /// `arguments`: only `git diff` does, to save the file times it looked up.
-    func prepare(_ repository: GitRepository, running arguments: [String]) throws -> (environment: [String: String], sharedDirectory: String?) {
+    /// `arguments`: only `git diff` does, to save the file times it looked up. The environment names files that
+    /// go away with `storageSettings`, so keep it until git is done.
+    func prepare(_ repository: GitRepository, running arguments: [String]) throws
+        -> (environment: [String: String], sharedDirectory: String?, storageSettings: LFSStorageSettings?) {
         var inspection = try inspect(repository)
         // Looked for every time: what a download adds to these folders would otherwise mean a new inspection.
-        var lfsStorage: String?
-        let sets = inspection.sets.enumerated().compactMap { index, found -> RepositoryProgramSet? in
+        var storages: [LFSStorageSettings.Storage] = []
+        var expected: [(start: Start, folder: String?)] = []
+        let sets = inspection.sets.compactMap { found -> RepositoryProgramSet? in
             let writes = found.writes
             var set = found.set
             do {
                 let outside = try writes.outsidePlaces(listings: listings)
                 set.programs += outside.places
-                // It holds for git in the submodules too.
-                if index == 0 { lfsStorage = outside.lfsStorage }
+                if let folder = outside.lfsStorage { storages.append(.init(gitDirectory: writes.gitDirectory, folder: folder)) }
+                if writes.usesLFS { expected.append((found.start, outside.lfsStorage ?? writes.lfsStorage)) }
             } catch { inspection.isIncomplete = true }
             return set.programs.isEmpty ? nil : set
         }
+        let storageSettings = storages.isEmpty ? nil : LFSStorageSettings(storages, in: temporaryFolder)
+        if !storages.isEmpty, !holds(storageSettings, expected) { inspection.isIncomplete = true }
         let blocked = lock.withLock { sets.filter { !isTrusted($0) } }
         let unasked = unanswered(blocked)
         if !unasked.isEmpty { lock.withLock { observer }?(repository.url, unasked) }
@@ -538,9 +601,9 @@ final class RepositoryTrust: @unchecked Sendable {
         for name in inspection.hooks.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
             try set("hook", name, [("enabled", "false")])
         }
-        if let lfsStorage {
-            environment["GIT_CONFIG_KEY_\(count)"] = "lfs.storage"
-            environment["GIT_CONFIG_VALUE_\(count)"] = lfsStorage
+        if let storageSettings {
+            environment["GIT_CONFIG_KEY_\(count)"] = "include.path"
+            environment["GIT_CONFIG_VALUE_\(count)"] = storageSettings.file
             count += 1
         }
         for url in inspection.cookieURLs.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
@@ -552,7 +615,25 @@ final class RepositoryTrust: @unchecked Sendable {
             try set("filter", name, [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")])
         }
         if count > 0 { environment["GIT_CONFIG_COUNT"] = "\(count)" }
-        return (environment, Self.command(in: arguments) == "diff" ? inspection.sharedDirectory : nil)
+        return (environment, Self.command(in: arguments) == "diff" ? inspection.sharedDirectory : nil, storageSettings)
+    }
+
+    /// Whether, with `settings`, git gives Git LFS the expected folder in every repository, and none where none is expected.
+    func holds(_ settings: LFSStorageSettings?, _ expected: [(start: Start, folder: String?)]) -> Bool {
+        guard let settings else { return false }
+        let key = expected.flatMap { [Data($0.start.folder.utf8), $0.folder.map { Data($0.utf8) + [0] } ?? Data()] }
+        let (isKnown, count) = lock.withLock { (checkedStorages.contains(key), inspectionCount) }
+        if isKnown { return true }
+        let variables = ["GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": settings.file]
+        for (start, folder) in expected {
+            // The same way as for a filter there. With no such setting git says nothing, and the default is for that.
+            let answer = try? GitRepository(url: URL(fileURLWithPath: start.folder, isDirectory: true))
+                .launch(["config", "--includes", "-z", "--default", "", "--get", "lfs.storage"],
+                        environment: Self.noDownloads.merging(variables) { $1 }.merging(start.variables) { $1 })
+            guard answer == Data((folder ?? "").utf8) + [0] else { return false }
+        }
+        lock.withLock { if inspectionCount == count { checkedStorages.insert(key) } }
+        return true
     }
 
     /// Whether anything of the repository's is off right now.
@@ -614,7 +695,11 @@ final class RepositoryTrust: @unchecked Sendable {
         if !keepsEveryAnswer, inspection.evidence?.values.allSatisfy({ $0.isSettled(at: started) }) == false {
             inspection.evidence = nil
         }
-        lock.withLock { inspections[key] = inspection.evidence == nil ? nil : inspection }
+        lock.withLock {
+            inspections[key] = inspection.evidence == nil ? nil : inspection
+            checkedStorages = []
+            inspectionCount += 1
+        }
         return inspection
     }
 
@@ -683,7 +768,8 @@ final class RepositoryTrust: @unchecked Sendable {
                 RepositoryProgramSet(folder: folder, gitDirectory: common, programs: configuration.programs),
                 RepositoryWrites(gitDirectory: gitDirectory, commonDirectory: common, downloadsObjects: configuration.canDownload,
                                  usesLFS: usesLFS, hasUsedLFS: usedLFS,
-                                 lfsStorage: configuration.lfsStorage, ownsLFSStorage: configuration.ownsLFSStorage)))
+                                 lfsStorage: configuration.lfsStorage, ownsLFSStorage: configuration.ownsLFSStorage),
+                Start(folder: url.path, variables: start)))
         }
         // `git diff` saves the file times it looked up in the index, through a link too.
         if !isSubmodule, RepositoryWrites.leavesFolder(joined(gitDirectory, "index"), gitDirectory) {

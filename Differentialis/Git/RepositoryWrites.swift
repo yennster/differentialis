@@ -28,7 +28,7 @@ struct RepositoryWrites {
 
     /// Every place outside the git directory that a download would write to. Where the repository's settings
     /// pick Git LFS's folder, also the folder to tell it to use: the one looked at here, as it reads settings
-    /// a little differently. (Elsewhere that would keep it from finding files in a remote on this Mac.)
+    /// a little differently.
     /// Throws when a place can't be told or nobody could answer for it.
     func outsidePlaces(listings: FolderListings) throws -> (places: [RepositoryProgram], lfsStorage: String?) {
         guard downloadsObjects || usesLFS else { return ([], nil) }
@@ -104,6 +104,8 @@ struct RepositoryWrites {
         }
         guard let lfsStorage, !lfsStorage.isEmpty else { return (places, nil) }
         let storage = try Self.unambiguous(lfsStorage, in: commonDirectory)
+        // Git LFS before 3.8 would take what follows a line break for another setting, and can drop a space at the end.
+        guard !storage.utf8.contains(0x0A), storage.utf8.last != 0x20 else { throw Unreadable() }
         let destination = Self.destination(of: storage)
         let isInside = destination.map { place in inside.contains { Self.contains($0, place) } } ?? false
         if !isInside, ownsLFSStorage { try add("lfs.storage", destination ?? storage) }
@@ -113,8 +115,6 @@ struct RepositoryWrites {
             return (places, nil)
         }
         try walkLFS(storage, "lfs.storage")
-        // Git LFS before 3.8 would take what follows a line break for another setting.
-        guard !storage.utf8.contains(0x0A) else { throw Unreadable() }
         return (places, storage)
     }
 
