@@ -1111,6 +1111,25 @@ struct RepositoryTrustTests {
         }
     }
 
+    @Test("the folder git gives Git LFS is checked in every repository")
+    func storageIsChecked() throws {
+        let fixture = try TemporaryGitRepository()
+        let top = try lfsRepository(fixture.directory.appendingPathComponent("top"), storage: "raw")
+        let sub = try lfsRepository(top.url.appendingPathComponent("sub"), storage: nil, in: top)
+        let git = String(decoding: try top.launch(["rev-parse", "--absolute-git-dir"]).dropLast(), as: UTF8.self)
+        let settings = try #require(LFSStorageSettings([.init(gitDirectory: git, folder: "/given")]))
+        func holds(_ topFolder: String?, _ subFolder: String?) -> Bool {
+            RepositoryTrust(fileURL: nil).holds(settings, [(.init(folder: top.url.path, variables: [:]), topFolder),
+                                                           (.init(folder: sub.url.path, variables: ["GIT_DIR": ".git"]), subFolder)])
+        }
+        #expect(holds("/given", nil))
+        #expect(!holds("raw", nil))
+        #expect(!holds("/given", "/given"))
+        #expect(!holds(nil, nil))
+        // The variables a submodule's git runs with count.
+        #expect(!RepositoryTrust(fileURL: nil).holds(settings, [(.init(folder: top.url.path, variables: ["GIT_DIR": "sub/.git"]), "/given")]))
+    }
+
     private static let hasLFS = GitRepository.appendingSearchPaths(GitRepository.filterSearchPaths, to: ProcessInfo.processInfo.environment["PATH"])
         .split(separator: ":").contains { FileManager.default.isExecutableFile(atPath: $0 + "/git-lfs") }
 

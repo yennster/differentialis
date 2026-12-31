@@ -20,7 +20,7 @@ struct MarkdownBlockView: View, Equatable {
 
     @Environment(\.colorScheme) private var colorScheme
     /// The formulas in its text that are drawn so far.
-    @State private var formulas: [MarkdownFormula: MarkdownDrawn] = [:]
+    @State private var formulas = MarkdownFormulas()
 
     enum Change { case removed, added }
 
@@ -42,7 +42,7 @@ struct MarkdownBlockView: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkTooltip(links: links))
             .task(id: FormulaStyle(isDark: colorScheme == .dark, size: textSize * Self.formulaScale)) { await drawFormulas() }
-            .onDisappear { formulas = formulas.mapValues(\.emptied) }
+            .onDisappear { formulas.empty() }
     }
 
     // MARK: - Formulas and diagrams
@@ -67,25 +67,14 @@ struct MarkdownBlockView: View, Equatable {
     private func drawFormulas() async {
         let wanted = block.formulas.prefix(Self.maximumFormulas)
         guard !wanted.isEmpty else { return }
-        var drawn: [MarkdownFormula: MarkdownDrawn] = [:]
-        var bytes = 0
-        var shown = ContinuousClock.now
-        for formula in wanted {
+        let isDark = colorScheme == .dark, fontSize = textSize * Self.formulaScale
+        var formulas = formulas
+        await formulas.draw(wanted, maximumBytes: Self.maximumFormulaBytes) { formula in
             let drawing = MarkdownDrawing(kind: .math, source: formula.source, isInline: true, isDisplay: formula.isDisplay)
-            let result = await MarkdownDrawings.shared.draw(.init(drawing: drawing, isDark: colorScheme == .dark,
-                                                                  fontSize: textSize * Self.formulaScale))
-            guard !Task.isCancelled else { return }
-            bytes += result?.bytes ?? 0
-            guard bytes <= Self.maximumFormulaBytes else { break }
-            drawn[formula] = result
-            // Each update lays the text out again.
-            if ContinuousClock.now - shown > .milliseconds(200) {
-                // Those still to come keep their room.
-                formulas.merge(drawn) { $1 }
-                shown = .now
-            }
+            return await MarkdownDrawings.shared.attempt(.init(drawing: drawing, isDark: isDark, fontSize: fontSize))
+        } show: {
+            self.formulas = $0
         }
-        formulas = drawn
     }
 
     /// A formula as part of a line of text, tinted if it changed.
@@ -588,7 +577,7 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func cell(_ table: MarkdownTable, _ row: Int, _ column: Int, limit: Int,
-                      formulas: [MarkdownFormula: MarkdownDrawn], maximumFormulas: Int) -> some View {
+                      formulas: MarkdownFormulas, maximumFormulas: Int) -> some View {
         let text = column < table.rows[row].count ? table.rows[row][column] : MarkdownText()
         let place = MarkdownMarks.Cell(row: row, column: column)
         let count = text.count
@@ -644,7 +633,7 @@ struct MarkdownBlockView: View, Equatable {
     }
 
     private func styled(_ text: MarkdownText, changes: [ChangedRange], size: CGFloat, weight: Font.Weight = .regular,
-                        range: Range<Int>, formulas: [MarkdownFormula: MarkdownDrawn]? = nil,
+                        range: Range<Int>, formulas: MarkdownFormulas? = nil,
                         maximumFormulas: Int = Self.maximumFormulas) -> Text {
         let formulas = formulas ?? self.formulas
         var parts: [Text] = []

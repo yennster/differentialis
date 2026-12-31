@@ -10,16 +10,23 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Security
+- **More Git LFS folder settings are checked before downloads are allowed.** When a repository's settings
+  can't be told for certain, its downloads and filters stay off.
+
 ### Fixed
 - **Git LFS files download again from a remote on the same Mac.** In a repository with its own `lfs.storage`
   setting, a file from a `file://` remote showed as a pointer
   ([#224](https://github.com/yennster/differentialis/issues/224)).
 - **A repository's `lfs.storage` setting no longer applies to its submodules.** Looking for changes could leave
   copies of a submodule's changed files in the main repository's Git LFS folder.
-
-### Security
-- **Downloads stay off for more unclear Git LFS folder settings.** When Git and some versions of Git LFS could
-  read a repository's `lfs.storage` differently, its downloads and filters stay off, trusted or not.
+- **Diagrams no longer wait for every formula in another window.** In the Markdown preview, a document full of slow
+  formulas held back all diagrams until it was done
+  ([#249](https://github.com/yennster/differentialis/issues/249)).
+- **A formula or diagram is no longer given up on because of memory that earlier ones used.** The process that draws
+  them starts afresh when it has grown large.
+- **A formula that can't be drawn again no longer leaves a gap when you scroll back to it.** Its source shows
+  without waiting for the rest of its paragraph.
 
 ## [0.11.2] — 2026-12-31
 

@@ -450,7 +450,7 @@ final class RepositoryTrust: @unchecked Sendable {
     @TaskLocal static var shared = RepositoryTrust(fileURL: defaultFileURL)
 
     /// Where git runs in a repository, and with which variables, when the app or another git starts it there.
-    private struct Start {
+    struct Start {
         var folder: String
         var variables: [String: String]
     }
@@ -619,7 +619,7 @@ final class RepositoryTrust: @unchecked Sendable {
     }
 
     /// Whether, with `settings`, git gives Git LFS the expected folder in every repository, and none where none is expected.
-    private func holds(_ settings: LFSStorageSettings?, _ expected: [(start: Start, folder: String?)]) -> Bool {
+    func holds(_ settings: LFSStorageSettings?, _ expected: [(start: Start, folder: String?)]) -> Bool {
         guard let settings else { return false }
         let key = expected.flatMap { [Data($0.start.folder.utf8), $0.folder.map { Data($0.utf8) + [0] } ?? Data()] }
         let (isKnown, count) = lock.withLock { (checkedStorages.contains(key), inspectionCount) }

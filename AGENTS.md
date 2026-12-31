@@ -138,7 +138,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/MarkdownMDXTests.swift` | MDX: components, properties, nesting, code and expressions, what stays Markdown, fences and comments, markers, `{r}` fences, depth and time limits, random text |
 | `Tests/MarkdownFootnoteTests.swift` | Footnote numbering and order, code left alone, adding a note, alert markers and kinds, time limits |
 | `Tests/MarkdownMathTests.swift` | Which `$` start a formula, code and prices left alone, whole-formula marks, which fences are drawings, time limits |
-| `Tests/MarkdownDrawingTests.swift` | (Mac only) The drawing service: formulas, diagrams, a crash that leaves the next drawing working, its sandbox, refused sizes |
+| `Tests/MarkdownDrawingTests.swift` | (Mac only) The drawing service: formulas, diagrams, a crash that leaves the next drawing working, a new process once it has grown, its sandbox, refused sizes, what shows for formulas scrolled back to |
+| `Tests/MarkdownDrawingQueueTests.swift` | Order of waiting formulas and diagrams: a diagram after every few formulas, turns given up |
 | `Tests/NotebookTests.swift` | Jupyter notebooks: cells, output (streams, errors, pictures and HTML named), reruns, damaged and hostile files |
 | `Tests/MarkdownParserTests.swift` | (Mac only) What Foundation's Markdown parser gives for the constructs the preview shows, links that may open, HTML kept as text, deep nesting, the size limit |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side, room for the copy arrows |
@@ -593,12 +594,14 @@ part of the block's `key`, so a replaced one is a change; one that wasn't read g
 can't have. `MarkdownPictureFile` checks the format and pixel count from the header before anything decodes.
 
 Formulas (`MarkdownMath`, a pass like the others; not in MDX, where `$` is JavaScript's) and `mermaid` fences
-are drawn by the `Drawing/` service, never in the app: the packages crash on some broken input. The service has
-no access to the user's files or the network, refuses to run without its sandbox, and ends itself past `DrawingLimits`' time or
-memory. `MarkdownDrawings` asks for one at a time, remembers what broke it, and takes back plain pixels, whose
-size it checks. What can't be drawn shows its source. A formula is marked whole when any of it changed. When
-updating either package, read the changes, pin the new commit in `project.yml`, and update
-`Drawing/Licenses.txt`. The release signs the service with `Drawing.entitlements`, and stops if they are missing.
+are drawn by the `Drawing/` service, never in the app: the packages crash on some broken input. The service
+has no access to the user's files or the network, refuses to run without its sandbox, and ends itself past
+`DrawingLimits`' time or memory (counted per drawing). The app ends it between drawings once it holds
+`restartMemory`. `MarkdownDrawings` asks for one at a time, letting a diagram through after every few formulas
+(`MarkdownDrawingQueue`), remembers what broke it, and takes back plain pixels, whose size it checks. What
+can't be drawn shows its source. A formula is marked whole when any of it changed. When updating either
+package, read the changes, pin the new commit in `project.yml`, and update `Drawing/Licenses.txt`. The release
+signs the service with `Drawing.entitlements`, and stops if they are missing.
 
 ### Feature owners
 
