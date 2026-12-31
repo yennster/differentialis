@@ -271,13 +271,7 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         let menu = NSMenu(), frame = table.rect(ofRow: row)
         fill(menu, for: row)
         guard menu.numberOfItems > 0 else { return }
-        // Later, because the menu is open until something is picked, and VoiceOver waits for an answer. From the
-        // run loop, because a `Task` would hold up the main actor's other work until then.
-        RunLoop.main.perform { [table] in
-            MainActor.assumeIsolated {
-                _ = menu.popUp(positioning: nil, at: NSPoint(x: frame.midX, y: frame.midY), in: table)
-            }
-        }
+        table.open(menu, at: NSPoint(x: frame.midX, y: frame.midY))
     }
 
     // MARK: - Scrolling
@@ -330,6 +324,17 @@ private extension NSUserInterfaceItemIdentifier {
 
 final class RowTableView: NSTableView {
     var step: (Bool) -> Bool = { _ in false }
+
+    private var menuPoint = NSPoint.zero
+
+    /// Later, because the menu is open until something is picked, and VoiceOver waits for an answer. From the run
+    /// loop, because a `Task` would hold up the main actor's other work until then.
+    func open(_ menu: NSMenu, at point: NSPoint) {
+        menuPoint = point
+        perform(#selector(popUp), with: menu, afterDelay: 0)
+    }
+
+    @objc private func popUp(_ menu: NSMenu) { menu.popUp(positioning: nil, at: menuPoint, in: self) }
 
     override func keyDown(with event: NSEvent) {
         let isBare = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
