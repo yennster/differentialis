@@ -10,9 +10,13 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.11.3] — 2026-12-31
+
+This release fixes a security problem for anyone who uses Git LFS. Please update.
+
 ### Security
-- **More Git LFS folder settings are checked before downloads are allowed.** When a repository's settings
-  can't be told for certain, its downloads and filters stay off.
+- **A crafted repository can no longer replace files outside its folder.** With Git LFS set up, opening such a
+  repository, or a file in it, could do that without the question that the app asks first.
 
 ### Fixed
 - **Large folder comparisons no longer freeze near the end of the list.** With 50,000 changed files, each click or
@@ -1208,7 +1212,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/yennster/differentialis/releases/tag/v0.11.3
 [0.11.2]: https://github.com/yennster/differentialis/releases/tag/v0.11.2
 [0.11.1]: https://github.com/yennster/differentialis/releases/tag/v0.11.1
 [0.11.0]: https://github.com/yennster/differentialis/releases/tag/v0.11.0
