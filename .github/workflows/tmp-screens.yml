@@ -1,0 +1,51 @@
+name: Temporary measurements
+on:
+  push:
+    branches: [claude/project-thread-qppfvy]
+    paths: ['tmpshots/**']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: a11y-new, app: new, run: a11y.sh, os: macos-26-intel}
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.app == 'old'
+        run: |
+          git fetch --depth 1 origin main
+          rm -rf Differentialis && git checkout FETCH_HEAD -- Differentialis
+      - run: |
+          cp tmpshots/TmpWatchdog.swift Differentialis/App/
+          sed -i '' 's/        _ = ThemeManager.shared/        _ = ThemeManager.shared; TmpWatchdog.start()/' Differentialis/App/DifferentialisApp.swift
+          grep -n TmpWatchdog Differentialis/App/DifferentialisApp.swift
+      - run: |
+          defaults write com.apple.universalaccess reduceTransparency -bool false
+          killall cfprefsd universalaccessd Dock || true
+      - uses: actions/cache@v6
+        id: app
+        with:
+          path: build/Build/Products/Debug
+          key: tmp-end-${{ matrix.os }}-${{ hashFiles('Differentialis/**', 'project.yml') }}
+      - if: matrix.name == 'tests' || steps.app.outputs.cache-hit != 'true'
+        run: |
+          [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project Differentialis.xcodeproj -scheme Differentialis -derivedDataPath build -quiet && break; sleep 20; done
+          [ ${{ matrix.name }} = tests ] && exec xcodebuild build-for-testing -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
+          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
+      - if: matrix.run
+        run: RETINA=${{ matrix.retina }} APP=${{ matrix.app }} bash tmpshots/${{ matrix.run }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.name }}
+          path: shots
+          retention-days: 5
