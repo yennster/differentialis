@@ -18,9 +18,8 @@ reaches `main` and CI publishes it.
   copies of a submodule's changed files in the main repository's Git LFS folder.
 
 ### Security
-- **Git LFS downloads stay off for one more kind of unclear folder setting.** Some versions of Git LFS can read an
-  `lfs.storage` setting that ends in a space differently from Git, so such a repository's downloads and
-  filters stay off, trusted or not.
+- **Downloads stay off for more unclear Git LFS folder settings.** When Git and some versions of Git LFS could
+  read a repository's `lfs.storage` differently, its downloads and filters stay off, trusted or not.
 
 ## [0.11.2] — 2026-12-31
 
