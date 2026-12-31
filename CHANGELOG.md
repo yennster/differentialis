@@ -10,6 +10,18 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Fixed
+- **Git LFS files download again from a remote on the same Mac.** In a repository with its own `lfs.storage`
+  setting, a file from a `file://` remote showed as a pointer
+  ([#224](https://github.com/yennster/differentialis/issues/224)).
+- **A repository's `lfs.storage` setting no longer applies to its submodules.** Looking for changes could leave
+  copies of a submodule's changed files in the main repository's Git LFS folder.
+
+### Security
+- **Git LFS downloads stay off for one more kind of unclear folder setting.** Some versions of Git LFS can read an
+  `lfs.storage` setting that ends in a space differently from Git, so such a repository's downloads and
+  filters stay off, trusted or not.
+
 ## [0.11.2] — 2026-12-31
 
 This release fixes a repository's history pushing the sidebar and the diff's controls out of view, and long

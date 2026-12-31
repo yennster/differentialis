@@ -1191,7 +1191,10 @@ struct GitRepository: Sendable {
         func run() throws -> Data {
             let trust = try RepositoryTrust.shared.prepare(self, running: args)
             let index = trust.sharedDirectory.flatMap(SharedIndex.init(gitDirectory:))
-            defer { index?.keepPermissions() }
+            defer {
+                index?.keepPermissions()
+                withExtendedLifetime(trust.storageSettings) {}
+            }
             do {
                 return try launch(args, input: input, timeout: timeout, environment: trust.environment.merging(environment) { $1 })
             } catch GitError.commandFailed(let message)
