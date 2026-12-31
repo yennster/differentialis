@@ -36,11 +36,29 @@ struct RowTable<Row: Identifiable & Equatable, Content: View>: NSViewRepresentab
 }
 
 extension RowTable {
-    /// Rows scroll under the floating bars, and stop clear of them.
+    /// Rows scroll under the floating bars, fading out as they do, and stop clear of them.
     func underFloatingBars() -> some View {
         GeometryReader { proxy in
-            inset(by: proxy.safeAreaInsets).ignoresSafeArea(edges: .vertical)
+            let insets = proxy.safeAreaInsets
+            inset(by: insets)
+                .mask {
+                    VStack(spacing: 0) {
+                        Self.fade(over: insets.top, from: .top)
+                        Color.black
+                        Self.fade(over: insets.bottom, from: .bottom)
+                    }
+                }
+                .ignoresSafeArea(edges: .vertical)
         }
+    }
+
+    /// `List` gets this from the bars themselves, which an AppKit scroll view can't ask for.
+    private static func fade(over height: CGFloat, from edge: UnitPoint) -> some View {
+        LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0),
+                               .init(color: .black.opacity(0.1), location: height > 14 ? 1 - 14 / height : 0),
+                               .init(color: .black, location: 1)],
+                       startPoint: edge, endPoint: edge == .top ? .bottom : .top)
+            .frame(height: height)
     }
 
     private func inset(by insets: EdgeInsets) -> Self {
@@ -119,7 +137,8 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
             changeRows(from: old.rows, kinds: newKinds)
             if wasAtTop { scrollToTop() } else if let place { scroll(to: place) }
         }
-        table.enumerateAvailableRowViews { _, index in
+        table.enumerateAvailableRowViews { rowView, index in
+            rowView.needsDisplay = true   // The last row has no separator.
             guard new.rows.indices.contains(index),
                   let cell = self.table.view(atColumn: 0, row: index, makeIfNecessary: false) as? RowTableCell<Content>
             else { return }
@@ -271,7 +290,8 @@ final class RowTableView: NSTableView {
 
 private final class RowTableRowView: NSTableRowView {
     override func drawSeparator(in dirtyRect: NSRect) {
-        guard !isSelected, !isNextRowSelected else { return }
+        guard !isSelected, !isNextRowSelected, let table = superview as? NSTableView,
+              table.row(for: self) < table.numberOfRows - 1 else { return }
         let inset: CGFloat = 16, width = bounds.width - inset * 2
         NSColor.separatorColor.setFill()
         NSRect(x: inset, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: width, height: 1).intersection(dirtyRect)
@@ -286,7 +306,6 @@ private final class RowTableCell<Content: View>: NSTableCellView {
 
         var body: some View {
             content
-                .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .environment(\.backgroundProminence, isProminent ? .increased : .standard)
         }

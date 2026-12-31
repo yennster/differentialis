@@ -11,6 +11,7 @@ struct RowTableTests {
         var isTall = false
     }
 
+    @MainActor
     private final class Log {
         var made = 0
         var picked: [Int?] = []
@@ -18,6 +19,7 @@ struct RowTableTests {
     }
 
     /// A table in a window that's never shown, 10 or so rows tall.
+    @MainActor
     private final class Fixture {
         let log = Log()
         let coordinator: RowTableCoordinator<Row, AnyView>

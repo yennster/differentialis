@@ -7,17 +7,17 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: macos-26-intel
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: tests, app: new}
-          - {name: look-new, app: new, run: look.sh}
-          - {name: look-old, app: old, run: look.sh}
-          - {name: flat, app: new, run: end.sh flat}
-          - {name: tree, app: new, run: end.sh tree}
+          - {name: tests, app: new, os: macos-26-intel}
+          - {name: look-new, app: new, run: look.sh, os: macos-26-intel, retina: 1}
+          - {name: look-old, app: old, run: look.sh, os: macos-26-intel, retina: 1}
+          - {name: look27-new, app: new, run: look.sh, os: xcode-27}
+          - {name: look27-old, app: old, run: look.sh, os: xcode-27}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'old'
@@ -35,7 +35,7 @@ jobs:
         id: app
         with:
           path: build/Build/Products/Debug
-          key: tmp-end-${{ hashFiles('Differentialis/**', 'project.yml') }}
+          key: tmp-end-${{ matrix.os }}-${{ hashFiles('Differentialis/**', 'project.yml') }}
       - if: matrix.name == 'tests' || steps.app.outputs.cache-hit != 'true'
         run: |
           [ -d /Applications/Xcode_26.5.app ] && sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -46,7 +46,7 @@ jobs:
           [ ${{ matrix.name }} = tests ] && exec xcodebuild test -project Differentialis.xcodeproj -scheme Differentialis -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet -only-testing:DifferentialisTests/RowTableTests
           xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build -quiet
       - if: matrix.run
-        run: APP=${{ matrix.app }} bash tmpshots/${{ matrix.run }}
+        run: RETINA=${{ matrix.retina }} APP=${{ matrix.app }} bash tmpshots/${{ matrix.run }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

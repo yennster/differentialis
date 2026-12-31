@@ -1,10 +1,11 @@
 #!/bin/bash
 . tmpshots/common.sh
+if [ "$RETINA" = 1 ]; then clang -fobjc-arc -framework AppKit -framework CoreGraphics tmpshots/vdisplay.m -o /tmp/vdisplay; /tmp/vdisplay > /tmp/vd.txt 2>&1 & sleep 8; cat /tmp/vd.txt; fi
 mkdir -p /tmp/m/{a,b}/Sources/Rocket/Deep/Inner /tmp/m/{a,b}/Tests
 for i in $(seq 10 45); do echo "let v = 1" > /tmp/m/a/Sources/Rocket/Engine$i.swift; echo "let v = 2" > /tmp/m/b/Sources/Rocket/Engine$i.swift; done
 for f in Fuel Orbit; do echo "let v = 1" > /tmp/m/a/Sources/Rocket/Deep/Inner/$f.swift; echo "let v = 2" > /tmp/m/b/Sources/Rocket/Deep/Inner/$f.swift; done
 echo gone > /tmp/m/a/Removed.txt; echo new > /tmp/m/b/Added.txt; echo a > /tmp/m/a/Tests/T.swift; echo b > /tmp/m/b/Tests/T.swift
-echo secret > /tmp/m/b/Unreadable.txt; echo x > /tmp/m/a/Unreadable.txt; chmod 000 /tmp/m/b/Unreadable.txt
+echo y > /tmp/m/b/Unreadable.txt; echo x > /tmp/m/a/Unreadable.txt; chmod 000 /tmp/m/b/Unreadable.txt
 X=373; tree() { /tmp/ax $PID dump | grep -v "Menu" > "$OUT/$1.txt"; }
 for layout in flat tree; do
   L=$APP-$layout; defaults write $ID folderListLayout -string $layout
