@@ -10,24 +10,29 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
-### Security
-- **Repositories on FAT and exFAT disks are checked in full every time.** Before git runs, the app checks a
-  repository's settings and Git LFS folders, and skips those that haven't changed. These disks, such as most
-  USB sticks, may not show every change, so nothing is skipped there now. That takes longer,
-  most of all with many submodules or Git LFS files.
+## [0.11.2] — 2026-12-31
+
+This release fixes a repository's history pushing the sidebar and the diff's controls out of view, and long
+hangs with changed files in thousands of folders.
 
 ### Fixed
+- **A commit's message no longer pushes a repository's history out of view.** With a short message, the
+  sidebar looked empty, the list headers were missing, and the diff's controls sat under the toolbar
+  ([#259](https://github.com/yennster/differentialis/issues/259)).
 - **Changed files spread over thousands of folders no longer hang the app.** With 50,000 changed files in 10,000
-  folders, each click, arrow key, or search in Changed Files froze it for 20 seconds or more. A click now takes
-  about half a second, and opening or refreshing the list a few seconds. When it opens with more than 500 folders,
+  folders, each click, arrow key, or search in Changed Files froze it for about 20 seconds or more. A click now
+  takes about half a second, an arrow key a little over a second, and opening or refreshing the list several. When it opens with more than 500 folders,
   a folder's name scrolls with its files instead of staying at the top. Filtering and marking files as reviewed
   are faster in commits and other Git file lists too.
 - **A very large image is no longer refused because of one color.** An image that is drawn from a smaller copy,
   such as a TIFF or GIF of over 200 million pixels, was reported as too large when that copy's top-left pixel was
   exactly `#5A5A5A`.
-- **A commit with a short message no longer pushes the window's content out of view.** In a repository's history, the
-  sidebar looked empty, the list headers were missing, and the diff's controls sat under the toolbar
-  ([#259](https://github.com/yennster/differentialis/issues/259)).
+
+### Security
+- **Repositories on FAT and exFAT disks are checked in full every time.** Before git runs, the app checks a
+  repository's settings and Git LFS folders, and skips those that haven't changed. These disks, such as most
+  USB sticks, may not show every change, so nothing is skipped there now, nor on any other local disk
+  that isn't APFS or HFS+. That takes longer, most of all with many submodules or Git LFS files.
 
 ## [0.11.1] — 2026-12-29
 
@@ -1182,7 +1187,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/yennster/differentialis/releases/tag/v0.11.2
 [0.11.1]: https://github.com/yennster/differentialis/releases/tag/v0.11.1
 [0.11.0]: https://github.com/yennster/differentialis/releases/tag/v0.11.0
 [0.10.0]: https://github.com/yennster/differentialis/releases/tag/v0.10.0
