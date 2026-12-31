@@ -10,6 +10,11 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Fixed
+- **Large folder comparisons no longer freeze near the end of the list.** With 50,000 changed files, each click or
+  arrow key far down the list took 4 to 5 seconds, and clearing a search there up to 20
+  ([#256](https://github.com/yennster/differentialis/issues/256)).
+
 ## [0.11.3] — 2026-12-31
 
 This release fixes a security problem for anyone who uses Git LFS. Please update.
@@ -19,9 +24,6 @@ This release fixes a security problem for anyone who uses Git LFS. Please update
   repository, or a file in it, could do that without the question that the app asks first.
 
 ### Fixed
-- **Large folder comparisons no longer freeze near the end of the list.** With 50,000 changed files, each click or
-  arrow key far down the list took 4 to 5 seconds, and clearing a search there up to 20
-  ([#256](https://github.com/yennster/differentialis/issues/256)).
 - **Git LFS files download again from a remote on the same Mac.** In a repository with its own `lfs.storage`
   setting, a file from a `file://` remote showed as a pointer
   ([#224](https://github.com/yennster/differentialis/issues/224)).
