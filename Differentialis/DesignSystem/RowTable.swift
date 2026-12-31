@@ -20,13 +20,19 @@ struct RowTable<Row: Identifiable & Equatable, Content: View>: NSViewRepresentab
     var focusCount = 0
     var insets = EdgeInsets()
     var showsSeparators = true
+    /// Changes when the same rows are of other kinds than before.
+    var kindVersion = 0
     /// Tells rows of different heights apart. Rows of a kind are all as tall as the first one measured.
     let kind: (Row) -> Int
+    /// A row to measure in place of the given one, with text of an ordinary height.
+    var sample: (Row) -> Row = { $0 }
     /// Nil is a click below the rows. The list goes back to `selection` if that doesn't change.
     let pick: (Row.ID?) -> Void
     /// The left (true) and right arrow keys. False leaves the key to the table.
     var step: (Bool) -> Bool = { _ in false }
     var menu: (Row) -> [RowMenuItem] = { _ in [] }
+    /// What typing the start of selects the row.
+    var typeSelectText: (Row) -> String? = { _ in nil }
     /// Doesn't inherit this view's environment.
     let content: (Row) -> Content
 
@@ -87,7 +93,7 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         kinds = list.rows.map(list.kind)
         super.init()
 
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
+        let column = NSTableColumn(identifier: .row)
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
@@ -99,7 +105,6 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         table.focusRingType = .none
         table.allowsColumnReordering = false
         table.allowsColumnResizing = false
-        table.allowsTypeSelect = false
         table.step = { [weak self] in self?.list.step($0) ?? false }
         table.menu = NSMenu()
         table.menu?.delegate = self
@@ -131,24 +136,24 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         }
         if new.showsSeparators != old.showsSeparators { setSeparators() }
 
-        let newKinds = new.rows.map(new.kind)
-        if new.rows != old.rows || newKinds != kinds {
-            let place = wasAtTop ? nil : topRow(in: old.rows)
-            changeRows(from: old.rows, kinds: newKinds)
-            if wasAtTop { scrollToTop() } else if let place { scroll(to: place) }
+        if new.rows != old.rows || new.kindVersion != old.kindVersion {
+            let places = wasAtTop ? [:] : placesInView(of: old.rows)
+            changeRows(from: old.rows, kinds: new.rows.map(new.kind))
+            if wasAtTop { scrollToTop() } else { scroll(toFirstOf: places) }
         }
         table.enumerateAvailableRowViews { rowView, index in
             rowView.needsDisplay = true   // The last row has no separator.
             guard new.rows.indices.contains(index),
                   let cell = self.table.view(atColumn: 0, row: index, makeIfNecessary: false) as? RowTableCell<Content>
             else { return }
-            cell.content = new.content(new.rows[index])
+            cell.show(self.hosted(new.rows[index]))
         }
         syncSelection()
         if let reveal = new.reveal, reveal != old.reveal, let index = index(of: reveal.id) {
             table.scrollRowToVisible(index)
         }
-        if new.focusCount != old.focusCount { table.window?.makeFirstResponder(table) }
+        // Later, because it ends any editing, which can change state while the views update.
+        if new.focusCount != old.focusCount { Task { table.window?.makeFirstResponder(table) } }
     }
 
     // MARK: - Rows
@@ -179,7 +184,7 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
 
     private func height(ofKind kind: Int, like row: Row) -> CGFloat {
         if let height = heights[kind] { return height }
-        let content = NSHostingView(rootView: RowTableCell<Content>.Hosted(content: list.content(row), isProminent: false))
+        let content = NSHostingView(rootView: hosted(list.sample(row)))
         content.safeAreaRegions = []
         let height = max(content.fittingSize.height, 20) + 8   // As `List` spaces them.
         heights[kind] = height
@@ -193,17 +198,30 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let content = list.content(list.rows[row]), identifier = NSUserInterfaceItemIdentifier("cell")
-        if let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? RowTableCell<Content> {
-            cell.content = content
+        let hosted = hosted(list.rows[row])
+        if let cell = tableView.makeView(withIdentifier: .cell, owner: nil) as? RowTableCell<Content> {
+            cell.show(hosted)
             return cell
         }
-        let cell = RowTableCell(content: content)
-        cell.identifier = identifier
+        let cell = RowTableCell(hosted)
+        cell.identifier = .cell
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { RowTableRowView() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        if let view = tableView.makeView(withIdentifier: .row, owner: nil) as? RowTableRowView { return view }
+        let view = RowTableRowView()
+        view.identifier = .row
+        return view
+    }
+
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        list.typeSelectText(list.rows[row])
+    }
+
+    private func hosted(_ row: Row) -> HostedRow<Content> {
+        HostedRow(content: list.content(row)) { [weak self] in self?.showMenu(for: row.id) }
+    }
 
     // MARK: - Selection
 
@@ -231,9 +249,12 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     // MARK: - Context menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
         // The keyboard's menu key clicks no row.
-        let row = NSApp.currentEvent?.type == .keyDown ? table.selectedRow : table.clickedRow
+        fill(menu, for: NSApp.currentEvent?.type == .keyDown ? table.selectedRow : table.clickedRow)
+    }
+
+    func fill(_ menu: NSMenu, for row: Int) {
+        menu.removeAllItems()
         guard list.rows.indices.contains(row) else { return }
         for item in list.menu(list.rows[row]) {
             switch item {
@@ -241,6 +262,16 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
             case .separator: menu.addItem(.separator())
             }
         }
+    }
+
+    /// For VoiceOver, which clicks no row either.
+    private func showMenu(for id: Row.ID) {
+        guard let row = index(of: id) else { return }
+        let menu = NSMenu(), frame = table.rect(ofRow: row)
+        fill(menu, for: row)
+        guard menu.numberOfItems > 0 else { return }
+        // Later, because the menu is open until something is picked, and VoiceOver waits for an answer.
+        Task { menu.popUp(positioning: nil, at: NSPoint(x: frame.midX, y: frame.midY), in: table) }
     }
 
     // MARK: - Scrolling
@@ -264,18 +295,31 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         scrollView.reflectScrolledClipView(clip)
     }
 
-    /// The first row in view, and how far its top is above the edge.
-    private func topRow(in rows: [Row]) -> (id: Row.ID, offset: CGFloat)? {
+    /// The rows in view, and how far each one's top is above the edge.
+    private func placesInView(of rows: [Row]) -> [Row.ID: CGFloat] {
         let top = clip.bounds.minY + scrollView.contentInsets.top
-        let index = table.row(at: NSPoint(x: table.bounds.midX, y: top))
-        guard rows.indices.contains(index) else { return nil }
-        return (rows[index].id, top - table.rect(ofRow: index).minY)
+        let height = clip.bounds.height - scrollView.contentInsets.top - scrollView.contentInsets.bottom
+        let inView = table.rows(in: NSRect(x: 0, y: top, width: table.bounds.width, height: max(height, 1)))
+        guard let range = Range(inView), range.upperBound <= rows.count else { return [:] }
+        return Dictionary(range.map { (rows[$0].id, top - table.rect(ofRow: $0).minY) }) { first, _ in first }
     }
 
-    private func scroll(to place: (id: Row.ID, offset: CGFloat)) {
-        guard let index = index(of: place.id) else { return }
-        scroll(toY: table.rect(ofRow: index).minY + place.offset - scrollView.contentInsets.top)
+    /// Puts the topmost of these rows that's still listed back in its place.
+    private func scroll(toFirstOf places: [Row.ID: CGFloat]) {
+        guard !places.isEmpty else { return }
+        var best: (index: Int, offset: CGFloat)?
+        for (index, row) in list.rows.enumerated() {
+            guard let offset = places[row.id] else { continue }
+            if offset > best?.offset ?? -.infinity { best = (index, offset) }
+        }
+        guard let best else { return }
+        scroll(toY: table.rect(ofRow: best.index).minY + best.offset - scrollView.contentInsets.top)
     }
+}
+
+private extension NSUserInterfaceItemIdentifier {
+    static let row = Self("row")
+    static let cell = Self("cell")
 }
 
 final class RowTableView: NSTableView {
@@ -294,35 +338,35 @@ private final class RowTableRowView: NSTableRowView {
               table.row(for: self) < table.numberOfRows - 1 else { return }
         let leading: CGFloat = 22, trailing: CGFloat = 16
         NSColor.separatorColor.setFill()
-        NSRect(x: leading, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: max(bounds.width - leading - trailing, 0), height: 1)
+        NSRect(x: userInterfaceLayoutDirection == .rightToLeft ? trailing : leading, y: isFlipped ? bounds.maxY - 1 : bounds.minY,
+               width: max(bounds.width - leading - trailing, 0), height: 1)
             .intersection(dirtyRect).fill(using: .sourceOver)
     }
 }
 
-private final class RowTableCell<Content: View>: NSTableCellView {
-    struct Hosted: View {
-        let content: Content
-        let isProminent: Bool
+private struct HostedRow<Content: View>: View {
+    let content: Content
+    var isProminent = false
+    let showMenu: () -> Void
 
-        var body: some View {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .environment(\.backgroundProminence, isProminent ? .increased : .standard)
-        }
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .accessibilityAction(.showMenu, showMenu)
+            .environment(\.backgroundProminence, isProminent ? .increased : .standard)
     }
+}
 
-    private let host: NSHostingView<Hosted>
-
-    var content: Content { didSet { show() } }
+private final class RowTableCell<Content: View>: NSTableCellView {
+    private let host: NSHostingView<HostedRow<Content>>
 
     /// The row sets this as it's selected, and as the list gains or loses the focus.
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { if backgroundStyle != oldValue { show() } }
+        didSet { if backgroundStyle != oldValue { show(host.rootView) } }
     }
 
-    init(content: Content) {
-        self.content = content
-        host = NSHostingView(rootView: Hosted(content: content, isProminent: false))
+    init(_ row: HostedRow<Content>) {
+        host = NSHostingView(rootView: row)
         super.init(frame: .zero)
         host.sizingOptions = []
         host.safeAreaRegions = []
@@ -334,7 +378,11 @@ private final class RowTableCell<Content: View>: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Not used") }
 
-    private func show() { host.rootView = Hosted(content: content, isProminent: backgroundStyle == .emphasized) }
+    func show(_ row: HostedRow<Content>) {
+        var row = row
+        row.isProminent = backgroundStyle == .emphasized
+        host.rootView = row
+    }
 }
 
 private final class ActionMenuItem: NSMenuItem {

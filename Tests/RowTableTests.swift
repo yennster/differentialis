@@ -16,6 +16,7 @@ struct RowTableTests {
         var made = 0
         var picked: [Int?] = []
         var steps: [Bool] = []
+        var chosen: [Int] = []
     }
 
     /// A table in a window that's never shown, 10 or so rows tall.
@@ -63,7 +64,9 @@ struct RowTableTests {
                      insets: EdgeInsets(top: 30, leading: 0, bottom: 40, trailing: 0),
                      kind: { $0.isTall ? 1 : 0 },
                      pick: { log.picked.append($0) },
-                     step: { log.steps.append($0); return true }) { row in
+                     step: { log.steps.append($0); return true },
+                     menu: { row in row.id == 0 ? [] : [.action("Choose") { log.chosen.append(row.id) }, .separator] },
+                     typeSelectText: { "name \($0.id)" }) { row in
                 log.made += 1
                 return AnyView(Text("\(row.id)").frame(height: row.isTall ? 40 : 20))
             }
@@ -77,7 +80,8 @@ struct RowTableTests {
         let all = rows(0..<50_000), fixture = Fixture(all)
         fixture.log.made = 0
         fixture.update(all, selection: 49_999, reveal: RevealRequest(49_999))
-        #expect(fixture.table.rows(in: fixture.table.visibleRect).contains(49_999))
+        let clip = fixture.coordinator.scrollView.contentView.bounds
+        #expect(fixture.table.rect(ofRow: 49_999).maxY <= clip.maxY - 40)   // Clear of the bottom bar.
         #expect(fixture.table.selectedRow == 49_999)
         fixture.table.selectRowIndexes(IndexSet(integer: 49_995), byExtendingSelection: false)
         fixture.update(all, selection: 49_995)
@@ -98,6 +102,51 @@ struct RowTableTests {
             #expect(ids[fixture.table.selectedRow] == 500)
         }
         #expect(fixture.log.picked.isEmpty)
+        // The topmost row in view goes, and the next one stays where it was.
+        let next = fixture.table.rect(ofRow: top + 3).minY - fixture.coordinator.scrollView.contentView.bounds.minY
+        let ids = Array(0..<50) + Array((top + 3)..<1_000)
+        fixture.update(rows(ids), selection: 500)
+        #expect(fixture.table.rect(ofRow: 50).minY - fixture.coordinator.scrollView.contentView.bounds.minY == next)
+    }
+
+    @Test("A row's menu has its items and runs them, and a row without items has none")
+    func menu() throws {
+        let fixture = Fixture(rows(0..<20), selection: 4)
+        let menu = try #require(fixture.table.menu)
+        let coordinator = fixture.coordinator
+        coordinator.fill(menu, for: 4)
+        #expect(menu.items.map(\.title) == ["Choose", ""])
+        menu.performActionForItem(at: 0)
+        #expect(fixture.log.chosen == [4])
+        for row in [0, -1, 20] {
+            coordinator.fill(menu, for: row)
+            #expect(menu.items.isEmpty)
+        }
+        #expect(coordinator.tableView(fixture.table, typeSelectStringFor: nil, row: 7) == "name 7")
+    }
+
+    @Test("A folder comparison's rows are as tall as their kind")
+    func folderRows() {
+        func height(_ row: FolderTree.Row, _ layout: FolderList.Layout) -> CGFloat {
+            let view = FolderListRow(row: row, layout: layout, sortKey: .path, aRoot: nil, bRoot: nil, item: nil,
+                                     review: nil) { _, _ in }
+            return NSHostingView(rootView: view).fittingSize.height
+        }
+        for layout in [FolderList.Layout.flat, .tree] {
+            var heights: [Int: CGFloat] = [:]
+            for path in ["file.swift", "Sources/App/file.png"] {
+                for error in [nil, "Couldn’t compare"] {
+                    let entry = FolderEntry(relativePath: path, status: .modified, isImage: path.hasSuffix("png"), error: error)
+                    let row = FolderTree.Row(content: .file(entry), depth: 1), kind = FolderListRow.kind(of: row, in: layout)
+                    let sample = FolderListRow.sample(of: row)
+                    #expect(FolderListRow.kind(of: sample, in: layout) == kind)
+                    #expect(height(sample, layout) == height(row, layout))
+                    #expect(heights[kind, default: height(row, layout)] == height(row, layout))
+                    heights[kind] = height(row, layout)
+                }
+            }
+            #expect(heights.count == (layout == .flat ? 4 : 2))
+        }
     }
 
     @Test("A list scrolled to its top stays there")
@@ -136,7 +185,7 @@ struct RowTableTests {
     }
 
     @Test("The left and right arrow keys step, but not with a modifier; asking for the focus takes it")
-    func keyboard() throws {
+    func keyboard() async throws {
         let fixture = Fixture(rows(0..<20), selection: 4)
         try fixture.press(.leftArrow, code: 123)
         try fixture.press(.rightArrow, code: 124)
@@ -144,6 +193,7 @@ struct RowTableTests {
         #expect(fixture.log.steps == [true, false])
         #expect(fixture.window.firstResponder !== fixture.table)
         fixture.update(rows(0..<20), selection: 4, focusCount: 1)
+        for _ in 0..<100 where fixture.window.firstResponder !== fixture.table { try await Task.sleep(for: .milliseconds(10)) }
         #expect(fixture.window.firstResponder === fixture.table)
     }
 }

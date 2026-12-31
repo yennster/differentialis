@@ -35,7 +35,24 @@ struct FolderListRow: View {
     /// For `RowTable`: which lines a row has, which is all its height depends on.
     static func kind(of row: FolderTree.Row, in layout: FolderList.Layout) -> Int {
         guard case .file(let entry) = row.content else { return 0 }
-        return 1 + (layout == .flat && !entry.directory.isEmpty ? 1 : 0) + (entry.error == nil ? 0 : 2)
+        let showsDirectory = layout == .flat && entry.relativePath.utf8.contains(UInt8(ascii: "/"))
+        return 1 + (showsDirectory ? 1 : 0) + (entry.error == nil ? 0 : 2)
+    }
+
+    /// For `RowTable`: a row of the same kind in plain letters. Some scripts' are taller.
+    static func sample(of row: FolderTree.Row) -> FolderTree.Row {
+        guard case .file(let entry) = row.content else { return row }
+        let sample = FolderEntry(relativePath: entry.directory.isEmpty ? "Name" : "Folder/Name", status: entry.status,
+                                 isImage: false, error: entry.error.map { _ in "Error" }, size: entry.size)
+        return FolderTree.Row(content: .file(sample), depth: row.depth)
+    }
+
+    /// For `RowTable`: what typing selects the row.
+    static func typeSelectText(of row: FolderTree.Row) -> String {
+        switch row.content {
+        case .folder(let folder, _): return folder.name
+        case .file(let entry): return entry.name
+        }
     }
 }
 

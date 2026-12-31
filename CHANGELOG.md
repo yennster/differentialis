@@ -11,7 +11,7 @@ reaches `main` and CI publishes it.
 ## [Unreleased]
 
 ### Fixed
-- **Large folder comparisons no longer freeze near the end of the list.** With 50,000 changed files, each click or
+- **Large folder comparisons no longer freeze for seconds near the end of the list.** With 50,000 changed files, each click or
   arrow key far down the list took 4 to 5 seconds, and clearing a search there up to 20
   ([#256](https://github.com/yennster/differentialis/issues/256)).
 

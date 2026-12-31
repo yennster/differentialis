@@ -158,10 +158,13 @@ struct FolderComparisonView: View {
                 let layout = list.layout
                 RowTable(rows: list.rows, selection: selection.row, reveal: reveal, focusCount: listFocusCount,
                          showsSeparators: layout == .flat,
+                         kindVersion: layout == .flat ? 0 : 1,
                          kind: { FolderListRow.kind(of: $0, in: layout) },
+                         sample: FolderListRow.sample,
                          pick: { selection.pick($0) },
                          step: { isLeft in step { isLeft ? $0.stepOut(from: $1) : $0.stepIn(from: $1) } },
-                         menu: { row(for: $0, layout: layout, review: review).menu }) {
+                         menu: { row(for: $0, layout: layout, review: review).menu },
+                         typeSelectText: FolderListRow.typeSelectText) {
                     row(for: $0, layout: layout, review: review)
                 }
                 .underFloatingBars()

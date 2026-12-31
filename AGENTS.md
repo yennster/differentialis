@@ -120,7 +120,7 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/PersistenceStoreTests.swift` | Open-changeset store round trip, offline-entry merge, corrupt-file quarantine, decoding saved and open comparisons written before `sinceMergeBase` |
 | `Tests/FolderAndFilterTests.swift` | Folder rows' reviewed marks and Tests First, Package traversal, scan errors (including unreadable subfolders), stable identities, folder list contents, counts, and empty states, ignore patterns and `.gitignore` pruning, folder sort order, symlink rows (link destinations, `--dir-diff` links followed), composed git filters, file properties |
 | `Tests/FolderTreeTests.swift` | Folder tree: counts per folder, joined folders, folder order per sort key, collapsing (kept across refreshes, set aside while searching), the selection, arrow keys (also from a file a collapsed folder hides), a file facing a folder, randomized invariants |
-| `Tests/RowTableTests.swift` | (Mac only) The folder list's table: only the rows on screen are made, its place and selection kept across changes, row heights, arrow keys, focus |
+| `Tests/RowTableTests.swift` | (Mac only) The folder list's table: only the rows on screen are made, its place and selection kept across changes, row heights, context menu, typing to select, arrow keys, focus |
 | `Tests/FolderListingTests.swift` | Folder list updates off the main actor: stale results never shown, a sort kept when the filter changes meanwhile, one request at a time, entries and filters changed meanwhile, folders collapsed meanwhile, re-sorting |
 | `Tests/ComparisonModeTests.swift` | View As: modes each detected mode offers, override resolution, session overrides keyed by sources (SVG to binary and back, binary to text or image, image alternatives), the large-file check and its confirmation |
 | `Tests/BinarySummaryTests.swift` | Binary comparison: first differing byte across pieces and prefixes, size change and offset wording, formats by leading bytes, binary property lists as sorted XML (damaged lists, keyed archives, lists that expand enormously or nest deeply) |
@@ -748,8 +748,8 @@ Important feature invariants:
 - The folder list is a `RowTable` (`DesignSystem/RowTable.swift`), an `NSTableView` whose rows are drawn by SwiftUI.
   `List` makes every row above the one it scrolls to, and goes through them again on each click, which froze the
   app for seconds near the end of 50,000 files. `RowTable` makes the rows on screen only, so keep whatever runs for
-  every row to `kind`, which tells rows of different heights apart: rows of one kind are all as tall as the first
-  one measured. Rows don't inherit the SwiftUI environment, except `backgroundProminence`, and their context menu is
+  every row to `kind`, which tells rows of different heights apart: rows of one kind are all as tall as one
+  `sample`. It runs when `rows` or `kindVersion` change. Rows don't inherit the SwiftUI environment, except `backgroundProminence`, and their context menu is
   `RowMenuItem`s on the table, not `.contextMenu`. The Git lists still use `List`.
 - A row in a `List` that can hold tens of thousands must be one view with no `if`, `switch`, or `Group` around it,
   and needs no `.tag`: otherwise SwiftUI makes every row to count or find them, on each change. Its closure only
