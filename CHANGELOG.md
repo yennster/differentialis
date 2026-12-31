@@ -10,10 +10,14 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Changed
+- **Typing a name in a folder comparison's list selects that file or folder.** It used to match the letter of the
+  file's status.
+
 ### Fixed
-- **Large folder comparisons no longer freeze for seconds near the end of the list.** With 50,000 changed files, each click or
-  arrow key far down the list took 4 to 5 seconds, and clearing a search there up to 20
-  ([#256](https://github.com/yennster/differentialis/issues/256)).
+- **Large folder comparisons no longer freeze for seconds near the end of the list.** With 50,000
+  changed files, a click or arrow key far down the list took 4 to 5 seconds, and clearing a search there up to
+  about 20 ([#256](https://github.com/yennster/differentialis/issues/256)).
 
 ## [0.11.3] — 2026-12-31
 

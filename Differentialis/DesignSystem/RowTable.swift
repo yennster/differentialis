@@ -22,7 +22,7 @@ struct RowTable<Row: Identifiable & Equatable, Content: View>: NSViewRepresentab
     var showsSeparators = true
     /// Changes when the same rows are of other kinds than before.
     var kindVersion = 0
-    /// Tells rows of different heights apart. Rows of a kind are all as tall as the first one measured.
+    /// Tells rows of different heights apart. Rows of a kind are all as tall as one `sample`.
     let kind: (Row) -> Int
     /// A row to measure in place of the given one, with text of an ordinary height.
     var sample: (Row) -> Row = { $0 }
@@ -220,7 +220,8 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     }
 
     private func hosted(_ row: Row) -> HostedRow<Content> {
-        HostedRow(content: list.content(row)) { [weak self] in self?.showMenu(for: row.id) }
+        HostedRow(content: list.content(row),
+                  showMenu: list.menu(row).isEmpty ? nil : { [weak self] in self?.showMenu(for: row.id) })
     }
 
     // MARK: - Selection
@@ -270,8 +271,13 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         let menu = NSMenu(), frame = table.rect(ofRow: row)
         fill(menu, for: row)
         guard menu.numberOfItems > 0 else { return }
-        // Later, because the menu is open until something is picked, and VoiceOver waits for an answer.
-        Task { menu.popUp(positioning: nil, at: NSPoint(x: frame.midX, y: frame.midY), in: table) }
+        // Later, because the menu is open until something is picked, and VoiceOver waits for an answer. From the
+        // run loop, because a `Task` would hold up the main actor's other work until then.
+        RunLoop.main.perform { [table] in
+            MainActor.assumeIsolated {
+                _ = menu.popUp(positioning: nil, at: NSPoint(x: frame.midX, y: frame.midY), in: table)
+            }
+        }
     }
 
     // MARK: - Scrolling
@@ -347,13 +353,14 @@ private final class RowTableRowView: NSTableRowView {
 private struct HostedRow<Content: View>: View {
     let content: Content
     var isProminent = false
-    let showMenu: () -> Void
+    let showMenu: (() -> Void)?
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .accessibilityAction(.showMenu, showMenu)
-            .environment(\.backgroundProminence, isProminent ? .increased : .standard)
+        Group {
+            if let showMenu { content.accessibilityAction(.showMenu, showMenu) } else { content }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .environment(\.backgroundProminence, isProminent ? .increased : .standard)
     }
 }
 

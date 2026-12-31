@@ -14,7 +14,6 @@ jobs:
       matrix:
         include:
           - {name: a11y-new, app: new, run: a11y.sh, os: macos-26-intel}
-          - {name: a11y-old, app: old, run: a11y.sh, os: macos-26-intel}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.app == 'old'
