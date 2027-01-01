@@ -39,7 +39,7 @@ case "menu":
 default:
     var n = args.count > 4 ? Int(args[4])! : 1, found: AXUIElement?
     for w in windows where found == nil { _ = walk(w, 0) { e, _ in
-        guard text(e).contains(args[3]), args[2] == "click" || !["AXStaticText", "AXGroup", "AXWindow"].contains(role(e)) else { return false }
+        guard text(e).contains(args[3]), ["click", "showmenu"].contains(args[2]) || !["AXStaticText", "AXGroup", "AXWindow"].contains(role(e)) else { return false }
         n -= 1; if n == 0 { found = e; return true }; return false } }
     guard let e = found else { print("MISSING \(args[3])"); exit(1) }
     let f = frame(e); print(role(e), text(e), f)
