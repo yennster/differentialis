@@ -24,7 +24,7 @@ for variant in new; do
   /tmp/mouse $((X+440)) $((Y+330)); settle
   mark v$variant type-name; key 'keystroke "FileNumber4321"'; settle; shot v$variant-named
   key 'key code 115'; settle; shot v$variant-home
-  mark v$variant wheel-to-end; /tmp/mouse $((X+440)) $((Y+500)) move; for _ in $(seq 60); do /tmp/scroll -60000; sleep 0.1; done; settle; shot v$variant-wheel
+  mark v$variant wheel-to-end; /tmp/mouse $((X+440)) $((Y+500)) move; /tmp/scroll -2400000 8000; settle; shot v$variant-wheel
   key 'key code 115'; settle; mark v$variant end-key; key 'key code 119'; settle; shot v$variant-endkey
   mark v$variant menu-end; /tmp/rclick $((X+440)) $((Y+700)); sleep 2; shot v$variant-menu; printf none | pbcopy; key 'keystroke "Copy F"'; sleep 0.8; key 'key code 36'; sleep 2; echo "$1 end menu copied $(pbpaste)"
   mark v$variant done; stop
