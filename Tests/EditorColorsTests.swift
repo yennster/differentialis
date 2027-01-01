@@ -87,8 +87,10 @@ struct EditorColorsTests {
         let view = makeEditor("let a\nlet b\nlet c")
         _ = view.takeRecoloredRect()
         view.insertText("x", replacementRange: NSRange(location: 11, length: 0))
+        // Finding the rect lays the text out, which can resize the view, so its line is measured after.
+        let redrawn = try #require(view.takeRecoloredRect())
         let middle = view.lineRects(for: NSRange(location: 6, length: 6))[0]
-        #expect(try #require(view.takeRecoloredRect()) == middle)
+        #expect(redrawn == middle, "\(redrawn), not \(middle)")
         #expect(view.takeRecoloredRect() == nil)
         view.insertText("/*", replacementRange: NSRange(location: 0, length: 0))
         let all = try #require(view.takeRecoloredRect())
