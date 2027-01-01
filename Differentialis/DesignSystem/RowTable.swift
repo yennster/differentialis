@@ -193,11 +193,15 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
 
     func numberOfRows(in tableView: NSTableView) -> Int { list.rows.count }
 
+    // Insets change before the rows do, so the table can still ask for a row that's gone.
+
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        height(ofKind: kinds[row], like: list.rows[row])
+        guard kinds.indices.contains(row), list.rows.indices.contains(row) else { return tableView.rowHeight }
+        return height(ofKind: kinds[row], like: list.rows[row])
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard list.rows.indices.contains(row) else { return nil }
         let hosted = hosted(list.rows[row])
         if let cell = tableView.makeView(withIdentifier: .cell, owner: nil) as? RowTableCell<Content> {
             cell.show(hosted)
@@ -216,7 +220,7 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
-        list.typeSelectText(list.rows[row])
+        list.rows.indices.contains(row) ? list.typeSelectText(list.rows[row]) : nil
     }
 
     private func hosted(_ row: Row) -> HostedRow<Content> {

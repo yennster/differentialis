@@ -36,8 +36,10 @@ struct RowTableTests {
             layOut()
         }
 
-        func update(_ rows: [Row], selection: Int? = nil, reveal: RevealRequest<Int>? = nil, focusCount: Int = 0) {
-            coordinator.update(to: Self.list(rows, selection: selection, reveal: reveal, focusCount: focusCount, log: log))
+        func update(_ rows: [Row], selection: Int? = nil, reveal: RevealRequest<Int>? = nil, focusCount: Int = 0,
+                    bottom: CGFloat = 40) {
+            coordinator.update(to: Self.list(rows, selection: selection, reveal: reveal, focusCount: focusCount,
+                                             bottom: bottom, log: log))
             layOut()
         }
 
@@ -59,9 +61,9 @@ struct RowTableTests {
         }
 
         private static func list(_ rows: [Row], selection: Int?, reveal: RevealRequest<Int>? = nil, focusCount: Int = 0,
-                                 log: Log) -> RowTable<Row, AnyView> {
+                                 bottom: CGFloat = 40, log: Log) -> RowTable<Row, AnyView> {
             RowTable(rows: rows, selection: selection, reveal: reveal, focusCount: focusCount,
-                     insets: EdgeInsets(top: 30, leading: 0, bottom: 40, trailing: 0),
+                     insets: EdgeInsets(top: 30, leading: 0, bottom: bottom, trailing: 0),
                      kind: { $0.isTall ? 1 : 0 },
                      pick: { log.picked.append($0) },
                      step: { log.steps.append($0); return true },
@@ -87,6 +89,19 @@ struct RowTableTests {
         fixture.update(all, selection: 49_995)
         #expect(fixture.log.picked == [49_995])
         #expect(fixture.log.made < 200)
+    }
+
+    @Test("The list can get shorter at its end in the same change as the bar below it goes")
+    func shorterWithoutBar() {
+        for count in [0, 5, 900] {
+            let all = rows(0..<1_000), fixture = Fixture(all)
+            fixture.update(all, reveal: RevealRequest(999))
+            #expect(fixture.top > 900)
+            fixture.update(rows(0..<count), bottom: 0)
+            #expect(fixture.table.numberOfRows == count)
+            #expect(fixture.coordinator.tableView(fixture.table, viewFor: nil, row: count) == nil)
+            #expect(fixture.coordinator.tableView(fixture.table, heightOfRow: count) > 0)
+        }
     }
 
     @Test("Rows above and below a change keep their place, and the selection isn't picked again")
