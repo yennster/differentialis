@@ -14,4 +14,4 @@ for v in $VARIANTS; do V=$APP-$v; defaults write $ID tmpVariant -int $v
   n $V up; key 'key code 126'; now $V-6up
   stop
 done
-cp /tmp/focus.log shots/; cat /tmp/focus.log; exit 0
+exit 0

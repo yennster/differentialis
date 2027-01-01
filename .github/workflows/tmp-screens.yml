@@ -8,14 +8,14 @@ permissions:
 jobs:
   build:
     strategy:
-      matrix: {app: [old, new]}
+      matrix: {app: [new]}
     runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false, fetch-depth: 20}
       - run: |
-          if [ ${{ matrix.app }} = old ]; then git checkout 4855ab7 -- Differentialis; rm -f Differentialis/DesignSystem/RowTable.swift; else python3 tmpshots/diag.py; fi
+          if [ ${{ matrix.app }} = old ]; then git checkout 4855ab7 -- Differentialis; rm -f Differentialis/DesignSystem/RowTable.swift; else sed -i '' 's/        window?.makeFirstResponder(self)$/        if UserDefaults.standard.integer(forKey: "tmpVariant") != 1 { window?.makeFirstResponder(self) }/' Differentialis/DesignSystem/RowTable.swift; git diff; fi
           cp tmpshots/TmpWatchdog.swift Differentialis/App/
           sed -i '' 's/        _ = ThemeManager.shared/        _ = ThemeManager.shared; TmpWatchdog.start()/' Differentialis/App/DifferentialisApp.swift
           grep -n TmpWatchdog Differentialis/App/DifferentialisApp.swift
@@ -24,22 +24,24 @@ jobs:
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
           unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
           for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project Differentialis.xcodeproj -scheme Differentialis -derivedDataPath build -quiet && break; sleep 20; done
-          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug ONLY_ACTIVE_ARCH=NO ARCHS=arm64 -destination "generic/platform=macOS" -derivedDataPath build -quiet
+          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL=-O ARCHS="arm64 x86_64" -destination "generic/platform=macOS" -derivedDataPath build -quiet
           lipo -archs build/Build/Products/Debug/Differentialis.app/Contents/MacOS/Differentialis
           tar -C build/Build/Products/Debug -czf app.tgz Differentialis.app
       - uses: actions/upload-artifact@v7
         with: {name: 'app-${{ matrix.app }}', path: app.tgz, retention-days: 2}
   measure:
     needs: build
-    runs-on: xcode-27
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        run: [old, new]
         include:
-          - {run: old, app: old, script: focus.sh, variants: '0'}
-          - {run: new, app: new, script: focus.sh, variants: '0 1 2 3'}
+          - {run: focus27, os: xcode-27, app: new, script: focus.sh, variants: '0 1'}
+          - {run: focus26, os: macos-26-intel, app: new, script: focus.sh, variants: '0'}
+          - {run: small27, os: xcode-27, app: new, script: small.sh}
+          - {run: endflat27, os: xcode-27, app: new, script: end.sh flat}
+          - {run: endtree27, os: xcode-27, app: new, script: end.sh tree}
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
