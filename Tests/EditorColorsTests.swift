@@ -64,7 +64,7 @@ struct EditorColorsTests {
 
     @Test("colors follow typing and undo")
     func typingAndUndo() throws {
-        final class Undo: NSObject, NSTextViewDelegate {
+        @MainActor final class Undo: NSObject, NSTextViewDelegate {
             let manager = UndoManager()
             func undoManager(for view: NSTextView) -> UndoManager? { manager }
         }
