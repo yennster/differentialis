@@ -561,7 +561,7 @@ off; `tokenizeIfNeeded` makes them if it's turned on over a shown diff); texts o
 `ThemeManager.syntaxHighlighting`. Merge Review takes its tokens from `MergeSyntax`, which tokenizes each
 side whole and hands them out by hunk (an unchanged line follows the side whose edits above recolored
 it); `MergeSession.loadSyntax()` makes them once per load, off-main after it. Conflict cards, which
-aren't lazy, go without colors past `maxColoredCardLines`. 
+aren't lazy, go without colors past `maxColoredCardLines`.
 The editors (merge Result, the text diff's Edit) color themselves when given `codeColors`; Paste Text and
 Settings' ignore patterns pass none. `DiffTextView` keeps an `EditorSyntax`, which follows each edit by re-reading
 the lines it touched and those below whose carried-over state changed, and hands colors to TextKit as it draws

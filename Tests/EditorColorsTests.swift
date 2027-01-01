@@ -82,6 +82,36 @@ struct EditorColorsTests {
         #expect(!undo.manager.canUndo)
     }
 
+    @Test("what an edit recolors is redrawn, and no more")
+    func redraws() throws {
+        let view = makeEditor("let a\nlet b\nlet c")
+        _ = view.takeRecoloredRect()
+        let middle = view.lineRects(for: NSRange(location: 6, length: 5))[0]
+        view.insertText("x", replacementRange: NSRange(location: 11, length: 0))
+        #expect(try #require(view.takeRecoloredRect()) == middle)
+        #expect(view.takeRecoloredRect() == nil)
+        view.insertText("/*", replacementRange: NSRange(location: 0, length: 0))
+        let all = try #require(view.takeRecoloredRect())
+        #expect(all.minY < middle.minY && all.maxY > middle.maxY)
+    }
+
+    @Test("turning colors off and on while a long text is read, with an edit between, leaves the right colors")
+    func toggledWhileReading() async throws {
+        let line = "let a = 1\n"
+        let view = makeEditor(String(repeating: line, count: 20_000))
+        let colors = view.codeColors
+        view.codeColors = nil
+        view.string = "/* let\nlet */ let"
+        view.codeColors = colors
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(try inks(view, NSRange(location: 7, length: 3)) == (false, true))
+        }
+        #expect(try inks(view, NSRange(location: 14, length: 3)) == (true, false))
+        view.insertText("x", replacementRange: NSRange(location: 1, length: 1))
+        #expect(try inks(view, NSRange(location: 7, length: 3)) == (true, false))
+    }
+
     @Test("a long text is colored to its end, with what's typed meanwhile")
     func longText() async throws {
         let line = "let a = 1\n"

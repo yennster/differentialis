@@ -192,7 +192,7 @@ final class DiffTextView: NSTextView {
             guard codeColors != oldValue else { return }
             codeInks = codeColors.map { colors in
                 Dictionary(uniqueKeysWithValues: SyntaxTokenKind.allCases.map {
-                    ($0, NSColor(colors.palette.color(for: $0)))
+                    ($0, [.foregroundColor: NSColor(colors.palette.color(for: $0))])
                 })
             } ?? [:]
             if codeColors?.language != oldValue?.language {
@@ -202,12 +202,14 @@ final class DiffTextView: NSTextView {
             needsDisplay = true
         }
     }
-    private var codeInks: [SyntaxTokenKind: NSColor] = [:]
+    private var codeInks: [SyntaxTokenKind: [NSAttributedString.Key: NSColor]] = [:]
     private var codeSyntax: EditorSyntax?
     /// The whole text is being read off the main actor.
     private var isReadingCode = false
     /// What was edited since that started.
     private var editsWhileReading: EditedSpan?
+    /// The length of a text found too large to color, so typing in it doesn't read it again.
+    private var tooLargeLength = Int.max
     /// Text that edits since the last drawing recolored.
     private var recolored: NSRange?
 
@@ -221,6 +223,8 @@ final class DiffTextView: NSTextView {
             // What an earlier edit recolored may have moved down since.
             let earlier = recolored.map { NSRange(location: $0.location, length: $0.length + max(0, edit.delta)) }
             recolored = earlier.map { NSUnionRange($0, NSRange(lines)) } ?? NSRange(lines)
+            // An edit off screen can recolor what's on it. This only makes `viewWillDraw` run.
+            setNeedsDisplay(NSRect(origin: visibleRect.origin, size: NSSize(width: 1, height: 1)))
         }
         if codeSyntax?.isComplete != true { readAllCode() }
     }
@@ -228,17 +232,23 @@ final class DiffTextView: NSTextView {
     /// Only the lines an edit recolored are redrawn with it. Their places aren't known until the text is
     /// laid out again, which it isn't yet when the edit is reported.
     override func viewWillDraw() {
-        if let recolored {
-            self.recolored = nil
-            let onScreen = NSIntersectionRange(recolored, visibleCharacterRange(in: visibleRect))
-            let lines = onScreen.length > 0 ? lineRects(for: onScreen) : []
-            if let first = lines.first, let last = lines.last { setNeedsDisplay(first.union(last)) }
-        }
+        if let rect = takeRecoloredRect() { setNeedsDisplay(rect) }
         super.viewWillDraw()
     }
 
+    /// Where the lines recolored since the last call are, of those drawn: on screen, or ahead of scrolling.
+    func takeRecoloredRect() -> NSRect? {
+        guard let recolored else { return nil }
+        self.recolored = nil
+        let drawn = NSIntersectionRange(recolored, visibleCharacterRange(in: visibleRect.union(preparedContentRect)))
+        let lines = drawn.length > 0 ? lineRects(for: drawn) : []
+        guard let first = lines.first, let last = lines.last else { return nil }
+        return first.union(last)
+    }
+
     private func readAllCode() {
-        guard !isReadingCode, let language = codeColors?.language else { return }
+        guard !isReadingCode, let language = codeColors?.language,
+              textStorage?.length ?? 0 < tooLargeLength else { return }
         isReadingCode = true
         editsWhileReading = nil
         let text = string
@@ -253,6 +263,9 @@ final class DiffTextView: NSTextView {
             if let editsWhileReading, let storage = textStorage {
                 made?.replace(editsWhileReading, units: storage.utf16Units)
             }
+            tooLargeLength = made == nil ? (textStorage?.length ?? 0) : .max
+            // Edits far apart can leave more to read. Until that's done, what's shown is the better one.
+            if made?.isComplete == false, codeSyntax != nil { return readAllCode() }
             codeSyntax = made
             needsDisplay = true
             if made?.isComplete == false { readAllCode() }
@@ -1019,7 +1032,6 @@ extension DiffTextView: @preconcurrency NSTextStorageDelegate {
         guard editedMask.contains(.editedCharacters) else { return }
         cachedLineStarts = nil
         lineNumberRuler?.needsDisplay = true
-        guard codeColors != nil else { return }
         let edit = EditedSpan(old: editedRange.location..<(NSMaxRange(editedRange) - delta),
                               newLength: editedRange.length)
         if isReadingCode { editsWhileReading = editsWhileReading?.followed(by: edit) ?? edit }
@@ -1033,13 +1045,14 @@ extension DiffTextView: @preconcurrency NSLayoutManagerDelegate {
                        shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],
                        forDrawingToScreen toScreen: Bool, atCharacterIndex charIndex: Int,
                        effectiveRange effectiveCharRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
-        guard let codeSyntax else { return attrs }
+        // Empty `attrs` are handed back as nil: this runs for every word drawn, and converting them isn't free.
+        guard let codeSyntax else { return attrs.isEmpty ? nil : attrs }
         let run = codeSyntax.run(at: charIndex)
         if let effectiveCharRange {
             effectiveCharRange.pointee = NSIntersectionRange(effectiveCharRange.pointee, NSRange(run.range))
         }
-        guard let kind = run.kind, let ink = codeInks[kind] else { return attrs }
-        return attrs.merging([.foregroundColor: ink]) { _, new in new }
+        guard let kind = run.kind, let ink = codeInks[kind] else { return attrs.isEmpty ? nil : attrs }
+        return attrs.isEmpty ? ink : attrs.merging(ink) { _, new in new }
     }
 }
 

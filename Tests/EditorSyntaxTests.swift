@@ -123,6 +123,20 @@ struct EditorSyntaxTests {
         #expect(editor.syntax.run(at: 0).kind == nil)
     }
 
+    @Test("a long line counts against the budget when it has to be read, and costs nothing when it doesn't")
+    func longLines() throws {
+        let long = String(repeating: "x = 1;", count: 10_000)
+        var script = try Editor("<script>\n" + long + "\n</script>\n<b>", .html)
+        script.replace(20..<20, with: "y", budget: EditorSyntax.editBudget)
+        #expect(!script.syntax.isComplete)
+        #expect(script.syntax.run(at: script.text.count - 2).kind == expected(script.string, .html)[script.text.count - 2])
+
+        var comment = try Editor("/*\n" + long + "\n*/\nlet a = 1", .swift)
+        comment.replace(20..<20, with: "y", budget: EditorSyntax.editBudget)
+        #expect(comment.syntax.isComplete)
+        #expect(colors(comment.syntax, length: comment.text.count) == expected(comment.string, .swift))
+    }
+
     private static let pieces: [(SyntaxLanguage, [String])] = [
         (.swift, ["\"\"\"", "\"", "/*", "*/", "//", "\\(", ")", "let x = 1", "👩‍👩‍👧", "e\u{301}", "#!/bin/sh"]),
         (.shell, ["<<EOF", "EOF", "#", "$x", "'", "\"", "if", "#!/bin/sh"]),

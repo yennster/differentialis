@@ -64,15 +64,14 @@ struct EditorSyntax: Sendable {
         newTokens.reserveCapacity(newStarts.count)
         newEnds.reserveCapacity(newStarts.count)
         for (offset, lineStart) in newStarts.enumerated() {
-            guard spent <= budget else {
-                isComplete = false
+            let lineEnd = offset + 1 < newStarts.count ? newStarts[offset + 1] : end
+            guard spend(lineEnd - lineStart, of: budget, state: state, spent: &spent) else {
                 newTokens.append([])
-                newEnds.append(.normal)
+                newEnds.append(state)
                 continue
             }
-            let lineEnd = offset + 1 < newStarts.count ? newStarts[offset + 1] : end
             newTokens.append(read(changed[(lineStart - start)..<(lineEnd - start)], line: first + offset,
-                                  state: &state, spent: &spent))
+                                  state: &state))
             newEnds.append(state)
         }
         let replaced = first...last
@@ -85,13 +84,10 @@ struct EditorSyntax: Sendable {
         }
 
         while next < starts.count, state != previousEnd {
-            guard spent <= budget else {
-                isComplete = false
-                break
-            }
             let lineEnd = next + 1 < starts.count ? starts[next + 1] : length
+            guard spend(lineEnd - starts[next], of: budget, state: state, spent: &spent) else { break }
             previousEnd = ends[next]
-            tokens[next] = read(units(starts[next]..<lineEnd)[...], line: next, state: &state, spent: &spent)
+            tokens[next] = read(units(starts[next]..<lineEnd)[...], line: next, state: &state)
             ends[next] = state
             next += 1
         }
@@ -126,15 +122,24 @@ struct EditorSyntax: Sendable {
         return low
     }
 
-    private func read(_ units: ArraySlice<UInt16>, line: Int, state: inout SyntaxLineState,
-                      spent: inout Int) -> [SyntaxToken] {
+    /// Takes a line of `length` from the budget. Once one doesn't fit, nothing after it does.
+    private mutating func spend(_ length: Int, of budget: Int, state: SyntaxLineState, spent: inout Int) -> Bool {
+        let cost = length > SyntaxHighlighter.maxLineLength + 2 && !state.readsLongLines ? 1 : length + 1
+        guard spent <= budget, cost <= budget else {
+            isComplete = false
+            spent = .max
+            return false
+        }
+        spent = min(spent, .max - cost) + cost
+        return true
+    }
+
+    private func read(_ units: ArraySlice<UInt16>, line: Int, state: inout SyntaxLineState) -> [SyntaxToken] {
         var units = units
         if units.last == 0x0A { units.removeLast() }
         if units.last == 0x0D { units.removeLast() }
-        spent += 1
         // Too long to color, and nothing open that it could close.
-        if units.count > SyntaxHighlighter.maxLineLength, state == .normal { return [] }
-        spent += units.count
+        if units.count > SyntaxHighlighter.maxLineLength, !state.readsLongLines { return [] }
         let text = String(decoding: units, as: UTF16.self)
         let tokens = SyntaxHighlighter.tokenize(line: text, isFirst: line == 0, grammar: grammar, state: &state)
         if tokens.isEmpty || text.utf8.count == units.count { return tokens }
