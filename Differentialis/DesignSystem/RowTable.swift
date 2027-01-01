@@ -130,16 +130,16 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         defer { isUpdating = false }
 
         let wasAtTop = isAtTop
-        if new.insets != old.insets {
-            setInsets(new.insets)
-            if wasAtTop { scrollToTop() }
-        }
+        let changesRows = new.rows != old.rows || new.kindVersion != old.kindVersion
+        let places = changesRows && !wasAtTop ? placesInView(of: old.rows) : [:]
+        // The rows first: the rest can make the table ask for rows, which it must not do by their old places.
+        if changesRows { changeRows(from: old.rows, kinds: new.rows.map(new.kind)) }
+        if new.insets != old.insets { setInsets(new.insets) }
         if new.showsSeparators != old.showsSeparators { setSeparators() }
-
-        if new.rows != old.rows || new.kindVersion != old.kindVersion {
-            let places = wasAtTop ? [:] : placesInView(of: old.rows)
-            changeRows(from: old.rows, kinds: new.rows.map(new.kind))
-            if wasAtTop { scrollToTop() } else { scroll(toFirstOf: places) }
+        if wasAtTop {
+            if changesRows || new.insets != old.insets { scrollToTop() }
+        } else {
+            scroll(toFirstOf: places)
         }
         table.enumerateAvailableRowViews { rowView, index in
             rowView.needsDisplay = true   // The last row has no separator.
@@ -192,8 +192,6 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { list.rows.count }
-
-    // Insets change before the rows do, so the table can still ask for a row that's gone.
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         guard kinds.indices.contains(row), list.rows.indices.contains(row) else { return tableView.rowHeight }

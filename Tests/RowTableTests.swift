@@ -91,16 +91,21 @@ struct RowTableTests {
         #expect(fixture.log.made < 200)
     }
 
-    @Test("The list can get shorter at its end in the same change as the bar below it goes")
-    func shorterWithoutBar() {
-        for count in [0, 5, 900] {
-            let all = rows(0..<1_000), fixture = Fixture(all)
+    @Test("Rows can go in the same change as the bar below them, without leaving a blank or wrong row")
+    func fewerWithoutBar() {
+        let all = (0..<1_000).map { Row(id: $0, isTall: $0 % 3 == 0) }
+        for left in [[], Array(all[..<5]), Array(all[..<900]), Array(all[..<100] + all[200...])] {
+            let fixture = Fixture(all)
             fixture.update(all, reveal: RevealRequest(999))
             #expect(fixture.top > 900)
-            fixture.update(rows(0..<count), bottom: 0)
-            #expect(fixture.table.numberOfRows == count)
-            #expect(fixture.coordinator.tableView(fixture.table, viewFor: nil, row: count) == nil)
-            #expect(fixture.coordinator.tableView(fixture.table, heightOfRow: count) > 0)
+            fixture.update(left, bottom: 0)
+            let table = fixture.table
+            #expect(table.numberOfRows == left.count)
+            for row in Range(table.rows(in: table.visibleRect)) ?? 0..<0 {
+                #expect(table.view(atColumn: 0, row: row, makeIfNecessary: false) != nil)
+                #expect(table.rect(ofRow: row).height == fixture.coordinator.tableView(table, heightOfRow: row))
+            }
+            #expect(fixture.coordinator.tableView(table, viewFor: nil, row: left.count) == nil)
         }
     }
 
