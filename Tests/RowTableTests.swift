@@ -190,22 +190,22 @@ struct RowTableTests {
         #expect(RowTableView.instanceMethod(for: click) != NSTableView.instanceMethod(for: click))
     }
 
-    @Test("A control-click is a right-click, so it picks nothing and leaves the focus")
+    @Test("A control-click goes to the table, which has the menu, and a click to the row")
     func controlClick() throws {
-        let fixture = Fixture((0..<5).map { Row(id: $0) })
-        fixture.table.menu = nil   // It would stay open until something is picked.
-        fixture.window.makeFirstResponder(nil)
-        let place = fixture.table.convert(NSPoint(x: 150, y: fixture.table.rect(ofRow: 2).midY), to: nil)
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(with: type, location: place, modifierFlags: .control, timestamp: 0,
-                                            windowNumber: fixture.window.windowNumber, context: nil, eventNumber: 0,
-                                            clickCount: 1, pressure: 1))
+        let fixture = Fixture(rows(0..<5)), table = fixture.table
+        let place = table.convert(NSPoint(x: 150, y: table.rect(ofRow: 2).midY), to: nil)
+        func hit(_ modifiers: NSEvent.ModifierFlags) throws -> NSView? {
+            let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: place, modifierFlags: modifiers,
+                                                        timestamp: 0, windowNumber: fixture.window.windowNumber,
+                                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.postEvent(event, atStart: true)
+            let current = NSApp.nextEvent(matching: .leftMouseDown, until: nil, inMode: .default, dequeue: true)
+            try #require(current?.modifierFlags.contains(.control) == modifiers.contains(.control))
+            return table.hitTest(try #require(table.superview).convert(place, from: nil))
         }
-        NSApp.postEvent(try event(.leftMouseUp), atStart: false)   // Ends a click's tracking, if it comes to that.
-        fixture.table.mouseDown(with: try event(.leftMouseDown))
-        #expect(fixture.log.picked.isEmpty)
-        #expect(fixture.table.selectedRow == -1)
-        #expect(fixture.window.firstResponder !== fixture.table)
+        #expect(try hit(.control) === table)
+        let row = try #require(try hit([]))
+        #expect(row !== table && row.isDescendant(of: table))
     }
 
     @Test("The left and right arrow keys step, but not with a modifier; asking for the focus takes it")

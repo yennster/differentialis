@@ -336,12 +336,18 @@ final class RowTableView: NSTableView {
 
     @objc private func popUp(_ menu: NSMenu) { menu.popUp(positioning: nil, at: menuPoint, in: self) }
 
+    /// A control-click opens the menu of the view it hits, without asking the ones around it as a right-click does.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let view = super.hitTest(point) else { return nil }
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, event.modifierFlags.contains(.control)
+        else { return view }
+        return self
+    }
+
     /// On macOS 27 the table's gesture recognizers select a row but don't take the keyboard, so the arrow keys do
     /// nothing. Overriding this at all makes AppKit handle the mouse as it did before them, which does. Direct touches
-    /// then reach the table only as a mouse.
+    /// should then reach the table as a mouse.
     override func mouseDown(with event: NSEvent) {
-        // AppKit asks only the view under the pointer, a row's, for a control-click's menu.
-        if event.modifierFlags.contains(.control) { return rightMouseDown(with: event) }
         window?.makeFirstResponder(self)
         super.mouseDown(with: event)
     }
