@@ -61,6 +61,7 @@ mac_only=(
     ColorblindThemeTests
     CommandLineWaitTests
     DiffEditorDrawingTests
+    EditorColorsTests
     FileDropTests
     FileEditTests
     FileWatcherTests

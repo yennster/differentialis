@@ -16,6 +16,8 @@ struct PlainCodeEditor: NSViewRepresentable {
     var showsLineNumbers = false
     /// Breaks long lines at the editor's width; off, it scrolls sideways (View ▸ Wrap Lines).
     var wrapsLines = true
+    /// See `DiffTextView.codeColors`.
+    var codeColors: EditorCodeColors? = nil
     @Environment(\.appFileDrop) private var fileDrop
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -79,6 +81,7 @@ struct PlainCodeEditor: NSViewRepresentable {
                                                    object: scrollView.contentView)
         }
         textView.fileDrop = fileDrop
+        textView.codeColors = codeColors
         handle?.attach(textView)
         return scrollView
     }
@@ -120,6 +123,7 @@ struct PlainCodeEditor: NSViewRepresentable {
             diffView.style = gutterStyle
             context.coordinator.appliedGutter = gutter
         }
+        (textView as? DiffTextView)?.codeColors = codeColors
         textView.setWrapsLines(wrapsLines)
         let tabStops = TabStops(width: tabWidth, font: font)
         if context.coordinator.appliedTabStops != tabStops {

@@ -108,6 +108,15 @@ extension SyntaxLineState {
         }
     }
 
+    /// Whether `skipping` has to read the line, rather than leave the state as it is.
+    var readsLongLines: Bool {
+        switch self {
+        case .rawText, .diffHunk: return true
+        case .fencedCode(_, _, let code): return code?.state.readsLongLines ?? false
+        default: return false
+        }
+    }
+
     /// The state after a hunk line starting with `marker`, given the lines each side had left
     /// before it. Nil when such a line can't be in a hunk.
     static func diffHunk(old: Int, new: Int, after marker: Character?) -> SyntaxLineState? {

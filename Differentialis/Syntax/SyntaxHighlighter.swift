@@ -225,21 +225,25 @@ enum SyntaxHighlighter {
         var result: [[SyntaxToken]] = []
         result.reserveCapacity(lines.count)
         for (index, line) in lines.enumerated() {
-            if line.utf8.count > maxLineLength {
-                result.append([])
-                state = state.skipping(line)
-                continue
-            }
-            // A script's `#!` line is a comment in any language, including those where `#` isn't.
-            // The path tells it from Rust's `#![attribute]`.
-            if index == 0, line.hasPrefix("#!"),
-               line.dropFirst(2).first(where: { !$0.isWhitespace }) == "/" {
-                result.append([SyntaxToken(range: 0..<line.count, kind: .comment)])
-                continue
-            }
-            result.append(grammar.tokenizeLine(Array(line), state: &state))
+            result.append(tokenize(line: line, isFirst: index == 0, grammar: grammar, state: &state))
         }
         return result
+    }
+
+    /// Tokens for one line, given what the line before it left open in `state`.
+    static func tokenize(line: String, isFirst: Bool, grammar: SyntaxGrammar,
+                         state: inout SyntaxLineState) -> [SyntaxToken] {
+        if line.utf8.count > maxLineLength {
+            state = state.skipping(line)
+            return []
+        }
+        // A script's `#!` line is a comment in any language, including those where `#` isn't.
+        // The path tells it from Rust's `#![attribute]`.
+        if isFirst, line.hasPrefix("#!"),
+           line.dropFirst(2).first(where: { !$0.isWhitespace }) == "/" {
+            return [SyntaxToken(range: 0..<line.count, kind: .comment)]
+        }
+        return grammar.tokenizeLine(Array(line), state: &state)
     }
 }
 
