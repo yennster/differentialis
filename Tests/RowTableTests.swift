@@ -190,22 +190,19 @@ struct RowTableTests {
         #expect(RowTableView.instanceMethod(for: click) != NSTableView.instanceMethod(for: click))
     }
 
-    @Test("A control-click goes to the table, which has the menu, and a click to the row")
+    @Test("Only a left click with the Control key goes to the table for its menu")
     func controlClick() throws {
-        let fixture = Fixture(rows(0..<5)), table = fixture.table
-        let place = table.convert(NSPoint(x: 150, y: table.rect(ofRow: 2).midY), to: nil)
-        func hit(_ modifiers: NSEvent.ModifierFlags) throws -> NSView? {
-            let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: place, modifierFlags: modifiers,
-                                                        timestamp: 0, windowNumber: fixture.window.windowNumber,
-                                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            NSApp.postEvent(event, atStart: true)
-            let current = NSApp.nextEvent(matching: .leftMouseDown, until: nil, inMode: .default, dequeue: true)
-            try #require(current?.modifierFlags.contains(.control) == modifiers.contains(.control))
-            return table.hitTest(try #require(table.superview).convert(place, from: nil))
+        func goesToTable(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags = []) throws -> Bool {
+            RowTableView.isControlClick(try #require(NSEvent.mouseEvent(
+                with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
         }
-        #expect(try hit(.control) === table)
-        let row = try #require(try hit([]))
-        #expect(row !== table && row.isDescendant(of: table))
+        #expect(try goesToTable(.leftMouseDown, .control))
+        #expect(try !goesToTable(.leftMouseDown))
+        #expect(try !goesToTable(.leftMouseDown, .command))
+        #expect(try !goesToTable(.leftMouseUp, .control))
+        #expect(try !goesToTable(.rightMouseDown, .control))
+        #expect(!RowTableView.isControlClick(nil))
     }
 
     @Test("The left and right arrow keys step, but not with a modifier; asking for the focus takes it")

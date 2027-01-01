@@ -339,9 +339,11 @@ final class RowTableView: NSTableView {
     /// A control-click opens the menu of the view it hits, without asking the ones around it as a right-click does.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let view = super.hitTest(point) else { return nil }
-        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, event.modifierFlags.contains(.control)
-        else { return view }
-        return self
+        return Self.isControlClick(NSApp.currentEvent) ? self : view
+    }
+
+    static func isControlClick(_ event: NSEvent?) -> Bool {
+        event?.type == .leftMouseDown && event?.modifierFlags.contains(.control) == true
     }
 
     /// On macOS 27 the table's gesture recognizers select a row but don't take the keyboard, so the arrow keys do
