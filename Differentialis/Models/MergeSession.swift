@@ -50,6 +50,8 @@ final class MergeSession {
     /// and for files with no known language.
     private(set) var syntax: MergeSyntax?
     @ObservationIgnored private var syntaxLanguages: MergeSyntax.Languages?
+    /// The language the Result editor is colored in: Left's, as Review colors a word-level merge.
+    var resultLanguage: SyntaxLanguage? { syntaxLanguages?.left }
     /// Bumped by every install, so highlights computed for an earlier merge are dropped.
     @ObservationIgnored private var installGeneration = 0
     /// Mergiraf, when it's installed and knows this file's language (`findSyntaxMerger`).

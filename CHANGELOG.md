@@ -10,6 +10,10 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+### Added
+- **Syntax colors while you edit.** A merge's Result and a text comparison's Edit mode now color code as you type, in
+  your theme's colors ([#107](https://github.com/yennster/differentialis/issues/107)).
+
 ### Changed
 - **Typing a name in a folder comparison's list selects that file or folder.** It used to match the letter of the
   file's status.
