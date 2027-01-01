@@ -1051,13 +1051,13 @@ extension DiffTextView: @preconcurrency NSLayoutManagerDelegate {
                        shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],
                        forDrawingToScreen toScreen: Bool, atCharacterIndex charIndex: Int,
                        effectiveRange effectiveCharRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
-        // Empty `attrs` are handed back as nil: this runs for every word drawn, and converting them isn't free.
-        guard let codeSyntax else { return attrs.isEmpty ? nil : attrs }
+        // Not nil for plain text: TextKit then ignores the range and draws what follows plain too.
+        guard let codeSyntax else { return attrs }
         let run = codeSyntax.run(at: charIndex)
         if let effectiveCharRange {
             effectiveCharRange.pointee = NSIntersectionRange(effectiveCharRange.pointee, NSRange(run.range))
         }
-        guard let kind = run.kind, let ink = codeInks[kind] else { return attrs.isEmpty ? nil : attrs }
+        guard let kind = run.kind, let ink = codeInks[kind] else { return attrs }
         return attrs.isEmpty ? ink : attrs.merging(ink) { _, new in new }
     }
 }

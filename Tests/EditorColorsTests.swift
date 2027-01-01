@@ -86,8 +86,8 @@ struct EditorColorsTests {
     func redraws() throws {
         let view = makeEditor("let a\nlet b\nlet c")
         _ = view.takeRecoloredRect()
-        let middle = view.lineRects(for: NSRange(location: 6, length: 5))[0]
         view.insertText("x", replacementRange: NSRange(location: 11, length: 0))
+        let middle = view.lineRects(for: NSRange(location: 6, length: 6))[0]
         #expect(try #require(view.takeRecoloredRect()) == middle)
         #expect(view.takeRecoloredRect() == nil)
         view.insertText("/*", replacementRange: NSRange(location: 0, length: 0))
