@@ -1,0 +1,49 @@
+name: Temporary measurements
+on:
+  push:
+    branches: [claude/project-thread-qppfvy]
+    paths: ['tmpshots/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - run: |
+          python3 tmpshots/variant.py
+          sudo xcode-select -s /Applications/Xcode_26.5.app
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project Differentialis.xcodeproj -scheme Differentialis -derivedDataPath build -quiet && break; sleep 20; done
+          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" -destination "generic/platform=macOS" -derivedDataPath build -quiet
+          tar -C build/Build/Products/Debug -czf app.tgz Differentialis.app
+      - uses: actions/upload-artifact@v7
+        with: {name: app-new, path: app.tgz, retention-days: 2}
+  measure:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: new27, os: xcode-27, variants: '0 1'}
+          - {name: old27, os: xcode-27, variants: '0', from: 53115185451}
+          - {name: new26, os: macos-26-intel, variants: '0 1'}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v7
+        with: {name: "${{ matrix.from && 'app-old' || 'app-new' }}", run-id: '${{ matrix.from || github.run_id }}', github-token: '${{ github.token }}'}
+      - run: |
+          mkdir -p build/Build/Products/Debug && tar -C build/Build/Products/Debug -xzf app.tgz
+          killall cfprefsd universalaccessd Dock || true
+      - run: RETINA=1 VARIANTS='${{ matrix.variants }}' bash tmpshots/control.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: '${{ matrix.name }}', path: shots, retention-days: 5}
