@@ -814,7 +814,8 @@ struct MergeView: View {
                 accessibilityLabel: "Merged result",
                 handle: resultEditorHandle,
                 showsLineNumbers: true,
-                wrapsLines: Theme.wrapLines)
+                wrapsLines: Theme.wrapLines,
+                codeColors: .current(for: session.resultLanguage))
                 .padding(8)
                 .background(Theme.well)
         }

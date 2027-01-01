@@ -1009,6 +1009,7 @@ struct TextComparisonView: View {
         // A file compared with itself is typed into on A only: two editors on one buffer would
         // each replace the other's text, and its undo, on every keystroke.
         let sameFile = sides.a.editing?.file != nil && sides.a.editing?.file?.url == sides.b.editing?.file?.url
+        let languages = Self.languages(nil, a, sides.a.text, b, sides.b.text)
         func side(_ which: PastedTextSide, _ loaded: LoadedTextSide) -> FileTextEditPane.Side {
             let file = which == .b && sameFile ? nil : loaded.editing?.file
             var canInsert: ((String) -> Bool)?
@@ -1021,7 +1022,8 @@ struct TextComparisonView: View {
                     : which == .b && sameFile ? "B is the same file as A; type in A."
                     : (loaded.editing?.readOnlyReason ?? "This side can’t be edited."),
                 typedLineEnding: file == nil ? nil : (which == .a ? typedEndings.a : typedEndings.b),
-                canInsert: canInsert)
+                canInsert: canInsert,
+                language: which == .a ? languages?.left : languages?.right)
         }
         return FileTextEditPane(a: side(.a, sides.a), b: side(.b, sides.b),
                                 analysis: editAnalysis, currentHunk: editHunk,

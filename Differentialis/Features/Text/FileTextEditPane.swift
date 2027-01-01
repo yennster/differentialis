@@ -13,6 +13,7 @@ struct FileTextEditPane: View {
         /// The file's own line ending, for Return and pasted text.
         var typedLineEnding: String?
         var canInsert: ((String) -> Bool)?
+        var language: SyntaxLanguage?
     }
 
     let a: Side
@@ -56,7 +57,8 @@ struct FileTextEditPane: View {
                            onCaretMove: { onCaretMove(which, $0) },
                            isEditable: side.readOnlyReason == nil,
                            typedLineEnding: side.typedLineEnding,
-                           canInsert: side.canInsert)
+                           canInsert: side.canInsert,
+                           codeColors: .current(for: side.language))
         }
     }
 

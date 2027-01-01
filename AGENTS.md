@@ -145,6 +145,8 @@ includes `Tests/` automatically through XcodeGen.
 | `Tests/MarkdownParserTests.swift` | (Mac only) What Foundation's Markdown parser gives for the constructs the preview shows, links that may open, HTML kept as text, deep nesting, the size limit |
 | `Tests/LineNumberGutterTests.swift` | Gutter digit count and column width from the widest line number on either side, room for the copy arrows |
 | `Tests/SyntaxHighlighterTests.swift` | Language detection (file names, `#!` lines, borrowing the other side's), per-language tokens, multi-line state (block comments, strings and their interpolations, raw strings, here-documents, YAML block scalars, Markdown fences, HTML/XML tags, scripts, and CDATA), code inside Markdown fences and HTML scripts and styles, diffs (hunk counts, merge hunks, mail patches), Character offsets, size limits |
+| `Tests/EditorSyntaxTests.swift` | Tokens kept up with edits: the same colors as the diff's, what an edit recolors below it, a keystroke reading only its line, the budget per edit, edits made during a full read, size limits, randomized edits |
+| `Tests/EditorColorsTests.swift` | (Mac only) Colors as the editors draw them: never in the text or its undo, following typing and undo, long texts |
 | `Tests/CommandLineWaitTests.swift` | `--wait` request parsing and location checks, launcher acknowledgement/status, waiting count, request-to-comparison routing, merge save result |
 | `Tests/UnifiedPatchTests.swift` | Unified patch formatter: hunk ranges and grouping, context, no-newline markers, CRLF, git add/delete/rename headers, path quoting, single-hunk export; round trips through `git apply` in a throwaway repository, including randomized edits |
 | `Tests/ComparisonPatchTests.swift` | Choosing git vs plain patch headers from comparison sources, exact-byte loading (BOM, CRLF), suggested export file name |
@@ -559,7 +561,13 @@ off; `tokenizeIfNeeded` makes them if it's turned on over a shown diff); texts o
 `ThemeManager.syntaxHighlighting`. Merge Review takes its tokens from `MergeSyntax`, which tokenizes each
 side whole and hands them out by hunk (an unchanged line follows the side whose edits above recolored
 it); `MergeSession.loadSyntax()` makes them once per load, off-main after it. Conflict cards, which
-aren't lazy, go without colors past `maxColoredCardLines`. The merge Result editor and Paste Text are not highlighted yet.
+aren't lazy, go without colors past `maxColoredCardLines`. 
+The editors (merge Result, the text diff's Edit) color themselves when given `codeColors`; Paste Text and
+Settings' ignore patterns pass none. `DiffTextView` keeps an `EditorSyntax`, which follows each edit by re-reading
+the lines it touched and those below whose carried-over state changed, and hands colors to TextKit as it draws
+(`layoutManager(_:shouldUseTemporaryAttributes:…)`): never put them in the text storage, where they'd cost layout,
+or set them as temporary attributes, which is slow over a whole file. An edit that would recolor more than
+`editBudget` leaves the rest to a full read off the main actor, and edits made meanwhile are applied to its result.
 
 ### Markdown preview
 

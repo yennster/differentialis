@@ -53,6 +53,19 @@ struct DiffEditorStyle: Equatable {
     }
 }
 
+/// What an editor colors its code with. Nil, for an editor, is plain text.
+struct EditorCodeColors: Equatable {
+    var language: SyntaxLanguage
+    var palette: SyntaxPalette
+
+    /// The theme's colors, unless the language is unknown or syntax highlighting is off.
+    @MainActor
+    static func current(for language: SyntaxLanguage?) -> EditorCodeColors? {
+        guard let language, Theme.syntaxHighlighting else { return nil }
+        return EditorCodeColors(language: language, palette: Theme.syntax)
+    }
+}
+
 extension NSTextView {
     /// Breaks lines at the view's width, or (off) lays each line out at its full length with a
     /// horizontal scroller, as Wrap Lines says. Does nothing when the view is already set that way.
@@ -132,6 +145,7 @@ final class DiffTextView: NSTextView {
         let view = DiffTextView(frame: .zero, textContainer: container)
         view.ownedTextStorage = storage
         storage.delegate = view
+        layoutManager.delegate = view
         return view
     }
 
@@ -168,6 +182,62 @@ final class DiffTextView: NSTextView {
             applyCharacterHighlights()
             lineNumberRuler?.updateThickness()
             refreshDecorations()
+        }
+    }
+
+    /// Colors the code as it's typed. The colors are handed over as the text is drawn and never
+    /// become part of it, so they don't touch layout, undo, or what's copied.
+    var codeColors: EditorCodeColors? {
+        didSet {
+            guard codeColors != oldValue else { return }
+            codeInks = codeColors.map { colors in
+                Dictionary(uniqueKeysWithValues: SyntaxTokenKind.allCases.map {
+                    ($0, NSColor(colors.palette.color(for: $0)))
+                })
+            } ?? [:]
+            if codeColors?.language != oldValue?.language {
+                codeSyntax = codeColors.map { EditorSyntax(language: $0.language) }
+                updateCodeSyntax(EditedSpan(old: 0..<0, newLength: textStorage?.length ?? 0))
+            }
+            needsDisplay = true
+        }
+    }
+    private var codeInks: [SyntaxTokenKind: NSColor] = [:]
+    private var codeSyntax: EditorSyntax?
+    /// The whole text is being read off the main actor.
+    private var isReadingCode = false
+    /// What was edited since that started.
+    private var editsWhileReading: EditedSpan?
+
+    private func updateCodeSyntax(_ edit: EditedSpan) {
+        guard codeColors != nil, let storage = textStorage else { return }
+        guard storage.length <= SyntaxHighlighter.maxTextLength else {
+            codeSyntax = nil
+            return
+        }
+        codeSyntax?.replace(edit, units: storage.utf16Units)
+        if codeSyntax?.isComplete != true { readAllCode() }
+    }
+
+    private func readAllCode() {
+        guard !isReadingCode, let language = codeColors?.language else { return }
+        isReadingCode = true
+        editsWhileReading = nil
+        let text = string
+        Task { [weak self] in
+            var made = await offMain { EditorSyntax(text: text, language: language) }
+            guard let self else { return }
+            isReadingCode = false
+            guard codeColors?.language == language else {
+                if codeSyntax?.isComplete == false { readAllCode() }
+                return
+            }
+            if let editsWhileReading, let storage = textStorage {
+                made?.replace(editsWhileReading, units: storage.utf16Units)
+            }
+            codeSyntax = made
+            needsDisplay = true
+            if made?.isComplete == false { readAllCode() }
         }
     }
 
@@ -783,6 +853,8 @@ struct DiffTextEditor: NSViewRepresentable {
     /// Whether text typed, pasted, or copied in can go into this side (its file's encoding can
     /// hold it). Refused text beeps and changes nothing. Nil accepts everything.
     var canInsert: ((String) -> Bool)? = nil
+    /// See `DiffTextView.codeColors`. Nil for pasted text, which has no file name to tell its language.
+    var codeColors: EditorCodeColors? = nil
     @Environment(\.appFileDrop) private var fileDrop
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -840,6 +912,7 @@ struct DiffTextEditor: NSViewRepresentable {
         controller.attach(textView, side: side)
         textView.decorations = decorations
         textView.currentHunk = currentHunk
+        textView.codeColors = codeColors
         return scrollView
     }
 
@@ -869,6 +942,7 @@ struct DiffTextEditor: NSViewRepresentable {
         }
         textView.decorations = decorations
         textView.currentHunk = currentHunk
+        textView.codeColors = codeColors
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
@@ -927,5 +1001,39 @@ extension DiffTextView: @preconcurrency NSTextStorageDelegate {
         guard editedMask.contains(.editedCharacters) else { return }
         cachedLineStarts = nil
         lineNumberRuler?.needsDisplay = true
+        guard codeColors != nil else { return }
+        let edit = EditedSpan(old: editedRange.location..<(NSMaxRange(editedRange) - delta),
+                              newLength: editedRange.length)
+        if isReadingCode { editsWhileReading = editsWhileReading?.followed(by: edit) ?? edit }
+        updateCodeSyntax(edit)
+        // An edit can recolor text before it on its line, and any number of lines below.
+        needsDisplay = true
+    }
+}
+
+extension DiffTextView: @preconcurrency NSLayoutManagerDelegate {
+    /// Asked for each run of text as it's drawn.
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],
+                       forDrawingToScreen toScreen: Bool, atCharacterIndex charIndex: Int,
+                       effectiveRange effectiveCharRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
+        guard let codeSyntax else { return attrs }
+        let run = codeSyntax.run(at: charIndex)
+        if let effectiveCharRange {
+            effectiveCharRange.pointee = NSIntersectionRange(effectiveCharRange.pointee, NSRange(run.range))
+        }
+        guard let kind = run.kind, let ink = codeInks[kind] else { return attrs }
+        return attrs.merging([.foregroundColor: ink]) { _, new in new }
+    }
+}
+
+private extension NSTextStorage {
+    /// Reads without copying the whole text, as `string` would.
+    func utf16Units(in range: Range<Int>) -> [UInt16] {
+        guard !range.isEmpty else { return [] }
+        return Array(unsafeUninitializedCapacity: range.count) { buffer, count in
+            mutableString.getCharacters(buffer.baseAddress!, range: NSRange(range))
+            count = range.count
+        }
     }
 }
