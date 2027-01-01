@@ -101,7 +101,9 @@ struct RowTableTests {
             fixture.update(left, bottom: 0)
             let table = fixture.table
             #expect(table.numberOfRows == left.count)
-            for row in Range(table.rows(in: table.visibleRect)) ?? 0..<0 {
+            let visible = Range(table.rows(in: table.visibleRect)) ?? 0..<0
+            #expect(visible.isEmpty == left.isEmpty)
+            for row in visible {
                 #expect(table.view(atColumn: 0, row: row, makeIfNecessary: false) != nil)
                 #expect(table.rect(ofRow: row).height == fixture.coordinator.tableView(table, heightOfRow: row))
             }
