@@ -758,7 +758,10 @@ Important feature invariants:
   app for seconds near the end of 50,000 files. `RowTable` makes the rows on screen only, so keep whatever runs for
   every row to `kind`, which tells rows of different heights apart: rows of one kind are all as tall as one
   `sample`. It runs when `rows` or `kindVersion` change. Rows don't inherit the SwiftUI environment, except `backgroundProminence`, and their context menu is
-  `RowMenuItem`s on the table, not `.contextMenu`. The Git lists still use `List`.
+  `RowMenuItem`s on the table, not `.contextMenu`. The Git lists still use `List`. Keep `RowTableView.mouseDown`:
+  overriding it turns off the gesture recognizers that `NSTableView` has on macOS 27, whose clicks leave the keyboard
+  elsewhere. CI runs macOS 26 and can't show that. A gesture recognizer added to the table may not work with it.
+  Keep `hitTest` too: AppKit opens a control-click's menu only from the view that was hit, and a row's has none.
 - A row in a `List` that can hold tens of thousands must be one view with no `if`, `switch`, or `Group` around it,
   and needs no `.tag`: otherwise SwiftUI makes every row to count or find them, on each change. Its closure only
   passes values, and the row's body does the work.

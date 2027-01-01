@@ -184,6 +184,27 @@ struct RowTableTests {
         #expect(fixture.log.picked == [nil])
     }
 
+    @Test("The table handles the mouse without macOS 27's gesture recognizers, whose clicks don't take the focus")
+    func overridesMouseDown() {
+        let click = #selector(NSView.mouseDown(with:))
+        #expect(RowTableView.instanceMethod(for: click) != NSTableView.instanceMethod(for: click))
+    }
+
+    @Test("Only a left click with the Control key goes to the table for its menu")
+    func controlClick() throws {
+        func goesToTable(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags = []) throws -> Bool {
+            RowTableView.isControlClick(try #require(NSEvent.mouseEvent(
+                with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        #expect(try goesToTable(.leftMouseDown, .control))
+        #expect(try !goesToTable(.leftMouseDown))
+        #expect(try !goesToTable(.leftMouseDown, .command))
+        #expect(try !goesToTable(.leftMouseUp, .control))
+        #expect(try !goesToTable(.rightMouseDown, .control))
+        #expect(!RowTableView.isControlClick(nil))
+    }
+
     @Test("The left and right arrow keys step, but not with a modifier; asking for the focus takes it")
     func keyboard() async throws {
         let fixture = Fixture(rows(0..<20), selection: 4)
