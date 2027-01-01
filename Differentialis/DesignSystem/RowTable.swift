@@ -336,8 +336,9 @@ final class RowTableView: NSTableView {
 
     @objc private func popUp(_ menu: NSMenu) { menu.popUp(positioning: nil, at: menuPoint, in: self) }
 
-    /// Takes the keyboard itself: on macOS 27 a click selects the row but leaves the keyboard where it was, so the
-    /// arrow keys do nothing. `List` has the same fault there.
+    /// On macOS 27 the table's gesture recognizers select a row but don't take the keyboard, so the arrow keys do
+    /// nothing. Overriding this at all makes AppKit handle the mouse as it did before them, which does. Direct touches
+    /// then reach the table only as a mouse.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         super.mouseDown(with: event)
