@@ -10,6 +10,10 @@ reaches `main` and CI publishes it.
 
 ## [Unreleased]
 
+## [0.12.0] — 2027-01-01
+
+This release colors code while you edit it, and fixes long freezes in large folder comparisons.
+
 ### Added
 - **Syntax colors while you edit.** A merge's Result and a text comparison's Edit mode now color code as you type, in
   your theme's colors ([#107](https://github.com/yennster/differentialis/issues/107)).
@@ -1224,7 +1228,8 @@ This release follows 0.3.1 (there was no public 0.4.0), so it includes everythin
 - Native SwiftUI + Liquid Glass, **zero third-party dependencies**.
 - GitHub Actions release workflow that builds and attaches a drag-to-Applications `.dmg`.
 
-[Unreleased]: https://github.com/yennster/differentialis/compare/v0.11.3...HEAD
+[Unreleased]: https://github.com/yennster/differentialis/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/yennster/differentialis/releases/tag/v0.12.0
 [0.11.3]: https://github.com/yennster/differentialis/releases/tag/v0.11.3
 [0.11.2]: https://github.com/yennster/differentialis/releases/tag/v0.11.2
 [0.11.1]: https://github.com/yennster/differentialis/releases/tag/v0.11.1
