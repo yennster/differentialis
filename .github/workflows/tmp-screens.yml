@@ -1,0 +1,33 @@
+name: Temporary measurements
+on:
+  push:
+    branches: [claude/project-thread-qppfvy]
+    paths: ['tmpshots/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: old27, os: xcode-27, app: app-old, from: 53115185451}
+          - {name: before27, os: xcode-27, app: app, from: 53110576231}
+          - {name: new27, os: xcode-27, app: app-new, from: 53118113758}
+          - {name: before26, os: macos-26-intel, app: app, from: 53110576231}
+          - {name: new26, os: macos-26-intel, app: app-new, from: 53118113758}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v7
+        with: {name: '${{ matrix.app }}', run-id: '${{ matrix.from }}', github-token: '${{ github.token }}'}
+      - run: |
+          mkdir -p build/Build/Products/Debug && tar -C build/Build/Products/Debug -xzf app.tgz
+          killall cfprefsd universalaccessd Dock || true
+      - run: RETINA=1 bash tmpshots/control.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: '${{ matrix.name }}', path: shots, retention-days: 5}
