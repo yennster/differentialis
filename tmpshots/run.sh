@@ -7,12 +7,13 @@ clang -fobjc-arc -framework AppKit -framework CoreGraphics tmpshots/vdisplay.m -
 cp -R tmpshots/demo $D
 python3 - <<'P'
 import os
-os.makedirs('/tmp/big',exist_ok=True)
-lines=[f'    let value{i} = compute(index, "two", {i}) // three\n' for i in range(70000)]
-for n,c in (('base',None),('left',('// left\n',10)),('right',('// right\n',60000)),('merge-right',('// other\n',10))):
-    l=list(lines)
-    if c: l[c[1]]=c[0]
-    open(f'/tmp/big/{n}.swift','w').write(''.join(l))
+for D,N in (('/tmp/big',60000),('/tmp/mid',5000)):
+  os.makedirs(D,exist_ok=True)
+  lines=[f'    let value{i} = compute(index, "two", {i}) // three\n' for i in range(N)]
+  for n,c in (('base',None),('left',('// left\n',10)),('right',('// right\n',N-9)),('merge-right',('// other\n',10))):
+      l=list(lines)
+      if c: l[c[1]]=c[0]
+      open(f'{D}/{n}.swift','w').write(''.join(l))
 P
 ls -l /tmp/big
 key() { osascript -e "tell application \"System Events\" to $1"; sleep 1; }
