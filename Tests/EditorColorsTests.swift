@@ -84,17 +84,20 @@ struct EditorColorsTests {
 
     @Test("what an edit recolors is redrawn, and no more")
     func redraws() throws {
-        let view = makeEditor("let a\nlet b\nlet c")
+        let view = makeEditor("let a\nlet b\nlet c\nlet d")
         _ = view.takeRecoloredRect()
         view.insertText("x", replacementRange: NSRange(location: 11, length: 0))
-        // Finding the rect lays the text out, which can resize the view, so its line is measured after.
+        // Finding the rect lays the text out, which can resize the view, so the lines are measured after.
         let redrawn = try #require(view.takeRecoloredRect())
-        let middle = view.lineRects(for: NSRange(location: 6, length: 6))[0]
-        #expect(redrawn == middle, "\(redrawn), not \(middle)")
+        let lines = view.lineRects(for: NSRange(location: 0, length: 24))
+        try #require(lines.count == 4)
+        // AppKit reports an edit up to the end of its paragraph, so the line below can be redrawn too.
+        #expect(redrawn.minY == lines[1].minY && redrawn.maxY >= lines[1].maxY, "\(redrawn) in \(lines)")
+        #expect(redrawn.maxY <= lines[2].maxY, "\(redrawn) in \(lines)")
         #expect(view.takeRecoloredRect() == nil)
         view.insertText("/*", replacementRange: NSRange(location: 0, length: 0))
         let all = try #require(view.takeRecoloredRect())
-        #expect(all.minY < middle.minY && all.maxY > middle.maxY)
+        #expect(all.minY == lines[0].minY && all.maxY >= lines[3].maxY, "\(all) in \(lines)")
     }
 
     @Test("turning colors off and on while a long text is read, with an edit between, leaves the right colors")
