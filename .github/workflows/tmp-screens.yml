@@ -1,0 +1,58 @@
+name: Temporary measurements
+on:
+  push:
+    branches: [claude/project-thread-qppfvy]
+    paths: ['tmpshots/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - run: |
+          cp tmpshots/TmpWatchdog.swift Differentialis/App/
+          sed -i '' 's/        _ = ThemeManager.shared/        _ = ThemeManager.shared; TmpWatchdog.start()/' Differentialis/App/DifferentialisApp.swift
+          grep -n TmpWatchdog Differentialis/App/DifferentialisApp.swift
+          sudo xcode-select -s /Applications/Xcode_26.5.app; xcodebuild -version
+          curl -fsSL --retry 3 -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/x.zip" | shasum -a 256 --check
+          unzip -q /tmp/x.zip -d /tmp; /tmp/xcodegen/bin/xcodegen generate
+          for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project Differentialis.xcodeproj -scheme Differentialis -derivedDataPath build -quiet && break; sleep 20; done
+          xcodebuild build -project Differentialis.xcodeproj -scheme Differentialis -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" -destination "generic/platform=macOS" -derivedDataPath build -quiet
+          lipo -archs build/Build/Products/Debug/Differentialis.app/Contents/MacOS/Differentialis
+          tar -C build/Build/Products/Debug -czf app.tgz Differentialis.app
+      - uses: actions/upload-artifact@v7
+        with: {name: app, path: app.tgz, retention-days: 2}
+  measure:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26-intel]
+        run: [small, end flat, end tree]
+        include:
+          - {run: small, script: small.sh}
+          - {run: end flat, script: end.sh flat}
+          - {run: end tree, script: end.sh tree}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v7
+        with: {name: app}
+      - run: |
+          mkdir -p build/Build/Products/Debug && tar -C build/Build/Products/Debug -xzf app.tgz
+          codesign -dv build/Build/Products/Debug/Differentialis.app
+          defaults write com.apple.universalaccess reduceTransparency -bool false
+          killall cfprefsd universalaccessd Dock || true
+      - run: RETINA=1 APP=new bash tmpshots/${{ matrix.script }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}-${{ matrix.run }}
+          path: shots
+          retention-days: 5
