@@ -197,6 +197,8 @@ final class DiffTextView: NSTextView {
             } ?? [:]
             if codeColors?.language != oldValue?.language {
                 codeSyntax = codeColors.map { EditorSyntax(language: $0.language) }
+                hasReadCode = false
+                isCodeTooLarge = false
                 updateCodeSyntax(EditedSpan(old: 0..<0, newLength: textStorage?.length ?? 0))
             }
             needsDisplay = true
@@ -208,8 +210,10 @@ final class DiffTextView: NSTextView {
     private var isReadingCode = false
     /// What was edited since that started.
     private var editsWhileReading: EditedSpan?
-    /// The length of a text found too large to color, so typing in it doesn't read it again.
-    private var tooLargeLength = Int.max
+    /// `codeSyntax` comes from such a read, not just from the start of the text.
+    private var hasReadCode = false
+    /// The text was found too large to color, and nothing has been removed from it since.
+    private var isCodeTooLarge = false
     /// Text that edits since the last drawing recolored.
     private var recolored: NSRange?
 
@@ -247,8 +251,7 @@ final class DiffTextView: NSTextView {
     }
 
     private func readAllCode() {
-        guard !isReadingCode, let language = codeColors?.language,
-              textStorage?.length ?? 0 < tooLargeLength else { return }
+        guard !isReadingCode, !isCodeTooLarge, let language = codeColors?.language else { return }
         isReadingCode = true
         editsWhileReading = nil
         let text = string
@@ -263,12 +266,14 @@ final class DiffTextView: NSTextView {
             if let editsWhileReading, let storage = textStorage {
                 made?.replace(editsWhileReading, units: storage.utf16Units)
             }
-            tooLargeLength = made == nil ? (textStorage?.length ?? 0) : .max
+            isCodeTooLarge = made == nil && editsWhileReading == nil
             // Edits far apart can leave more to read. Until that's done, what's shown is the better one.
-            if made?.isComplete == false, codeSyntax != nil { return readAllCode() }
-            codeSyntax = made
-            needsDisplay = true
-            if made?.isComplete == false { readAllCode() }
+            if made?.isComplete != false || !hasReadCode {
+                codeSyntax = made
+                hasReadCode = made != nil
+                needsDisplay = true
+            }
+            if made?.isComplete != true { readAllCode() }
         }
     }
 
@@ -1034,6 +1039,7 @@ extension DiffTextView: @preconcurrency NSTextStorageDelegate {
         lineNumberRuler?.needsDisplay = true
         let edit = EditedSpan(old: editedRange.location..<(NSMaxRange(editedRange) - delta),
                               newLength: editedRange.length)
+        if !edit.old.isEmpty { isCodeTooLarge = false }
         if isReadingCode { editsWhileReading = editsWhileReading?.followed(by: edit) ?? edit }
         updateCodeSyntax(edit)
     }

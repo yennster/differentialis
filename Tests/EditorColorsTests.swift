@@ -112,6 +112,28 @@ struct EditorColorsTests {
         #expect(try inks(view, NSRange(location: 7, length: 3)) == (true, false))
     }
 
+    @Test("a text that's too large in bytes stays plain when colors are turned off and on, until it's replaced")
+    func tooLarge() async throws {
+        let count = SyntaxHighlighter.maxTextLength / 3
+        let view = makeEditor("let a\n" + String(repeating: String(repeating: "\u{6F22}", count: 99) + "\n",
+                                                          count: count / 99))
+        func becomes(_ red: Bool) async throws {
+            var settled = false
+            for _ in 0..<500 where !settled {
+                try await Task.sleep(for: .milliseconds(20))
+                settled = try inks(view, NSRange(location: 0, length: 3)) == (red, false)
+            }
+            #expect(settled)
+        }
+        try await becomes(false)
+        let colors = view.codeColors
+        view.codeColors = nil
+        view.codeColors = colors
+        try await becomes(false)
+        view.string = "let a\n" + String(repeating: "b = 1\n", count: count / 6)
+        try await becomes(true)
+    }
+
     @Test("a long text is colored to its end, with what's typed meanwhile")
     func longText() async throws {
         let line = "let a = 1\n"
