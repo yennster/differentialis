@@ -130,16 +130,16 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
         defer { isUpdating = false }
 
         let wasAtTop = isAtTop
-        if new.insets != old.insets {
-            setInsets(new.insets)
-            if wasAtTop { scrollToTop() }
-        }
+        let changesRows = new.rows != old.rows || new.kindVersion != old.kindVersion
+        let places = changesRows && !wasAtTop ? placesInView(of: old.rows) : [:]
+        // The rows first: the rest can make the table ask for rows, which it must not do by their old places.
+        if changesRows { changeRows(from: old.rows, kinds: new.rows.map(new.kind)) }
+        if new.insets != old.insets { setInsets(new.insets) }
         if new.showsSeparators != old.showsSeparators { setSeparators() }
-
-        if new.rows != old.rows || new.kindVersion != old.kindVersion {
-            let places = wasAtTop ? [:] : placesInView(of: old.rows)
-            changeRows(from: old.rows, kinds: new.rows.map(new.kind))
-            if wasAtTop { scrollToTop() } else { scroll(toFirstOf: places) }
+        if wasAtTop {
+            if changesRows || new.insets != old.insets { scrollToTop() }
+        } else {
+            scroll(toFirstOf: places)
         }
         table.enumerateAvailableRowViews { rowView, index in
             rowView.needsDisplay = true   // The last row has no separator.
@@ -194,10 +194,12 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     func numberOfRows(in tableView: NSTableView) -> Int { list.rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        height(ofKind: kinds[row], like: list.rows[row])
+        guard kinds.indices.contains(row), list.rows.indices.contains(row) else { return tableView.rowHeight }
+        return height(ofKind: kinds[row], like: list.rows[row])
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard list.rows.indices.contains(row) else { return nil }
         let hosted = hosted(list.rows[row])
         if let cell = tableView.makeView(withIdentifier: .cell, owner: nil) as? RowTableCell<Content> {
             cell.show(hosted)
@@ -216,7 +218,7 @@ final class RowTableCoordinator<Row: Identifiable & Equatable, Content: View>: N
     }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
-        list.typeSelectText(list.rows[row])
+        list.rows.indices.contains(row) ? list.typeSelectText(list.rows[row]) : nil
     }
 
     private func hosted(_ row: Row) -> HostedRow<Content> {
