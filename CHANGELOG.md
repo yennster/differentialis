@@ -18,6 +18,8 @@ reaches `main` and CI publishes it.
 - **Large folder comparisons no longer freeze for seconds near the end of the list.** With 50,000
   changed files, a click or arrow key far down the list took 4 to 5 seconds, and clearing a search there up to
   about 20 ([#256](https://github.com/yennster/differentialis/issues/256)).
+- **On macOS 27, the arrow keys work again after a click in a folder comparison's list.** The click selected the file,
+  but the keys went to whatever had the keyboard before.
 
 ## [0.11.3] — 2026-12-31
 

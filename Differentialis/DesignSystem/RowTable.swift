@@ -336,6 +336,13 @@ final class RowTableView: NSTableView {
 
     @objc private func popUp(_ menu: NSMenu) { menu.popUp(positioning: nil, at: menuPoint, in: self) }
 
+    /// Takes the keyboard itself: on macOS 27 a click selects the row but leaves the keyboard where it was, so the
+    /// arrow keys do nothing. `List` has the same fault there.
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         let isBare = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
         if isBare, let key = event.specialKey, key == .leftArrow || key == .rightArrow, step(key == .leftArrow) { return }
