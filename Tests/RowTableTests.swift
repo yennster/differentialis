@@ -190,6 +190,24 @@ struct RowTableTests {
         #expect(RowTableView.instanceMethod(for: click) != NSTableView.instanceMethod(for: click))
     }
 
+    @Test("A control-click is a right-click, so it picks nothing and leaves the focus")
+    func controlClick() throws {
+        let fixture = Fixture((0..<5).map { Row(id: $0) })
+        fixture.table.menu = nil   // It would stay open until something is picked.
+        fixture.window.makeFirstResponder(nil)
+        let place = fixture.table.convert(NSPoint(x: 150, y: fixture.table.rect(ofRow: 2).midY), to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: place, modifierFlags: .control, timestamp: 0,
+                                            windowNumber: fixture.window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: 1, pressure: 1))
+        }
+        NSApp.postEvent(try event(.leftMouseUp), atStart: false)   // Ends a click's tracking, if it comes to that.
+        fixture.table.mouseDown(with: try event(.leftMouseDown))
+        #expect(fixture.log.picked.isEmpty)
+        #expect(fixture.table.selectedRow == -1)
+        #expect(fixture.window.firstResponder !== fixture.table)
+    }
+
     @Test("The left and right arrow keys step, but not with a modifier; asking for the focus takes it")
     func keyboard() async throws {
         let fixture = Fixture(rows(0..<20), selection: 4)

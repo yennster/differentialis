@@ -340,6 +340,8 @@ final class RowTableView: NSTableView {
     /// nothing. Overriding this at all makes AppKit handle the mouse as it did before them, which does. Direct touches
     /// then reach the table only as a mouse.
     override func mouseDown(with event: NSEvent) {
+        // AppKit asks only the view under the pointer, a row's, for a control-click's menu.
+        if event.modifierFlags.contains(.control) { return rightMouseDown(with: event) }
         window?.makeFirstResponder(self)
         super.mouseDown(with: event)
     }
