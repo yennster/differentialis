@@ -36,9 +36,12 @@ struct EditorSyntax: Sendable {
         replace(EditedSpan(old: 0..<0, newLength: units.count), budget: .max) { Array(units[$0]) }
     }
 
-    /// Follows an edit. `units` reads the text as it is after the edit.
-    mutating func replace(_ edit: EditedSpan, budget: Int = editBudget, units: (Range<Int>) -> [UInt16]) {
-        let delta = edit.newLength - edit.old.count
+    /// Follows an edit, and returns the lines whose colors changed or moved within them. `units` reads the
+    /// text as it is after the edit.
+    @discardableResult
+    mutating func replace(_ edit: EditedSpan, budget: Int = editBudget,
+                          units: (Range<Int>) -> [UInt16]) -> Range<Int> {
+        let delta = edit.delta
         var first = line(at: edit.old.lowerBound)
         // An LF typed after a CR becomes part of the line break above.
         if first > 0, starts[first] == edit.old.lowerBound { first -= 1 }
@@ -84,7 +87,7 @@ struct EditorSyntax: Sendable {
         while next < starts.count, state != previousEnd {
             guard spent <= budget else {
                 isComplete = false
-                return
+                break
             }
             let lineEnd = next + 1 < starts.count ? starts[next + 1] : length
             previousEnd = ends[next]
@@ -92,6 +95,7 @@ struct EditorSyntax: Sendable {
             ends[next] = state
             next += 1
         }
+        return start..<(next < starts.count ? starts[next] : length)
     }
 
     /// The characters around `offset` that share a color, and which; nil for the normal text color.
@@ -159,11 +163,12 @@ struct EditedSpan: Equatable, Sendable {
     var old: Range<Int>
     var newLength: Int
 
+    var delta: Int { newLength - old.count }
+
     /// This edit and one made after it, as one edit.
     func followed(by next: EditedSpan) -> EditedSpan {
-        let delta = newLength - old.count
         let lower = min(old.lowerBound, next.old.lowerBound)
         let upper = max(old.lowerBound + newLength, next.old.upperBound)
-        return EditedSpan(old: lower..<(upper - delta), newLength: upper - lower + next.newLength - next.old.count)
+        return EditedSpan(old: lower..<(upper - delta), newLength: upper - lower + next.delta)
     }
 }

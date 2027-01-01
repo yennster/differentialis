@@ -208,6 +208,8 @@ final class DiffTextView: NSTextView {
     private var isReadingCode = false
     /// What was edited since that started.
     private var editsWhileReading: EditedSpan?
+    /// Text that edits since the last drawing recolored.
+    private var recolored: NSRange?
 
     private func updateCodeSyntax(_ edit: EditedSpan) {
         guard codeColors != nil, let storage = textStorage else { return }
@@ -215,8 +217,24 @@ final class DiffTextView: NSTextView {
             codeSyntax = nil
             return
         }
-        codeSyntax?.replace(edit, units: storage.utf16Units)
+        if let lines = codeSyntax?.replace(edit, units: storage.utf16Units) {
+            // What an earlier edit recolored may have moved down since.
+            let earlier = recolored.map { NSRange(location: $0.location, length: $0.length + max(0, edit.delta)) }
+            recolored = earlier.map { NSUnionRange($0, NSRange(lines)) } ?? NSRange(lines)
+        }
         if codeSyntax?.isComplete != true { readAllCode() }
+    }
+
+    /// Only the lines an edit recolored are redrawn with it. Their places aren't known until the text is
+    /// laid out again, which it isn't yet when the edit is reported.
+    override func viewWillDraw() {
+        if let recolored {
+            self.recolored = nil
+            let onScreen = NSIntersectionRange(recolored, visibleCharacterRange(in: visibleRect))
+            let lines = onScreen.length > 0 ? lineRects(for: onScreen) : []
+            if let first = lines.first, let last = lines.last { setNeedsDisplay(first.union(last)) }
+        }
+        super.viewWillDraw()
     }
 
     private func readAllCode() {
@@ -1006,8 +1024,6 @@ extension DiffTextView: @preconcurrency NSTextStorageDelegate {
                               newLength: editedRange.length)
         if isReadingCode { editsWhileReading = editsWhileReading?.followed(by: edit) ?? edit }
         updateCodeSyntax(edit)
-        // An edit can recolor text before it on its line, and any number of lines below.
-        needsDisplay = true
     }
 }
 

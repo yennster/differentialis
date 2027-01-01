@@ -10,6 +10,8 @@ struct EditorSyntaxTests {
         var syntax: EditorSyntax
         /// UTF-16 units the last edit read.
         var unitsRead = 0
+        /// The lines it says it recolored.
+        var recolored = 0..<0
 
         init(_ text: String, _ language: SyntaxLanguage) throws {
             self.text = Array(text.utf16)
@@ -20,7 +22,7 @@ struct EditorSyntaxTests {
             text.replaceSubrange(range, with: new.utf16)
             let text = text
             var read = 0
-            syntax.replace(EditedSpan(old: range, newLength: new.utf16.count), budget: budget) {
+            recolored = syntax.replace(EditedSpan(old: range, newLength: new.utf16.count), budget: budget) {
                 read += $0.count
                 return Array(text[$0])
             }
@@ -89,6 +91,7 @@ struct EditorSyntaxTests {
         for character in ["x", " ", "\n", "9"] {
             editor.insert(character, at: middle)
             #expect(editor.unitsRead < 200, "\(character.debugDescription)")
+            #expect(editor.recolored.count < 200)
         }
         #expect(editor.syntax.isComplete)
     }
@@ -147,13 +150,19 @@ struct EditorSyntaxTests {
                 let lower = Int.random(in: 0...editor.text.count, using: &random)
                 let upper = min(editor.text.count, lower + Int.random(in: 0...12, using: &random))
                 let new = text(Int.random(in: 0...3, using: &random))
+                let before = colors(editor.syntax, length: editor.text.count)
                 editor.replace(lower..<upper, with: new)
                 let edit = EditedSpan(old: lower..<upper, newLength: new.utf16.count)
                 missed = missed?.followed(by: edit) ?? edit
                 let length = editor.text.count
+                let shown = colors(editor.syntax, length: length)
+                let below = before.count + edit.delta - editor.recolored.upperBound
+                let kept = shown.prefix(editor.recolored.lowerBound).elementsEqual(before.prefix(editor.recolored.lowerBound))
+                    && shown.suffix(below).elementsEqual(before.suffix(below))
+                #expect(kept, "recolored more than \(editor.recolored)")
                 let fresh = EditorSyntax(text: editor.string, language: language)
                 // An edit can split an emoji, which then reads as one unit, as before.
-                let same = colors(editor.syntax, length: length) == colors(try #require(fresh), length: length)
+                let same = shown == colors(try #require(fresh), length: length)
                 #expect(same, "\(language) \(edit) \(editor.string.debugDescription)")
                 guard same else { return }
             }
